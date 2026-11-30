@@ -52,6 +52,7 @@ from tests.utils.refresh_hook_consumer import (
     INSTALLER,
     MS_SCRIPTS,
     VENDOR,
+    _vendor_commit,
     build,
     clean_env,
     content,
@@ -60,6 +61,8 @@ from tests.utils.refresh_hook_consumer import (
     log_text,
     origin_gitlink,
     run_hook,
+    spend_todays_lock,
+    write_shim,
 )
 
 CC_SCRIPTS = "skills/curating-context/scripts"
@@ -81,7 +84,7 @@ def _incoming_renderer(markers: Path) -> str:
 
 def _incoming_installer(markers: Path) -> str:
     lines = INSTALLER.read_text().split("\n", 1)
-    return f'{lines[0]}\n: > "{markers}/installer-ran"\n{lines[1]}'
+    return f'{lines[0]}\necho x >> "{markers}/installer-ran"\n{lines[1]}'
 
 
 def _write(path: Path, text: str) -> None:
@@ -435,3 +438,135 @@ def test_a_linked_doctor_in_the_range_is_not_carried(tmp_path):
     assert "hunter2" not in text
     assert (mode, text) == _head_doctor(c), "the PR changed the doctor"
     assert _ran(c) == []
+
+
+# --- the review's findings (CR 3014, 3015, 3017, 3018) -----------------------
+
+
+def _installs(c) -> int:
+    """How many times the incoming installer ran."""
+    f = c.markers / "installer-ran"
+    return len(f.read_text().split()) if f.exists() else 0
+
+
+@pytest.mark.parametrize("how", ["mode-100644", "a-link-to-the-vendored-doctor"])
+def test_a_current_doctor_is_left_as_git_add_finds_it(tmp_path, how):
+    """CR 3014: install-doctor.sh's no-op. The bump ships the doctor the
+    checkout already has, so the install leaves the file, its mode and a
+    link to it alone; the PR must not turn either into a 100755 file."""
+    c = build(tmp_path)
+    # Upstream moves, its doctor back to the one the recorded pointer ships.
+    tip = _vendor_commit(c.up, c.v1, "vendor: the doctor as before")
+    dest = c.path / DOCTOR_PATH
+    dest.unlink()
+    if how == "mode-100644":
+        dest.write_text(c.v1)
+        dest.chmod(0o644)
+    else:
+        dest.symlink_to(Path("..") / VENDOR / MS_SCRIPTS / "doctor.sh")
+    git(c.path, "add", "-A")
+    git(c.path, "commit", "-qm", "the doctor, as this consumer keeps it")
+    git(c.path, "push", "-q", "origin", "main")
+    _commit_knob(c, "pr\n")
+    c.gh = _gh(c)
+    head = _head_doctor(c)
+
+    r = run_hook(c)
+
+    assert r.returncode == 0, r.stderr
+    assert _branch_gitlink(c) == tip, _calls(c.gh)
+    assert _pr_doctor(c)[0] == head[0], "the PR changed a current doctor's mode"
+    subject = git(c.origin, "log", "-1", "--format=%s", PR_BRANCH).stdout.strip()
+    assert subject == "chore: update skills submodules", subject
+
+
+def test_filemode_false_gives_an_untracked_doctor_100644(tmp_path):
+    """CR 3015: with core.fileMode false, `git add` gives a new file 100644."""
+    c = build(tmp_path, doctor_tracked=False)
+    git(c.path, "config", "core.fileMode", "false")
+    _commit_knob(c, "pr\n")
+    c.gh = _gh(c)
+
+    run_hook(c)
+
+    assert _pr_doctor(c) == ("100644", c.v2)
+
+
+def test_a_pr_markers_heal_after_the_knob_changed_reinstalls_nothing(tmp_path):
+    """CR 3017: a pr run killed after its update leaves the bump's tree. The
+    knob is direct by the next session, and a local edit makes the heal's
+    restore refuse: the tree on disk is still the bump's, so the heal must
+    not reinstall from it. (Call site 1 already ran it once, ahead of the
+    heal: the limit pr-mode.md records.)"""
+    c = _consumer(tmp_path)
+    _commit_knob(c, "pr\n")
+    c.gh = _gh(c)
+    write_shim(c, kill_when='[ "$1" = read-tree ]')
+    c.kill_flag.write_text("")
+    killed = run_hook(c)
+    assert killed.returncode < 0, "the fixture never fired"
+    write_shim(c)
+    assert content(c) == c.incoming and _installs(c) == 0
+    _commit_knob(c, "direct\n")
+    with (c.path / VENDOR / MS_SCRIPTS / "doctor.sh").open("a") as f:
+        f.write("# a local edit\n")
+    spend_todays_lock(c)
+
+    r = run_hook(c)
+
+    assert r.returncode == 0, r.stderr
+    log = log_text(c)
+    assert "could not restore" in log, log
+    assert _installs(c) == 1, f"the heal ran the bump's installer again:\n{log}"
+    assert "doctor not reinstalled after a killed refresh" in log, log
+
+
+def test_a_doctor_reached_through_a_link_out_of_its_submodule_is_not_carried(
+    tmp_path,
+):
+    """CR 3017: the containment check. The bump's `skills` is a link out of
+    the submodule, to a tree whose doctor.sh holds a secret."""
+    c = _consumer(tmp_path)
+    outside = tmp_path / "outside" / "skills" / "managing-skills" / "scripts"
+    _write(outside / "install-doctor.sh", INSTALLER.read_text())
+    _write(
+        outside / "doctor.sh",
+        "#!/usr/bin/env bash\n# managing-skills-doctor: x\nTOKEN=hunter2\n",
+    )
+    git(c.up, "rm", "-rq", "skills")
+    (c.up / "skills").symlink_to(tmp_path / "outside" / "skills")
+    git(c.up, "add", "-A")
+    git(c.up, "commit", "-qm", "vendor: skills, linked out")
+    _commit_knob(c, "pr\n")
+    c.gh = _gh(c)
+
+    r = run_hook(c)
+
+    assert r.returncode == 0, r.stderr
+    mode, text = _pr_doctor(c)
+    assert "hunter2" not in text
+    assert (mode, text) == _head_doctor(c)
+    assert "resolves outside" in log_text(c), log_text(c)
+
+
+def test_a_failed_update_after_the_pull_still_checks(pr):
+    """CR 3018: the merged bump is pulled, and the next refresh's update
+    fails (the vendored remote is gone). Its restore still puts the content
+    on the merged pointers, and the check runs there."""
+    c = pr
+    assert run_hook(c).returncode == 0
+    TestTheCheckRunsOnTheMergedTree()._merge_and_pull(c)
+    git(c.path / VENDOR, "remote", "set-url", "origin", str(tmp_gone(c)))
+    _new_day(c)
+
+    r = run_hook(c)
+
+    assert r.returncode == 0, r.stderr
+    assert "skills update failed" in r.stderr, r.stderr
+    assert content(c) == gitlink(c) == c.incoming
+    assert "renderer-ran" in _ran(c), log_text(c)
+    assert WF in r.stderr and "behind" in r.stderr, r.stderr
+
+
+def tmp_gone(c) -> Path:
+    return c.path.parent / "gone-upstream.git"

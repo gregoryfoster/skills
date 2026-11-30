@@ -2293,15 +2293,169 @@ _pr_doctor_entry() {
       return 0
     fi
   fi
+  # Already the bump's doctor: install-doctor.sh's no-op, which leaves the
+  # file, its mode and a link to it as they are, for `git add` to stage so
+  # (CR 3014). A doctor committed 100644, or a link, is otherwise proposed
+  # as a 100755 file every day.
+  if [ -f "$dest" ] && cmp -s "$PR_DOCTOR_SRC" "$dest"; then
+    git add -- "$dest" >>"$LOG" 2>&1 || true
+    return 0
+  fi
   if git check-ignore -q -- "$dest" 2>/dev/null; then
     return 0
   fi
-  tracked="$(git ls-files -s -- "$dest" 2>/dev/null | awk 'NR == 1 { print $1 }')" || tracked=""
-  if [ -n "$tracked" ] && [ "$(git config --type=bool core.fileMode 2>/dev/null || true)" = "false" ]; then
-    mode=$tracked
+  # With core.fileMode false, `git add` keeps a tracked regular file's mode
+  # and gives anything else — untracked, or a link the install replaced with
+  # a file — 100644 (CR 3015).
+  if [ "$(git config --type=bool core.fileMode 2>/dev/null || true)" = "false" ]; then
+    tracked="$(git ls-files -s -- "$dest" 2>/dev/null | awk 'NR == 1 { print $1 }')" || tracked=""
+    case "$tracked" in
+      100644 | 100755) mode=$tracked ;;
+      *) mode=100644 ;;
+    esac
   fi
   blob="$(git hash-object -w --path="$dest" -- "$PR_DOCTOR_SRC" 2>>"$LOG")" || return 1
   git update-index --add --cacheinfo "$mode,$blob,$dest" 2>>"$LOG" || return 1
+  return 0
+}
+
+# _check_renders (#647) — after a bump, whether a rendered artifact is now
+# behind what its renderer writes. A bump can move a template behind a file a
+# skill rendered once, and nothing re-ran its renderer: one host's cadence
+# workflow stayed on a seven-week-old template through every daily bump.
+# Today's one renderer with a --check is curating-context's
+# install-cadence.sh, for .github/workflows/context-cadence.yml. Run against
+# the tree a bump leaves on disk — direct mode's commit, or in pr mode the
+# merged tree once main is pulled (_pr_check_merged, #722) — its
+# `re-render: behind` line is the drift. Its exit 3 is
+# not: a clone without the per-clone merge drivers is exit 3 on every check.
+# The renderer is looked for where the rendered workflow looks for its
+# scripts (_find_renderer). Anything that stops the check is a log line, never
+# the hook's failure, and nothing is re-rendered: a re-render is a reviewed
+# change. Sets RENDER_DRIFT to the artifact and RENDER_BY to its renderer.
+RENDER_DRIFT=""
+RENDER_BY=""
+BUMP_COMMIT=""
+PR_PUSHED=0
+PR_OPENED=0
+RENDER_WF=.github/workflows/context-cadence.yml
+# _find_renderer — the renderer of RENDER_WF, into RENDERER: the first
+# install-cadence.sh in scripts/, .claude/skills/curating-context/scripts/
+# and skills/curating-context/scripts/; empty when there is none.
+_find_renderer() {
+  local d
+  RENDERER=""
+  for d in scripts .claude/skills/curating-context/scripts skills/curating-context/scripts; do
+    if [ -f "$d/install-cadence.sh" ]; then
+      RENDERER="$d/install-cadence.sh"
+      return 0
+    fi
+  done
+  return 0
+}
+_check_renders() {
+  local wf=$RENDER_WF renderer out rc=0
+  RENDER_DRIFT=""
+  RENDER_BY=""
+  [ -f "$wf" ] || return 0
+  _find_renderer
+  renderer=$RENDERER
+  if [ -z "$renderer" ]; then
+    _log "renders: $wf is installed, but no install-cadence.sh in scripts/, .claude/skills/curating-context/scripts/ or skills/curating-context/scripts/ — not checked"
+    return 0
+  fi
+  out="$(bash "$renderer" --check </dev/null 2>&1)" || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
+    { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] renders: $renderer --check exited $rc:"; printf '%s\n' "$out"; } >>"$LOG" 2>/dev/null || true
+    _log "renders: could not check $wf (exit $rc)"
+    return 0
+  fi
+  if ! printf '%s\n' "$out" | grep -qE '^re-render: +behind'; then
+    _log "renders: $wf is what $renderer writes"
+    return 0
+  fi
+  { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] renders: $wf is behind $renderer (--check, exit $rc):"; printf '%s\n' "$out"; } >>"$LOG" 2>/dev/null || true
+  RENDER_DRIFT=$wf
+  RENDER_BY=$renderer
+  return 0
+}
+
+# _pr_renderer_moved <bumped tree> (#722) — in pr mode, whether the bump
+# changes the renderer of an installed RENDER_WF, without running anything:
+# into RENDER_MOVED (the artifact) and RENDER_BY (the renderer as found).
+# Read after the restore, from git's objects alone. The renderer is followed
+# through the consumer's links into a registered submodule, and its file
+# compared at that submodule's two pointers. One outside skills-vendor/ is the
+# consumer's own, which no bump changes. install-cadence.sh carries its
+# template inline, so its own file is all of it a bump can move.
+RENDER_MOVED=""
+_pr_renderer_moved() {
+  local bumped="$1" dir top sub found="" file old new rc=0
+  RENDER_MOVED=""
+  [ -f "$RENDER_WF" ] || return 0
+  _find_renderer
+  [ -n "$RENDERER" ] || return 0
+  dir="$(cd -P "${RENDERER%/*}" 2>/dev/null && pwd -P)" || return 0
+  top="$(pwd -P)"
+  while IFS= read -r sub; do
+    [ -n "$sub" ] || continue
+    case "$dir/" in
+      "$top/$sub"/*)
+        found=$sub
+        break
+        ;;
+    esac
+  done <<RENDERER_EOF
+$REGISTERED
+RENDERER_EOF
+  [ -n "$found" ] || return 0
+  file="${dir#"$top/$found"}/install-cadence.sh"
+  file=${file#/}
+  old="$(git rev-parse -q --verify "HEAD:$found" 2>/dev/null)" || old=""
+  new="$(git rev-parse -q --verify "$bumped:$found" 2>/dev/null)" || new=""
+  if [ -z "$old" ] || [ -z "$new" ] || [ "$old" = "$new" ]; then
+    return 0
+  fi
+  git -C "$found" diff --quiet --no-ext-diff --no-textconv "$old" "$new" -- "$file" 2>>"$LOG" || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    RENDER_MOVED=$RENDER_WF
+    RENDER_BY=$RENDERER
+    _log "renders: the bump changes $RENDERER, which renders $RENDER_WF — not run before review; checked once main records the bump"
+  elif [ "$rc" -ne 0 ]; then
+    _log "renders: could not compare $file in $found at ${old:0:7} and ${new:0:7} (git diff exited $rc)"
+  fi
+  return 0
+}
+
+# _pr_check_merged (#722) — pr mode's renderers' --check, on reviewed code
+# only: once a restore has put the content back on the pointers main records,
+# and once per set of them, keyed by HEAD's skills-vendor tree in $RENDERS.
+# That is the first refresh after a merged bump is pulled (its update failing
+# included, CR 3018): `git pull` leaves
+# the vendored content where it was, and that refresh's restore moves it onto
+# the merged pointers. Direct mode checks at the same point, on the commit
+# that moves them. With no key yet (the first run), it checks once. Not
+# where the index disagrees with HEAD under skills-vendor/ (a bump staged by
+# hand, which nobody has reviewed), nor after a restore git refused.
+RENDERS="$gitdir/skills-update.renders"
+_pr_check_merged() {
+  local at seen=""
+  [ "$RESTORE_OK" = "1" ] || return 0
+  at="$(git rev-parse -q --verify 'HEAD:skills-vendor' 2>/dev/null)" || return 0
+  git diff --cached --quiet --ignore-submodules=none HEAD -- skills-vendor/ 2>/dev/null || return 0
+  if [ -f "$RENDERS" ]; then
+    seen="$(head -n 1 "$RENDERS" 2>/dev/null || true)"
+  fi
+  [ "$seen" != "$at" ] || return 0
+  _check_renders
+  if ! printf '%s\n' "$at" >"$RENDERS" 2>/dev/null; then
+    _log "renders: could not write $RENDERS — the next refresh checks again"
+  fi
+  if [ -n "$RENDER_DRIFT" ]; then
+    echo "skills update: main records skills-vendor/ pointers this checkout had not checked, and $RENDER_DRIFT is behind what $RENDER_BY writes at them, so the workflow runs the old template until it is re-rendered: re-render it with the command bash $RENDER_BY --check names, which keeps the installed schedule, and review the diff (see $LOG)" >&2 || true
+  fi
+  RENDER_DRIFT=""
+  RENDER_BY=""
   return 0
 }
 
@@ -2347,6 +2501,12 @@ elif ! {
   # moved would sit ahead of its pointer until the next day's refresh. The
   # hook has staged nothing yet, so only the content goes back.
   _restore_content "a failed update" "${REFRESH_PATHS[@]}"
+  # In pr mode the restore may just have put a merged bump's content on its
+  # pointers: its check is due here too, or a remote that keeps failing
+  # defers it for as long as it fails (CR 3018).
+  if [ "$MERGE_MODE" = "pr" ]; then
+    _pr_check_merged
+  fi
   # A failure that ran to completion: it spends the day (see above).
   _finish_refresh
   exit 0
@@ -2372,7 +2532,7 @@ else
   # Direct mode only (#722). That installer is the bump's, which in pr mode
   # nobody has reviewed yet, so a pr run runs nothing from it: it names the
   # bump's doctor.sh, which _pr_tree carries into the pull request as data,
-  # and the checkout's own doctor is never written from the bump.
+  # and this run never writes the checkout's own doctor from the bump.
   if [ "$MERGE_MODE" = "pr" ]; then
     _pr_doctor_source
   else
@@ -2744,145 +2904,6 @@ This bump changes $RENDER_BY, which renders $RENDER_MOVED. Nothing from the bump
       *) _pr_refused "gh pr create (the bump is on $PR_BRANCH; a later session retries)" "$out" ;;
     esac
   fi
-  return 0
-}
-
-# _check_renders (#647) — after a bump, whether a rendered artifact is now
-# behind what its renderer writes. A bump can move a template behind a file a
-# skill rendered once, and nothing re-ran its renderer: one host's cadence
-# workflow stayed on a seven-week-old template through every daily bump.
-# Today's one renderer with a --check is curating-context's
-# install-cadence.sh, for .github/workflows/context-cadence.yml. Run against
-# the tree a bump leaves on disk — direct mode's commit, or in pr mode the
-# merged tree once main is pulled (_pr_check_merged, #722) — its
-# `re-render: behind` line is the drift. Its exit 3 is
-# not: a clone without the per-clone merge drivers is exit 3 on every check.
-# The renderer is looked for where the rendered workflow looks for its
-# scripts (_find_renderer). Anything that stops the check is a log line, never
-# the hook's failure, and nothing is re-rendered: a re-render is a reviewed
-# change. Sets RENDER_DRIFT to the artifact and RENDER_BY to its renderer.
-RENDER_DRIFT=""
-RENDER_BY=""
-BUMP_COMMIT=""
-PR_PUSHED=0
-PR_OPENED=0
-RENDER_WF=.github/workflows/context-cadence.yml
-# _find_renderer — the renderer of RENDER_WF, into RENDERER: the first
-# install-cadence.sh in scripts/, .claude/skills/curating-context/scripts/
-# and skills/curating-context/scripts/; empty when there is none.
-_find_renderer() {
-  local d
-  RENDERER=""
-  for d in scripts .claude/skills/curating-context/scripts skills/curating-context/scripts; do
-    if [ -f "$d/install-cadence.sh" ]; then
-      RENDERER="$d/install-cadence.sh"
-      return 0
-    fi
-  done
-  return 0
-}
-_check_renders() {
-  local wf=$RENDER_WF renderer out rc=0
-  RENDER_DRIFT=""
-  RENDER_BY=""
-  [ -f "$wf" ] || return 0
-  _find_renderer
-  renderer=$RENDERER
-  if [ -z "$renderer" ]; then
-    _log "renders: $wf is installed, but no install-cadence.sh in scripts/, .claude/skills/curating-context/scripts/ or skills/curating-context/scripts/ — not checked"
-    return 0
-  fi
-  out="$(bash "$renderer" --check </dev/null 2>&1)" || rc=$?
-  if [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
-    { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] renders: $renderer --check exited $rc:"; printf '%s\n' "$out"; } >>"$LOG" 2>/dev/null || true
-    _log "renders: could not check $wf (exit $rc)"
-    return 0
-  fi
-  if ! printf '%s\n' "$out" | grep -qE '^re-render: +behind'; then
-    _log "renders: $wf is what $renderer writes"
-    return 0
-  fi
-  { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] renders: $wf is behind $renderer (--check, exit $rc):"; printf '%s\n' "$out"; } >>"$LOG" 2>/dev/null || true
-  RENDER_DRIFT=$wf
-  RENDER_BY=$renderer
-  return 0
-}
-
-# _pr_renderer_moved <bumped tree> (#722) — in pr mode, whether the bump
-# changes the renderer of an installed RENDER_WF, without running anything:
-# into RENDER_MOVED (the artifact) and RENDER_BY (the renderer as found).
-# Read after the restore, from git's objects alone. The renderer is followed
-# through the consumer's links into a registered submodule, and its file
-# compared at that submodule's two pointers. One outside skills-vendor/ is the
-# consumer's own, which no bump changes. install-cadence.sh carries its
-# template inline, so its own file is all of it a bump can move.
-RENDER_MOVED=""
-_pr_renderer_moved() {
-  local bumped="$1" dir top sub found="" file old new rc=0
-  RENDER_MOVED=""
-  [ -f "$RENDER_WF" ] || return 0
-  _find_renderer
-  [ -n "$RENDERER" ] || return 0
-  dir="$(cd -P "${RENDERER%/*}" 2>/dev/null && pwd -P)" || return 0
-  top="$(pwd -P)"
-  while IFS= read -r sub; do
-    [ -n "$sub" ] || continue
-    case "$dir/" in
-      "$top/$sub"/*)
-        found=$sub
-        break
-        ;;
-    esac
-  done <<RENDERER_EOF
-$REGISTERED
-RENDERER_EOF
-  [ -n "$found" ] || return 0
-  file="${dir#"$top/$found"}/install-cadence.sh"
-  file=${file#/}
-  old="$(git rev-parse -q --verify "HEAD:$found" 2>/dev/null)" || old=""
-  new="$(git rev-parse -q --verify "$bumped:$found" 2>/dev/null)" || new=""
-  if [ -z "$old" ] || [ -z "$new" ] || [ "$old" = "$new" ]; then
-    return 0
-  fi
-  git -C "$found" diff --quiet --no-ext-diff --no-textconv "$old" "$new" -- "$file" 2>>"$LOG" || rc=$?
-  if [ "$rc" -eq 1 ]; then
-    RENDER_MOVED=$RENDER_WF
-    RENDER_BY=$RENDERER
-    _log "renders: the bump changes $RENDERER, which renders $RENDER_WF — not run before review; checked once main records the bump"
-  elif [ "$rc" -ne 0 ]; then
-    _log "renders: could not compare $file in $found at ${old:0:7} and ${new:0:7} (git diff exited $rc)"
-  fi
-  return 0
-}
-
-# _pr_check_merged (#722) — pr mode's renderers' --check, on reviewed code
-# only: once a restore has put the content back on the pointers main records,
-# and once per set of them, keyed by HEAD's skills-vendor tree in $RENDERS.
-# That is the first refresh after a merged bump is pulled: `git pull` leaves
-# the vendored content where it was, and that refresh's restore moves it onto
-# the merged pointers. Direct mode checks at the same point, on the commit
-# that moves them. With no key yet (the first run), it checks once. Not
-# where the index disagrees with HEAD under skills-vendor/ (a bump staged by
-# hand, which nobody has reviewed), nor after a restore git refused.
-RENDERS="$gitdir/skills-update.renders"
-_pr_check_merged() {
-  local at seen=""
-  [ "$RESTORE_OK" = "1" ] || return 0
-  at="$(git rev-parse -q --verify 'HEAD:skills-vendor' 2>/dev/null)" || return 0
-  git diff --cached --quiet --ignore-submodules=none HEAD -- skills-vendor/ 2>/dev/null || return 0
-  if [ -f "$RENDERS" ]; then
-    seen="$(head -n 1 "$RENDERS" 2>/dev/null || true)"
-  fi
-  [ "$seen" != "$at" ] || return 0
-  _check_renders
-  if ! printf '%s\n' "$at" >"$RENDERS" 2>/dev/null; then
-    _log "renders: could not write $RENDERS — the next refresh checks again"
-  fi
-  if [ -n "$RENDER_DRIFT" ]; then
-    echo "skills update: main records skills-vendor/ pointers this checkout had not checked, and $RENDER_DRIFT is behind what $RENDER_BY writes at them, so the workflow runs the old template until it is re-rendered: re-render it with the command bash $RENDER_BY --check names, which keeps the installed schedule, and review the diff (see $LOG)" >&2 || true
-  fi
-  RENDER_DRIFT=""
-  RENDER_BY=""
   return 0
 }
 
