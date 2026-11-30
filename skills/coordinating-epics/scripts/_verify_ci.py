@@ -98,8 +98,11 @@ output (JSON on stdout):
   others, which are read, not predicted.
   missing: each expected job with no check run on --sha, {workflow, job}.
   unmatched: expected jobs whose name is an expression this can't evaluate.
-  skips: each run where a gate job succeeded and jobs whose `if:` reads its
-    output (needs.<gate>.outputs.*), or that need such a job, were skipped:
+  skips: each run where a gate job succeeded and jobs were skipped whose
+    `if:` reads its output negated (needs.<gate>.outputs.x != …, or !…), so
+    that a set output skips them, as merge-check's `tested`; with the jobs
+    needing them that have no `if:` of their own, and a local reusable
+    workflow's jobs reading an input fed such an output:
     {target, workflow, run_id, sha, event, branch, gate, skipped, ran,
     evidence, reasons}. Such a skip says the work was proven elsewhere, so
     the proof is read, the cheapest first:
@@ -112,7 +115,9 @@ output (JSON on stdout):
                    equal to M's tree (#537 step 11's rule)
     evidence is null when neither holds, and reasons say why. Jobs partly
     skipped and partly run behind one gate are never a pass. A job skipped
-    by an `if:` that reads no gate's output is conditional, as before.
+    by an `if:` that reads no gate's output, or reads one un-negated (a
+    release job on release-please's `release_created`, a paths-filter's
+    area), is conditional, as before.
   verdict, the first that holds (because names the jobs behind it):
     red         a completed job concluded failure, cancelled, timed_out,
                 action_required, startup_failure or stale
@@ -120,7 +125,9 @@ output (JSON on stdout):
     incomplete  an expected job never ran, or a name couldn't be matched
     skipped-on-evidence
                 a skip in skips has no evidence that holds: not a pass;
-                read the proof the gate relied on by hand, or re-run the jobs
+                read the proof the gate relied on by hand, or dispatch the
+                workflow on the commit where that's safe, whose pass is
+                same-commit evidence (a re-run applies the gate again)
     green       every job completed, and none of those; because names each
                 skip's evidence, and is empty when there was no such skip
   changed_files: how many files GitHub's compare listed, 300 at most: at 300,
@@ -602,11 +609,16 @@ def judge(
 
 # ---------------------------------------------------------------- skips (#724)
 
-# A job's `if:` reading another job's output: `needs.gate.outputs.x`, or the
-# index form `needs['gate'].outputs.x`.
+# A reference to a job's output, in each form GitHub's expressions take, any
+# case (contexts are case-insensitive, CR 3167): `needs.gate.outputs.x`,
+# `needs['gate'].outputs.x`, `needs.gate['outputs']['x']`.
+_KEY = r"""(?:\.\s*([A-Za-z_][\w-]*)|\[\s*['"]([^'"]+)['"]\s*\])"""
 GATE_OUTPUT_RE = re.compile(
-    r"""\bneeds\s*(?:\.\s*([A-Za-z_][\w-]*)|\[\s*['"]([^'"]+)['"]\s*\])\s*\.\s*outputs\b"""
+    rf"""\bneeds\s*{_KEY}\s*(?:\.\s*outputs\b|\[\s*['"]outputs['"]\s*\])"""
+    r"""\s*(?:\.\s*[A-Za-z_][\w-]*|\[\s*['"][^'"]*['"]\s*\])?""",
+    re.IGNORECASE,
 )
+INPUT_RE = re.compile(rf"\binputs\s*{_KEY}", re.IGNORECASE)
 # The step a tested-tree rule reads: `tested tree <tree sha>` (#537 step 11,
 # archiver's scripts/ci_tested.sh).
 TREE_STEP = "tested tree "
@@ -614,35 +626,90 @@ TREE_STEP = "tested tree "
 TREE_CANDIDATES = 3
 
 
-def gates(doc: dict) -> tuple[dict[str, str], set[str]]:
-    """Each job a gate job's output can skip, key to the gate's key, and the
-    ones that read the output themselves. A job reads it when its own `if:`
-    names needs.<gate>.outputs and <gate> is among its needs; a job needing
-    such a job is skipped with it. GitHub's API returns no job's outputs, so
-    the expression is what says a skip rests on one."""
+def gate_refs(expr, needs: list[str]) -> list[tuple[str, bool]]:
+    """Each job among needs whose output expr reads, and whether it reads it
+    negated: `!= …`, `… !=` or `!…`, so that a set output skips the job."""
+    by_lower = {n.lower(): n for n in needs}
+    text, out = str(expr or ""), []
+    for m in GATE_OUTPUT_RE.finditer(text):
+        gate = by_lower.get((m.group(1) or m.group(2)).lower())
+        if gate is None:
+            continue
+        before = text[: m.start()].rstrip().rstrip("(").rstrip()
+        negated = before.endswith(("!", "!=")) or text[m.end() :].lstrip().startswith(
+            "!="
+        )
+        out.append((gate, negated))
+    return out
+
+
+def gates(doc: dict, docs: dict | None = None) -> tuple[dict, set, dict]:
+    """Which jobs a gate job's output skips when it says the work was proven
+    elsewhere: (gated, readers, inner).
+
+    A reader's own `if:` reads needs.<gate>.outputs negated, with <gate>
+    among its needs: a set output skips it, as merge-check's `tested`
+    (CR 3164). A job that runs when an output is set, such as a release
+    job on release-please's `release_created` or a paths-filter's area, is
+    skipped because it isn't needed: conditional, as before. gated adds the
+    jobs needing a gated job that have no `if:` of their own, skipped with it
+    (CR 3165). Each job maps to every gate it reads (CR 3166). inner is each
+    local reusable workflow's caller whose `with:` passes a gate's output:
+    caller key to (the called workflow, input name to gates) (CR 3168).
+    GitHub's API returns no job's outputs, so the expression is what says a
+    skip rests on one."""
     jobs = {
         str(k): v for k, v in (doc.get("jobs") or {}).items() if isinstance(v, dict)
     }
-    gated: dict[str, str] = {}
+    readers: dict[str, set[str]] = {}
     for key, job in jobs.items():
-        needs = set(as_list(job.get("needs")))
-        for dot, index in GATE_OUTPUT_RE.findall(str(job.get("if", ""))):
-            if (dot or index) in needs:
-                gated[key] = dot or index
-                break
-    readers = set(gated)
+        hit = {
+            g for g, neg in gate_refs(job.get("if"), as_list(job.get("needs"))) if neg
+        }
+        if hit:
+            readers[key] = hit
+    gated = {k: set(v) for k, v in readers.items()}
     grew = True
     while grew:
         grew = False
         for key, job in jobs.items():
-            if key in gated:
-                continue
+            if key in readers or "if" in job:
+                continue  # its own `if:` decides its own skip
+            got: set[str] = set()
             for need in as_list(job.get("needs")):
-                if need in gated:
-                    gated[key] = gated[need]
-                    grew = True
-                    break
-    return gated, readers
+                got |= gated.get(need, set())
+            if got - gated.get(key, set()):
+                gated[key] = gated.get(key, set()) | got
+                grew = True
+    inner: dict[str, tuple[dict, dict[str, set[str]]]] = {}
+    for key, job in jobs.items():
+        uses = job.get("uses")
+        if not isinstance(uses, str) or not uses.startswith("./"):
+            continue
+        fed: dict[str, set[str]] = {}
+        for name, value in (job.get("with") or {}).items():
+            got = {g for g, _ in gate_refs(value, as_list(job.get("needs")))}
+            if got:
+                fed[str(name).lower()] = got
+        called = (docs or {}).get(uses[2:].split("@", 1)[0])
+        if fed and isinstance(called, dict):
+            inner[key] = (called, fed)
+    return gated, set(readers), inner
+
+
+def inner_gated(called: dict, fed: dict[str, set[str]]) -> dict[str, set[str]]:
+    """The called workflow's jobs whose `if:` reads an input a gate fed, to
+    those gates. Polarity isn't read through the input: the caller's value
+    may already be negated."""
+    out: dict[str, set[str]] = {}
+    for key, job in (called.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        for m in INPUT_RE.finditer(str(job.get("if") or "")):
+            got = fed.get((m.group(1) or m.group(2)).lower())
+            if got:
+                out.setdefault(str(key), set()).update(got)
+    return out
 
 
 def job_key(names: dict[str, str], check_name: str) -> str | None:
@@ -657,7 +724,11 @@ def job_key(names: dict[str, str], check_name: str) -> str | None:
 def find_skips(rows: list[dict], docs_for) -> list[dict]:
     """Each run in which a gate job succeeded and jobs its output decides were
     skipped: the work was proven elsewhere, and isn't a pass until that proof
-    is read. One entry per run and gate, the first target that showed it."""
+    is read. One entry per run and gate, the first target that showed it.
+
+    A job is skipped when every check run of it is: a reusable workflow's
+    caller that ran has inner check runs, `caller / job`, and an inner one
+    skipped by its own `if:` doesn't make the caller skipped (CR 3168)."""
     runs: dict[tuple, list[dict]] = {}
     for r in rows:
         if r["superseded"] or r["advisory"] or not r["workflow"] or not r["run_id"]:
@@ -672,28 +743,60 @@ def find_skips(rows: list[dict], docs_for) -> list[dict]:
         members = [m for m in members if m["target"] == first["target"]]
         if not any(m["conclusion"] == "skipped" for m in members):
             continue
-        doc = docs_for(members[0]["sha"]).get(wf)
+        # The workflows at the run's own commit (CR 3171).
+        docs = docs_for(members[0]["sha"])
+        doc = docs.get(wf)
         if not doc:
             continue
-        gated, readers = gates(doc)
+        gated, readers, inner = gates(doc, docs)
         names = display_names(doc)
-        keyed = [(job_key(names, m["job"] or ""), m) for m in members]
-        for gate in sorted(set(gated.values())):
-            gate_rows = [m for k, m in keyed if k == gate]
+        by_key: dict[str, list[dict]] = {}
+        for m in members:
+            k = job_key(names, m["job"] or "")
+            if k is not None:
+                by_key.setdefault(k, []).append(m)
+
+        def skipped_job(k: str) -> bool:
+            rows_of = by_key.get(k) or []
+            if isinstance((doc.get("jobs") or {}).get(k), dict) and doc["jobs"][k].get(
+                "uses"
+            ):
+                # A caller has a check run of its own name only when it
+                # didn't run: one that ran shows its inner jobs instead.
+                rows_of = [m for m in rows_of if m["job"] == names[k]]
+            return bool(rows_of) and all(m["conclusion"] == "skipped" for m in rows_of)
+
+        every = set().union(
+            *gated.values(), *(g for _, fed in inner.values() for g in fed.values())
+        )
+        for gate in sorted(every):
+            gate_rows = by_key.get(gate, [])
             if not gate_rows or any(m["conclusion"] != "success" for m in gate_rows):
                 continue  # a gate that failed is red; one that didn't run decided nothing
-            skipped = [
-                m
-                for k, m in keyed
-                if gated.get(k) == gate and m["conclusion"] == "skipped"
-            ]
+            skipped = {
+                m["job"]
+                for k, gs in gated.items()
+                if gate in gs and skipped_job(k)
+                for m in by_key[k]
+            }
+            for caller, (called, fed) in inner.items():
+                if skipped_job(caller) or not by_key.get(caller):
+                    continue  # a skipped caller is judged as a job, above
+                inner_names = display_names(called)
+                for ik, gs in inner_gated(called, fed).items():
+                    if gate not in gs:
+                        continue
+                    whole = f"{names[caller]} / {inner_names.get(ik, ik)}"
+                    hits = [m for m in by_key[caller] if runs_as(m["job"], whole, True)]
+                    if hits and all(m["conclusion"] == "skipped" for m in hits):
+                        skipped |= {m["job"] for m in hits}
             if not skipped:
                 continue
-            ran = [
-                m
-                for k, m in keyed
-                if k in readers and gated[k] == gate and m["conclusion"] != "skipped"
-            ]
+            ran = {
+                names[k]
+                for k in readers
+                if gate in gated[k] and by_key.get(k) and not skipped_job(k)
+            }
             out.append(
                 {
                     "target": first["target"],
@@ -703,8 +806,8 @@ def find_skips(rows: list[dict], docs_for) -> list[dict]:
                     "event": first["event"],
                     "branch": first["branch"],
                     "gate": gate_rows[0]["job"],
-                    "skipped": sorted({m["job"] for m in skipped}),
-                    "ran": sorted({m["job"] for m in ran}),
+                    "skipped": sorted(skipped),
+                    "ran": sorted(ran),
                     "evidence": None,
                     "reasons": [],
                 }
@@ -714,29 +817,32 @@ def find_skips(rows: list[dict], docs_for) -> list[dict]:
 
 def same_commit(skip: dict, rows: list[dict]) -> dict | None:
     """Each skipped job passed on the same commit in another run of the same
-    workflow, such as a schedule's or a dispatch's: the job's own pass."""
+    workflow, such as a schedule's or a dispatch's: the job's own pass, every
+    leg of it in that run (CR 3169). A pull request's run isn't read here:
+    it may be a fork's, or pull_request_target's."""
     found = []
     for job in skip["skipped"]:
-        hit = next(
-            (
-                r
-                for r in rows
-                if not r["superseded"]
+        legs: dict[int, list[dict]] = {}
+        for r in rows:
+            if (
+                not r["superseded"]
                 and r["sha"] == skip["sha"]
                 and r["workflow"] == skip["workflow"]
                 and r["run_id"] not in (None, skip["run_id"])
+                and r["event"] not in FOREIGN_EVENTS
                 and runs_as(r["job"] or "", job, True)
-                and r["conclusion"] == "success"
-            ),
-            None,
-        )
-        if hit is None:
+            ):
+                legs.setdefault(r["run_id"], []).append(r)
+        passing = [
+            rs for rs in legs.values() if all(r["conclusion"] == "success" for r in rs)
+        ]
+        if not passing:
             skip["reasons"].append(
                 f"{job} didn't pass on {skip['sha'][:12]} in another run of"
                 f" {skip['workflow']}"
             )
             return None
-        found.append(hit)
+        found.append(passing[0][0])
     return {
         "kind": "same-commit",
         "runs": sorted({r["run_id"] for r in found}),
