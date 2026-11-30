@@ -138,7 +138,8 @@ operations (a JSON array, from --ops FILE or --ops - for stdin):
   the character GitHub renders, before any ref: "&#x23;49" is #49, and the
   "·" spelled "&#183;" names no #183 (#671). The summary's counts read a ticked
   item with a " · not planned" or " · out of epic" field as "disposed", apart
-  from "done"; GitHub's [x] tally is the two together. In any text,
+  from "done", its "·" an entity's outside code too (#692); GitHub's [x] tally
+  is the two together. In any text,
   {now} becomes the UTC time (2026-10-14T18:03Z) and {today} the UTC date.
   With --scan FILE (scan.sh's report), {checked} becomes the report's own time
   and {last_seen} its highest number (#58). Write those two into the header's
@@ -551,10 +552,11 @@ def trailing(line: str) -> str:
 def field_end(text: str, row: bool) -> bool:
     """True where a note starts a field by itself, with no " · " before it.
 
-    That is after a separator, or at the start of a row's empty last cell.
+    That is after a separator, an entity's included (#692), or at the start of
+    a row's empty last cell. A pipe is structure, so it is read as written.
     """
     text = text.rstrip()
-    return text.endswith("·") or (
+    return shown(text)[0].rstrip().endswith("·") or (
         row and text.endswith("|") and not text.endswith("\\|")
     )
 
@@ -671,16 +673,42 @@ def decode_entities(text: str) -> str:
     U+FFFD. An unknown name is left as written.
     """
 
-    def sub(m: re.Match) -> str:
-        if m.group("name"):
-            return html.entities.html5.get(m.group("name") + ";", m.group(0))
-        if m.group("dec") or m.group("hex"):
-            cp = int(m.group("dec") or m.group("hex"), 10 if m.group("dec") else 16)
-            bad = cp == 0 or 0xD800 <= cp <= 0xDFFF or cp > 0x10FFFF
-            return "\ufffd" if bad else chr(cp)
-        return m.group(0)  # an escaped character, kept as written
+    return ENTITY_RE.sub(entity_char, text) if "&" in text else text
 
-    return ENTITY_RE.sub(sub, text) if "&" in text else text
+
+def entity_char(m: re.Match) -> str:
+    """What one ENTITY_RE match renders as; an escaped character is kept as written."""
+    if m.group("name"):
+        return html.entities.html5.get(m.group("name") + ";", m.group(0))
+    if m.group("dec") or m.group("hex"):
+        cp = int(m.group("dec") or m.group("hex"), 10 if m.group("dec") else 16)
+        bad = cp == 0 or 0xD800 <= cp <= 0xDFFF or cp > 0x10FFFF
+        return "\ufffd" if bad else chr(cp)
+    return m.group(0)
+
+
+def shown(text: str) -> tuple[str, list[int]]:
+    """(view, pos): the text with each entity outside code as GitHub shows it.
+
+    pos[i] is where view[i] starts in text, with len(text) last, so a span of
+    the view maps back to the text as written (#692). A code span shows an
+    entity as written, and is kept so.
+    """
+    view: list[str] = []
+    pos: list[int] = []
+    last = 0
+    for start, end in [*code_spans(text), (len(text), len(text))]:
+        for m in ENTITY_RE.finditer(text, last, start):
+            view += text[last : m.start()]
+            pos += range(last, m.start())
+            ch = entity_char(m)
+            view += ch
+            pos += [m.start()] * len(ch)
+            last = m.end()
+        view += text[last:end]
+        pos += range(last, end)
+        last = end
+    return "".join(view), pos + [len(text)]
 
 
 def ref_text(line: str, entities: bool = True) -> str:
@@ -995,15 +1023,27 @@ def sub_bullets(lines: list[str], i: int, match: str) -> list[int]:
     return out
 
 
+def dash_entity_dots(text: str) -> str:
+    """The text with each entity outside code that shows as a "·" written "-" (#692)."""
+    spans = code_spans(text)
+    out, last = [], 0
+    for m in ENTITY_RE.finditer(text):
+        if entity_char(m) == "·" and not any(a <= m.start() < b for a, b in spans):
+            out += [text[last : m.start()], "-"]
+            last = m.end()
+    return "".join(out) + text[last:]
+
+
 def clean_title(title: str, child: str | None, host: str) -> str:
     """An issue's title, made safe to stand in a checklist line (#654).
 
-    A "·" would start a field, so it becomes "-"; then no word of it is a
-    field, and "not planned" in it disposes nothing. A bare name#N, which
-    links nowhere, goes into a code span. In another repo's title a bare #N
-    is that repo's, so it is qualified.
+    A "·" would start a field, so it becomes "-", an entity's too (#692);
+    then no word of it is a field, and "not planned" in it disposes nothing.
+    A bare name#N, which links nowhere, goes into a code span. In another
+    repo's title a bare #N is that repo's, so it is qualified.
     """
     t = " ".join(title.split()).replace("·", "-")
+    t = dash_entity_dots(t)
     t = SHORT_REF_RE.sub(lambda m: f"`{m.group('ref')}`", t)
     if child and child.lower() != host.lower():
         t = REF_RE.sub(
@@ -1212,6 +1252,21 @@ DISPOSITION_RE = re.compile(
 FIELD_SEP_RE = re.compile(r"\s+·\s*")
 
 
+def line_fields(line: str) -> list[tuple[str, str]]:
+    """(as written, as shown) for each " · " field after the line's first.
+
+    A "·" an entity spells outside code is a separator, as GitHub shows it
+    (#692); a field is the line's own text, so a write that keeps one keeps
+    its entities.
+    """
+    view, pos = shown(line.rstrip())
+    seps = list(FIELD_SEP_RE.finditer(view))
+    ends = [m.start() for m in seps[1:]] + [len(view)]
+    return [
+        (line[pos[m.end()] : pos[e]], view[m.end() : e]) for m, e in zip(seps, ends)
+    ]
+
+
 def item_state(line: str) -> str | None:
     """box_state, with a ticked disposition read apart as "disposed".
 
@@ -1222,8 +1277,7 @@ def item_state(line: str) -> str | None:
     state = box_state(line)
     if state != "done":
         return state
-    fields = FIELD_SEP_RE.split(line.rstrip())[1:]
-    if any(DISPOSITION_RE.match(f) for f in fields):
+    if any(DISPOSITION_RE.match(f) for _, f in line_fields(line)):
         return "disposed"
     return state
 
@@ -1390,9 +1444,12 @@ def apply_ops(
             elif kind == "note":
                 i = find_ref_line(lines, parse_ref(op["ref"], host), host)
                 # The editor writes the " · " itself, so a text led by one, as
-                # notes were before it did, doesn't get a second (#405).
+                # notes were before it did, doesn't get a second (#405). An
+                # entity's "·" is one too (#692).
                 text = inject(op["text"], now, scan).strip()
-                text = text.removeprefix("·").lstrip()
+                view, pos = shown(text)
+                if view.startswith("·"):
+                    text = text[pos[1] :].lstrip()
                 if not text or "\n" in text:
                     raise Refused("note text must be one non-empty line")
                 head, close = lines[i].rstrip(), ""
@@ -1411,8 +1468,13 @@ def apply_ops(
                 # not a substring: "second" on "#12 second thing" is a new note
                 # (CR 253). A last " · " field that reads as the note is it.
                 # A note joined by a bare space before #405 isn't a field, so
-                # re-applied it goes on again (CR 342, an accepted limit).
-                if head.endswith(text) and field_end(head[: -len(text)], row):
+                # re-applied it goes on again (CR 342, an accepted limit). Both
+                # are read as shown, so an entity's "·" or space counts (#692).
+                view, pos = shown(head)
+                want = shown(text)[0]
+                if view.endswith(want) and field_end(
+                    head[: pos[len(view) - len(want)]], row
+                ):
                     notes.append(f"{where}: note already on {op['ref']}'s line")
                     continue
                 sep = " " if field_end(head, row) else " · "
@@ -1722,8 +1784,10 @@ def apply_ops(
                 assert bm
                 rest = lines[i][bm.end() :]
                 ordinal = re.match(r"(?:[0-9]{1,9}[.)]\s+)?", rest).group(0)
-                fields = FIELD_SEP_RE.split(lines[i].rstrip())[1:]
-                kept = next((f for f in fields if DISPOSITION_RE.match(f)), None)
+                kept = next(
+                    (f for f, v in line_fields(lines[i]) if DISPOSITION_RE.match(v)),
+                    None,
+                )
                 new = (
                     f"{bm.group('indent')}{bm.group('marker')} [x] {ordinal}**{ref}**"
                     f" {title}"
