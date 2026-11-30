@@ -753,6 +753,8 @@ else
     if [ "$_rc" -ne 0 ]; then
       fail "systemd-run exited $_rc: nothing is scheduled"
       as_root rm -f -- "$run/reboot-chain.unit" || true
+    else
+      record_skill "$run" reboot-chain "$_libdir"
     fi
   fi
 fi

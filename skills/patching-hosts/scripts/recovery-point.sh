@@ -1526,8 +1526,11 @@ for _r in ${REDIS_PERSIST[@]+"${REDIS_PERSIST[@]}"}; do
   REC_LINES="${REC_LINES}persistence redis $_r"$'\n'
 done
 if [ "${#FAILED[@]}" -eq 0 ]; then
-  printf '%s' "$REC_LINES" | root_write "$run/recovery-point" ||
+  if printf '%s' "$REC_LINES" | root_write "$run/recovery-point"; then
+    record_skill "$run" recovery-point "$_libdir"
+  else
     fail "$run/recovery-point couldn't be written"
+  fi
 fi
 
 _o="" _a=""

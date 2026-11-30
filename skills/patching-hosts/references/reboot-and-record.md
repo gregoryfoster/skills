@@ -81,6 +81,7 @@ Post the before and after readings where the knob's `records` says:
 - auto-removals;
 - the downtime;
 - what's left pending, by class ([policy.md](policy.md)), language dependencies included;
+- the skill's commit: one where every step and reading ran the same, and each where they differ, from the run's `skill-commits` and each reading's `probe.skill` (#720). A host's bump can land inside a run, at the reconnect after a reboot: `probe.skill.notice` then gives the range as `git -C <the skill's checkout> log`, from any directory, which tells a finding the skill turned on from one the host caused;
 - for each tree with a repo as its owner, that repo's own update mechanism: an audit gate in CI, and whether its bot is working, not just configured. A config alone reads "on" while the bot is silent behind a full PR limit, as notifier's was for five weeks (#366), or while the dependency graph is off and no advisory opens a PR (CannObserv/notifier#140). `adopting-dependabot`'s `check-dependabot.sh --repo <owner/name>` reads both; read a Renovate config by hand.
 
 A record that lists pending security updates is published only after they're applied, and gives counts and families, not versions. The language advisories' `ids` and `fixed_in` follow the same rule: a public record gives each tree's counts and "fix available" or "no fix", and names the IDs and versions only once the fix has shipped on the host, or in the repo's own private tracking (#594).
