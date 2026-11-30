@@ -173,6 +173,10 @@ The run's directory is root-only: 0700, and each file 0600.
                    <step>, ok or failed, when apply.sh started (epoch), and
                    the upgrade's wall seconds and max RSS in KiB, either
                    empty when it wasn't measured
+  skill-commits    "<step> <commit> <dirty>": the skill's commit each step
+                   ran from, - unread, and dirty, clean or - for its tracked
+                   files (#720). recovery-point.sh and reboot-chain.sh add
+                   their lines; a probe with the run compares the bulk's
   apt-get-update.log, <step>.log, <step>.max-rss-kib, <step>-health.log,
   probe-after-<step>.json and .err
 
@@ -2282,6 +2286,7 @@ finish() {
   if [ "$STARTED" -eq 1 ]; then
     printf '%s\t%s\t%s\t%s\t%s\n' "$step" "$result" "$P_NOW" "${UU_WALL:-}" "${UU_RSS:-}" | root_append "$run/steps" ||
       { fail "$run/steps couldn't be written: the run's state is unrecorded"; result=failed; }
+    record_skill "$run" "$step" "$_libdir"
   fi
   # After the record, so a record that couldn't be written fails the verdict.
   for r in ${FAILED[@]+"${FAILED[@]}"}; do jpushs a "$r"; done

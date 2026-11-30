@@ -142,6 +142,14 @@ environment.profile names the environment profile the host matches
 profile's markers. Its name is null when none matches: read SKILL.md's
 "Hosts no profile matches".
 
+probe.skill is the skill's own commit, which a host's bump moves between
+runs or inside one (#720): commit, read from git's files above this script,
+null outside a checkout; dirty, whether a tracked file under the skill's
+directory differs from it, null unread; and with a run (probe.run),
+bulk_commit, the last bulk line of its skill-commits, and notice, set where
+the two differ, with the git log range between them: a finding new since
+may be the skill's, not the host's. A notice is never a finding.
+
 Exit codes:
   0  read; act on findings. A dry run asked for may not have run: look for
      a finding with id dry-run
@@ -5610,6 +5618,38 @@ post_run_dir() {  # <var>
   printf -v "$1" '%s' "$_pr_r"
 }
 
+# The skill's commit for the reading (#720), and with a run, the bulk's,
+# the last bulk line of its skill-commits. Where they differ, a notice: a
+# finding new since may be the skill's, not the host's. Never a finding, since
+# the commit is no reading of the host.
+R_SKILL=""
+read_skill() {  # <the run's directory, or empty>
+  local _rk_o _rk_s _rk_c _rk_rest _rk_b="" _rk_n=""
+  skill_commit "$_libdir"
+  skill_dirty "${_libdir%/*}"
+  if [ -n "$1" ]; then
+    capture _rk_o as_reader cat -- "$P_ROOT$1/skill-commits"
+    if [ "$CAP_RC" -eq 0 ]; then
+      while read -r _rk_s _rk_c _rk_rest; do
+        if [ "$_rk_s" = bulk ]; then _rk_b=$_rk_c; fi
+      done <<<"$_rk_o"
+    fi
+  fi
+  [[ $_rk_b =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || _rk_b=""
+  R_SKILL=""
+  jaddsn R_SKILL commit "$SKILL_COMMIT"
+  case $SKILL_DIRTY in
+    1) jadd R_SKILL dirty true ;;
+    0) jadd R_SKILL dirty false ;;
+    *) jadd R_SKILL dirty null ;;
+  esac
+  jaddsn R_SKILL bulk_commit "$_rk_b"
+  if [ -n "$SKILL_COMMIT" ] && [ -n "$_rk_b" ] && [ "$SKILL_COMMIT" != "$_rk_b" ]; then
+    _rk_n="this reading ran ${SKILL_COMMIT:0:12}; the bulk ran ${_rk_b:0:12}: a finding new since may come from the skill, not the host. What changed: git log ${_rk_b:0:12}..${SKILL_COMMIT:0:12} -- skills/patching-hosts"
+  fi
+  jaddsn R_SKILL notice "$_rk_n"
+}
+
 # Each Qdrant against the counts the run's recovery point took (#367).
 check_qdrant() {
   local r u qurl qkey rd="" rec cpath before
@@ -6001,6 +6041,8 @@ jaddsn _p dry_run_into "$dryrun"
 _r=$run
 if [ "$postboot" -eq 1 ]; then post_run_dir _r; fi
 jaddsn _p run "$_r"
+read_skill "$_r"
+jadd _p skill "{$R_SKILL}"
 
 printf '{\n'
 printf '  "probe": {%s},\n' "$_p"

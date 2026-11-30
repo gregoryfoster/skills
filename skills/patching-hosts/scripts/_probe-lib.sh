@@ -209,6 +209,106 @@ capture() {  # <var> <cmd>...: VAR := its stdout; CAP_RC := its status; CAP_ERR 
   printf -v "$_cv" '%s' "$_co"
 }
 
+# --- the skill's own commit (#720) ---------------------------------------------
+# Which commit of the skill ran, for a reading and each step's record: a
+# vendored skill moves at the host's bump, between runs or inside one.
+# SKILL_COMMIT is read from git's own files, as git finds them from DIR up: a
+# .git directory, or a .git file's gitdir (a submodule, a worktree, whose
+# commondir holds its branches), then HEAD, detached or a branch, loose or
+# packed. No git is run, so it reads the same as root, where git refuses a
+# tree root doesn't own. Empty outside a checkout, or where no file holds the
+# branch (a reftable repo).
+git_dir_of() {  # <var> <dir>: VAR := the git directory of the checkout holding DIR, or empty
+  local _gd_d=$2 _gd_l="" _gd_n=0
+  printf -v "$1" '%s' ""
+  while [ "$_gd_n" -lt 64 ]; do
+    if [ -d "$_gd_d/.git" ]; then
+      printf -v "$1" '%s' "$_gd_d/.git"
+      return 0
+    elif [ -f "$_gd_d/.git" ]; then
+      IFS= read -r _gd_l <"$_gd_d/.git" || true
+      case $_gd_l in
+        "gitdir: /"*) printf -v "$1" '%s' "${_gd_l#gitdir: }" ;;
+        "gitdir: "?*) printf -v "$1" '%s' "$_gd_d/${_gd_l#gitdir: }" ;;
+      esac
+      return 0
+    fi
+    case $_gd_d in
+      / | "" | [!/]*) return 0 ;;
+    esac
+    _gd_d=${_gd_d%/*}
+    _gd_d=${_gd_d:-/}
+    _gd_n=$((_gd_n + 1))
+  done
+}
+SKILL_COMMIT="" SKILL_DIRTY=""
+skill_commit() {  # <dir>: SKILL_COMMIT := the commit the checkout holding DIR is at, or empty
+  local _sc_g _sc_c _sc_h="" _sc_r _sc_l="" _sc_s _sc_n
+  SKILL_COMMIT=""
+  git_dir_of _sc_g "$1"
+  [ -n "$_sc_g" ] && [ -f "$_sc_g/HEAD" ] && [ -r "$_sc_g/HEAD" ] || return 0
+  _sc_c=$_sc_g
+  if [ -f "$_sc_g/commondir" ]; then
+    IFS= read -r _sc_l <"$_sc_g/commondir" || true
+    case $_sc_l in
+      /*) _sc_c=$_sc_l ;;
+      ?*) _sc_c=$_sc_g/$_sc_l ;;
+    esac
+  fi
+  IFS= read -r _sc_h <"$_sc_g/HEAD" || true
+  case $_sc_h in
+    "ref: refs/"*)
+      _sc_r=${_sc_h#ref: }
+      _sc_h=""
+      # A ref name never holds .. (git check-ref-format).
+      case $_sc_r in *..*) return 0 ;; esac
+      if [ -f "$_sc_g/$_sc_r" ]; then
+        IFS= read -r _sc_h <"$_sc_g/$_sc_r" || true
+      elif [ -f "$_sc_c/$_sc_r" ]; then
+        IFS= read -r _sc_h <"$_sc_c/$_sc_r" || true
+      elif [ -f "$_sc_c/packed-refs" ] && [ -r "$_sc_c/packed-refs" ]; then
+        while read -r _sc_s _sc_n; do
+          if [ "$_sc_n" = "$_sc_r" ]; then
+            _sc_h=$_sc_s
+            break
+          fi
+        done <"$_sc_c/packed-refs"
+      fi
+      ;;
+  esac
+  if [[ $_sc_h =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then SKILL_COMMIT=$_sc_h; fi
+}
+# SKILL_DIRTY: 1 when a tracked file under the skill's directory differs from
+# SKILL_COMMIT, 0 when none does, empty when that wasn't read. git status,
+# scoped to that directory and to tracked files, so its cost is the skill's
+# few dozen files (10 ms warm, 150 ms cold, on a 421-file tree), bounded by
+# SKILL_DIRTY_TIMEOUT, and with no optional lock, so it never rewrites the
+# index. Run as the user who invoked the script, as a knob command is: as
+# root with no such user, it isn't read, since git runs a tree's own config
+# (core.fsmonitor among it) for whoever reads it.
+SKILL_DIRTY_TIMEOUT=10
+skill_dirty() {  # <the skill's directory>
+  local _sd_o _sd_rc=0
+  local -a _sd_t=()
+  SKILL_DIRTY=""
+  [ -n "$SKILL_COMMIT" ] && [ -n "${P_KNOB_USER:-}" ] && have git || return 0
+  if have timeout; then _sd_t=(timeout -k 2 "$SKILL_DIRTY_TIMEOUT"); fi
+  _sd_o=$(as_user "$P_KNOB_USER" env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+    ${_sd_t[@]+"${_sd_t[@]}"} git -C "$1" --no-optional-locks status --porcelain \
+    --untracked-files=no -- . 2>/dev/null) || _sd_rc=$?
+  [ "$_sd_rc" -eq 0 ] || return 0
+  if [ -n "$_sd_o" ]; then SKILL_DIRTY=1; else SKILL_DIRTY=0; fi
+}
+# One record line: "<what ran> <commit or -> <dirty, clean or ->".
+skill_line() {  # <var> <what ran>
+  local _sl_d=-
+  case $SKILL_DIRTY in
+    1) _sl_d=dirty ;;
+    0) _sl_d=clean ;;
+  esac
+  printf -v "$1" '%s %s %s' "$2" "${SKILL_COMMIT:--}" "$_sl_d"
+}
+
 # Whether the last capture failed on a read-only filesystem: EROFS's C-locale
 # text anywhere in its stderr, not only the first line, since pro prints a
 # traceback (#501).

@@ -110,6 +110,18 @@ root_logged() {  # <log> <cmd>...
   as_root sh -c 'umask 077; l=$1; shift; "$@" >"$l" 2>&1' sh "$_rl" "$@"
 }
 root_has() { as_root test -e "$1"; }
+# Each step's line in the run's skill-commits (#720), skill_line's: the
+# commit of the skill it ran from, beside steps and never a column of it,
+# which three readers split on whitespace. One that can't be written is
+# said, and fails nothing: it records the skill, not the host.
+record_skill() {  # <run> <what ran> <the scripts' directory>
+  local _rs_l
+  skill_commit "$3"
+  skill_dirty "${3%/*}"
+  skill_line _rs_l "$2"
+  printf '%s\n' "$_rs_l" | root_append "$1/skill-commits" ||
+    NEXT+=("$1/skill-commits couldn't be written: the run's record won't name the skill's commit for $2.")
+}
 
 # A one-off window goes in a --config copy of the knob, often under /tmp,
 # which the boot may empty: the post-boot probe's knob, and the record of
