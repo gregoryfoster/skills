@@ -216,6 +216,17 @@ if len(parts) == 6 and parts[3] == "issues" and parts[4] == "comments":
         fail()
     out({"id": int(cid), "issue_url": st["comment_index"][cid]})
 
+if parts[3:] == ["dependabot", "alerts"]:  # the repo's alerts (#690)
+    if "page" in q:  # the endpoint refuses page= [measured 2026-11-30]
+        fail("Pagination using the `page` parameter is not supported. (HTTP 400)")
+    if "alerts_error" in r:  # gh's stderr, e.g. alerts turned off
+        fail(r["alerts_error"])
+    if "alerts_raw" in r:  # stdout as given: an older gh's pages back to back
+        save()
+        print(r["alerts_raw"])
+        sys.exit(0)
+    out([a for a in r.get("alerts", []) if a.get("state", "open") == q.get("state", "open")])
+
 if len(parts) == 4 and parts[3] == "issues":
     rows = [dict(it, number=int(n)) for n, it in issues.items()]
     if "since" in q:

@@ -18,6 +18,8 @@ Each run that used one cursor alone missed something (gregoryfoster/skills#348):
 
 Plus every cross-repo ref the epic body links, with its state and last
 activity (processor#24 F86/F133). One quoted only in code isn't read (#415).
+And the repo's open Dependabot alerts, which no cursor shows: a count and the
+packages, or why they weren't read, never a 0 that wasn't read (#690).
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ from _epic_edit import (  # noqa: E402
     per_repo_cursor,
     ref_text,
     refs_in,
+    scrub,
     token_hint,
 )
 
@@ -778,6 +781,85 @@ NO_CLOSING_FIELD = 'Unknown JSON field: "closingIssuesReferences"'
 OLD_GH = "old gh"
 
 
+SEVERITIES = ("critical", "high", "medium", "low")
+
+
+def paginated_rows(text: str) -> list[dict]:
+    """The rows of gh --paginate's output: one array, or one per page back to
+    back, by gh's version. Anything else, nothing at all included, raises
+    ValueError, so it reads as not read, never as no rows."""
+    dec, rows, i, arrays = json.JSONDecoder(), [], 0, 0
+    while True:
+        while i < len(text) and text[i].isspace():
+            i += 1
+        if i == len(text):
+            break
+        page, i = dec.raw_decode(text, i)
+        if not isinstance(page, list) or not all(isinstance(r, dict) for r in page):
+            raise ValueError(
+                f"gh returned {type(page).__name__}, not an array of alerts"
+            )
+        rows += page
+        arrays += 1
+    if not arrays:
+        raise ValueError("gh returned nothing")
+    return rows
+
+
+def dependabot_alerts(host: str, warnings: list[str]) -> dict:
+    """The host repo's open Dependabot alerts, or why they weren't read (#690).
+
+    An alert is no issue, PR, comment or commit, so no cursor shows one, and
+    an exit has looked met with four open (processor#84 F5). A read that
+    fails, for a token without the scope or a repo with alerts turned off, is
+    "not read" with gh's own words, never 0, and a warning, not a failed
+    scan. The endpoint refuses page= (HTTP 400 [measured]): its pages are
+    cursors in the Link header, which --paginate follows, with no page cap.
+    """
+    try:
+        out = gh(
+            [
+                "api",
+                f"repos/{host}/dependabot/alerts?state=open&per_page=100",
+                "--paginate",
+            ],
+            "reading the repo's open Dependabot alerts",
+        )
+        rows = paginated_rows(out)
+    except (Infra, ValueError) as e:
+        # json's JSONDecodeError is a ValueError, and says where it stopped.
+        cause = gh_cause(e) if isinstance(e, Infra) else scrub(f"unreadable: {e}")
+        hint = token_hint(host)
+        warnings.append(
+            "alerts: the open Dependabot alerts weren't read, so their count is"
+            f" unknown, not 0: {cause}" + (f"; {hint}" if hint else "")
+        )
+        return {
+            "read": False,
+            "count": None,
+            "packages": None,
+            "by_severity": None,
+            "error": cause,
+        }
+    sev: dict[str, int] = {}
+    for a in rows:
+        s = ((a.get("security_advisory") or {}).get("severity") or "unknown").lower()
+        sev[s] = sev.get(s, 0) + 1
+    order = {s: i for i, s in enumerate(SEVERITIES)}
+    return {
+        "read": True,
+        "count": len(rows),
+        "packages": sorted(
+            {
+                ((a.get("dependency") or {}).get("package") or {}).get("name") or "?"
+                for a in rows
+            }
+        ),
+        "by_severity": dict(sorted(sev.items(), key=lambda kv: order.get(kv[0], 9))),
+        "error": None,
+    }
+
+
 def gh_version() -> str:
     """'gh X.Y.Z' from gh --version's first line, or 'this gh' when unread."""
     try:
@@ -953,6 +1035,14 @@ def run(argv: list[str]) -> int:
             "shared, or its error: a closed sibling's lines froze when it closed.\n"
             "Reporting only, so an unread sibling or state is a warning, and drift is\n"
             "one too.\n\n"
+            "alerts (#690): the repo's open Dependabot alerts, which no cursor shows:\n"
+            "read (bool), count, packages (names, sorted), by_severity. Read with the\n"
+            "token --token-for maps for the repo, else the ambient one. A read that\n"
+            "fails (a token without the scope, alerts turned off) is read: false with\n"
+            "count null and gh's words in error, and a warning: not read is never 0.\n"
+            "The epic's repo only, not an --also repo's: those each need a token with\n"
+            "the scope, and the exit an alert bears on is this repo's. Reporting only:\n"
+            "epic-edit.sh --account and --scan don't read it.\n\n"
             "exit codes: 0 report written; 1 usage; 2 gh failed on the epic, a listing\n"
             "or a comment read (its stderr shown). gh failing on one cross-repo ref, one\n"
             "PR's closing issues or the default branch costs only that: a warning with\n"
@@ -1233,6 +1323,9 @@ def run(argv: list[str]) -> int:
                     stderr=e.stderr,
                     code=e.code,
                 ) from None
+
+        # The host's only: see --help for why no --also repo's (#690).
+        report["alerts"] = dependabot_alerts(host, warnings)
 
         # commits_skipped names why commits is null, at the top level, so a
         # skipped cursor can't pass for an empty range (#411).
