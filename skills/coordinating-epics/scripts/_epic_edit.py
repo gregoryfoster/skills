@@ -336,13 +336,14 @@ ANGLED_ISSUE_URL_RE = re.compile(r"<" + _ISSUE_URL + r"[^<>\s]*>")
 # The fragment goes with it, as with the angled form, or "…#issuecomment-1, #6"
 # would hide the bare #6 from the lint (CR 311).
 BARE_ISSUE_URL_RE = re.compile(r"(?<![\w/<])" + _ISSUE_URL + r"(?:#[\w-]*)?")
-# GitHub's autolinks (#691): a bare "http(s)://" in any case or a lowercase
-# "www." that no ASCII letter stands before, to white space or "<", and an
+# GitHub's autolinks (#691): a bare "http(s)://" in any case that no ASCII
+# letter stands before, or a lowercase "www." at the start or after white
+# space, "*", "_", "~" or "(" (CR 2966), to white space or "<"; and an
 # <angled> http(s) or mailto one; "<ftp://…>" renders as text [each measured
 # with gh api markdown, 2026-11-30]. ref_text reads each as one mark, so its
 # fragment names nothing. GitHub also checks the host, which this doesn't:
 # "https://#5" reads no ref where GitHub links it, an under-read, accepted.
-BARE_URL_RE = re.compile(r"(?<![A-Za-z])(?:(?i:https?)://|www\.)[^\s<]*")
+BARE_URL_RE = re.compile(r"(?:(?<![A-Za-z])(?i:https?)://|(?<![^\s*_~(])www\.)[^\s<]*")
 ANGLED_URL_RE = re.compile(r"<(?i:https?|mailto):[^<>\s]*>")
 # Wider than OWNER_REPO on purpose: it picks the links to resolve, and a
 # ".../v.o/r/issues/5#issuecomment-N" that 404s is a finding (CR 335).
