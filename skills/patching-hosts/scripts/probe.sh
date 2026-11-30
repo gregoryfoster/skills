@@ -112,7 +112,11 @@ Options:
                       lines are read instead. With --refresh-into, the after
                       reading: there's no default, since the newest run may
                       be weeks old, and a directory with no bulk line in its
-                      steps reads as no run
+                      steps reads as no run. Against one with a bulk line,
+                      each class's pending count is split beside it:
+                      by_class.left_by_run and published_since, and
+                      pending.since_run says when the bulk began, why it
+                      wasn't split, and a notice for what came since (#721)
   --session-pid PID   where the session's chain to PID 1 starts (default: the
                       probe itself)
   --no-sudo           never escalate. Without it, a non-root probe reads the
@@ -2266,7 +2270,7 @@ list_fetched() {  # <var> <list file>: when it was fetched, or empty when its ct
 LISTS_FETCHED=""
 read_lists_age() {
   local f mt ct newest="" age="" lm="" seen=0 src
-  R_LISTS="" LISTS_FETCHED=""
+  R_LISTS="" LISTS_FETCHED="" LISTS_SEC_MTIME=""
   lists_reference
   for f in "$LISTS_DIR"/*-security_InRelease "$LISTS_DIR"/*-security_Release; do
     [ -f "$f" ] || continue
@@ -2276,7 +2280,7 @@ read_lists_age() {
     if [ -n "$mt" ] && { [ -z "$newest" ] || [ "$mt" -gt "$newest" ]; }; then newest=$mt; fi
     if [ -n "$ct" ] && { [ -z "$LISTS_FETCHED" ] || [ "$ct" -gt "$LISTS_FETCHED" ]; }; then LISTS_FETCHED=$ct; fi
   done
-  if [ -n "$newest" ]; then lm=$(((P_NOW - newest) / 3600)); fi
+  if [ -n "$newest" ]; then lm=$(((P_NOW - newest) / 3600)) LISTS_SEC_MTIME=$newest; fi
   src="when the security InRelease was last fetched: its ctime, which apt moves at every fetch and not at a failed one, and which is more than an hour newer than ${LISTS_REF:-os-release}'s, which no fetch writes, so no unpack spans the gap. Its mtime is the archive's Last-Modified (security_last_modified_hours)"
   if [ -n "$LISTS_FETCHED" ]; then
     age=$(((P_NOW - LISTS_FETCHED) / 3600))
@@ -3565,6 +3569,142 @@ held_versions() {  # <package>: HV_INSTALLED, HV_CANDIDATE, and HV_SECURITY 1 wh
   done <<<"$out"
 }
 
+# An after reading that names its run splits each class's pending count
+# beside it (#721). left_by_run: still at the version the run left installed
+# (its before-versions), and pending in apply.sh's probe after the bulk,
+# against the bulk's own lists, or held by the run for a step.
+# published_since: every other package pending now, one the run upgraded
+# with a newer candidate since, or one not pending against the bulk's lists.
+# The dry run's selection isn't read: it was counted before the bulk's own
+# refresh, so a package published between the two (#680's uncounted) would
+# read as the run's. Each class's own count reads as it did. A run directory
+# with no bulk line is no run, and adds nothing.
+R_SPLIT_LEFT=null R_SPLIT_SINCE=null R_SINCE=""
+SR_PACKAGES='"packages": \{"security": \[([^]]*)\], "updates": \[([^]]*)\], "esm": \[([^]]*)\], "third_party": \[([^]]*)\], "ubuntu_other": \[([^]]*)\]\}'
+read_since_run() {
+  local out s r a rest at="" iso f why="" notice="" before kept="" line name inst t i k n
+  local l_sec=0 l_upd=0 l_esm=0 l_oth=0 p_sec=0 p_upd=0 p_esm=0 p_oth=0 o lb="" pb="" tpl=""
+  local -a marks=() tp=()
+  [ -n "$run" ] && [ "$postboot" -ne 1 ] || return 0
+  capture out as_reader cat -- "$P_ROOT$run/steps"
+  [ "$CAP_RC" -eq 0 ] || return 0
+  while read -r s r a rest; do
+    if [ "$s" = bulk ] && [[ $a =~ ^[0-9]+$ ]]; then at=$a; fi
+  done <<<"$out"
+  [ -n "$at" ] || return 0
+  iso_utc iso "$at"
+  f=$run/probe-after-bulk.json
+  if [ "$SIM_OK" -ne 1 ]; then
+    why="this reading's pending set wasn't read"
+  else
+    capture out as_reader cat -- "$P_ROOT$f"
+    if [ "$CAP_RC" -ne 0 ] || ! [[ $out =~ $SR_PACKAGES ]]; then
+      why="$f couldn't be read, or holds no pending set: the run stopped before apply.sh's probe after its bulk, or that probe failed (its .err). What the bulk left can't be told from what came since, so the counts aren't split"
+    else
+      for i in 1 2 3 4 5; do kept="$kept ${BASH_REMATCH[$i]}"; done
+      kept=${kept//[\",]/ }
+      capture before as_reader cat -- "$P_ROOT$run/before-versions"
+      if [ "$CAP_RC" -ne 0 ]; then
+        why="$run/before-versions couldn't be read, so what the run upgraded is unknown and the counts aren't split"
+      fi
+    fi
+  fi
+  if [ -z "$why" ]; then
+    # Each package the run held for a step is the run's, though the probe
+    # after the bulk didn't count it.
+    capture out as_reader cat -- "$P_ROOT$run/holds"
+    if [ "$CAP_RC" -eq 0 ]; then
+      while read -r s name rest; do kept="$kept $name"; done <<<"$out"
+    fi
+    printf '%s\n' "$before" >"$P_TMP/sr-before"
+    read -r -a marks <<<"$kept" || true
+    printf '%s\n' ${marks[@]+"${marks[@]}"} >"$P_TMP/sr-kept"
+    while IFS= read -r line; do
+      case $line in
+        "Inst "*)
+          rest=${line#Inst }
+          name=${rest%% *} inst=""
+          rest=${rest#"$name"}
+          case $rest in " ["*) inst=${rest#" ["} inst=${inst%%]*} ;; esac
+          printf '%s\t%s\n' "$name" "$inst" ;;
+      esac
+    done <<<"$SIM_DIST_OUT" >"$P_TMP/sr-now"
+    # dpkg names a Multi-Arch: same package with its architecture, and apt's
+    # simulation doesn't: an unqualified name falls back to the first.
+    out=$(awk -F '\t' '
+      FILENAME == ARGV[1] { b[$1] = $2; seen[$1] = 1
+        i = index($1, ":"); if (i > 1) { p = substr($1, 1, i - 1); if (!(p in sp)) sp[p] = $2 }
+        next }
+      FILENAME == ARGV[2] { k[$1] = 1; next }
+      { v = ""; if ($1 in seen) v = b[$1]; else if ($1 in sp) v = sp[$1]
+        if ($2 != v) print "P"; else if ($1 in k) print "L"; else print "P" }
+    ' "$P_TMP/sr-before" "$P_TMP/sr-kept" "$P_TMP/sr-now") || out=""
+    read -r -d '' -a marks <<<"$out" || true
+    if [ "${#marks[@]}" -ne "${#PK_NAME[@]}" ]; then
+      why="the simulation's packages couldn't be matched to the run's records, so the counts aren't split"
+    fi
+  fi
+  if [ -z "$why" ]; then
+    for i in ${PK_NAME[@]+"${!PK_NAME[@]}"}; do
+      case ${PK_CLASS[$i]} in
+        security) k=sec ;;
+        updates) k=upd ;;
+        esm) k=esm ;;
+        third-party:*) k=tp tp+=("${marks[$i]}${PK_CLASS[$i]#third-party:}") ;;
+        *) k=oth ;;
+      esac
+      [ "$k" = tp ] && continue
+      if [ "${marks[$i]}" = L ]; then t=l_$k; else t=p_$k; fi
+      printf -v "$t" '%s' "$((${!t} + 1))"
+    done
+    # Third-party counts by origin, as by_class has them.
+    for o in ${tp[@]+"${tp[@]}"}; do
+      t=${o#?}
+      case $tpl in *"<$t>"*) continue ;; esac
+      for k in L P; do
+        n=0
+        for s in ${tp[@]+"${tp[@]}"}; do
+          if [ "$s" = "$k$t" ]; then n=$((n + 1)); fi
+        done
+        if [ "$n" -gt 0 ] && [ "$k" = L ]; then jaddn lb "${t//_/ }" "$n"; fi
+        if [ "$n" -gt 0 ] && [ "$k" = P ]; then jaddn pb "${t//_/ }" "$n"; fi
+      done
+      tpl="$tpl<$t>"
+    done
+    R_SPLIT_LEFT="" R_SPLIT_SINCE=""
+    jaddn R_SPLIT_LEFT security_lower_bound "$l_sec"
+    jaddn R_SPLIT_LEFT updates "$l_upd"
+    jaddn R_SPLIT_LEFT esm_visible "$l_esm"
+    jaddn R_SPLIT_LEFT ubuntu_other "$l_oth"
+    jadd R_SPLIT_LEFT third_party "{$lb}"
+    R_SPLIT_LEFT="{$R_SPLIT_LEFT}"
+    jaddn R_SPLIT_SINCE security_lower_bound "$p_sec"
+    jaddn R_SPLIT_SINCE updates "$p_upd"
+    jaddn R_SPLIT_SINCE esm_visible "$p_esm"
+    jaddn R_SPLIT_SINCE ubuntu_other "$p_oth"
+    jadd R_SPLIT_SINCE third_party "{$pb}"
+    R_SPLIT_SINCE="{$R_SPLIT_SINCE}"
+    n=0
+    for k in ${marks[@]+"${marks[@]}"}; do
+      if [ "$k" = P ]; then n=$((n + 1)); fi
+    done
+    if [ "$n" -gt 0 ]; then
+      notice="$n published since the bulk at ${iso:-$at}: the next run takes them."
+      # The pocket's Last-Modified only corroborates: it's one time for the
+      # whole security pocket, and -updates and the origins have none.
+      if [ "$p_sec" -gt 0 ] && [ -n "$LISTS_SEC_MTIME" ]; then
+        iso_utc t "$LISTS_SEC_MTIME"
+        if [ -n "$t" ]; then notice="$notice The security pocket last changed at $t."; fi
+      fi
+    fi
+  fi
+  R_SINCE=""
+  jaddsn R_SINCE bulk_started "${iso:-}"
+  jadds R_SINCE read_from "$f"
+  jaddsn R_SINCE not_split "$why"
+  jaddsn R_SINCE notice "$notice"
+}
+
 read_pending() {
   local o=""
   read_lists_age
@@ -3573,14 +3713,20 @@ read_pending() {
   read_language
   read_dry_run
   read_holds
+  read_since_run
   jadd o lists "{$R_LISTS}"
   if [ "$R_BYCLASS" != null ]; then
     R_BYCLASS=${R_BYCLASS#\{}
     R_BYCLASS=${R_BYCLASS%\}}
     jadd R_BYCLASS passed_over "$R_PASSED_OVER"
+    if [ -n "$R_SINCE" ]; then
+      jadd R_BYCLASS left_by_run "$R_SPLIT_LEFT"
+      jadd R_BYCLASS published_since "$R_SPLIT_SINCE"
+    fi
     R_BYCLASS="{$R_BYCLASS}"
   fi
   jadd o by_class "$R_BYCLASS"
+  if [ -n "$R_SINCE" ]; then jadd o since_run "{$R_SINCE}"; fi
   jadd o packages "$R_PACKAGES"
   jadd o removals "$R_REMOVALS"
   jadd o phased "$R_PHASED"
