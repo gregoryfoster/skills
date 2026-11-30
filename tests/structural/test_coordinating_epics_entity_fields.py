@@ -229,3 +229,43 @@ def test_692_compact_with_such_a_title_stays_done(rig):
     )
     s = summary(res)
     assert s["counts_after"] == s["counts_before"]
+
+
+# ---------------------------------------------------------------- review
+
+NOW = __import__("datetime").datetime(
+    2026, 11, 30, tzinfo=__import__("datetime").timezone.utc
+)
+
+
+@pytest.mark.parametrize(
+    "text, line",
+    [
+        ("&#32;&#183; x", "- [ ] #5 t · x"),
+        ("&nbsp;· x", "- [ ] #5 t · x"),
+        ("&#183;&#32;x", "- [ ] #5 t · x"),
+        ("· &#32; x", "- [ ] #5 t · x"),
+    ],
+    ids=["entity-space-then-dot", "nbsp-then-dot", "dot-then-entity-space", "spaces"],
+)
+def test_cr2968_a_note_led_by_a_separator_after_an_entity_space_takes_no_second(
+    text, line
+):
+    """ "&#32;&#183; x" was written after the editor's own " · ", and GitHub
+    shows the two separators [measured: "t · &#32;&#183; x" renders
+    "t ·  · x"]. The view is stripped of its white space first, then cut at
+    the mapped index."""
+    out, _, _ = ee.apply_ops(
+        ["- [ ] #5 t"], [{"op": "note", "ref": "#5", "text": text}], REPO, NOW
+    )
+    assert out == [line]
+
+
+def test_cr2968_a_note_that_is_only_a_separator_is_refused():
+    with pytest.raises(ee.Refused, match="non-empty"):
+        ee.apply_ops(
+            ["- [ ] #5 t"],
+            [{"op": "note", "ref": "#5", "text": "&#32;&#183;"}],
+            REPO,
+            NOW,
+        )

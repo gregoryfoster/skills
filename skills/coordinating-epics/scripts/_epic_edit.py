@@ -1326,6 +1326,12 @@ DISPOSITION_RE = re.compile(
 FIELD_SEP_RE = re.compile(r"\s+·\s*")
 
 
+def lstrip_shown(text: str) -> str:
+    """The text without the white space GitHub shows at its start, an entity's too."""
+    view, pos = shown(text)
+    return text[pos[len(view) - len(view.lstrip())] :]
+
+
 def line_fields(line: str) -> list[tuple[str, str]]:
     """(as written, as shown) for each " · " field after the line's first.
 
@@ -1519,11 +1525,12 @@ def apply_ops(
                 i = find_ref_line(lines, parse_ref(op["ref"], host), host)
                 # The editor writes the " · " itself, so a text led by one, as
                 # notes were before it did, doesn't get a second (#405). An
-                # entity's "·" is one too (#692).
-                text = inject(op["text"], now, scan).strip()
+                # entity's "·" is one too (#692), and an entity's white space
+                # around it is white space (CR 2968).
+                text = lstrip_shown(inject(op["text"], now, scan).strip())
                 view, pos = shown(text)
                 if view.startswith("·"):
-                    text = text[pos[1] :].lstrip()
+                    text = lstrip_shown(text[pos[1] :])
                 if not text or "\n" in text:
                     raise Refused("note text must be one non-empty line")
                 head, close = lines[i].rstrip(), ""
