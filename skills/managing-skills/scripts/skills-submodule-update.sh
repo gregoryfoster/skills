@@ -1287,8 +1287,11 @@ $1
 # PR_RESTORING marks a pr-mode marker's heal, whatever the knob says now.
 # PR_SYNC marks a checkout that undoes no bump (#727): a pr run's, which
 # never checked its bump out, or the heal of one. Refused, the content is
-# where it was, and said so.
+# where it was: behind the index's pointer, said so; ahead of it, the
+# content is an earlier run's bump, PR_SYNC_AHEAD says so, and it is
+# treated as one (CR 3114).
 RESTORE_OK=1
+PR_SYNC_AHEAD=0
 _restore_bump() {
   local after="$1"
   shift
@@ -1302,9 +1305,10 @@ _restore_bump() {
 # staged with no marker, which may be a human's and is never the hook's to
 # unstage. "Restored to the recorded pointer" said nothing of which.
 _restore_content() {
-  local after="$1" p idx head gitlinks=()
+  local after="$1" p idx head gitlinks=() behind=1
   shift
   RESTORE_OK=1
+  PR_SYNC_AHEAD=0
   for p in "$@"; do
     if _listed "$p" "$REGISTERED"; then
       gitlinks+=("$p")
@@ -1328,15 +1332,30 @@ _restore_content() {
     done
   else
     RESTORE_OK=0
+    # Refused, a pr sync's content is reviewed only when it is behind the
+    # pointer the index records (main pulled past it). Ahead of it, it is
+    # some earlier run's bump — a hook from before #727, or a direct run's
+    # rollback git refused — and treated as the bump it may be (CR 3114).
     if [ "${PR_SYNC:-0}" = "1" ]; then
-      _log "could not check ${gitlinks[*]} out onto the pointer the index records after $after — the content is where it was, never the bump, which a pr run does not check out (#727)"
-      echo "skills update: ${gitlinks[*]} is not on the pointer the index records after $after — git refused the checkout (its words in $LOG), so the content is where it was; a pr refresh never checks its bump out. To sync it: git submodule update --checkout -- ${gitlinks[*]}" >&2 || true
+      for p in "${gitlinks[@]}"; do
+        idx="$(git ls-files -s -- "$p" 2>/dev/null | awk '$1 == "160000" { print $2 }')" || idx=""
+        head="$(git -C "$p" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || head=""
+        if [ -z "$idx" ] || [ -z "$head" ] ||
+          ! git -C "$p" merge-base --is-ancestor "$head" "$idx" 2>/dev/null; then
+          behind=0
+        fi
+      done
+      [ "$behind" = "1" ] || PR_SYNC_AHEAD=1
+    fi
+    if [ "${PR_SYNC:-0}" = "1" ] && [ "$behind" = "1" ]; then
+      _log "could not check ${gitlinks[*]} out onto the pointer the index records after $after — the content is where it was, behind that pointer, never a bump: a pr run does not check one out (#727)"
+      echo "skills update: ${gitlinks[*]} is behind the pointer the index records after $after — git refused the checkout (its words in $LOG), so the content is where it was; a pr refresh never checks its bump out. To sync it: git submodule update --checkout -- ${gitlinks[*]}" >&2 || true
     else
       _log "could not restore ${gitlinks[*]} after $after — content is ahead of the recorded pointer"
       echo "skills update: ${gitlinks[*]} is ahead of the recorded pointer after $after — repo-side config may not match it until synced: git submodule update --checkout -- ${gitlinks[*]} (see $LOG)" >&2 || true
     fi
   fi
-  if [ "$RESTORE_OK" = "0" ] && [ "${PR_SYNC:-0}" = "1" ]; then
+  if [ "$RESTORE_OK" = "0" ] && [ "${PR_SYNC:-0}" = "1" ] && [ "$behind" = "1" ]; then
     _log "doctor not reinstalled after $after: the content did not move, and call site 1 installed from it this session"
     return 0
   fi
@@ -2372,8 +2391,11 @@ _pr_pointer() {
     if [ "$rc" -eq 1 ]; then
       _log "pr: merging ${tip:0:7} into $p's ${head:0:7} conflicts — as git merge would refuse it"
       return 1
-    elif [ "$rc" -ne 0 ]; then
+    elif [ "$rc" -eq 129 ]; then
       _log "pr: $p carries commits its remote's tip does not, and merging them without a checkout needs git merge-tree --write-tree (git >= 2.38)"
+      return 1
+    elif [ "$rc" -ne 0 ]; then
+      _log "pr: git merge-tree exited $rc merging ${tip:0:7} into $p's ${head:0:7} — git's words above"
       return 1
     fi
     tree="${tree%%$'\n'*}"
@@ -3198,11 +3220,19 @@ _pr_refresh() {
   # renderer before review (#722). Nothing from the bump runs in a pr run.
   bumped="$(_pr_tree HEAD "${COMMIT_PATHS[@]}")" || rc=$?
   rm -f "$PR_DOCTOR_TMP" 2>/dev/null || true
-  # 2. The content onto the index's pointer, before the network. A checkout
-  # git refuses leaves the content where it was, which is never the bump
-  # (#727): said on stderr by the restore, and the run still proposes — until
-  # #727 it proposed nothing then, as the bump's tree was still on disk.
+  # 2. The content onto the index's pointer, before the push and gh. A
+  # checkout git refuses leaves the content where it was, said on stderr by
+  # the restore. Behind that pointer (main pulled past it) the content is
+  # reviewed, and the run still proposes (#727). Ahead of it, it is an earlier
+  # run's bump — a hook from before #727, a direct run's rollback — and every
+  # step after this runs the consumer's code over it, the push its pre-push
+  # hooks: nothing is proposed (#722, CR 3114).
   _pr_restore
+  if [ "$PR_SYNC_AHEAD" = "1" ]; then
+    _log "pr: the vendored tree is ahead of its pointer — nothing proposed this run"
+    rm -f "$PR_INDEX" "$PR_INDEX.lock" 2>/dev/null || true
+    return 0
+  fi
   # 2a. The check on reviewed code: main's pointers, once each (#722).
   _pr_check_merged
   if [ "$rc" -ne 0 ] || [ -z "$bumped" ]; then
