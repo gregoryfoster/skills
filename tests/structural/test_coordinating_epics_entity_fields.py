@@ -286,3 +286,33 @@ def test_cr2969_a_disposition_reads_through_any_white_space(line):
     """GitHub shows "not&nbsp;planned" as "not planned" after the field's "·"
     [measured], and a tab or two spaces render as one space."""
     assert ee.item_state(line) == "disposed"
+
+
+@pytest.mark.parametrize(
+    "title, clean",
+    [
+        ("Fix https://x.com/a&#183;b", "Fix https://x.com/a&#183;b"),
+        ("Fix https://x.com/a·b", "Fix https://x.com/a·b"),
+        ("See <https://x.com/a·b> · now", "See <https://x.com/a·b> - now"),
+        (
+            "See [a &#183; b](https://x.com/a&#183;b)",
+            "See [a - b](https://x.com/a&#183;b)",
+        ),
+        ("Fix `a · b` &#183; c", "Fix `a - b` - c"),
+    ],
+    ids=[
+        "entity-in-a-url",
+        "literal-in-a-url",
+        "angled",
+        "a-links-text-and-target",
+        "code",
+    ],
+)
+def test_cr2971_clean_title_leaves_a_dot_in_a_url_as_written(title, clean):
+    """GitHub shows a bare URL's entity as written and links its target with
+    it ["https://x.com/a&#183;b" and "https://x.com/a·b", measured], so a dash
+    there changes the target. A "·" in a URL has no white space before it,
+    so it starts no field anyway. Link text is Markdown and is dashed; a
+    literal "·" in code is dashed as the base dashed it, since the field
+    readers split a literal one there."""
+    assert ee.clean_title(title, None, REPO) == clean

@@ -1066,13 +1066,27 @@ def sub_bullets(lines: list[str], i: int, match: str) -> list[int]:
     return out
 
 
-def dash_entity_dots(text: str) -> str:
-    """The text with each entity outside code that shows as a "·" written "-" (#692)."""
-    spans = code_spans(text)
+DOT_RE = re.compile(r"·|" + ENTITY_RE.pattern)
+
+
+def dash_dots(text: str) -> str:
+    """The text with each "·" that could start a field written "-".
+
+    A literal one anywhere, and an entity's outside code, where GitHub shows
+    it as one (#692). Not one in a URL or a link's target: GitHub shows a
+    bare URL's entity as written and links its target with it, and a "·" in
+    one has no white space before it, so it starts no field (CR 2971).
+    """
+    code = code_spans(text)
+    urls = link_spans(text)[1]
     out, last = [], 0
-    for m in ENTITY_RE.finditer(text):
-        if entity_char(m) == "·" and not any(a <= m.start() < b for a, b in spans):
-            out += [text[last : m.start()], "-"]
+    for m in DOT_RE.finditer(text):
+        at = m.start()
+        if any(a <= at < b for a, b in urls):
+            continue
+        literal = m.group(0) == "·"
+        if literal or (entity_char(m) == "·" and not any(a <= at < b for a, b in code)):
+            out += [text[last:at], "-"]
             last = m.end()
     return "".join(out) + text[last:]
 
@@ -1080,14 +1094,14 @@ def dash_entity_dots(text: str) -> str:
 def clean_title(title: str, child: str | None, host: str) -> str:
     """An issue's title, made safe to stand in a checklist line (#654).
 
-    A "·" would start a field, so it becomes "-", an entity's too (#692);
-    then no word of it is a field, and "not planned" in it disposes nothing.
+    A "·" would start a field, so it becomes "-", an entity's too (#692),
+    but not one in a URL (CR 2971); then no word of it is a field, and "not
+    planned" in it disposes nothing.
     A bare name#N, which links nowhere, goes into a code span. In another
     repo's title a bare #N is that repo's, so it is qualified. Refs are read
     as GitHub shows them, outside links and URLs (#691, #693).
     """
-    t = " ".join(title.split()).replace("·", "-")
-    t = dash_entity_dots(t)
+    t = dash_dots(" ".join(title.split()))
     foreign = child if child and child.lower() != host.lower() else None
     return _title_refs(t, foreign)
 
