@@ -950,6 +950,91 @@ bytes_text() {  # <var> <comma-separated byte values>: VAR := the printable ASCI
   printf -v "$1" '%s' "$_bt_out"
 }
 BJ_U='\\u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]'
+# Past the cut, an entry is read for its quotes only (#718): a quote a
+# secret's value opens after byte BJ_TAKE was never carried, so a key's
+# later lines showed. Read as quote_scan reads a value: ' runs to the next ',
+# " and $'..' take a \ escape, and outside a quote a \ escapes the next
+# character. Two readings, in one linear pass: from the entry's start, in
+# the quote carried into it, which is exact for set -x's quoting, where a
+# span can cross the cut; and from the cut, in the quote the name rule left
+# open there, so prose's apostrophe before the cut can't invert it. The
+# entry ends inside whichever quote either reading leaves open, the first
+# reading's first. Not a count of odd quotes: set -x writes a value's ' as
+# '\'' and "it's" holds one, so parity reads either one wrong, and it can't
+# say which quote is open. A quote is read with no name before it, so a
+# benign one past the cut drops the entries after it, marked (more), through
+# the one that closes it or a line set -x starts. Only the entry's first
+# RS_SCAN_MAX bytes are read, #707's bound for a line: a quote opened past
+# them isn't seen.
+# An awk program: its $0 and $ are awk's own.
+# shellcheck disable=SC2016
+BJ_QUOTES_AWK='
+function step(k, c) {
+  if (es[k]) { es[k] = 0; dl[k] = 0; return }
+  if (st[k] == "n") {
+    if (c == "\\") es[k] = 1
+    else if (c == "\047") st[k] = dl[k] ? "a" : "s"
+    else if (c == "\"") st[k] = "d"
+    dl[k] = (c == "$")
+    return
+  }
+  dl[k] = 0
+  if (st[k] == "s") { if (c == "\047") st[k] = "n"; return }
+  if (c == "\\") { es[k] = 1; return }
+  if ((st[k] == "d" && c == "\"") || (st[k] == "a" && c == "\047")) st[k] = "n"
+}
+function both(c, p) { step(1, c); if (p > take) step(2, c) }
+NR == 1 {
+  st[1] = w; st[2] = cut
+  if (mode == "b") {
+    m = split($0, f, /[ \t\n,]+/)
+    if (trunc) m--
+    n = 0
+    for (i = 1; i <= m && n < max; i++) {
+      if (f[i] == "") continue
+      n++
+      v = f[i]
+      both(v == "39" ? "\047" : v == "34" ? "\"" : v == "92" ? "\\" : v == "36" ? "$" : "x", n)
+    }
+    for (; i <= m && n <= take; i++) if (f[i] != "") n++
+  } else {
+    n = length($0)
+    for (i = 1; i <= n && i <= max; i++) {
+      c = substr($0, i, 1)
+      p = i
+      if (c == "\\") {
+        i++
+        c = substr($0, i, 1)
+        if (c == "u") i += 4
+        if (c != "\"" && c != "\\") c = "x"
+      }
+      both(c, p)
+    }
+  }
+  if (n <= take) print "-"; else print st[1] st[2]
+}'
+bj_code() {  # <var> <quote, or empty>: VAR := its letter for BJ_QUOTES_AWK
+  case $2 in \') printf -v "$1" s ;; \") printf -v "$1" d ;; \$) printf -v "$1" a ;; *) printf -v "$1" n ;; esac
+}
+bj_quote() {  # <letter>: BJ_Q := the quote it names, or empty
+  case $1 in s) BJ_Q=\' ;; d) BJ_Q=\" ;; a) BJ_Q=\$ ;; *) BJ_Q="" ;; esac
+}
+cut_quote() {  # <s or b><the message, or its bytes> <quote open at its start> <quote the name rule left open at the cut>: RW_QUOTE := the quote the whole entry leaves open, where it was cut
+  local _cq_t=${1:1} _cq_m=${1:0:1} _cq_w _cq_c _cq_o _cq_tr=0 _cq_b=$((RS_SCAN_MAX + 1))
+  # A byte's value is up to 3 digits and its separators: room for 8.
+  [ "$_cq_m" = s ] || _cq_b=$(((RS_SCAN_MAX + 1) * 8))
+  if [ "${#_cq_t}" -gt "$_cq_b" ]; then _cq_t=${_cq_t:0:$_cq_b} _cq_tr=1; fi
+  bj_code _cq_w "$2"
+  bj_code _cq_c "$3"
+  _cq_o=$(printf '%s\n' "$_cq_t" | LC_ALL=C awk -v mode="$_cq_m" -v take="$BJ_TAKE" -v max="$RS_SCAN_MAX" \
+    -v trunc="$_cq_tr" -v w="$_cq_w" -v cut="$_cq_c" "$BJ_QUOTES_AWK") || _cq_o=""
+  case $_cq_o in
+    [nsda][nsda])
+      bj_quote "${_cq_o:0:1}"
+      [ -n "$BJ_Q" ] || bj_quote "${_cq_o:1:1}"
+      [ -z "$BJ_Q" ] || RW_QUOTE=$BJ_Q ;;
+  esac
+}
 J_UNIT_FINISHED=39f53479d3a045ac8e11786248231fbf
 finished_invocation() {  # <var> <service>: VAR := the INVOCATION_ID of PID 1's last "Finished" message about it, if logged since the run began
   local _fi_out _fi_l _fi_id="" _fi_t=""
@@ -971,8 +1056,8 @@ finished_invocation() {  # <var> <service>: VAR := the INVOCATION_ID of PID 1's 
 
 backup_journal() {  # <var> <service> <invocation ID> [<why there's no run to read>]
   local _bj_v=$1 _bj_out _bj_l _bj_m _bj_a="" _bj_o="" _bj_more=0 _bj_n=0 _bj_id=$3
-  local _bj_q
-  local -a _bj_ls=() _bj_ws=() _bj_rs=()
+  local _bj_q _bj_c _bj_i
+  local -a _bj_ls=() _bj_ws=() _bj_rs=() _bj_cs=()
   BJ_SAID=""
   if [ -n "${4:-}" ]; then
     BJ_SAID=$4 _bj_id=""
@@ -992,8 +1077,10 @@ backup_journal() {  # <var> <service> <invocation ID> [<why there's no run to re
     else
       while IFS= read -r _bj_l; do
         [ -n "$_bj_l" ] || continue
+        _bj_c=""
         if [[ $_bj_l =~ $BJ_MSG ]]; then
           _bj_m=${BASH_REMATCH[1]}
+          [ "${#_bj_m}" -le "$BJ_TAKE" ] || _bj_c=s$_bj_m
           _bj_m=${_bj_m:0:$BJ_TAKE}
           _bj_m=${_bj_m//\\\\/$'\001'}
           _bj_m=${_bj_m//\\\"/\"}
@@ -1003,11 +1090,13 @@ backup_journal() {  # <var> <service> <invocation ID> [<why there's no run to re
           _bj_m=${_bj_m//\\[bf]/?}
           _bj_m=${_bj_m//$'\001'/\\}
         elif [[ $_bj_l =~ $BJ_BIN ]]; then
+          [ "${#BASH_REMATCH[1]}" -le "$BJ_TAKE" ] || _bj_c=b${BASH_REMATCH[1]}
           bytes_text _bj_m "${BASH_REMATCH[1]}"
         else
           _bj_m=""
         fi
         _bj_ls+=("$_bj_m")
+        _bj_cs+=("$_bj_c")
       done <<<"$_bj_out"
       _bj_n=${#_bj_ls[@]}
       [ "$_bj_n" -le "$BJ_SCAN" ] || _bj_more=1
@@ -1017,13 +1106,15 @@ backup_journal() {  # <var> <service> <invocation ID> [<why there's no run to re
         # Redacted in order, each line from the quote the last left open:
         # one that starts inside a value and shows nothing is dropped.
         _bj_rs=() RW_QUOTE=""
-        for _bj_l in "${_bj_ls[@]}"; do
+        for _bj_i in "${!_bj_ls[@]}"; do
+          _bj_l=${_bj_ls[$_bj_i]}
           if [[ $_bj_l =~ $BJ_XTRACE ]]; then RW_QUOTE=""; fi
           _bj_q=$RW_QUOTE _bj_ws=()
           redact_url_spans _bj_l "$_bj_l"
           read -r -a _bj_ws <<<"$_bj_l" || true
           redact_words _bj_l ${_bj_ws[@]+"${_bj_ws[@]}"}
           redact_pairs _bj_l "$_bj_l"
+          [ -z "${_bj_cs[$_bj_i]}" ] || cut_quote "${_bj_cs[$_bj_i]}" "$_bj_q" "$RW_QUOTE"
           if [ -n "$_bj_q" ] && [ -z "$_bj_l" ]; then
             _bj_more=1
             continue
