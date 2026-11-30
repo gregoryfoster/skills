@@ -1,11 +1,11 @@
 ---
 name: coordinating-epics
-description: Coordinates an epic burned down one child at a time, where the operator implements each child in a separate agent thread and returns to report. Each check-in verifies the child from evidence (merged, CI green by job on the final SHA, live on the host), edits the epic only through a guarded editor, harvests contract changes and notes for later children, re-scans by number watermark, updated-since and commit range, re-checks blockers and gates, and hands off the next issue with a brief posted on it. Also creates the epic (from a design doc, a backlog plus a rule, or an audit) and closes or parks it. The coordinator never writes code. Serial and operator-paced; for a parallel agent team use orchestrating-issue-backlog. Use when the user says "coordinate the epic", "burn down", "check-in", "I finished #N", "next issue", or "what's next on the epic".
+description: "Coordinates an epic burned down one child at a time, where the operator implements each child in a separate agent thread and returns to report. Each check-in verifies the child from evidence (merged, CI green by job on the final SHA, live on the host), edits the epic only through a guarded editor, harvests contract changes and notes for later children, re-scans by number watermark, updated-since and commit range, re-checks blockers and gates, and hands off the next issue with a brief posted on it. Also creates the epic (from a design doc, a backlog plus a rule, or an audit) and closes or parks it. The coordinator never writes code. Serial and operator-paced; for a parallel agent team use orchestrating-issue-backlog. Use when the user says \"coordinate the epic\", \"burn down\", \"check-in\", \"I finished #N\", \"next issue\", or \"what's next on the epic\"."
 compatibility: Designed for Claude Code or a similar harness with a Bash tool. Needs git, an authenticated gh, and python3 3.9 or later.
 metadata:
   author: gregoryfoster
   version: "0.1"
-  triggers: coordinate the epic, burn down, check-in, I finished #N, next issue, what's next on the epic
+  triggers: "coordinate the epic, burn down, check-in, I finished #N, next issue, what's next on the epic"
 ---
 
 # Coordinating Epics
