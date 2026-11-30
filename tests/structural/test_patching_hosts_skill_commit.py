@@ -223,9 +223,36 @@ def test_an_after_reading_on_another_commit_than_the_bulk_s_says_so(host):
     assert skill["bulk_commit"] == OLD
     n = skill["notice"]
     assert f"this reading ran {NEW[:12]}; the bulk ran {OLD[:12]}" in n
-    assert f"git log {OLD[:12]}..{NEW[:12]} -- skills/patching-hosts" in n
+    # CR 2915: run from anywhere, so the notice names the checkout.
+    top = (host.tmp / "skill").resolve()
+    assert f"git -C {top} log {OLD[:12]}..{NEW[:12]} -- skills/patching-hosts" in n
     # A notice, never a finding: a knob test that asserts none can't flip.
     assert not [f for f in out["findings"] if "skill" in f["id"]]
+
+
+def test_a_vendored_skill_s_notice_names_its_submodule(tmp_path, monkeypatch):
+    # CR 2915: as a cohort host vendors it, a submodule reached through a
+    # symlink, where a pathspec from the host repo's root matches nothing.
+    host_repo = tmp_path / "host"
+    _write(host_repo / ".git" / "modules" / "vendor" / "HEAD", NEW + "\n")
+    vendor = host_repo / "skills-vendor" / "gregoryfoster-skills"
+    _write(vendor / ".git", "gitdir: ../../.git/modules/vendor\n")
+    scripts = _scripts_under(vendor)
+    shutil.rmtree(scripts)
+    shutil.copytree(SKILL / "scripts", scripts)
+    (host_repo / "skills").mkdir()
+    (host_repo / "skills" / "patching-hosts").symlink_to(
+        "../skills-vendor/gregoryfoster-skills/skills/patching-hosts"
+    )
+    probe = host_repo / "skills" / "patching-hosts" / "scripts" / "probe.sh"
+    monkeypatch.setattr(_probe, "PROBE", probe)
+    h = _probe.Host(tmp_path).knob("class production\nposture automatic\n")
+    _run_with(h, f"bulk {OLD} clean\n")
+    n = _after(h)["probe"]["skill"]["notice"]
+    assert (
+        f"git -C {vendor.resolve()} log {OLD[:12]}..{NEW[:12]} -- skills/patching-hosts"
+        in n
+    )
 
 
 def test_the_last_bulk_line_is_the_bulk_s(host):

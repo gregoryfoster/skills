@@ -147,8 +147,9 @@ runs or inside one (#720): commit, read from git's files above this script,
 null outside a checkout; dirty, whether a tracked file under the skill's
 directory differs from it, null unread; and with a run (probe.run),
 bulk_commit, the last bulk line of its skill-commits, and notice, set where
-the two differ, with the git log range between them: a finding new since
-may be the skill's, not the host's. A notice is never a finding.
+the two differ, with the git -C <the skill's checkout> log range between
+them, which reads from any directory: a finding new since may be the
+skill's, not the host's. A notice is never a finding.
 
 Exit codes:
   0  read; act on findings. A dry run asked for may not have run: look for
@@ -5624,7 +5625,7 @@ post_run_dir() {  # <var>
 # the commit is no reading of the host.
 R_SKILL=""
 read_skill() {  # <the run's directory, or empty>
-  local _rk_o _rk_s _rk_c _rk_rest _rk_b="" _rk_n=""
+  local _rk_o _rk_s _rk_c _rk_rest _rk_b="" _rk_n="" _rk_p
   skill_commit "$_libdir"
   skill_dirty "${_libdir%/*}"
   if [ -n "$1" ]; then
@@ -5645,7 +5646,11 @@ read_skill() {  # <the run's directory, or empty>
   esac
   jaddsn R_SKILL bulk_commit "$_rk_b"
   if [ -n "$SKILL_COMMIT" ] && [ -n "$_rk_b" ] && [ "$SKILL_COMMIT" != "$_rk_b" ]; then
-    _rk_n="this reading ran ${SKILL_COMMIT:0:12}; the bulk ran ${_rk_b:0:12}: a finding new since may come from the skill, not the host. What changed: git log ${_rk_b:0:12}..${SKILL_COMMIT:0:12} -- skills/patching-hosts"
+    # The skill's own directory in its checkout: skills/patching-hosts in
+    # this repo or a vendored copy of it.
+    _rk_p=${_libdir%/*}
+    _rk_p=${_rk_p#"$SKILL_CHECKOUT"/}
+    _rk_n="this reading ran ${SKILL_COMMIT:0:12}; the bulk ran ${_rk_b:0:12}: a finding new since may come from the skill, not the host. What changed: git -C $SKILL_CHECKOUT log ${_rk_b:0:12}..${SKILL_COMMIT:0:12} -- $_rk_p"
   fi
   jaddsn R_SKILL notice "$_rk_n"
 }

@@ -217,15 +217,21 @@ capture() {  # <var> <cmd>...: VAR := its stdout; CAP_RC := its status; CAP_ERR 
 # commondir holds its branches), then HEAD, detached or a branch, loose or
 # packed. No git is run, so it reads the same as root, where git refuses a
 # tree root doesn't own. Empty outside a checkout, or where no file holds the
-# branch (a reftable repo).
-git_dir_of() {  # <var> <dir>: VAR := the git directory of the checkout holding DIR, or empty
+# branch (a reftable repo). SKILL_CHECKOUT is the directory holding that
+# .git, which a reader's git -C names: run from a host repo's root, a
+# vendored skill's pathspec matches nothing (CR 2915).
+GD_TOP=""
+git_dir_of() {  # <var> <dir>: VAR := the git directory of the checkout holding DIR, or empty; GD_TOP := the directory holding its .git
   local _gd_d=$2 _gd_l="" _gd_n=0
   printf -v "$1" '%s' ""
+  GD_TOP=""
   while [ "$_gd_n" -lt 64 ]; do
     if [ -d "$_gd_d/.git" ]; then
       printf -v "$1" '%s' "$_gd_d/.git"
+      GD_TOP=$_gd_d
       return 0
     elif [ -f "$_gd_d/.git" ]; then
+      GD_TOP=$_gd_d
       IFS= read -r _gd_l <"$_gd_d/.git" || true
       case $_gd_l in
         "gitdir: /"*) printf -v "$1" '%s' "${_gd_l#gitdir: }" ;;
@@ -241,10 +247,10 @@ git_dir_of() {  # <var> <dir>: VAR := the git directory of the checkout holding 
     _gd_n=$((_gd_n + 1))
   done
 }
-SKILL_COMMIT="" SKILL_DIRTY=""
-skill_commit() {  # <dir>: SKILL_COMMIT := the commit the checkout holding DIR is at, or empty
+SKILL_COMMIT="" SKILL_CHECKOUT="" SKILL_DIRTY=""
+skill_commit() {  # <dir>: SKILL_COMMIT := the commit the checkout holding DIR is at, or empty; SKILL_CHECKOUT := that checkout, where there's a commit
   local _sc_g _sc_c _sc_h="" _sc_r _sc_l="" _sc_s _sc_n
-  SKILL_COMMIT=""
+  SKILL_COMMIT="" SKILL_CHECKOUT=""
   git_dir_of _sc_g "$1"
   [ -n "$_sc_g" ] && [ -f "$_sc_g/HEAD" ] && [ -r "$_sc_g/HEAD" ] || return 0
   _sc_c=$_sc_g
@@ -276,7 +282,7 @@ skill_commit() {  # <dir>: SKILL_COMMIT := the commit the checkout holding DIR i
       fi
       ;;
   esac
-  if [[ $_sc_h =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then SKILL_COMMIT=$_sc_h; fi
+  if [[ $_sc_h =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then SKILL_COMMIT=$_sc_h SKILL_CHECKOUT=$GD_TOP; fi
 }
 # SKILL_DIRTY: 1 when a tracked file under the skill's directory differs from
 # SKILL_COMMIT, 0 when none does, empty when that wasn't read. git status,
