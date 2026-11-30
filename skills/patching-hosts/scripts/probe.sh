@@ -5259,12 +5259,82 @@ window_ok() {  # <days>: 30 days of evidence or more
   is_int "${1-}" && [ "$1" -ge 30 ]
 }
 
+# #719: a restart resets the counters an in-use verdict was read from, so
+# after a run's reboot a busy Redis reads "up only 0 days". A reader whose
+# unknown is only that sets UNK_RESET to the unit whose start its evidence
+# counts from. An after reading that names its run (--run) then carries the
+# run's last reading from before that unit's restart, if it read in-use:
+# never dormant, whose 30 days must come from a source a boot doesn't reset
+# (policy.md), and never over a fresh verdict, which is read first.
+UNK_RESET=""
+run_mtime() {  # <var> <path>: its mtime, read as root where the run's 0700 directory needs it
+  local _rm=""
+  file_mtime _rm "$2"
+  if [ -z "$_rm" ]; then
+    capture _rm as_root stat -c %Y -- "$2"
+    case $_rm in '' | *[!0-9]*) _rm="" ;; esac
+  fi
+  printf -v "$1" '%s' "$_rm"
+}
+# The restart is the run's when the unit entered active after one of the
+# run's readings and either before its last one (a held step's restart), or
+# with the boot the run's reboot chain began: this boot started after the
+# chain's time, and the unit before the boot finished starting. A later
+# reboot, or a restart later in the boot, isn't the run's.
+carry_in_use() {  # <name> <unit> <the unit whose start dates the evidence>: CARRY_WHY, CARRY_FROM
+  local out d=$P_ROOT$run step res at rest m bulk="" src="" srcm="" last="" enter ct="" fin how=restart end v
+  local re
+  CARRY_WHY="" CARRY_FROM=""
+  [ -n "$run" ] && [ "$postboot" -eq 0 ] || return 1
+  unit_show "$3" ActiveState ActiveEnterTimestamp || return 1
+  [ "$U_ActiveState" = active ] || return 1
+  case $U_ActiveEnterTimestamp in @[0-9]*) enter=${U_ActiveEnterTimestamp#@} ;; *) return 1 ;; esac
+  is_int "$enter" || return 1
+  capture out as_reader cat -- "$d/steps"
+  [ "$CAP_RC" -eq 0 ] || return 1
+  while read -r step res at rest; do
+    [ -n "$step" ] || continue
+    if [ "$step" = bulk ] && is_int "$at"; then bulk=$at; fi
+    run_mtime m "$d/probe-after-$step.json"
+    [ -n "$m" ] || continue
+    if [ -z "$last" ] || [ "$m" -gt "$last" ]; then last=$m; fi
+    if [ "$m" -lt "$enter" ] && { [ -z "$srcm" ] || [ "$m" -ge "$srcm" ]; }; then src=$step srcm=$m; fi
+  done <<<"$out"
+  [ -n "$bulk" ] && [ -n "$src" ] && [ "$enter" -ge "$bulk" ] || return 1
+  end=$last
+  capture out as_reader cat -- "$d/reboot-chain.unit"
+  if [ "$CAP_RC" -eq 0 ]; then
+    read -r _ ct <<<"$out" || true
+    stamp_epoch ct "${ct//[-:]/}"
+  fi
+  if [ -n "$ct" ] && is_int "$BTIME" && [ "$BTIME" -ge "$ct" ] && [ "$enter" -ge "$BTIME" ]; then
+    capture out systemctl show --timestamp=unix -p FinishTimestamp
+    fin=${out#FinishTimestamp=@}
+    fin=${fin%%[!0-9]*}
+    if is_int "$fin" && [ "$enter" -le "$fin" ]; then how=reboot end=$enter; fi
+  fi
+  [ "$enter" -le "$end" ] || return 1
+  capture out as_reader cat -- "$d/probe-after-$src.json"
+  [ "$CAP_RC" -eq 0 ] || return 1
+  case $out in *'"dormant": ['*) out=${out#*\"dormant\": \[} ;; *) return 1 ;; esac
+  case $out in *"{\"name\": \"$1\", \"unit\": \"$2\", "*) out=${out#*"{\"name\": \"$1\", \"unit\": \"$2\", "} ;; *) return 1 ;; esac
+  re='"verdict": "([a-z-]+)", "evidence": "(([^"\\]|\\.)*)"'
+  [[ $out =~ $re ]] || return 1
+  [ "${BASH_REMATCH[1]}" = in-use ] || return 1
+  v=${BASH_REMATCH[2]}
+  v=${v//\\\\/$'\001'}
+  v=${v//\\\"/\"}
+  v=${v//$'\001'/\\}
+  CARRY_FROM="$run/probe-after-$src.json"
+  CARRY_WHY="in-use before this run's $how ($CARRY_FROM): $v"
+}
+
 # <name> <installed 0|1> <unit> <ports> <ere> <package globs> <workload json>
 # <in-use evidence> <dormant evidence> <why unknown>
 engine() {
   local name=$1 inst=$2 unit=$3 ports=$4 ere=$5 pkgs=$6 wl=$7 inuse=$8 dorm=$9 unk=${10}
-  local e="" disk verdict=unknown why stage="" w x
-  [ "$inst" -eq 1 ] || return 0
+  local e="" disk verdict=unknown why stage="" w x carried=""
+  [ "$inst" -eq 1 ] || { UNK_RESET=""; return 0; }
   unit_disk_state disk "$unit"
   unit_show "$unit" ActiveState || true
   named_by "$ere"
@@ -5286,7 +5356,10 @@ engine() {
     verdict=named why=${dorm:-$unk}
   elif [ -n "$dorm" ]; then
     verdict=dormant why=$dorm
+  elif [ -n "$UNK_RESET" ] && carry_in_use "$name" "$unit" "$UNK_RESET"; then
+    verdict=in-use why="$CARRY_WHY. Now: $unk" carried=$CARRY_FROM
   fi
+  UNK_RESET=""
   jadds e name "$name"
   jadds e unit "$unit"
   jadds e disk "$disk"
@@ -5301,6 +5374,7 @@ engine() {
   jadd e pending_security "$x"
   jadds e verdict "$verdict"
   jaddsn e evidence "$why"
+  jaddsn e carried_from "$carried"
   if [ -n "$stage" ]; then jadds e exception "$stage:$name"; fi
   jpush DORMANT "{$e}"
   if [ "$verdict" = dormant ]; then
@@ -5372,7 +5446,7 @@ read_docker() {
 }
 
 read_postgres() {
-  local inst=0 out p r c online=0 nusr=0 wr=0 window="" reset d db writes own created started sess ses=0 ses_why="" ver name status up="" pg_own="" span_unknown=0 gap="" down="" down_from=""
+  local inst=0 out p r c online=0 nusr=0 wr=0 window="" reset d db writes own created started sess ses=0 ses_why="" ver name status up="" up_unit="" pg_own="" span_unknown=0 gap="" down="" down_from=""
   local -a df=()
   WL="" INUSE="" DORM="" UNK=""
   if have dpkg-query; then
@@ -5466,7 +5540,7 @@ read_postgres() {
           case $c in */online/*)
             IFS=/ read -r ver name _ <<<"$c"
             active_days "postgresql@$ver-$name.service"
-            if is_int "$ACTIVE" && { [ -z "$up" ] || [ "$ACTIVE" -lt "$up" ]; }; then up=$ACTIVE; fi ;;
+            if is_int "$ACTIVE" && { [ -z "$up" ] || [ "$ACTIVE" -lt "$up" ]; }; then up=$ACTIVE up_unit=postgresql@$ver-$name.service; fi ;;
           esac
         done
         WL="{\"databases\": $nusr, \"writes_since_stats_reset\": $wr, \"sessions_since_stats_reset\": $ses}"
@@ -5477,7 +5551,7 @@ read_postgres() {
           if window_ok "$up"; then
             DORM="no database but postgres and the templates, up $up days"
           else
-            UNK="no database but postgres and the templates, but up only ${up:-an unknown number of} days: fewer than 30"
+            UNK="no database but postgres and the templates, but up only ${up:-an unknown number of} days: fewer than 30" UNK_RESET=$up_unit
           fi
         elif [ "$wr" -gt 0 ]; then
           INUSE=${INUSE:-"$wr rows written since the statistics were reset"}
@@ -5586,7 +5660,7 @@ read_redis_engine() {  # <engine> <server package, and its unit's name> <log dir
         elif window_ok "$up"; then
           DORM="no key, and no lookup, expiry, subscription or client but the probe in the $up days it's been up"
         else
-          UNK="no key, but up only ${up:-an unknown number of} days: fewer than 30"
+          UNK="no key, but up only ${up:-an unknown number of} days: fewer than 30" UNK_RESET=$server.service
         fi
       else
         # Unauthenticated, so a Redis that needs a login answers NOAUTH, and

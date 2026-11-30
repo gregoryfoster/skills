@@ -3327,3 +3327,200 @@ def test_post_boot_reads_the_first_start_from_its_timestamps_without_the_journal
     out = host.run("--post-boot")
     checks = {c["check"]: c for c in out["post_boot"]}
     assert checks["service:app-web.service"]["ok"] is ok
+
+
+# --- #719: in-use carried across the run's own restart ---------------------------
+# A restart resets the counters an in-use verdict was read from: after a run's
+# reboot, a busy Redis reads "up only 0 days". An after reading that names its
+# run (--run) carries the run's last in-use reading from before the restart,
+# named, and only for an unknown its restart caused. Never dormant (policy.md).
+
+BUSY = {**REDIS_IDLE, "uptime_in_days": "3", "keyspace_misses": "3789"}
+FRESH = {**REDIS_IDLE, "uptime_in_days": "0"}
+SOURCE = "/" + RUN + "/probe-after-bulk.json"
+
+
+def _iso(t: int) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def _redis_info(host: Host, info: dict | None, enter: int | None = None) -> None:
+    host.cases["redis-cli"] = []
+    host.cases["systemctl"] = [
+        c for c in host.cases["systemctl"] if "redis-server.service" not in c[0]
+    ]
+    props = {"ActiveState": "active"}
+    if enter is not None:
+        props["ActiveEnterTimestamp"] = f"@{enter}"
+    host.show("redis-server.service", **props)
+    if info is None:
+        host.on("redis-cli", "*INFO", "NOAUTH Authentication required.\n")
+    else:
+        host.on(
+            "redis-cli",
+            "*INFO",
+            "".join(f"{k}:{v}\r\n" for k, v in info.items() if v is not None),
+        )
+
+
+def _record(host: Host, step: str, age: int) -> None:
+    """The probe as it reads now, saved as the run's probe-after-STEP.json,
+    written AGE seconds ago."""
+    host.run()
+    p = host.write(f"{RUN}/probe-after-{step}.json", host.result.stdout)
+    os.utime(p, (host.now - age, host.now - age))
+
+
+def _rebooted_run(host: Host, before: dict = BUSY, boot_age: int = 3600) -> int:
+    """A run whose bulk began 4,000 s ago, read 3,800 s ago, and whose reboot
+    chain fired 3,700 s ago. Returns the boot's time."""
+    host.installed("redis-server")
+    _redis_info(host, before)
+    _record(host, "bulk", 3800)
+    host.write(f"{RUN}/steps", f"bulk\tok\t{host.now - 4000}\t286\t1000\n")
+    host.write(f"{RUN}/reboot-chain.unit", f"ph-reboot-x {_iso(host.now - 3700)}\n")
+    boot = host.now - boot_age
+    host.write("proc/stat", f"cpu  1 2 3\nbtime {boot}\n")
+    host.on("systemctl", "show*-p FinishTimestamp*", f"FinishTimestamp=@{boot + 30}\n")
+    return boot
+
+
+def _after(host: Host, *run: str) -> dict:
+    return host.run(*host.refreshed(), "--no-language", *run)
+
+
+def test_an_after_reading_carries_in_use_across_the_runs_reboot(host):
+    boot = _rebooted_run(host)
+    _redis_info(host, FRESH, enter=boot + 5)
+    out = _after(host, "--run", "/" + RUN)
+    d = _dormant(out, "redis")
+    assert d["verdict"] == "in-use"
+    assert d["evidence"].startswith(
+        f"in-use before this run's reboot ({SOURCE}):"
+        " no key now, but 3789 key lookups since it started."
+    )
+    assert "up only 0 days" in d["evidence"]
+    assert d["carried_from"] == SOURCE
+    assert not [i for i in _ids(out) if i.endswith(":redis")]
+
+
+def test_without_its_run_an_after_reading_carries_nothing(host):
+    boot = _rebooted_run(host)
+    _redis_info(host, FRESH, enter=boot + 5)
+    d = _dormant(_after(host), "redis")
+    assert (d["verdict"], d["carried_from"]) == ("unknown", None)
+    assert "up only 0 days" in d["evidence"]
+
+
+@pytest.mark.parametrize(
+    "boot_age, enter_age",
+    [
+        # Restarted later in the boot the run's reboot began: not the run's.
+        (3600, 600),
+        # The boot predates the run's chain, and the restart came after its
+        # last reading: nothing in the run restarted it.
+        (40 * DAY, 600),
+    ],
+    ids=["later-in-the-boot", "after-the-run"],
+)
+def test_a_restart_outside_the_run_carries_nothing(host, boot_age, enter_age):
+    _rebooted_run(host, boot_age=boot_age)
+    _redis_info(host, FRESH, enter=host.now - enter_age)
+    d = _dormant(_after(host, "--run", "/" + RUN), "redis")
+    assert (d["verdict"], d["carried_from"]) == ("unknown", None)
+
+
+def test_a_held_steps_restart_carries_the_reading_before_it(host):
+    # No reboot: the redis step restarted it, between the bulk's reading and
+    # its own.
+    host.installed("redis-server")
+    _redis_info(host, BUSY)
+    _record(host, "bulk", 3800)
+    _redis_info(host, FRESH)
+    _record(host, "redis", 3700)
+    host.write(
+        f"{RUN}/steps",
+        f"bulk\tok\t{host.now - 4000}\t286\t1000\nredis\tok\t{host.now - 3790}\t9\t1000\n",
+    )
+    _redis_info(host, FRESH, enter=host.now - 3750)
+    d = _dormant(_after(host, "--run", "/" + RUN), "redis")
+    assert d["verdict"] == "in-use"
+    assert d["evidence"].startswith(f"in-use before this run's restart ({SOURCE}):")
+
+
+def test_a_run_with_no_bulk_line_carries_nothing(host):
+    boot = _rebooted_run(host)
+    host.write(f"{RUN}/steps", "")
+    _redis_info(host, FRESH, enter=boot + 5)
+    d = _dormant(_after(host, "--run", "/" + RUN), "redis")
+    assert d["verdict"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    "before, verdict",
+    [(REDIS_IDLE, "dormant"), ({**REDIS_IDLE, "pubsub_patterns": None}, "unknown")],
+)
+def test_only_in_use_is_carried(host, before, verdict):
+    # The dormancy rule needs 30 days from a source a boot doesn't reset
+    # (policy.md): a dormant reading before the reboot is never carried.
+    boot = _rebooted_run(host, before=before)
+    _redis_info(host, FRESH, enter=boot + 5)
+    d = _dormant(_after(host, "--run", "/" + RUN), "redis")
+    assert (d["verdict"], d["carried_from"]) == ("unknown", None)
+    assert "up only 0 days" in d["evidence"]
+
+
+@pytest.mark.parametrize(
+    "fresh, verdict, evidence",
+    [
+        ({**FRESH, "db0": "keys=7,expires=0,avg_ttl=0"}, "in-use", "7 keys"),
+        # Not an unknown the restart caused: a login now asked for is a change.
+        (None, "unknown", "needs a login"),
+    ],
+)
+def test_a_fresh_reading_that_disagrees_wins(host, fresh, verdict, evidence):
+    boot = _rebooted_run(host)
+    _redis_info(host, fresh, enter=boot + 5)
+    d = _dormant(_after(host, "--run", "/" + RUN), "redis")
+    assert (d["verdict"], d["carried_from"]) == (verdict, None)
+    assert evidence in d["evidence"]
+
+
+def test_a_postgres_cluster_restarted_by_the_runs_reboot_carries_too(host):
+    # Postgres's "up only" counts from its newest cluster's start, not
+    # postgresql.service's.
+    _postgres(
+        host,
+        [
+            ("app", "9000000", "40", "", "C.UTF-8", "c", "", ""),
+            ("postgres", "7000000", "0", "", "C.UTF-8", "c", "", "0"),
+        ],
+    )
+    host.show("postgresql@16-main.service", ActiveState="active")
+    host.show("postgresql.service", ActiveState="active")
+    _record(host, "bulk", 3800)
+    host.write(f"{RUN}/steps", f"bulk\tok\t{host.now - 4000}\t286\t1000\n")
+    host.write(f"{RUN}/reboot-chain.unit", f"ph-reboot-x {_iso(host.now - 3700)}\n")
+    boot = host.now - 3600
+    host.write("proc/stat", f"cpu  1 2 3\nbtime {boot}\n")
+    host.on("systemctl", "show*-p FinishTimestamp*", f"FinishTimestamp=@{boot + 30}\n")
+    host.cases["psql"] = []
+    host.on(
+        "psql",
+        "*",
+        "\x1f".join(("postgres", "7000000", "0", "", "C.UTF-8", "c", "", "0")) + "\n",
+    )
+    host.cases["systemctl"] = [
+        c for c in host.cases["systemctl"] if "postgresql@16-main" not in c[0]
+    ]
+    host.show(
+        "postgresql@16-main.service",
+        ActiveState="active",
+        ActiveEnterTimestamp=f"@{boot + 8}",
+    )
+    d = _dormant(_after(host, "--run", "/" + RUN), "postgres")
+    assert d["verdict"] == "in-use"
+    assert d["evidence"].startswith(
+        f"in-use before this run's reboot ({SOURCE}): 40 rows written"
+    )
+    assert "up only 0 days" in d["evidence"]
