@@ -7,6 +7,7 @@ and meets length/format constraints. No API calls required.
 import re
 
 import pytest
+import yaml
 
 from tests.utils.skill_loader import Skill, all_skills
 
@@ -103,3 +104,65 @@ class TestBody:
             f"SKILL.md body is {line_count} lines; consider moving detail to references/"
             " (spec guideline: <= 500 lines)"
         )
+
+
+def _frontmatter_text(skill: Skill) -> str:
+    text = skill.skill_file.read_text(encoding="utf-8")
+    m = re.match(r"---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
+    assert m, "no frontmatter block"
+    return m.group(1)
+
+
+def _cut_scalars(fm: str, path: str = "") -> list[str]:
+    """Each frontmatter scalar that a YAML comment cut short (#709).
+
+    In a plain scalar, " #" starts a comment, so `triggers: a, I finished #N, b`
+    parses as "a, I finished". The parsed length can't tell: a quoted value
+    with \\" escapes parses shorter than its line with nothing lost. The node's
+    own span can: whatever follows a scalar on its last line is a comment YAML
+    dropped. A block scalar (| or >) holds no comment, and its span ends on
+    the next line, so it is skipped.
+    """
+    out: list[str] = []
+
+    def walk(node: yaml.Node, where: str) -> None:
+        if isinstance(node, yaml.MappingNode):
+            for k, v in node.value:
+                walk(v, f"{where}.{k.value}" if where else k.value)
+        elif isinstance(node, yaml.SequenceNode):
+            for i, v in enumerate(node.value):
+                walk(v, f"{where}[{i}]")
+        elif isinstance(node, yaml.ScalarNode) and node.style not in ("|", ">"):
+            end = node.end_mark.index
+            rest = fm[end:].split("\n", 1)[0]
+            if rest.strip():
+                out.append(f"{where}: {rest.strip()!r} follows the value")
+
+    walk(yaml.compose(fm), path)
+    return out
+
+
+class TestFrontmatterNotCutByComments:
+    """A value YAML cut at " #" loads short in every consumer's listing (#709)."""
+
+    def test_no_scalar_is_cut_by_a_comment(self, skill):
+        cut = _cut_scalars(_frontmatter_text(skill))
+        assert not cut, (
+            "frontmatter value cut by a YAML comment; quote it, or use a folded"
+            " scalar: " + "; ".join(cut)
+        )
+
+    @pytest.mark.parametrize(
+        "fm, want",
+        [
+            ("description: a, I finished #N, b\n", ["description"]),
+            ("metadata:\n  triggers: x, I finished #N, y\n", ["metadata.triggers"]),
+            ('description: "a \\"q\\" b"\n', []),
+            ('description: "a, I finished #N, b"\n', []),
+            ("description: >-\n  a, I finished #N,\n  b\n", []),
+            ("description: a\n  b #c\n", ["description"]),
+            ("description: C#5 and v#2\n", []),
+        ],
+    )
+    def test_the_guard_reads_the_span(self, fm, want):
+        assert [c.split(":", 1)[0] for c in _cut_scalars(fm)] == want
