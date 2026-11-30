@@ -269,3 +269,20 @@ def test_cr2968_a_note_that_is_only_a_separator_is_refused():
             REPO,
             NOW,
         )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- [x] #5 t &#183; not&nbsp;planned",
+        "- [x] #5 t · not\xa0planned",
+        "- [x] #5 t · not\tplanned",
+        "- [x] #5 t · not  planned",
+        "- [x] #5 t · out&nbsp;of&#32;epic: moved",
+    ],
+    ids=["nbsp-entity", "nbsp", "tab", "two-spaces", "out-of-epic"],
+)
+def test_cr2969_a_disposition_reads_through_any_white_space(line):
+    """GitHub shows "not&nbsp;planned" as "not planned" after the field's "·"
+    [measured], and a tab or two spaces render as one space."""
+    assert ee.item_state(line) == "disposed"

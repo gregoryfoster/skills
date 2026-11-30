@@ -1319,8 +1319,10 @@ def counts(lines: list[str]) -> dict[str, int]:
 # via #475): a field that is one of these phrases, or starts with one and then
 # punctuation, as "not planned: superseded" or "out of epic (moved)". A phrase
 # going on in words, "out of epic follow-up #20 filed", is text (CR 1489).
+# Its words are apart by any white space, which GitHub shows as one space:
+# "not&nbsp;planned" reads "not planned" (CR 2969).
 DISPOSITION_RE = re.compile(
-    r"[*_]*(?:not planned|out of epic)[*_]*(?:$|\s*[:;,.)(—–-])", re.I
+    r"[*_]*(?:not\s+planned|out\s+of\s+epic)[*_]*(?:$|\s*[:;,.)(—–-])", re.I
 )
 # A field starts after a " · ": a "·" with no space before it is text (CR 1488).
 FIELD_SEP_RE = re.compile(r"\s+·\s*")
