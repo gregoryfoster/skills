@@ -10,7 +10,9 @@ a workflow-level green read as a pass while a required job hadn't run;
 on the default branch unseen for about ten weeks. So this reads every job,
 works out which jobs the push should have run from the workflows' own YAML,
 reads `conclusion` only on a completed job, and reports each active
-workflow's latest run on the branch, whatever its event.
+workflow's latest run on the branch, whatever its event. A job a gate job's
+output skipped is no pass until the evidence the gate relied on is read
+(gregoryfoster/skills#724).
 """
 
 from __future__ import annotations
@@ -83,7 +85,7 @@ what it reads:
 
 output (JSON on stdout):
   rows: one per job, {target, workflow, job, sha, status, conclusion, url,
-  event, branch, superseded, expected}. branch is the run's: only a push run
+  event, branch, run_id, superseded, expected}. branch is the run's: only a push run
   on --branch counts for an expected job. superseded is true for a job of a
   run that a later run of the same workflow, event and branch replaced, such
   as an earlier nightly on an idle tip: shown, never judged. advisory is
@@ -96,12 +98,31 @@ output (JSON on stdout):
   others, which are read, not predicted.
   missing: each expected job with no check run on --sha, {workflow, job}.
   unmatched: expected jobs whose name is an expression this can't evaluate.
+  skips: each run where a gate job succeeded and jobs whose `if:` reads its
+    output (needs.<gate>.outputs.*), or that need such a job, were skipped:
+    {target, workflow, run_id, sha, event, branch, gate, skipped, ran,
+    evidence, reasons}. Such a skip says the work was proven elsewhere, so
+    the proof is read, the cheapest first:
+      same-commit  each skipped job passed on this commit in another run of
+                   the workflow, such as a schedule's or a dispatch's
+      tested-tree  the commit is a merge M, and a pull_request run of the
+                   workflow from this repo, on M's second parent, concluded
+                   success with every job passing but the gate, the skipped
+                   jobs among them, and a step named `tested tree <tree>`
+                   equal to M's tree (#537 step 11's rule)
+    evidence is null when neither holds, and reasons say why. Jobs partly
+    skipped and partly run behind one gate are never a pass. A job skipped
+    by an `if:` that reads no gate's output is conditional, as before.
   verdict, the first that holds (because names the jobs behind it):
     red         a completed job concluded failure, cancelled, timed_out,
                 action_required, startup_failure or stale
     pending     a job isn't completed yet; re-run, or pass --wait
     incomplete  an expected job never ran, or a name couldn't be matched
-    green       every job completed, and none of those
+    skipped-on-evidence
+                a skip in skips has no evidence that holds: not a pass;
+                read the proof the gate relied on by hand, or re-run the jobs
+    green       every job completed, and none of those; because names each
+                skip's evidence, and is empty when there was no such skip
   changed_files: how many files GitHub's compare listed, 300 at most: at 300,
   a filtered workflow is "conditional", since GitHub filters on those only.
   warnings: what limited the reading, such as a filter over 300 files.
@@ -369,6 +390,7 @@ def check_rows(repo: str, sha: str, target: str) -> list[dict]:
                 run.get("event"),
                 sha,
                 run.get("head_branch"),
+                run.get("id"),
             )
         )
         k = (run.get("path"), run.get("event"), run.get("head_branch"))
@@ -383,6 +405,7 @@ def job_row(
     event: str | None,
     sha: str,
     branch: str | None = None,
+    run_id: int | None = None,
 ) -> dict:
     status = c.get("status")
     return {
@@ -399,6 +422,9 @@ def job_row(
         # The branch the run was for: a push run on another branch, at the
         # same SHA, doesn't stand for the branch's own (CR 2258).
         "branch": branch,
+        # The workflow run the job belongs to: a gate job and the jobs its
+        # output skipped are read together, by run (#724).
+        "run_id": run_id,
         # A later run of the same workflow, event and branch replaced it:
         # shown, never judged (CR 2260).
         "superseded": False,
@@ -485,6 +511,7 @@ def latest_on_branch(
                     latest.get("event"),
                     latest.get("head_sha"),
                     latest.get("head_branch"),
+                    latest.get("id"),
                 )
             )
     return rows
@@ -573,8 +600,261 @@ def judge(
     return missing, unmatched
 
 
+# ---------------------------------------------------------------- skips (#724)
+
+# A job's `if:` reading another job's output: `needs.gate.outputs.x`, or the
+# index form `needs['gate'].outputs.x`.
+GATE_OUTPUT_RE = re.compile(
+    r"""\bneeds\s*(?:\.\s*([A-Za-z_][\w-]*)|\[\s*['"]([^'"]+)['"]\s*\])\s*\.\s*outputs\b"""
+)
+# The step a tested-tree rule reads: `tested tree <tree sha>` (#537 step 11,
+# archiver's scripts/ci_tested.sh).
+TREE_STEP = "tested tree "
+# Passing pull_request runs read, newest first, as archiver's rule reads them.
+TREE_CANDIDATES = 3
+
+
+def gates(doc: dict) -> tuple[dict[str, str], set[str]]:
+    """Each job a gate job's output can skip, key to the gate's key, and the
+    ones that read the output themselves. A job reads it when its own `if:`
+    names needs.<gate>.outputs and <gate> is among its needs; a job needing
+    such a job is skipped with it. GitHub's API returns no job's outputs, so
+    the expression is what says a skip rests on one."""
+    jobs = {
+        str(k): v for k, v in (doc.get("jobs") or {}).items() if isinstance(v, dict)
+    }
+    gated: dict[str, str] = {}
+    for key, job in jobs.items():
+        needs = set(as_list(job.get("needs")))
+        for dot, index in GATE_OUTPUT_RE.findall(str(job.get("if", ""))):
+            if (dot or index) in needs:
+                gated[key] = dot or index
+                break
+    readers = set(gated)
+    grew = True
+    while grew:
+        grew = False
+        for key, job in jobs.items():
+            if key in gated:
+                continue
+            for need in as_list(job.get("needs")):
+                if need in gated:
+                    gated[key] = gated[need]
+                    grew = True
+                    break
+    return gated, readers
+
+
+def job_key(names: dict[str, str], check_name: str) -> str | None:
+    """The workflow job a check run is, by its name, as judge() matches."""
+    for key, name in names.items():
+        prefix = name_prefix(name)
+        if prefix is not None and runs_as(check_name, prefix, prefix == name):
+            return key
+    return None
+
+
+def find_skips(rows: list[dict], docs_for) -> list[dict]:
+    """Each run in which a gate job succeeded and jobs its output decides were
+    skipped: the work was proven elsewhere, and isn't a pass until that proof
+    is read. One entry per run and gate, the first target that showed it."""
+    runs: dict[tuple, list[dict]] = {}
+    for r in rows:
+        if r["superseded"] or r["advisory"] or not r["workflow"] or not r["run_id"]:
+            continue
+        runs.setdefault((r["workflow"], r["run_id"]), []).append(r)
+    order = ("sha", "main", "main-latest")
+    out = []
+    for (wf, run_id), members in runs.items():
+        # The tip's run is read as "main" and again as "main-latest": the
+        # first target that showed it stands for it.
+        first = min(members, key=lambda m: order.index(m["target"]))
+        members = [m for m in members if m["target"] == first["target"]]
+        if not any(m["conclusion"] == "skipped" for m in members):
+            continue
+        doc = docs_for(members[0]["sha"]).get(wf)
+        if not doc:
+            continue
+        gated, readers = gates(doc)
+        names = display_names(doc)
+        keyed = [(job_key(names, m["job"] or ""), m) for m in members]
+        for gate in sorted(set(gated.values())):
+            gate_rows = [m for k, m in keyed if k == gate]
+            if not gate_rows or any(m["conclusion"] != "success" for m in gate_rows):
+                continue  # a gate that failed is red; one that didn't run decided nothing
+            skipped = [
+                m
+                for k, m in keyed
+                if gated.get(k) == gate and m["conclusion"] == "skipped"
+            ]
+            if not skipped:
+                continue
+            ran = [
+                m
+                for k, m in keyed
+                if k in readers and gated[k] == gate and m["conclusion"] != "skipped"
+            ]
+            out.append(
+                {
+                    "target": first["target"],
+                    "workflow": wf,
+                    "run_id": run_id,
+                    "sha": first["sha"],
+                    "event": first["event"],
+                    "branch": first["branch"],
+                    "gate": gate_rows[0]["job"],
+                    "skipped": sorted({m["job"] for m in skipped}),
+                    "ran": sorted({m["job"] for m in ran}),
+                    "evidence": None,
+                    "reasons": [],
+                }
+            )
+    return out
+
+
+def same_commit(skip: dict, rows: list[dict]) -> dict | None:
+    """Each skipped job passed on the same commit in another run of the same
+    workflow, such as a schedule's or a dispatch's: the job's own pass."""
+    found = []
+    for job in skip["skipped"]:
+        hit = next(
+            (
+                r
+                for r in rows
+                if not r["superseded"]
+                and r["sha"] == skip["sha"]
+                and r["workflow"] == skip["workflow"]
+                and r["run_id"] not in (None, skip["run_id"])
+                and runs_as(r["job"] or "", job, True)
+                and r["conclusion"] == "success"
+            ),
+            None,
+        )
+        if hit is None:
+            skip["reasons"].append(
+                f"{job} didn't pass on {skip['sha'][:12]} in another run of"
+                f" {skip['workflow']}"
+            )
+            return None
+        found.append(hit)
+    return {
+        "kind": "same-commit",
+        "runs": sorted({r["run_id"] for r in found}),
+        "url": found[0]["url"],
+        "event": found[0]["event"],
+    }
+
+
+def tested_tree(repo: str, skip: dict, commit_of) -> dict | None:
+    """#537 step 11's rule, as archiver's scripts/ci_tested.sh states it: the
+    commit M is a merge, and a pull_request run of the same workflow, from
+    this repo, on M's second parent, concluded success with every job passing
+    but the gate (skipped there), the skipped jobs among them, and a job's
+    step named `tested tree <tree>` equal to M's tree. A PR run re-run to red
+    since the merge no longer counts: its conclusion is the latest attempt's."""
+    commit = commit_of(skip["sha"])
+    parents = [p.get("sha") for p in commit.get("parents") or []]
+    tree = ((commit.get("commit") or {}).get("tree") or {}).get("sha")
+    if len(parents) != 2 or not tree:
+        skip["reasons"].append(
+            f"{skip['sha'][:12]} isn't a merge, so no pull request's run tested it"
+        )
+        return None
+    head = parents[1]
+    candidates = sorted(
+        (
+            r
+            for r in pages(
+                f"repos/{repo}/actions/runs?head_sha={head}&event=pull_request",
+                f"listing the pull request runs on {head[:12]}",
+                "workflow_runs",
+            )
+            if r.get("event") == "pull_request"
+            and r.get("head_sha") == head
+            and str(r.get("path") or "").split("@", 1)[0] == skip["workflow"]
+            and str((r.get("head_repository") or {}).get("full_name") or "").lower()
+            == repo.lower()
+            and r.get("status") == "completed"
+            and r.get("conclusion") == "success"
+        ),
+        key=lambda r: int(r.get("id") or 0),
+        reverse=True,
+    )[:TREE_CANDIDATES]
+    if not candidates:
+        skip["reasons"].append(
+            f"no passing pull_request run of {skip['workflow']} from {repo} on"
+            f" {head[:12]}, the head {skip['sha'][:12]} merged"
+        )
+        return None
+    for run in candidates:
+        jobs = list(
+            pages(
+                f"repos/{repo}/actions/runs/{run['id']}/jobs",
+                f"listing the jobs of run {run['id']}",
+                "jobs",
+            )
+        )
+        why = tree_verdict(jobs, skip, tree)
+        if why is None:
+            return {
+                "kind": "tested-tree",
+                "runs": [run["id"]],
+                "url": run.get("html_url"),
+                "event": "pull_request",
+                "tree": tree,
+            }
+        skip["reasons"].append(f"pull_request run {run['id']}: {why}")
+    return None
+
+
+def tree_verdict(jobs: list[dict], skip: dict, tree: str) -> str | None:
+    """Why a pull_request run's jobs aren't the evidence, or None when they are."""
+    bad = [
+        f"{j.get('name')} ({j.get('conclusion') or j.get('status')})"
+        for j in jobs
+        if j.get("conclusion")
+        not in (
+            ("success", "skipped") if j.get("name") == skip["gate"] else ("success",)
+        )
+    ]
+    if bad:
+        return "jobs " + ", ".join(bad)
+    names = [str(j.get("name") or "") for j in jobs]
+    absent = [s for s in skip["skipped"] if not any(runs_as(n, s, True) for n in names)]
+    if absent:
+        return "no " + ", ".join(absent) + " in the run"
+    stated = [
+        str(s.get("name"))[len(TREE_STEP) :].strip()
+        for j in jobs
+        for s in j.get("steps") or []
+        if str(s.get("name") or "").startswith(TREE_STEP)
+    ]
+    if not stated:
+        return f"no job states a tested tree (a step named '{TREE_STEP}<sha>')"
+    if tree not in stated:
+        return f"tested tree {stated[0][:12]}, not {tree[:12]}"
+    return None
+
+
+def read_evidence(repo: str, skips: list[dict], rows: list[dict], commit_of) -> None:
+    """Fill each skip's evidence, the cheapest first, or its reasons."""
+    for skip in skips:
+        if skip["ran"]:
+            skip["reasons"].append(
+                f"behind the same gate, {', '.join(skip['ran'])} ran and"
+                f" {', '.join(skip['skipped'])} skipped: never a pass (#724)"
+            )
+            continue
+        skip["evidence"] = same_commit(skip, rows) or tested_tree(repo, skip, commit_of)
+        if skip["evidence"]:
+            skip["reasons"] = []
+
+
 def verdict(
-    rows: list[dict], missing: list[dict], unmatched: list[dict]
+    rows: list[dict],
+    missing: list[dict],
+    unmatched: list[dict],
+    skips: list[dict] | None = None,
 ) -> tuple[str, list[str]]:
     """The verdict, and the jobs behind it, so a red from a managed run such
     as Dependabot's (event "dynamic") reads as that, not as the child's."""
@@ -596,7 +876,31 @@ def verdict(
             for ms, why in ((missing, "never ran"), (unmatched, "name not matched"))
             for m in ms
         ]
-    return "green", []
+
+    def skip_name(s: dict) -> str:
+        return (
+            f"{s['target']}: {s['workflow']} / {', '.join(s['skipped'])} skipped"
+            f" by {s['gate']}'s output ({s['event']})"
+        )
+
+    skips = skips or []
+    unproven = [s for s in skips if s["evidence"] is None]
+    if unproven:
+        return "skipped-on-evidence", [
+            f"{skip_name(s)}: no evidence holds: {'; '.join(s['reasons'])}"
+            for s in unproven
+        ]
+    return "green", [
+        f"{skip_name(s)}: proven by {s['evidence']['event']} run"
+        f" {', '.join(str(i) for i in s['evidence']['runs'])}"
+        + (
+            f", tested tree {s['evidence']['tree'][:12]}"
+            if s["evidence"].get("tree")
+            else ", the same jobs passing on this commit"
+        )
+        + f" ({s['evidence']['url']})"
+        for s in skips
+    ]
 
 
 # ---------------------------------------------------------------- main
@@ -630,13 +934,33 @@ def read_once(
         rows += check_rows(a.repo, report["main_sha"], "main")
     rows += latest_on_branch(a.repo, report["branch"], warnings, listing)
     missing, unmatched = judge(expected, rows, report["branch"])
+    docs_at = {report["sha"]: docs}
+
+    def docs_for(sha: str) -> dict:
+        # A tip's run reads its own commit's workflows, fetched only for a skip.
+        if sha not in docs_at:
+            docs_at[sha] = workflows_at(a.repo, sha, warnings)
+        return docs_at[sha]
+
+    commits: dict[str, dict] = {}
+
+    def commit_of(sha: str) -> dict:
+        if sha not in commits:
+            commits[sha] = gh_json(
+                ["api", f"repos/{a.repo}/commits/{sha}"], f"reading {sha[:12]}"
+            )
+        return commits[sha]
+
+    skips = find_skips(rows, docs_for)
+    read_evidence(a.repo, skips, rows, commit_of)
     report.update(
         rows=rows,
         missing=missing,
         unmatched=unmatched,
+        skips=skips,
         warnings=warnings,
     )
-    report["verdict"], report["because"] = verdict(rows, missing, unmatched)
+    report["verdict"], report["because"] = verdict(rows, missing, unmatched, skips)
     for r in rows:
         if r["advisory"] and not r["superseded"]:
             state = r["conclusion"] if r["status"] == "completed" else r["status"]
