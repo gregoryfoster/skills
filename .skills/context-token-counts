@@ -210,7 +210,7 @@
 8357 2962 skills/patching-hosts/references/impact.md
 23351 8378 skills/patching-hosts/references/knob.md
 22518 8134 skills/patching-hosts/references/policy.md
-11208 4392 skills/patching-hosts/references/process-log.md
+11383 4461 skills/patching-hosts/references/process-log.md
 1415 482 skills/patching-hosts/references/process-log/2026/2026-09-21-broker.md
 1191 415 skills/patching-hosts/references/process-log/2026/2026-09-22-archiver.md
 1816 660 skills/patching-hosts/references/process-log/2026/2026-09-26-archiver.md
@@ -258,7 +258,8 @@
 4725 1831 skills/patching-hosts/references/process-log/2026/2026-11-20-address-validator.md
 5299 2156 skills/patching-hosts/references/process-log/2026/2026-11-20-wslcb-licensing-tracker.md
 6076 2333 skills/patching-hosts/references/process-log/2026/2026-11-24-co-processor.md
-15177 6175 skills/patching-hosts/references/process-log/2026/index.md
+5745 2153 skills/patching-hosts/references/process-log/2026/2026-11-26-broker.md
+15547 6326 skills/patching-hosts/references/process-log/2026/index.md
 12985 4586 skills/patching-hosts/references/pruning.md
 22063 8216 skills/patching-hosts/references/readings.md
 11928 4437 skills/patching-hosts/references/reboot-and-record.md
