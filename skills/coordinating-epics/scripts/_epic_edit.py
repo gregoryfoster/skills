@@ -243,13 +243,14 @@ body size:
 MARKER = r"(?:[-*+]|[0-9]{1,9}[.)])"
 BOX_RE = re.compile(r"^(?P<indent>\s*)(?P<marker>" + MARKER + r") \[(?P<mark>[ xX])\] ")
 # GitHub links "pre-#348" and "ver.#3" as this repo's #348 and #3, so a "-" or
-# "." before the "#" is prose (#401). A "/" isn't: ref_text turns only GitHub
-# issue URLs into refs, and "https://example.com/a/#7" renders as a plain link.
+# "." before the "#" is prose (#401), and so is a "/": "word/#83" links #83
+# (#691). A URL's fragment names nothing because ref_text reads the URL as one
+# mark first: "https://example.com/a/#7" renders as a plain link.
 # GitHub's classes are ASCII (#417): an owner is letters, digits and inner
 # hyphens, so "v.o/r#5" and "-o/r#5" link o/r#5; a name stops at "é", so
 # "o/ré#5" links this repo's #5, as "é#5" does; "#٥" links nothing. The
 # closing \b stays Unicode: "#5é" links nothing either.
-NOT_IN_WORD = r"(?<![A-Za-z0-9_/])"
+NOT_IN_WORD = r"(?<![A-Za-z0-9_])"
 OWNER_REPO = r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+"
 REF_PAT = NOT_IN_WORD + r"(?:(?P<repo>" + OWNER_REPO + r"))?#(?P<num>[0-9]+)\b"
 REF_RE = re.compile(REF_PAT)
@@ -335,6 +336,14 @@ ANGLED_ISSUE_URL_RE = re.compile(r"<" + _ISSUE_URL + r"[^<>\s]*>")
 # The fragment goes with it, as with the angled form, or "…#issuecomment-1, #6"
 # would hide the bare #6 from the lint (CR 311).
 BARE_ISSUE_URL_RE = re.compile(r"(?<![\w/<])" + _ISSUE_URL + r"(?:#[\w-]*)?")
+# GitHub's autolinks (#691): a bare "http(s)://" in any case or a lowercase
+# "www." that no ASCII letter stands before, to white space or "<", and an
+# <angled> http(s) or mailto one; "<ftp://…>" renders as text [each measured
+# with gh api markdown, 2026-11-30]. ref_text reads each as one mark, so its
+# fragment names nothing. GitHub also checks the host, which this doesn't:
+# "https://#5" reads no ref where GitHub links it, an under-read, accepted.
+BARE_URL_RE = re.compile(r"(?<![A-Za-z])(?:(?i:https?)://|www\.)[^\s<]*")
+ANGLED_URL_RE = re.compile(r"<(?i:https?|mailto):[^<>\s]*>")
 # Wider than OWNER_REPO on purpose: it picks the links to resolve, and a
 # ".../v.o/r/issues/5#issuecomment-N" that 404s is a finding (CR 335).
 COMMENT_LINK_RE = re.compile(
@@ -718,7 +727,8 @@ def ref_text(line: str, entities: bool = True) -> str:
     and `[plan](docs/plan.md#2-steps)` or `[s](#3-rescan)` holds no ref (CR 247).
     GitHub doesn't autolink inside link text, so `[see #5](doc)` holds none
     either (CR 271). Reference-style links (`[text][id]`) aren't resolved: their
-    text reads as plain text. A bare or <angled> issue URL is its ref (CR 288).
+    text reads as plain text. A bare or <angled> issue URL is its ref (CR 288);
+    any other URL GitHub autolinks is one neutral mark, like a link (#691).
 
     Entities are decoded last (#671). A decoded character is text, never
     markup: "&#91;#57&#93;(url)" makes no link, and #57 is linked. For the
@@ -740,8 +750,32 @@ def ref_text(line: str, entities: bool = True) -> str:
         return f"{m.group('repo')}#{m.group('num')}"
 
     line = MD_LINK_RE.sub(sub, line)
-    line = BARE_ISSUE_URL_RE.sub(as_ref, ANGLED_ISSUE_URL_RE.sub(as_ref, line))
+    line = ANGLED_URL_RE.sub(LINK_MARK, ANGLED_ISSUE_URL_RE.sub(as_ref, line))
+    line = BARE_URL_RE.sub(LINK_MARK, BARE_ISSUE_URL_RE.sub(as_ref, line))
     return decode_entities(line) if entities else line
+
+
+def outside_links(text: str, fn) -> str:
+    """fn applied to each stretch of text outside a link and a URL ref_text marks.
+
+    So a title's ref can be rewritten without reaching into a URL's fragment
+    or a link's target (#691).
+    """
+    spans = sorted(
+        (m.start(), m.end())
+        for rx in (MD_LINK_RE, ANGLED_URL_RE, BARE_URL_RE)
+        for m in rx.finditer(text)
+    )
+    out, last = [], 0
+    for start, end in spans:
+        if start >= last:
+            out.append(fn(text[last:start]))
+            out.append(text[start:end])
+            last = end
+        elif end > last:
+            out.append(text[last:end])
+            last = end
+    return "".join(out) + fn(text[last:])
 
 
 # Each ref after a line's lead that continues its subject (#662): a "+", ",",
@@ -1044,11 +1078,16 @@ def clean_title(title: str, child: str | None, host: str) -> str:
     """
     t = " ".join(title.split()).replace("·", "-")
     t = dash_entity_dots(t)
-    t = SHORT_REF_RE.sub(lambda m: f"`{m.group('ref')}`", t)
+    t = outside_links(t, lambda s: SHORT_REF_RE.sub(lambda m: f"`{m.group('ref')}`", s))
     if child and child.lower() != host.lower():
-        t = REF_RE.sub(
-            lambda m: m.group(0) if m.group("repo") else f"{child}#{m.group('num')}",
+        t = outside_links(
             t,
+            lambda s: REF_RE.sub(
+                lambda m: (
+                    m.group(0) if m.group("repo") else f"{child}#{m.group('num')}"
+                ),
+                s,
+            ),
         )
     return t
 

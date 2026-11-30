@@ -233,14 +233,12 @@ def test_671_an_entity_inside_an_issue_urls_path_is_an_accepted_under_read(line)
 @pytest.mark.parametrize(
     "line", ["see foo&#47;#15", "see foo&sol;#15", "see foo&#x2f;#15"]
 )
-def test_cr2418_a_slash_an_entity_spells_reads_as_a_slash_does(line):
-    """CR 2418, an accepted limit. GitHub links #15 here, as it links the
-    plain "foo/#15" [measured]. The readers skip a ref after a "/", which is
-    right inside a URL and an under-read outside one. That gap is older than
-    #671 and is its own issue to file. At the base the entity form was read,
-    by accident: the ";" stood before the "#". Decoded, it reads as the plain
-    form does, so --account can now call #15 unlisted."""
-    assert ee.refs_in([line], REPO) == ee.refs_in(["see foo/#15"], REPO) == set()
+def test_691_a_ref_after_a_slash_an_entity_spells_is_read_as_after_a_plain_one(line):
+    """GitHub links #15 here, as it links the plain "foo/#15" [measured]. CR
+    2418 pinned both as unread: the readers skipped a ref after a "/". #691
+    read it where GitHub links it, so both sides of this assertion changed
+    together, and the entity form reads as the plain form still does."""
+    assert ee.refs_in([line], REPO) == ee.refs_in(["see foo/#15"], REPO) == {k(15)}
 
 
 # ---------------------------------------------------------------- leads

@@ -2069,14 +2069,15 @@ def test_a_ref_after_a_hyphen_or_dot_is_this_repos(text, refs, short):
     "text, refs",
     [
         ("pre-other/repo#5", {"pre-other/repo#5"}),
-        ("see x/#12", set()),
+        ("see x/#12", {"acme/widgets#12"}),
     ],
     ids=["owner-hyphen", "slash"],
 )
-def test_a_hyphen_in_an_owner_and_a_slash_stay_as_they_were(text, refs):
+def test_a_hyphen_in_an_owner_joins_it_and_a_slash_is_prose(text, refs):
     """#401, measured: a hyphen before owner/repo joins the owner, as GitHub reads
-    it. GitHub links x/#12, but REF_PAT doesn't read it, so another URL's fragment
-    can't read as a ref: an accepted limit (CR 329)."""
+    it. GitHub links x/#12. REF_PAT didn't read it, so a URL's fragment couldn't
+    read as a ref: CR 329's accepted limit. #691 lifted it: ref_text reads a URL
+    as one mark, so a "/" outside one is prose, as a "-" is."""
     assert ee.refs_in([text], REPO) == refs
 
 
