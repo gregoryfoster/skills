@@ -1496,7 +1496,7 @@ def test_a_quoted_deploy_line_masks_its_secrets(host, line, quoted):
         (
             "deploy/redis.conf",
             'masterauth "zq9conf2 x" # redis',
-            'masterauth "<redacted>" # redis',
+            "masterauth <redacted> # redis",
         ),
         (
             "deploy/app.service",

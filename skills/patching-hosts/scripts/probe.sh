@@ -5105,13 +5105,15 @@ word_ere() {  # <var> <ere>: VAR := an ERE matching <ere> only where it begins a
 # A quoted line's secrets, masked (CR 2158): the probe names a secret, never
 # its value (SP_RE), and evidence lands in run records and issues. A URL's
 # user and password, a credential assignment's value, and a password flag's
-# argument (redis-cli -a) read as <hidden>.
+# argument (redis-cli -a) read as <redacted>. The floor under the name rule
+# in quote_line (#726): it alone hides -a's and --auth's value, a URL's
+# user, and a name that starts with a secret's word.
 MASK_RE=(
   '([A-Za-z][A-Za-z0-9+.-]*://)[^/@[:space:]<][^/@[:space:]]*@'
   '((password|passwd|secret|token|api_?key|auth_?key)[A-Za-z_]*[[:space:]]*[=:][[:space:]]*)[^[:space:]<][^[:space:]]*'
   '((^|[[:space:]])(-a|--pass|--password|--requirepass|--auth)([[:space:]]+|=))[^[:space:]<-][^[:space:]]*'
 )
-MASK_TO=('<hidden>@' '<hidden>' '<hidden>')
+MASK_TO=('<redacted>@' '<redacted>' '<redacted>')
 mask_secrets() {  # <var> <text>
   local _ms=$2 _mi _nc=0
   if shopt -q nocasematch; then _nc=1; fi
@@ -5126,12 +5128,39 @@ mask_secrets() {  # <var> <text>
   printf -v "$1" '%s' "$_ms"
 }
 
-# A line quoted as evidence: its secrets masked, trimmed, and cut at 160
-# characters.
+# A line quoted as evidence: trimmed, redacted by the name rule the backup
+# log uses (#726), then masked, and cut at 160 characters. Two forms of a
+# deploy/ file come first. A unit's Key= whose key isn't a secret's is set
+# aside, so Environment=REDIS_PASS=x reads as the assignment it holds. A
+# line whose first word is a secret's name, with a value after it, is a
+# config file's directive (requirepass x), read as its option. The rule
+# joins words by one space, so a line it hides nothing in stays as written.
+QL_KEY_RE='^[[:alpha:]][[:alnum:]]*='
+QL_DIRECTIVE_RE='^[[:alpha:]][[:alnum:]_.-]*$'
 quote_line() {  # <var> <line>
-  local _ql
-  mask_secrets _ql "$2"
+  local _ql=$2 _qk="" _qd="" _qr _qj _qo
+  local -a _qw=()
   _ql=${_ql#"${_ql%%[![:space:]]*}"}
+  if [[ $_ql =~ $QL_KEY_RE ]]; then
+    _qk=${BASH_REMATCH[0]}
+    if secret_env_name "${_qk%=}"; then _qk=""; else _ql=${_ql:${#_qk}}; fi
+  fi
+  # The words as read, joined as the rule joins them: what it shows of a
+  # line it hides nothing in.
+  read -r -a _qw <<<"$_ql" || true
+  _qo=${_qw[*]-}
+  redact_url_spans _qr "$_ql"
+  read -r -a _qw <<<"$_qr" || true
+  if [ -z "$_qk" ] && [ "${#_qw[@]}" -gt 1 ] && [[ ${_qw[0]} =~ $QL_DIRECTIVE_RE ]] &&
+    secret_arg_name "${_qw[0]}"; then
+    _qd=-- _qw[0]=--${_qw[0]}
+  fi
+  RW_QUOTE=""
+  redact_words _qj ${_qw[@]+"${_qw[@]}"}
+  redact_pairs _qj "$_qj"
+  _qj=${_qj#"$_qd"}
+  if [ "$_qj" != "$_qo" ]; then _ql=$_qj; fi
+  mask_secrets _ql "$_qk$_ql"
   if [ "${#_ql}" -gt 160 ]; then _ql="${_ql:0:157}..."; fi
   printf -v "$1" '%s' "$_ql"
 }
