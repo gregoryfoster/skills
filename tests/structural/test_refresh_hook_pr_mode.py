@@ -7,10 +7,11 @@ pushes `skills/submodule-refresh` and keeps one PR open, which later sessions
 update. Absent or `direct`: today's behaviour, byte for byte.
 
 The mechanism (managing-skills references/auto-refresh-hook/pr-mode.md):
-- the refresh runs in place as today, under the in-progress marker; the bump
-  is recorded in a commit built on `@{u}` in a private index, and the content
-  goes back to the recorded pointer BEFORE any network call, so local `main`
-  never moves and the checkout's content always equals its pointer;
+- the refresh runs under the in-progress marker and, since #727, fetches
+  only: the bump is recorded in a commit built on `@{u}` in a private index,
+  never checked out, and the content goes onto the recorded pointer BEFORE
+  any network call, so local `main` never moves and the checkout's content
+  always equals its pointer (test_refresh_hook_pr_fetch_only.py);
 - `gh` is asked for the branch's PRs and `git ls-remote` for its tip; the push
   is `--force-with-lease` against that tip; a PR is created only when none is
   open;
@@ -731,7 +732,7 @@ class TestAKillAnywhereConverges:
     @pytest.mark.parametrize(
         "when",
         [
-            '[ "$1" = read-tree ]',  # after the update, the content ahead
+            '[ "$1" = read-tree ]',  # after the fetch, at the private index
             '[ "$1" = ls-remote ]',  # after the restore, mid-network
             '[ "$1" = push ]',  # at the push
         ],

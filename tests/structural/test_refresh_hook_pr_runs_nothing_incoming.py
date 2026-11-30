@@ -21,7 +21,10 @@ Now, in `pr` mode:
 - the PR body says when the bump changes the renderer, read from objects;
 - the renderer's `--check` runs on reviewed code: the first refresh after
   main records new pointers, once per set (`.git/skills-update.renders`);
-- a refused restore reinstalls nothing and proposes nothing.
+- a refused restore reinstalls nothing and proposes nothing — until #727,
+  after which a pr run never checks its bump out at all, and a refused
+  checkout leaves reviewed content where it was
+  (test_refresh_hook_pr_fetch_only.py).
 
 `direct` mode runs both as before.
 
@@ -33,11 +36,13 @@ and renderer each write a marker file when run.
 from __future__ import annotations
 
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
 from tests.structural.test_refresh_hook_pr_mode import (
+    MARKER,
     PR_BRANCH,
     _branch_gitlink,
     _calls,
@@ -62,7 +67,6 @@ from tests.utils.refresh_hook_consumer import (
     origin_gitlink,
     run_hook,
     spend_todays_lock,
-    write_shim,
 )
 
 CC_SCRIPTS = "skills/curating-context/scripts"
@@ -275,32 +279,32 @@ class TestTheCheckRunsOnTheMergedTree:
 # --- the brief's third call: a restore git refuses ---------------------------
 
 
-def test_a_refused_restore_reinstalls_nothing_and_proposes_nothing(pr):
-    """A local edit lands in the vendored checkout after the update (here a
-    submodule post-merge hook, standing in for anything that writes there),
-    so `git submodule update --checkout` refuses to go back. The tree on
-    disk is still the bump's: its installer must not run, and the run must
-    not push through the consumer's pre-push hooks over it."""
+def test_a_refused_checkout_leaves_the_content_where_it_was(pr):
+    """Until #727, git refusing the restore left the bump's tree checked out,
+    so that run reinstalled nothing from it and proposed nothing. A pr run
+    now never checks its bump out (#727): the checkout git can refuse is the
+    content onto the pointer the index records — here a merged bump, once
+    main is pulled, over a local edit. The content stays where it was,
+    which is reviewed; nothing from any range runs; the newer bump is still
+    proposed."""
     c = pr
-    sub = c.path / VENDOR
-    hooks = c.path.parent / "sub-hooks"
-    hooks.mkdir()
-    (hooks / "post-merge").write_text(
-        f"#!/bin/sh\necho '# local edit' >> {MS_SCRIPTS}/doctor.sh\n"
-    )
-    (hooks / "post-merge").chmod(0o755)
-    git(sub, "config", "core.hooksPath", str(hooks))
+    assert run_hook(c).returncode == 0
+    TestTheCheckRunsOnTheMergedTree()._merge_and_pull(c)
+    with (c.path / VENDOR / MS_SCRIPTS / "doctor.sh").open("a") as f:
+        f.write("# a local edit\n")
+    newer = _vendor_commit(c.up, c.v2 + "# fixture: newer\n", "vendor: newer")
+    _new_day(c)
 
     r = run_hook(c)
 
     assert r.returncode == 0, r.stderr
-    assert content(c) == c.incoming, "fixture: the restore was not refused"
-    assert "ahead of the recorded pointer" in r.stderr, r.stderr
-    assert _ran(c) == [], f"ran {_ran(c)} from the unrestored tree:\n{log_text(c)}"
-    assert _creates(c.gh) == [] and _branch_gitlink(c) == "", _calls(c.gh)
+    assert content(c) == c.reviewed, "fixture: the checkout was not refused"
+    assert "not on the pointer the index records" in r.stderr, r.stderr
+    assert "never checks its bump out" in r.stderr, r.stderr
+    assert _ran(c) == [], f"ran {_ran(c)}:\n{log_text(c)}"
+    assert _branch_gitlink(c) == newer, _calls(c.gh) + [log_text(c)]
     log = log_text(c)
-    assert "doctor not reinstalled" in log, log
-    assert "nothing proposed this run" in log, log
+    assert "doctor not reinstalled after a pr-mode refresh" in log, log
 
 
 # --- direct mode: both run as today ------------------------------------------
@@ -492,20 +496,32 @@ def test_filemode_false_gives_an_untracked_doctor_100644(tmp_path):
     assert _pr_doctor(c) == ("100644", c.v2)
 
 
+def _old_pr_marker(c) -> None:
+    """What a pr run of a hook from before #727 left when killed after its
+    in-place update: the bump's tree checked out, and a `mode pr` marker
+    with no `mode fetch`, from an owner that is gone. No run of this hook
+    leaves it; an upgrade can find it."""
+    sub = c.path / VENDOR
+    git(sub, "fetch", "-q", "origin")
+    git(sub, "checkout", "-q", c.incoming)
+    proc = subprocess.Popen(["true"])
+    proc.wait()
+    (c.path / MARKER).write_text(
+        f"pid {proc.pid} {int(time.time())}\nmode pr\n{VENDOR}\n{DOCTOR_PATH}\n"
+    )
+
+
 def test_a_pr_markers_heal_after_the_knob_changed_reinstalls_nothing(tmp_path):
-    """CR 3017: a pr run killed after its update leaves the bump's tree. The
-    knob is direct by the next session, and a local edit makes the heal's
-    restore refuse: the tree on disk is still the bump's, so the heal must
-    not reinstall from it. (Call site 1 already ran it once, ahead of the
-    heal: the limit pr-mode.md records.)"""
+    """CR 3017: a pr run killed after its update, under a hook from before
+    #727, left the bump's tree. The knob is direct by the next session, and
+    a local edit makes the heal's restore refuse: the tree on disk is still
+    the bump's, so the heal must not reinstall from it. (Call site 1 already
+    ran it once, ahead of the heal: the limit pr-mode.md records for that
+    marker.)"""
     c = _consumer(tmp_path)
     _commit_knob(c, "pr\n")
     c.gh = _gh(c)
-    write_shim(c, kill_when='[ "$1" = read-tree ]')
-    c.kill_flag.write_text("")
-    killed = run_hook(c)
-    assert killed.returncode < 0, "the fixture never fired"
-    write_shim(c)
+    _old_pr_marker(c)
     assert content(c) == c.incoming and _installs(c) == 0
     _commit_knob(c, "direct\n")
     with (c.path / VENDOR / MS_SCRIPTS / "doctor.sh").open("a") as f:
@@ -546,7 +562,8 @@ def test_a_doctor_reached_through_a_link_out_of_its_submodule_is_not_carried(
     mode, text = _pr_doctor(c)
     assert "hunter2" not in text
     assert (mode, text) == _head_doctor(c)
-    assert "resolves outside" in log_text(c), log_text(c)
+    # Read from the bump's objects (#727), where `skills` is a link.
+    assert "skills is a link at" in log_text(c), log_text(c)
 
 
 def test_a_failed_update_after_the_pull_still_checks(pr):
