@@ -1254,6 +1254,91 @@ def test_the_line_closing_a_secret_s_quote_shows_what_follows_it(host):
     assert lines == ["+ export 'SSH_PRIVATE_KEY=<redacted> <...>", "&& echo zq-done"]
 
 
+def _past_cut(pad: int, lead: str = "+ export A=") -> list:
+    # #718's table: the secret's quote opens PAD bytes into the entry.
+    return [
+        lead + "a" * pad + " 'KEY=-----BEGIN PRIVATE KEY-----",
+        "zq9SECRETBODY",
+        "-----END PRIVATE KEY-----'",
+        "after",
+    ]
+
+
+@pytest.mark.parametrize("pad", [100, 2100, 30000])
+@pytest.mark.parametrize("form", ["string", "bytes"])
+def test_a_quote_opened_past_the_cut_still_drops_the_next_entries(host, pad, form):
+    # #718: only the first BJ_TAKE bytes are redacted, so a quote opened
+    # past them was never carried, and the key's body showed. The rest of a
+    # cut entry is read for its quote state only.
+    entries = _past_cut(pad)
+    if form == "bytes":
+        entries = [list(e.encode()) for e in entries]
+    _logged(host, entries)
+    j = host.recover()["backup"][0]["journal"]
+    assert "zq9" not in host.result.stdout + host.result.stderr
+    assert "END PRIVATE" not in host.result.stdout + host.result.stderr
+    assert j["lines"][-1] == "after" and len(j["lines"]) == 2
+    assert j["more"] is True
+
+
+def test_a_byte_array_is_read_for_quotes_to_its_bound_whatever_its_digits(host):
+    # A byte is written as up to 3 digits and a separator ("120, "), so the
+    # array is read to RS_SCAN_MAX values, not to 4 characters a value.
+    first = "x" * 30000 + " 'KEY=-----BEGIN PRIVATE KEY-----"
+    rest = ["zq9SECRETBODY", "-----END PRIVATE KEY-----'", "after"]
+    _logged(host, [list(e.encode()) for e in [first, *rest]])
+    j = host.recover()["backup"][0]["journal"]
+    assert "zq9" not in host.result.stdout + host.result.stderr
+    assert j["lines"][-1] == "after" and len(j["lines"]) == 2
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        # A quoted span that crosses the cut and closes past it: the scan
+        # reads the entry from its start, as a shell does.
+        "+ curl -d '" + "a" * 2100 + "' 'KEY=-----BEGIN PRIVATE KEY-----",
+        # Prose's apostrophe before the cut: read from the cut too.
+        "note: it's " + "a" * 2100 + " KEY='-----BEGIN PRIVATE KEY-----",
+        # xtrace's '\'' inside a value stays inside it.
+        "+ export B='it'\\''s " + "a" * 2100 + "' 'KEY=-----BEGIN PRIVATE KEY-----",
+        # A JSON-escaped double quote, and $'..'.
+        '+ printf "%s" "' + "a" * 2100 + "\" $'KEY=-----BEGIN PRIVATE KEY-----",
+    ],
+    ids=["crossing", "prose", "xtrace-escaped", "json-and-ansi-c"],
+)
+def test_the_quote_past_the_cut_is_read_as_a_shell_reads_it(host, first):
+    _logged(host, [first, "zq9SECRETBODY", "-----END PRIVATE KEY-----'", "after"])
+    j = host.recover()["backup"][0]["journal"]
+    assert "zq9" not in host.result.stdout + host.result.stderr
+    assert j["lines"][-1] == "after" and len(j["lines"]) == 2
+
+
+def test_a_benign_quote_past_the_cut_drops_entries_through_a_command(host):
+    # #718's cost: past the cut, a quote is read with no name before it, so
+    # a benign one drops the entries after it, marked, through the one that
+    # closes it or the next line set -x starts.
+    _logged(
+        host,
+        [
+            "x" * 2100 + " it's done",
+            "uploaded gs://bucket/app-1",
+            "+ echo done",
+            "after",
+        ],
+    )
+    j = host.recover()["backup"][0]["journal"]
+    assert j["lines"] == ["x" * 500, "+ echo done", "after"]
+    assert j["more"] is True
+
+
+def test_a_cut_entry_whose_quotes_close_drops_nothing(host):
+    _logged(host, ["x" * 2100 + " 'a' \"b\" 'it'\\''s'", "uploaded gs://bucket/app-1"])
+    j = host.recover()["backup"][0]["journal"]
+    assert j["lines"] == ["x" * 500, "uploaded gs://bucket/app-1"]
+    assert j["more"] is False
+
+
 def test_a_secret_opened_before_the_last_entries_still_drops_its_body(host):
     # The entries shown are the last BJ_MAX the redaction left, read from a
     # wider window, so a key longer than BJ_MAX lines can't show its tail.
