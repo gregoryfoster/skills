@@ -138,7 +138,8 @@ operations (a JSON array, from --ops FILE or --ops - for stdin):
   the character GitHub renders, before any ref: "&#x23;49" is #49, and the
   "·" spelled "&#183;" names no #183 (#671). The summary's counts read a ticked
   item with a " · not planned" or " · out of epic" field as "disposed", apart
-  from "done"; GitHub's [x] tally is the two together. In any text,
+  from "done", its "·" an entity's outside code too (#692); GitHub's [x] tally
+  is the two together. In any text,
   {now} becomes the UTC time (2026-10-14T18:03Z) and {today} the UTC date.
   With --scan FILE (scan.sh's report), {checked} becomes the report's own time
   and {last_seen} its highest number (#58). Write those two into the header's
@@ -242,13 +243,14 @@ body size:
 MARKER = r"(?:[-*+]|[0-9]{1,9}[.)])"
 BOX_RE = re.compile(r"^(?P<indent>\s*)(?P<marker>" + MARKER + r") \[(?P<mark>[ xX])\] ")
 # GitHub links "pre-#348" and "ver.#3" as this repo's #348 and #3, so a "-" or
-# "." before the "#" is prose (#401). A "/" isn't: ref_text turns only GitHub
-# issue URLs into refs, and "https://example.com/a/#7" renders as a plain link.
+# "." before the "#" is prose (#401), and so is a "/": "word/#83" links #83
+# (#691). A URL's fragment names nothing because ref_text reads the URL as one
+# mark first: "https://example.com/a/#7" renders as a plain link.
 # GitHub's classes are ASCII (#417): an owner is letters, digits and inner
 # hyphens, so "v.o/r#5" and "-o/r#5" link o/r#5; a name stops at "é", so
 # "o/ré#5" links this repo's #5, as "é#5" does; "#٥" links nothing. The
 # closing \b stays Unicode: "#5é" links nothing either.
-NOT_IN_WORD = r"(?<![A-Za-z0-9_/])"
+NOT_IN_WORD = r"(?<![A-Za-z0-9_])"
 OWNER_REPO = r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+"
 REF_PAT = NOT_IN_WORD + r"(?:(?P<repo>" + OWNER_REPO + r"))?#(?P<num>[0-9]+)\b"
 REF_RE = re.compile(REF_PAT)
@@ -334,6 +336,14 @@ ANGLED_ISSUE_URL_RE = re.compile(r"<" + _ISSUE_URL + r"[^<>\s]*>")
 # The fragment goes with it, as with the angled form, or "…#issuecomment-1, #6"
 # would hide the bare #6 from the lint (CR 311).
 BARE_ISSUE_URL_RE = re.compile(r"(?<![\w/<])" + _ISSUE_URL + r"(?:#[\w-]*)?")
+# GitHub's autolinks (#691): a bare "http(s)://" in any case or a lowercase
+# "www." that no ASCII letter stands before, to white space or "<", and an
+# <angled> http(s) or mailto one; "<ftp://…>" renders as text [each measured
+# with gh api markdown, 2026-11-30]. ref_text reads each as one mark, so its
+# fragment names nothing. GitHub also checks the host, which this doesn't:
+# "https://#5" reads no ref where GitHub links it, an under-read, accepted.
+BARE_URL_RE = re.compile(r"(?<![A-Za-z])(?:(?i:https?)://|www\.)[^\s<]*")
+ANGLED_URL_RE = re.compile(r"<(?i:https?|mailto):[^<>\s]*>")
 # Wider than OWNER_REPO on purpose: it picks the links to resolve, and a
 # ".../v.o/r/issues/5#issuecomment-N" that 404s is a finding (CR 335).
 COMMENT_LINK_RE = re.compile(
@@ -551,10 +561,11 @@ def trailing(line: str) -> str:
 def field_end(text: str, row: bool) -> bool:
     """True where a note starts a field by itself, with no " · " before it.
 
-    That is after a separator, or at the start of a row's empty last cell.
+    That is after a separator, an entity's included (#692), or at the start of
+    a row's empty last cell. A pipe is structure, so it is read as written.
     """
     text = text.rstrip()
-    return text.endswith("·") or (
+    return shown(text)[0].rstrip().endswith("·") or (
         row and text.endswith("|") and not text.endswith("\\|")
     )
 
@@ -671,16 +682,42 @@ def decode_entities(text: str) -> str:
     U+FFFD. An unknown name is left as written.
     """
 
-    def sub(m: re.Match) -> str:
-        if m.group("name"):
-            return html.entities.html5.get(m.group("name") + ";", m.group(0))
-        if m.group("dec") or m.group("hex"):
-            cp = int(m.group("dec") or m.group("hex"), 10 if m.group("dec") else 16)
-            bad = cp == 0 or 0xD800 <= cp <= 0xDFFF or cp > 0x10FFFF
-            return "\ufffd" if bad else chr(cp)
-        return m.group(0)  # an escaped character, kept as written
+    return ENTITY_RE.sub(entity_char, text) if "&" in text else text
 
-    return ENTITY_RE.sub(sub, text) if "&" in text else text
+
+def entity_char(m: re.Match) -> str:
+    """What one ENTITY_RE match renders as; an escaped character is kept as written."""
+    if m.group("name"):
+        return html.entities.html5.get(m.group("name") + ";", m.group(0))
+    if m.group("dec") or m.group("hex"):
+        cp = int(m.group("dec") or m.group("hex"), 10 if m.group("dec") else 16)
+        bad = cp == 0 or 0xD800 <= cp <= 0xDFFF or cp > 0x10FFFF
+        return "\ufffd" if bad else chr(cp)
+    return m.group(0)
+
+
+def shown(text: str) -> tuple[str, list[int]]:
+    """(view, pos): the text with each entity outside code as GitHub shows it.
+
+    pos[i] is where view[i] starts in text, with len(text) last, so a span of
+    the view maps back to the text as written (#692). A code span shows an
+    entity as written, and is kept so.
+    """
+    view: list[str] = []
+    pos: list[int] = []
+    last = 0
+    for start, end in [*code_spans(text), (len(text), len(text))]:
+        for m in ENTITY_RE.finditer(text, last, start):
+            view += text[last : m.start()]
+            pos += range(last, m.start())
+            ch = entity_char(m)
+            view += ch
+            pos += [m.start()] * len(ch)
+            last = m.end()
+        view += text[last:end]
+        pos += range(last, end)
+        last = end
+    return "".join(view), pos + [len(text)]
 
 
 def ref_text(line: str, entities: bool = True) -> str:
@@ -690,7 +727,8 @@ def ref_text(line: str, entities: bool = True) -> str:
     and `[plan](docs/plan.md#2-steps)` or `[s](#3-rescan)` holds no ref (CR 247).
     GitHub doesn't autolink inside link text, so `[see #5](doc)` holds none
     either (CR 271). Reference-style links (`[text][id]`) aren't resolved: their
-    text reads as plain text. A bare or <angled> issue URL is its ref (CR 288).
+    text reads as plain text. A bare or <angled> issue URL is its ref (CR 288);
+    any other URL GitHub autolinks is one neutral mark, like a link (#691).
 
     Entities are decoded last (#671). A decoded character is text, never
     markup: "&#91;#57&#93;(url)" makes no link, and #57 is linked. For the
@@ -712,8 +750,32 @@ def ref_text(line: str, entities: bool = True) -> str:
         return f"{m.group('repo')}#{m.group('num')}"
 
     line = MD_LINK_RE.sub(sub, line)
-    line = BARE_ISSUE_URL_RE.sub(as_ref, ANGLED_ISSUE_URL_RE.sub(as_ref, line))
+    line = ANGLED_URL_RE.sub(LINK_MARK, ANGLED_ISSUE_URL_RE.sub(as_ref, line))
+    line = BARE_URL_RE.sub(LINK_MARK, BARE_ISSUE_URL_RE.sub(as_ref, line))
     return decode_entities(line) if entities else line
+
+
+def outside_links(text: str, fn) -> str:
+    """fn applied to each stretch of text outside a link and a URL ref_text marks.
+
+    So a title's ref can be rewritten without reaching into a URL's fragment
+    or a link's target (#691).
+    """
+    spans = sorted(
+        (m.start(), m.end())
+        for rx in (MD_LINK_RE, ANGLED_URL_RE, BARE_URL_RE)
+        for m in rx.finditer(text)
+    )
+    out, last = [], 0
+    for start, end in spans:
+        if start >= last:
+            out.append(fn(text[last:start]))
+            out.append(text[start:end])
+            last = end
+        elif end > last:
+            out.append(text[last:end])
+            last = end
+    return "".join(out) + fn(text[last:])
 
 
 # Each ref after a line's lead that continues its subject (#662): a "+", ",",
@@ -995,22 +1057,64 @@ def sub_bullets(lines: list[str], i: int, match: str) -> list[int]:
     return out
 
 
+def dash_entity_dots(text: str) -> str:
+    """The text with each entity outside code that shows as a "·" written "-" (#692)."""
+    spans = code_spans(text)
+    out, last = [], 0
+    for m in ENTITY_RE.finditer(text):
+        if entity_char(m) == "·" and not any(a <= m.start() < b for a, b in spans):
+            out += [text[last : m.start()], "-"]
+            last = m.end()
+    return "".join(out) + text[last:]
+
+
 def clean_title(title: str, child: str | None, host: str) -> str:
     """An issue's title, made safe to stand in a checklist line (#654).
 
-    A "·" would start a field, so it becomes "-"; then no word of it is a
-    field, and "not planned" in it disposes nothing. A bare name#N, which
-    links nowhere, goes into a code span. In another repo's title a bare #N
-    is that repo's, so it is qualified.
+    A "·" would start a field, so it becomes "-", an entity's too (#692);
+    then no word of it is a field, and "not planned" in it disposes nothing.
+    A bare name#N, which links nowhere, goes into a code span. In another
+    repo's title a bare #N is that repo's, so it is qualified. Refs are read
+    as GitHub shows them, outside links and URLs (#691, #693).
     """
     t = " ".join(title.split()).replace("·", "-")
-    t = SHORT_REF_RE.sub(lambda m: f"`{m.group('ref')}`", t)
-    if child and child.lower() != host.lower():
-        t = REF_RE.sub(
-            lambda m: m.group(0) if m.group("repo") else f"{child}#{m.group('num')}",
-            t,
-        )
-    return t
+    t = dash_entity_dots(t)
+    foreign = child if child and child.lower() != host.lower() else None
+    return outside_links(t, lambda s: _title_refs(s, foreign))
+
+
+def _title_refs(text: str, foreign: str | None) -> str:
+    """clean_title's refs in one stretch of a title, read as GitHub shows it.
+
+    A short ref goes into a code span; in another repo's title a bare ref is
+    qualified as that repo's. One whose own text an entity spells goes into a
+    code span as written instead (#693): "&#35;7" would link this repo's #7,
+    and escaping it makes GitHub link #35 [measured]. A ref in code is left.
+    """
+    view, pos = shown(text)
+    spans = code_spans(text)
+    found = sorted(
+        [(m.start(), m.end(), "short", m) for m in SHORT_REF_RE.finditer(view)]
+        + [(m.start(), m.end(), "ref", m) for m in REF_RE.finditer(view)],
+        key=lambda f: f[:2],
+    )
+    out, last = [], 0
+    for a, b, kind, m in found:
+        start, end = pos[a], pos[b]
+        if start < last or any(x <= start < y for x, y in spans):
+            continue
+        raw = text[start:end]
+        if kind == "short":
+            new = f"`{raw}`"
+        elif m.group("repo") or not foreign:
+            continue
+        elif raw != view[a:b]:
+            new = f"`{raw}`"
+        else:
+            new = f"{foreign}#{m.group('num')}"
+        out += [text[last:start], new]
+        last = end
+    return "".join(out) + text[last:]
 
 
 def preamble_span(lines: list[str]) -> tuple[int, int]:
@@ -1212,6 +1316,21 @@ DISPOSITION_RE = re.compile(
 FIELD_SEP_RE = re.compile(r"\s+·\s*")
 
 
+def line_fields(line: str) -> list[tuple[str, str]]:
+    """(as written, as shown) for each " · " field after the line's first.
+
+    A "·" an entity spells outside code is a separator, as GitHub shows it
+    (#692); a field is the line's own text, so a write that keeps one keeps
+    its entities.
+    """
+    view, pos = shown(line.rstrip())
+    seps = list(FIELD_SEP_RE.finditer(view))
+    ends = [m.start() for m in seps[1:]] + [len(view)]
+    return [
+        (line[pos[m.end()] : pos[e]], view[m.end() : e]) for m, e in zip(seps, ends)
+    ]
+
+
 def item_state(line: str) -> str | None:
     """box_state, with a ticked disposition read apart as "disposed".
 
@@ -1222,8 +1341,7 @@ def item_state(line: str) -> str | None:
     state = box_state(line)
     if state != "done":
         return state
-    fields = FIELD_SEP_RE.split(line.rstrip())[1:]
-    if any(DISPOSITION_RE.match(f) for f in fields):
+    if any(DISPOSITION_RE.match(f) for _, f in line_fields(line)):
         return "disposed"
     return state
 
@@ -1390,9 +1508,12 @@ def apply_ops(
             elif kind == "note":
                 i = find_ref_line(lines, parse_ref(op["ref"], host), host)
                 # The editor writes the " · " itself, so a text led by one, as
-                # notes were before it did, doesn't get a second (#405).
+                # notes were before it did, doesn't get a second (#405). An
+                # entity's "·" is one too (#692).
                 text = inject(op["text"], now, scan).strip()
-                text = text.removeprefix("·").lstrip()
+                view, pos = shown(text)
+                if view.startswith("·"):
+                    text = text[pos[1] :].lstrip()
                 if not text or "\n" in text:
                     raise Refused("note text must be one non-empty line")
                 head, close = lines[i].rstrip(), ""
@@ -1411,8 +1532,13 @@ def apply_ops(
                 # not a substring: "second" on "#12 second thing" is a new note
                 # (CR 253). A last " · " field that reads as the note is it.
                 # A note joined by a bare space before #405 isn't a field, so
-                # re-applied it goes on again (CR 342, an accepted limit).
-                if head.endswith(text) and field_end(head[: -len(text)], row):
+                # re-applied it goes on again (CR 342, an accepted limit). Both
+                # are read as shown, so an entity's "·" or space counts (#692).
+                view, pos = shown(head)
+                want = shown(text)[0]
+                if view.endswith(want) and field_end(
+                    head[: pos[len(view) - len(want)]], row
+                ):
                     notes.append(f"{where}: note already on {op['ref']}'s line")
                     continue
                 sep = " " if field_end(head, row) else " · "
@@ -1722,8 +1848,10 @@ def apply_ops(
                 assert bm
                 rest = lines[i][bm.end() :]
                 ordinal = re.match(r"(?:[0-9]{1,9}[.)]\s+)?", rest).group(0)
-                fields = FIELD_SEP_RE.split(lines[i].rstrip())[1:]
-                kept = next((f for f in fields if DISPOSITION_RE.match(f)), None)
+                kept = next(
+                    (f for f, v in line_fields(lines[i]) if DISPOSITION_RE.match(v)),
+                    None,
+                )
                 new = (
                     f"{bm.group('indent')}{bm.group('marker')} [x] {ordinal}**{ref}**"
                     f" {title}"
