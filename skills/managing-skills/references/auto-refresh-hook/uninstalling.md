@@ -35,11 +35,11 @@ git add .claude/settings.json
 git commit -m "chore: disable skills auto-refresh hook"
 ```
 
-You may also want to delete the hook's files in `.git/` if you don't plan to reinstall. All but the lock, the log, the kill count (`commit-kills`) and the render key (`renders`, `pr` mode only) are transient files the hook removes itself (the `pr-index` pair in `pr` mode only), so they survive only a run or heal that died mid-flight:
+You may also want to delete the hook's files in `.git/` if you don't plan to reinstall. All but the lock, the log, the kill count (`commit-kills`) and the render key (`renders`, `pr` mode only) are transient files the hook removes itself (the `pr-index` pair and `pr-doctor` in `pr` mode only), so they survive only a run or heal that died mid-flight:
 
 ```bash
 rm -f .git/skills-update.lock .git/skills-update.log .git/skills-status.err .git/skills-update.staging \
   .git/skills-update.commit-kills .git/skills-update.commit-kills.tmp .git/skills-update.log.tmp .git/skills-update.pr-index .git/skills-update.pr-index.lock \
-  .git/skills-update.renders
+  .git/skills-update.pr-doctor .git/skills-update.renders
 find .git -maxdepth 1 -name 'skills-update.staging.heal.*' -delete
 ```

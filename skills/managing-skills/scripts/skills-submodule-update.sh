@@ -216,6 +216,9 @@ MARKER_MAX_AGE=300
 # hook proposes from.
 PR_INDEX="$gitdir/skills-update.pr-index"
 PR_BRANCH="skills/submodule-refresh"
+# The bump's doctor.sh, read from objects for the pull request (#727): a
+# scratch copy between _pr_doctor_source and _pr_tree, gone after either.
+PR_DOCTOR_TMP="$gitdir/skills-update.pr-doctor"
 
 # Nothing to refresh if the project doesn't use the skills-vendor/ pattern.
 [ -d skills-vendor ] || exit 0
@@ -1282,6 +1285,9 @@ $1
 # and the restore's reinstall was the pr path's third call into the range.
 # Direct mode reinstalls as before; it already runs the bump's installer.
 # PR_RESTORING marks a pr-mode marker's heal, whatever the knob says now.
+# PR_SYNC marks a checkout that undoes no bump (#727): a pr run's, which
+# never checked its bump out, or the heal of one. Refused, the content is
+# where it was, and said so.
 RESTORE_OK=1
 _restore_bump() {
   local after="$1"
@@ -1322,8 +1328,17 @@ _restore_content() {
     done
   else
     RESTORE_OK=0
-    _log "could not restore ${gitlinks[*]} after $after — content is ahead of the recorded pointer"
-    echo "skills update: ${gitlinks[*]} is ahead of the recorded pointer after $after — repo-side config may not match it until synced: git submodule update --checkout -- ${gitlinks[*]} (see $LOG)" >&2 || true
+    if [ "${PR_SYNC:-0}" = "1" ]; then
+      _log "could not check ${gitlinks[*]} out onto the pointer the index records after $after — the content is where it was, never the bump, which a pr run does not check out (#727)"
+      echo "skills update: ${gitlinks[*]} is not on the pointer the index records after $after — git refused the checkout (its words in $LOG), so the content is where it was; a pr refresh never checks its bump out. To sync it: git submodule update --checkout -- ${gitlinks[*]}" >&2 || true
+    else
+      _log "could not restore ${gitlinks[*]} after $after — content is ahead of the recorded pointer"
+      echo "skills update: ${gitlinks[*]} is ahead of the recorded pointer after $after — repo-side config may not match it until synced: git submodule update --checkout -- ${gitlinks[*]} (see $LOG)" >&2 || true
+    fi
+  fi
+  if [ "$RESTORE_OK" = "0" ] && [ "${PR_SYNC:-0}" = "1" ]; then
+    _log "doctor not reinstalled after $after: the content did not move, and call site 1 installed from it this session"
+    return 0
   fi
   if [ "$RESTORE_OK" = "0" ] &&
     { [ "$MERGE_MODE" = "pr" ] || [ "${PR_RESTORING:-0}" = "1" ]; }; then
@@ -1530,7 +1545,7 @@ _heal_staged() {
   [ "$BRANCH" = "main" ] || return 0
 
   local listed="" marked=0 staged_now rc=0 spath own=() others=0 hook_paths owner="" body
-  local carried line pr_run=0 noted=0 returned=0
+  local carried line pr_run=0 fetch_run=0 noted=0 returned=0
   _adopt_taken
   if [ -f "$STAGING" ]; then
     # A live owner's marker is never the heal's (CR 1789). The guard ahead of
@@ -1571,6 +1586,7 @@ _heal_staged() {
     while IFS= read -r line; do
       case "$line" in
         'mode pr') pr_run=1 ;;
+        'mode fetch') fetch_run=1 ;;
         'mode '* | '') : ;;
         'noted') noted=1 ;;
         'done') returned=1 ;;
@@ -1589,7 +1605,7 @@ CARRIED_EOF
     # A pr-mode run (#560) never stages in this index, so whatever is staged
     # is not its own: only its content goes back, and its private index goes.
     if [ "$pr_run" = "1" ]; then
-      _heal_pr "$listed"
+      _heal_pr "$listed" "$fetch_run"
       return 0
     fi
   fi
@@ -1700,26 +1716,41 @@ LISTED_EOF
   return 0
 }
 
-# _heal_pr <marked paths> — a killed pr-mode refresh's leftovers (#560): the
-# vendored content it moved, the doctor it reinstalled, and its private index
-# (with git's lock on it — its owner is dead, which is how this was reached).
-# The marker goes too: a restore git refuses is said on stderr, and the next
-# refresh runs the same restore again.
+# _heal_pr <marked paths> <fetch> — a killed pr-mode refresh's leftovers
+# (#560): the vendored content it moved, the doctor it reinstalled, and its
+# private index (with git's lock on it — its owner is dead, which is how this
+# was reached). The marker goes too: a restore git refuses is said on stderr,
+# and the next refresh runs the same restore again.
+#
+# <fetch> is 1 for a marker with `mode fetch` (#727): that run never checked
+# its bump out, so the content is at worst part way onto the index's pointer,
+# which is reviewed, and the restore is the same sync a pr run ends with. A
+# marker without it is from a hook before #727, whose content may be the
+# bump's. Kept for that marker, though no run of this hook writes one.
 _heal_pr() {
   # Seen by _restore_content (bash scopes locals dynamically): a pr-mode
-  # marker's content is an unreviewed bump's, whatever the knob says now.
-  local spath marked_paths=() PR_RESTORING=1
+  # marker's content is an unreviewed bump's, whatever the knob says now —
+  # unless the run that wrote it fetched only.
+  local spath marked_paths=() PR_RESTORING=1 PR_SYNC=0
+  if [ "${2:-0}" = "1" ]; then
+    PR_RESTORING=0
+    PR_SYNC=1
+  fi
   while IFS= read -r spath; do
     [ -n "$spath" ] || continue
     marked_paths+=("$spath")
   done <<LISTED_EOF
 $1
 LISTED_EOF
-  _log "heal: a killed pr-mode refresh left $STAGING — putting the content back on the recorded pointer"
+  if [ "$PR_SYNC" = "1" ]; then
+    _log "heal: a killed pr-mode refresh left $STAGING — it fetched only, so nothing of its bump is on disk; the content goes onto the pointer the index records"
+  else
+    _log "heal: a killed pr-mode refresh left $STAGING — putting the content back on the recorded pointer"
+  fi
   if [ "${#marked_paths[@]}" -gt 0 ]; then
     _restore_content "a killed refresh" "${marked_paths[@]}"
   fi
-  rm -f "$PR_INDEX" "$PR_INDEX.lock" 2>/dev/null || true
+  rm -f "$PR_INDEX" "$PR_INDEX.lock" "$PR_DOCTOR_TMP" 2>/dev/null || true
   _drop_marker
   return 0
 }
@@ -2127,8 +2158,10 @@ _claim_marker() {
   local body p
   body="pid $$ $(date +%s 2>/dev/null || true)"
   # A pr-mode run says so: its heal restores content and unstages nothing.
+  # `mode fetch` (#727): this hook's pr run never checks its bump out. A hook
+  # from before #727 reads the line as nothing, and `mode pr` as before.
   if [ "$MERGE_MODE" = "pr" ]; then
-    body="$body"$'\n'"mode pr"
+    body="$body"$'\n'"mode pr"$'\n'"mode fetch"
   fi
   for p in "${REFRESH_PATHS[@]}"; do
     body="$body"$'\n'"$p"
@@ -2229,26 +2262,242 @@ _finish_refresh() {
   _stamp_lock
 }
 
+# ------------------------------------------ merge_mode pr: fetch only (#727)
+# A pr run never checks the bump out in the primary checkout. In place, the
+# bump's tree sat on disk between the update and the restore: a concurrent
+# SessionStart hook that ran a vendored script ran it; a run killed there
+# left it for the next session to run the hook itself from; and a restore git
+# refused left it for every session. So a pr run fetches inside each
+# submodule, works out the commit `git submodule update --init --remote
+# --merge` would leave checked out there, and records that in the private
+# index. The content only ever moves onto the pointer the index records —
+# main's, which someone reviewed. Each part of the update is kept:
+#   --init    a path `git submodule status` marks `-` (#176) is initialised
+#             and checked out at its recorded pointer: `--checkout`, never
+#             `--remote`;
+#   --remote  the fetch is the one git makes (`git fetch`, in the
+#             submodule), and the tip is git's: refs/remotes/<remote>/<branch>,
+#             the branch from submodule.<name>.branch in .git/config, then
+#             .gitmodules, else HEAD (`.` is main's own branch); the remote
+#             the submodule's branch's, else its only one, else origin;
+#   --merge   a tip HEAD already contains leaves HEAD; a fast-forward takes
+#             the tip; diverged, the merge commit `git merge` would make, its
+#             tree from `git merge-tree --write-tree` (git >= 2.38), never a
+#             merge in a working tree;
+#   pins      the scope is UPDATE_PATHS, which the pins already narrowed.
+# A submodule outside skills-vendor/ is never named, so never fetched.
+PR_BUMP_PATHS=()
+PR_BUMP_NEW=()
+
+# _pr_bump_of <path> — the commit the fetch-only refresh records for a
+# submodule; nothing when it did not reach it.
+_pr_bump_of() {
+  local i
+  [ "${#PR_BUMP_PATHS[@]}" -gt 0 ] || return 0
+  for i in "${!PR_BUMP_PATHS[@]}"; do
+    if [ "${PR_BUMP_PATHS[$i]}" = "$1" ]; then
+      printf '%s\n' "${PR_BUMP_NEW[$i]}"
+      return 0
+    fi
+  done
+  return 0
+}
+
+# _pr_name_of <path> — the submodule's name in .gitmodules, which may differ
+# from its path and hold dots, so read whole (`-z`).
+_pr_name_of() {
+  local rec key
+  while IFS= read -r -d '' rec; do
+    key="${rec%%$'\n'*}"
+    if [ "${rec#*$'\n'}" = "$1" ]; then
+      key="${key#submodule.}"
+      printf '%s\n' "${key%.path}"
+      return 0
+    fi
+  done < <(git config -f .gitmodules -z --get-regexp '^submodule\..*\.path$' 2>/dev/null || true)
+  return 1
+}
+
+# _pr_tip <path> — the commit `--remote` would merge, into PR_TIP, and the
+# ref it read, into PR_TIP_REF (git's own rule: see the head of this block).
+PR_TIP=""
+PR_TIP_REF=""
+_pr_tip() {
+  local p="$1" name branch="" remote="" on="" remotes
+  PR_TIP=""
+  name="$(_pr_name_of "$p")" || name=""
+  if [ -n "$name" ]; then
+    branch="$(git config "submodule.$name.branch" 2>/dev/null)" ||
+      branch="$(git config -f .gitmodules "submodule.$name.branch" 2>/dev/null)" ||
+      branch=""
+  fi
+  [ -n "$branch" ] || branch=HEAD
+  [ "$branch" != "." ] || branch=$BRANCH
+  on="$(git -C "$p" symbolic-ref -q --short HEAD 2>/dev/null)" || on=""
+  if [ -n "$on" ]; then
+    remote="$(git -C "$p" config "branch.$on.remote" 2>/dev/null)" || remote=""
+  fi
+  if [ -z "$remote" ]; then
+    remotes="$(git -C "$p" remote 2>/dev/null)" || remotes=""
+    if [ -n "$remotes" ] && [ "$(printf '%s\n' "$remotes" | wc -l | tr -d ' ')" = "1" ]; then
+      remote=$remotes
+    else
+      remote=origin
+    fi
+  fi
+  PR_TIP_REF="refs/remotes/$remote/$branch"
+  PR_TIP="$(git -C "$p" rev-parse -q --verify "$PR_TIP_REF^{commit}" 2>/dev/null)" || {
+    _log "pr: unable to find $PR_TIP_REF revision in submodule path '$p'"
+    return 1
+  }
+  return 0
+}
+
+# _pr_pointer <path> <head> <tip> — `--merge`'s result, into PR_NEW, and how
+# it was reached, into PR_HOW. The merge commit is built as `git merge` would
+# build it (message included), in the submodule's object store only.
+PR_NEW=""
+PR_HOW=""
+_pr_pointer() {
+  local p="$1" head="$2" tip="$3" tree rc=0 on into=" into HEAD"
+  PR_NEW=""
+  if [ "$head" = "$tip" ] || git -C "$p" merge-base --is-ancestor "$tip" "$head" 2>/dev/null; then
+    PR_NEW=$head
+    PR_HOW="already contains the tip"
+  elif git -C "$p" merge-base --is-ancestor "$head" "$tip" 2>/dev/null; then
+    PR_NEW=$tip
+    PR_HOW="a fast-forward"
+  else
+    tree="$(git -C "$p" merge-tree --write-tree "$head" "$tip" 2>>"$LOG")" || rc=$?
+    if [ "$rc" -eq 1 ]; then
+      _log "pr: merging ${tip:0:7} into $p's ${head:0:7} conflicts — as git merge would refuse it"
+      return 1
+    elif [ "$rc" -ne 0 ]; then
+      _log "pr: $p carries commits its remote's tip does not, and merging them without a checkout needs git merge-tree --write-tree (git >= 2.38)"
+      return 1
+    fi
+    tree="${tree%%$'\n'*}"
+    on="$(git -C "$p" symbolic-ref -q --short HEAD 2>/dev/null)" || on=""
+    case "$on" in
+      '') into=" into HEAD" ;;
+      main | master) into="" ;;
+      *) into=" into $on" ;;
+    esac
+    PR_NEW="$(git -C "$p" commit-tree "$tree" -p "$head" -p "$tip" \
+      -m "Merge commit '$tip'$into" 2>>"$LOG")" || return 1
+    PR_HOW="a merge with ${head:0:7}, which carries local commits"
+  fi
+  return 0
+}
+
+# _pr_fetch_bump — the fetch-only refresh: PR_BUMP_PATHS and PR_BUMP_NEW.
+# Logs under the same timestamped header the in-place update did. Fails as
+# `git submodule update` does, whole, on any path.
+_pr_fetch_bump() {
+  local p scope=() uninit=() line head
+  PR_BUMP_PATHS=()
+  PR_BUMP_NEW=()
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    case " ${UPDATE_PATHS[*]} " in
+      *" skills-vendor/ "* | *" $p "*) ;;
+      *) continue ;;
+    esac
+    git ls-files -s -- "$p" 2>/dev/null | awk '$1 == "160000" { f = 1 } END { exit !f }' || continue
+    scope+=("$p")
+  done <<SCOPE_EOF
+$REGISTERED
+SCOPE_EOF
+  echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] fetch (merge_mode pr — the bump is read from objects, never checked out here): ${scope[*]:-nothing in scope}" >>"$LOG"
+  [ "${#scope[@]}" -gt 0 ] || return 0
+  for p in "${scope[@]}"; do
+    line="$(git submodule status -- "$p" 2>/dev/null)" || line=""
+    case "$line" in -*) uninit+=("$p") ;; esac
+  done
+  if [ "${#uninit[@]}" -gt 0 ]; then
+    {
+      echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] init ${uninit[*]} at the recorded pointer:"
+      git submodule update --init --checkout -- "${uninit[@]}" 2>&1
+    } >>"$LOG" || return 1
+  fi
+  for p in "${scope[@]}"; do
+    # Never `git -C` into a directory that is not the submodule's own
+    # checkout: git would walk up and fetch in the superproject.
+    if [ ! -e "$p/.git" ]; then
+      _log "pr: $p is not checked out — nothing to fetch into"
+      return 1
+    fi
+    { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] fetch in $p:"; git -C "$p" fetch 2>&1; } >>"$LOG" || return 1
+    _pr_tip "$p" || return 1
+    head="$(git -C "$p" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || {
+      _log "pr: $p has no HEAD commit"
+      return 1
+    }
+    _pr_pointer "$p" "$head" "$PR_TIP" || return 1
+    PR_BUMP_PATHS+=("$p")
+    PR_BUMP_NEW+=("$PR_NEW")
+    _log "pr: $p fetched: $PR_TIP_REF is ${PR_TIP:0:7}; the bump records ${PR_NEW:0:7}, $PR_HOW — never checked out here"
+  done
+  return 0
+}
+
 # _pr_doctor_source (#722) — in merge_mode pr, the bump's doctor.sh that the
-# pull request carries, into PR_DOCTOR_SRC; empty when there is none. It is
-# the one install-doctor.sh would copy: beside the first executable vendored
-# installer in glob order whose doctor.sh is there (_install_doctor tries the
-# next vendor when one fails, and a missing source is the vendor-specific
+# pull request carries, into PR_DOCTOR_SRC (its vendored path, for the log)
+# and PR_DOCTOR_FILE (its bytes); both empty when there is none. It is the one
+# install-doctor.sh would copy: beside the first executable vendored installer
+# in glob order whose doctor.sh is there (_install_doctor tries the next
+# vendor when one fails, and a missing source is the vendor-specific
 # failure). Read as data, never run: the installer that would copy it is the
 # bump's, and pr mode runs nothing from a bump before review.
 #
+# A submodule the fetch moved is read from the new pointer's objects (#727),
+# since the checkout never holds that commit: the installer must be 100755
+# there, the doctor a regular file, written as checkout would write it
+# (`cat-file --filters`) to PR_DOCTOR_TMP. One the fetch did not reach — a
+# pinned one — is read from disk, where it stays.
+#
 # Stricter than install-doctor.sh's `cp` in one way: a doctor.sh that is a
-# link, or reached through a directory link out of its submodule, is not
-# carried. Either can name any file on the host, which would then ride the
-# pull request to the remote.
+# link, or reached through a directory link (out of its submodule, on disk;
+# any, in objects), is not carried. Either can name any file on the host,
+# which would then ride the pull request to the remote.
 PR_DOCTOR_SRC=""
+PR_DOCTOR_FILE=""
+PR_SCRIPTS=skills/managing-skills/scripts
 _pr_doctor_source() {
-  local installer src sub dir top
+  local d sub new comp mode installer src dir top
   PR_DOCTOR_SRC=""
-  for installer in skills-vendor/*/skills/managing-skills/scripts/install-doctor.sh; do
+  PR_DOCTOR_FILE=""
+  for d in skills-vendor/*/; do
+    sub="${d%/}"
+    src="$sub/$PR_SCRIPTS/doctor.sh"
+    new="$(_pr_bump_of "$sub")"
+    if [ -n "$new" ]; then
+      for comp in skills skills/managing-skills "$PR_SCRIPTS"; do
+        mode="$(git -C "$sub" ls-tree "$new" -- "$comp" 2>/dev/null | awk 'NR == 1 { print $1 }')" || mode=""
+        if [ "$mode" = "120000" ]; then
+          _log "pr: $sub/$comp is a link at ${new:0:7} — the doctor through it is not carried"
+          continue 2
+        fi
+      done
+      mode="$(git -C "$sub" ls-tree "$new" -- "$PR_SCRIPTS/install-doctor.sh" 2>/dev/null | awk 'NR == 1 { print $1 }')" || mode=""
+      [ "$mode" = "100755" ] || continue
+      mode="$(git -C "$sub" ls-tree "$new" -- "$PR_SCRIPTS/doctor.sh" 2>/dev/null | awk 'NR == 1 { print $1 }')" || mode=""
+      case "$mode" in
+        100644 | 100755) ;;
+        *) continue ;;
+      esac
+      if ! git -C "$sub" cat-file --filters "$new:$PR_SCRIPTS/doctor.sh" >"$PR_DOCTOR_TMP" 2>>"$LOG"; then
+        rm -f "$PR_DOCTOR_TMP" 2>/dev/null || true
+        _log "pr: could not read $src at ${new:0:7} — not carried"
+        continue
+      fi
+      PR_DOCTOR_SRC=$src
+      PR_DOCTOR_FILE=$PR_DOCTOR_TMP
+      _log "pr: the bump's doctor is $src at ${new:0:7}, carried as data from objects — nothing from the bump runs before review, or is checked out here"
+      return 0
+    fi
+    installer="$sub/$PR_SCRIPTS/install-doctor.sh"
     [ -x "$installer" ] || continue
-    src="${installer%/install-doctor.sh}/doctor.sh"
-    sub="${installer%%/skills/managing-skills/*}"
     if [ ! -f "$src" ] || [ -L "$src" ]; then
       continue
     fi
@@ -2262,14 +2511,15 @@ _pr_doctor_source() {
         ;;
     esac
     PR_DOCTOR_SRC=$src
-    _log "pr: the bump's doctor is $src, carried as data — nothing from the bump runs before review"
+    PR_DOCTOR_FILE=$src
+    _log "pr: the doctor is $src, carried as data — nothing from the bump runs before review"
     return 0
   done
   return 0
 }
 
 # _pr_doctor_entry — .skills/doctor.sh into the pull request's private index
-# from PR_DOCTOR_SRC, as call site 2's install and `git add` together would
+# from PR_DOCTOR_FILE, as call site 2's install and `git add` together would
 # have staged it (#722). Measured, install-doctor.sh does more than copy:
 # mkdir, a sweep of day-old temp files, two refusals, a no-op compare, then
 # copy, chmod 755 and rename. Only the refusals and the mode decide what the
@@ -2297,7 +2547,7 @@ _pr_doctor_entry() {
   # file, its mode and a link to it as they are, for `git add` to stage so
   # (CR 3014). A doctor committed 100644, or a link, is otherwise proposed
   # as a 100755 file every day.
-  if [ -f "$dest" ] && cmp -s "$PR_DOCTOR_SRC" "$dest"; then
+  if [ -f "$dest" ] && cmp -s "$PR_DOCTOR_FILE" "$dest"; then
     git add -- "$dest" >>"$LOG" 2>&1 || true
     return 0
   fi
@@ -2314,7 +2564,7 @@ _pr_doctor_entry() {
       *) mode=100644 ;;
     esac
   fi
-  blob="$(git hash-object -w --path="$dest" -- "$PR_DOCTOR_SRC" 2>>"$LOG")" || return 1
+  blob="$(git hash-object -w --path="$dest" -- "$PR_DOCTOR_FILE" 2>>"$LOG")" || return 1
   git update-index --add --cacheinfo "$mode,$blob,$dest" 2>>"$LOG" || return 1
   return 0
 }
@@ -2483,6 +2733,19 @@ _pr_check_merged() {
 #
 # .skills/doctor.sh does not cover this: its own `--init --recursive` runs
 # only when a skills/* symlink dangles, and in this state they all resolve.
+#
+# That is direct mode's update, in place. merge_mode pr keeps every part of
+# it without checking the bump out (#727): _pr_fetch_bump.
+_refresh_update() {
+  if [ "$MERGE_MODE" = "pr" ]; then
+    _pr_fetch_bump
+    return
+  fi
+  {
+    echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] submodule update (${UPDATE_PATHS[*]}):"
+    git submodule update --init --remote --merge -- "${UPDATE_PATHS[@]}" 2>&1
+  } >>"$LOG"
+}
 if [ "${#UPDATE_PATHS[@]}" -eq 0 ]; then
   _log "submodule update skipped — no unpinned skills-vendor/ submodules to refresh"
 elif [ -z "$(printf '%s' "$REGISTERED" | tr -d '[:space:]')" ]; then
@@ -2491,17 +2754,20 @@ elif [ -z "$(printf '%s' "$REGISTERED" | tr -d '[:space:]')" ]; then
   # a permanent no-op, not a quiet success — name it (#176).
   _log "submodule update did nothing — no registered skills-vendor/ submodules in .gitmodules; this hook cannot advance a pointer here"
   echo "skills update: no submodules registered under skills-vendor/ — nothing to refresh (see $LOG)" >&2
-elif ! {
-  echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] submodule update (${UPDATE_PATHS[*]}):"
-  git submodule update --init --remote --merge -- "${UPDATE_PATHS[@]}" 2>&1
-} >>"$LOG"; then
+elif ! _refresh_update; then
   echo "skills update failed (see $LOG)" >&2
-  # A part-way update must not stay checked out, in either mode (#560 for
-  # pr, CR 1792 for direct): nothing is committed after it, so whatever it
-  # moved would sit ahead of its pointer until the next day's refresh. The
-  # hook has staged nothing yet, so only the content goes back.
-  _restore_content "a failed update" "${REFRESH_PATHS[@]}"
-  # In pr mode the restore may just have put a merged bump's content on its
+  # A part-way update must not stay checked out (CR 1792): nothing is
+  # committed after it, so whatever it moved would sit ahead of its pointer
+  # until the next day's refresh. The hook has staged nothing yet, so only
+  # the content goes back. A pr run moved nothing (#727); there the same call
+  # puts the content on the pointer the index records — a merged bump's, once
+  # main is pulled.
+  if [ "$MERGE_MODE" = "pr" ]; then
+    PR_SYNC=1 _restore_content "a failed update" "${REFRESH_PATHS[@]}"
+  else
+    _restore_content "a failed update" "${REFRESH_PATHS[@]}"
+  fi
+  # In pr mode that may just have put a merged bump's content on its
   # pointers: its check is due here too, or a remote that keeps failing
   # defers it for as long as it fails (CR 3018).
   if [ "$MERGE_MODE" = "pr" ]; then
@@ -2577,30 +2843,30 @@ if [ "${#COMMIT_PATHS[@]}" -eq 0 ]; then
 fi
 
 # ------------------------------------------------------ merge_mode pr (#560)
-# The refresh above ran in place, as it always has: the same update, the same
-# pins — but not the post-bump doctor install (#299), which would run the
-# bump's installer before review (#722). From here a `pr` run records
-# the bump in a commit built in a private index, never in the checkout's own,
-# puts the content back on the pointer the index records (#550) — main's,
-# unless a bump is staged with no marker (_pr_note_staged) — and only THEN
-# touches the network: pushes that commit to skills/submodule-refresh and opens
-# a pull request for it if none is open. Local main never moves; the content
-# always agrees with the index, except between the update and the restore,
-# which the marker covers (_heal_pr). Annotated in
-# references/auto-refresh-hook/pr-mode.md.
+# The refresh above fetched and recorded, never checked out (#727): the same
+# tips, pins, --init and --merge as the in-place update (_pr_fetch_bump), and
+# not the post-bump doctor install (#299), which would run the bump's
+# installer before review (#722). From here a `pr` run records the bump in a
+# commit built in a private index, never in the checkout's own, puts the
+# content on the pointer the index records (#550) — main's, unless a bump is
+# staged with no marker (_pr_note_staged); after a pull, the merged one — and
+# only THEN touches the network: pushes that commit to skills/submodule-refresh
+# and opens a pull request for it if none is open. Local main never moves.
+# Annotated in references/auto-refresh-hook/pr-mode.md.
 #
-# Why in place rather than fetching inside each submodule and writing the new
-# gitlinks without checking them out: `--remote --merge --init` and the pins
-# would have to be re-implemented. The cost (#722, accepted): between the
-# update and the restore the checkout holds the bump's tree, and anything
-# else that runs a vendored script then — another SessionStart hook, the
-# doctor's own sync_self — runs it. A run killed there, or a restore git
-# refuses, leaves that tree for the next session, which runs this hook from
-# it before its heal. This hook runs nothing from that tree in the window:
-# the update, then data reads, git commands that run no hook (read-tree,
-# add, hash-object, update-index, write-tree, diff), and the restore. The
-# git hooks the update and the restore run come from git config, not from
-# the tree, unless that config names a path under skills-vendor/.
+# The checkout never holds the bump, so no other code can run it: not a
+# concurrent SessionStart hook, not the next session after a kill (which
+# starts this hook through its vendored path, and _install_doctor's call site
+# 1 before any heal), and not every session after a checkout git refuses.
+# Until #727 the refresh ran in place, because the doctor that rides the
+# commit had to be written by the new pointer's own installer (#722 made it
+# data) and because `--remote --merge --init` and the pins seemed to need the
+# checkout (they do not: _pr_fetch_bump). This hook runs nothing from the
+# bump: fetches, data reads of objects, and git commands that run no hook
+# (read-tree, hash-object, update-index, write-tree, merge-tree, commit-tree,
+# diff). The fetch and the checkout onto the index's pointer run the git hooks
+# and drivers git config names, which can name a path under skills-vendor/:
+# that path then holds reviewed code, as it always does here.
 
 # Every path this hook may write, as a list and as an array: the registered
 # skills-vendor/ submodules and the doctor.
@@ -2644,29 +2910,41 @@ _pr_net() {
   fi
 }
 
-# _pr_restore — the content back on the pointer the index records (main's,
-# unless a bump is staged with no marker), the doctor with it.
+# _pr_restore — the content on the pointer the index records (main's, unless
+# a bump is staged with no marker), the doctor with it. Since #727 it moves
+# only reviewed content: nothing, mostly, or onto a merged bump once main is
+# pulled. The name is the in-place path's, kept for the heal that shares it.
 _pr_restore() {
-  _restore_content "a pr-mode refresh" "${REFRESH_PATHS[@]}"
+  PR_SYNC=1 _restore_content "a pr-mode refresh" "${REFRESH_PATHS[@]}"
 }
 
-# _pr_tree <commit> <path>... — a tree: <commit>'s, with each path as the
-# working tree has it. The add is the commit step's own (`|| true` for the same
-# gitignored-.skills/ reason), in the private index. The doctor is the
-# exception when the bump ships one (#722): _pr_doctor_entry stages the bump's
-# doctor.sh, which the working tree never holds.
+# _pr_tree <commit> <path>... — a tree: <commit>'s, with the bump in it. The
+# submodules' gitlinks are the fetch-only refresh's (#727), written as
+# entries, since the working tree never holds them. The doctor is the bump's
+# when it ships one (#722): _pr_doctor_entry stages that, which the working
+# tree never holds either. Without one, the doctor is added as the working
+# tree has it — the commit step's own add (`|| true` for the same
+# gitignored-.skills/ reason), in the private index.
 _pr_tree() {
-  local base="$1" tree p doctor=0 paths=()
+  local base="$1" tree p i doctor=0 paths=()
   shift
   for p in "$@"; do
-    if [ "$p" = ".skills/doctor.sh" ] && [ -n "$PR_DOCTOR_SRC" ]; then
-      doctor=1
-    else
-      paths+=("$p")
+    if [ "$p" = ".skills/doctor.sh" ]; then
+      if [ -n "$PR_DOCTOR_SRC" ]; then
+        doctor=1
+      else
+        paths+=("$p")
+      fi
     fi
   done
   rm -f "$PR_INDEX" "$PR_INDEX.lock" 2>/dev/null || true
   GIT_INDEX_FILE="$PR_INDEX" git read-tree "$base" 2>>"$LOG" || return 1
+  if [ "${#PR_BUMP_PATHS[@]}" -gt 0 ]; then
+    for i in "${!PR_BUMP_PATHS[@]}"; do
+      GIT_INDEX_FILE="$PR_INDEX" git update-index --cacheinfo \
+        "160000,${PR_BUMP_NEW[$i]},${PR_BUMP_PATHS[$i]}" 2>>"$LOG" || return 1
+    done
+  fi
   if [ "${#paths[@]}" -gt 0 ]; then
     GIT_INDEX_FILE="$PR_INDEX" git add -- "${paths[@]}" >>"$LOG" 2>&1 || true
   fi
@@ -2911,24 +3189,20 @@ PR_BODY='Proposed by the skills auto-refresh hook (managing-skills), because .sk
 
 Later sessions update this branch in place, at most once a day, while this pull request is open and its branch holds only the hook'"'"'s commit. Closing it unmerged declines this bump; the next upstream change is proposed again. To hold one submodule at a commit, use .skills/skills-pin.'
 
-# _pr_refresh — the whole pr path, from the refreshed working tree.
+# _pr_refresh — the whole pr path, from the fetch-only refresh's pointers.
 _pr_refresh() {
   local bumped head_tree base base_tree tree rc=0 msg moves c
-  # 1. The bump, read off the working tree onto HEAD, with the bump's doctor
-  # carried as data. The renderers' --check no longer runs here, on the
-  # bumped tree (#647's step 1a): that ran the bump's renderer before review
-  # (#722). Nothing from the bump runs in a pr run.
+  # 1. The bump onto HEAD, from objects: the fetched pointers, and the bump's
+  # doctor carried as data (#722, #727). The renderers' --check no longer
+  # runs here, on the bumped tree (#647's step 1a): that ran the bump's
+  # renderer before review (#722). Nothing from the bump runs in a pr run.
   bumped="$(_pr_tree HEAD "${COMMIT_PATHS[@]}")" || rc=$?
-  # 2. The content goes back before anything else, success or not.
+  rm -f "$PR_DOCTOR_TMP" 2>/dev/null || true
+  # 2. The content onto the index's pointer, before the network. A checkout
+  # git refuses leaves the content where it was, which is never the bump
+  # (#727): said on stderr by the restore, and the run still proposes — until
+  # #727 it proposed nothing then, as the bump's tree was still on disk.
   _pr_restore
-  # A restore git refused leaves the bump's tree checked out, and every step
-  # after this one runs the consumer's code over it — the push its pre-push
-  # hooks. Said on stderr by the restore; nothing is proposed (#722).
-  if [ "$RESTORE_OK" = "0" ]; then
-    _log "pr: the vendored tree is not back on its pointer — nothing proposed this run"
-    rm -f "$PR_INDEX" "$PR_INDEX.lock" 2>/dev/null || true
-    return 0
-  fi
   # 2a. The check on reviewed code: main's pointers, once each (#722).
   _pr_check_merged
   if [ "$rc" -ne 0 ] || [ -z "$bumped" ]; then
