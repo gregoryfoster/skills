@@ -13,8 +13,9 @@ defects stopped it, both in the `pr` path:
 Decided on #576 (comment 6649355308): the hook reads the token itself — the
 environment, then the `.env` as data, then gh's stored login — and hands a
 `.env` token to gh (and to the https remote's network git calls) per call,
-never to its own environment: the refresh runs the new pointer's
-install-doctor.sh before anyone has reviewed the bump. No token from any
+never to its own environment, so nothing else the hook runs gets it. (The
+refresh also ran the new pointer's install-doctor.sh before anyone had
+reviewed the bump; since #722 a pr run runs nothing from the bump.) No token from any
 source is refused in the preflight, before the refresh. `_gh_repo_of` resolves
 an SSH host through `ssh -G`. An https remote's push gets gh as a credential
 helper.
@@ -386,7 +387,8 @@ class TestWhereTheTokenComesFrom:
 
 def _installer_records_its_token(c) -> Path:
     """An upstream commit whose install-doctor.sh writes the GH_TOKEN it was
-    run with. The refresh runs it before any human has seen the bump."""
+    run with. Before #722 the refresh ran it before any human had seen the
+    bump; now a pr run never runs it."""
     seen = c.path.parent / "installer-saw"
     inst = c.up / MS_SCRIPTS / "install-doctor.sh"
     lines = inst.read_text().split("\n", 1)
@@ -417,9 +419,10 @@ class TestTheTokenReachesGhAlone:
         assert "token" not in result.stderr, result.stderr
         assert len(_creates(c.gh)) == 1, _calls(c.gh)
         assert _tokens(c) and set(_tokens(c)) == {"from-dotenv"}, _tokens(c)
-        assert seen.read_text().split() and set(seen.read_text().split()) == {
-            "absent"
-        }, "the .env's token reached the new pointer's installer"
+        assert not seen.exists(), (
+            "the new pointer's installer ran before review (#722), with "
+            + seen.read_text().strip()
+        )
         assert "from-dotenv" not in log_text(c), "the token was logged"
         assert "pr: gh's token comes from .env\n" in log_text(c), log_text(c)
         _main_never_moved(c)

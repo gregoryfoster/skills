@@ -1,6 +1,7 @@
 """CR 1901 — the hand-uninstall step names every file the refresh hook leaves in `.git/`.
 
-`references/auto-refresh-hook.md`'s "Uninstalling by hand" ends with an `rm`
+`references/auto-refresh-hook/uninstalling.md`'s "Uninstalling by hand" (split
+out of `references/auto-refresh-hook.md` by #722) ends with an `rm`
 of the hook's files under the git dir, introduced by a sentence that says
 which of them outlive a completed run. It said "all but the lock and the
 log are transient", but `skills-update.commit-kills` (#575) outlives
@@ -24,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 HOOK = ROOT / "skills/managing-skills/scripts/skills-submodule-update.sh"
-DOC = ROOT / "skills/managing-skills/references/auto-refresh-hook.md"
+DOC = ROOT / "skills/managing-skills/references/auto-refresh-hook/uninstalling.md"
 
 ASSIGNED = re.compile(r'^\s*([A-Z_]+)="\$gitdir/([\w.-]+)"', re.M)
 

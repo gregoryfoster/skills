@@ -26,8 +26,8 @@ Two details in that merge are load-bearing, and `install-hook.sh` carries the fu
 The hook installs `.skills/doctor.sh` through `install-doctor.sh` — a no-op when the content already matches — from **three** call sites:
 
 - **Every session, ahead of the lock and the `main` gate.** This is the working-tree repair: a deleted doctor self-heals at the next session start, on any branch. Committing it stays behind both gates ([#86](https://github.com/gregoryfoster/skills/issues/86)).
-- **Again after a successful submodule update, ahead of the commit** ([#299](https://github.com/gregoryfoster/skills/issues/299)). The first call ran the *pre*-bump installer against the *pre*-bump doctor, so without the second, the session that advanced the pointer committed the old doctor beside the new pointer, and the refreshed one waited for the next session to reach the first call. Measured in CannObserv/observo: a committed doctor ten days stale, missing `check_unpushed()` entirely, so the "main is ahead of its upstream" sensor did not exist there.
-- **After every restore of the content** ([#550](#a-rollback-undoes-the-whole-bump-550)): the heal, a rolled-back push, a failed commit or update, and every [`pr`-mode](auto-refresh-hook/pr-mode.md) refresh, where it is always the run's last install.
+- **Again after a successful submodule update, ahead of the commit** ([#299](https://github.com/gregoryfoster/skills/issues/299)). The first call ran the *pre*-bump installer against the *pre*-bump doctor, so without the second, the session that advanced the pointer committed the old doctor beside the new pointer, and the refreshed one waited for the next session to reach the first call. Measured in CannObserv/observo: a committed doctor ten days stale, missing `check_unpushed()` entirely, so the "main is ahead of its upstream" sensor did not exist there. `direct` mode only: in [`pr` mode](auto-refresh-hook/pr-mode.md) the installer is the unreviewed bump's, so its `doctor.sh` rides the PR as data instead ([#722](https://github.com/gregoryfoster/skills/issues/722)).
+- **After every restore of the content** ([#550](#a-rollback-undoes-the-whole-bump-550)): the heal, a rolled-back push, a failed commit or update, and every [`pr`-mode](auto-refresh-hook/pr-mode.md) refresh, where it is always the run's last install, and in `pr` mode only once the content is back.
 
 No call fires in a checkout whose `skills-vendor/*` are empty gitlinks — every fresh linked worktree, until something initializes them. The glob finds no installer, and there is no vendored doctor to install from anyway; the hook itself, a symlink into that same tree, does not start there either (`SKILL.md` covers that first session). So "every session" means every session in a checkout with its submodules populated.
 
@@ -122,41 +122,4 @@ Both failure paths, a failed commit and a rolled-back push, end by unstaging the
 
 ## Uninstalling by hand
 
-`install-refresh.sh --uninstall` does both halves. The manual equivalent:
-
-Remove the symlink:
-
-```bash
-git rm .claude/hooks/skills-submodule-update.sh
-```
-
-Strip the matching entry from `.claude/settings.json`, preserving any other `SessionStart` entries. The `if .hooks.SessionStart then ... else . end` guard makes this safe to run against an already-uninstalled file or one that never had a `hooks` block, and the `contains` test — rather than string equality — removes an entry written in either command form, so an install predating [#110](https://github.com/gregoryfoster/skills/issues/110) is still removable. It strips matching **hooks** and drops only a group it emptied, never a whole matcher group — a group can hold several hooks, and dropping it silently deletes its group-mates' registrations ([#222](https://github.com/gregoryfoster/skills/issues/222)).
-
-```bash
-jq 'if .hooks.SessionStart then
-      .hooks.SessionStart |= map(
-        if (.hooks | type) == "array"
-        then (.hooks | length) as $n
-           | (.hooks |= map(select((.command? // "") | tostring
-               | contains("skills-submodule-update.sh") | not)))
-           | select($n == 0 or (.hooks | length) > 0)
-        else . end)
-    else . end' \
-   .claude/settings.json > .claude/settings.json.tmp \
-  && mv .claude/settings.json.tmp .claude/settings.json
-```
-
-Stage and commit:
-
-```bash
-git add .claude/settings.json
-git commit -m "chore: disable skills auto-refresh hook"
-```
-
-You may also want to delete the hook's files in `.git/` if you don't plan to reinstall. All but the lock, the log and the kill count (`commit-kills`) are transient files the hook removes itself (the `pr-index` pair in `pr` mode only), so they survive only a run or heal that died mid-flight:
-
-```bash
-rm -f .git/skills-update.lock .git/skills-update.log .git/skills-status.err .git/skills-update.staging \
-  .git/skills-update.commit-kills .git/skills-update.commit-kills.tmp .git/skills-update.log.tmp .git/skills-update.pr-index .git/skills-update.pr-index.lock
-find .git -maxdepth 1 -name 'skills-update.staging.heal.*' -delete
-```
+`install-refresh.sh --uninstall` does both halves. The manual equivalent, and the hook's files in `.git/`: [auto-refresh-hook/uninstalling.md](auto-refresh-hook/uninstalling.md).

@@ -12,9 +12,13 @@ After a bump that moves the vendored tree, the hook now runs each installed
 renderer's `--check` against the bumped tree: today, `install-cadence.sh`
 when the cadence workflow exists. Its `re-render: behind` line is the drift;
 exit 3 is not, because a clone without the per-clone merge drivers is exit 3
-on every check. A drift is logged, said once on stderr, and in `pr` mode
-written into the body of a pull request the hook opens. Nothing is
+on every check. A drift is logged and said once on stderr. Nothing is
 re-rendered: a re-render is a reviewed change.
+
+In `pr` mode (#722) nothing from the bump runs before review, the renderer
+included: the pull request's body says when the bump changes the renderer,
+and the check runs at the first refresh after the merge is pulled
+(test_refresh_hook_pr_runs_nothing_incoming.py shows that run).
 
 The consumer rig is tests/utils/refresh_hook_consumer.py's, with
 curating-context vendored beside managing-skills: an older `install-cadence.sh`
@@ -195,9 +199,11 @@ def test_a_renderer_that_fails_is_a_log_line_not_a_failure(tmp_path):
 
 def test_pr_mode_writes_it_into_the_pull_request_and_says_after_the_merge(tmp_path):
     """The host's case: the knob says pr, the workflow was rendered direct at
-    an older template, and the hook proposes a bump. The report must say the
-    re-render comes after the merge: the content is restored to main's
-    pointer, so a re-render now writes the old template."""
+    an older template, and the hook proposes a bump that changes the
+    renderer. Its --check is not run before review (#722); the PR's body and
+    stderr say the bump changes it and that the check follows the merge. The
+    content is restored to main's pointer, so a re-render now writes the old
+    template."""
     c = _consumer(tmp_path)
     _commit_knob(c, "pr\n")
     _rule(c)
@@ -209,7 +215,8 @@ def test_pr_mode_writes_it_into_the_pull_request_and_says_after_the_merge(tmp_pa
     calls = "\n".join(_calls(state))
     assert WF in calls, f"the PR body doesn't name the workflow: {calls}"
     assert "after this merges" in calls.split(WF, 1)[1].lower(), calls
-    assert "--check names" in calls.split(WF, 1)[1], calls
+    assert "has not run" in calls, calls
+    assert f"{CC_SCRIPTS}/install-cadence.sh" in calls, calls
     assert WF in r.stderr and PR_BRANCH in r.stderr, r.stderr
     assert "once that pull request merges" in r.stderr.split(WF, 1)[1].lower(), r.stderr
     # The checkout is back on main's pointer; nothing was re-rendered.

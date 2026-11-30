@@ -119,10 +119,11 @@
 4340 1708 skills/maintaining-host-disk/references/verifying.md
 15816 5981 skills/managing-skills/SKILL.md
 2409 942 skills/managing-skills/references/auth-troubleshooting.md
-28605 9908 skills/managing-skills/references/auto-refresh-hook.md
-6744 2459 skills/managing-skills/references/auto-refresh-hook/pr-mode.md
-3767 1333 skills/managing-skills/references/auto-refresh-hook/rendered-artifacts.md
+26931 9291 skills/managing-skills/references/auto-refresh-hook.md
+8340 3023 skills/managing-skills/references/auto-refresh-hook/pr-mode.md
+4817 1704 skills/managing-skills/references/auto-refresh-hook/rendered-artifacts.md
 10675 3729 skills/managing-skills/references/auto-refresh-hook/timeout-budget.md
+2476 951 skills/managing-skills/references/auto-refresh-hook/uninstalling.md
 4535 1739 skills/managing-skills/references/excluding-vendored-code.md
 20946 7401 skills/managing-skills/references/local-overrides.md
 2763 987 skills/managing-skills/references/pinning-submodules.md
