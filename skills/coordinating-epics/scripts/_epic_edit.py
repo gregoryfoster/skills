@@ -761,27 +761,26 @@ def ref_text(line: str, entities: bool = True, row: bool = False) -> str:
     return decode_entities(line) if entities else line
 
 
-def outside_links(text: str, fn) -> str:
-    """fn applied to each stretch of text outside a link and a URL ref_text marks.
+def link_spans(text: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """(whole, targets): each link and URL ref_text marks, and its URL part.
 
-    So a title's ref can be rewritten without reaching into a URL's fragment
-    or a link's target (#691).
+    So a title's ref or "·" can be rewritten without reaching into a URL or a
+    link's target (#691). They are found with the code spans blanked, since a
+    span outranks a link as refs_in reads it (#402, CR 2965).
     """
-    spans = sorted(
-        (m.start(), m.end())
-        for rx in (MD_LINK_RE, ANGLED_URL_RE, BARE_URL_RE)
-        for m in rx.finditer(text)
-    )
-    out, last = [], 0
-    for start, end in spans:
-        if start >= last:
-            out.append(fn(text[last:start]))
-            out.append(text[start:end])
-            last = end
-        elif end > last:
-            out.append(text[last:end])
-            last = end
-    return "".join(out) + fn(text[last:])
+    masked = list(text)
+    for start, end in code_spans(text):
+        masked[start:end] = " " * (end - start)
+    masked = "".join(masked)
+    whole, targets = [], []
+    for m in MD_LINK_RE.finditer(masked):
+        whole.append(m.span())
+        targets.append(m.span("target"))
+    for rx in (ANGLED_URL_RE, BARE_URL_RE):
+        for m in rx.finditer(masked):
+            whole.append(m.span())
+            targets.append(m.span())
+    return whole, targets
 
 
 # Each ref after a line's lead that continues its subject (#662): a "+", ",",
@@ -1086,19 +1085,20 @@ def clean_title(title: str, child: str | None, host: str) -> str:
     t = " ".join(title.split()).replace("·", "-")
     t = dash_entity_dots(t)
     foreign = child if child and child.lower() != host.lower() else None
-    return outside_links(t, lambda s: _title_refs(s, foreign))
+    return _title_refs(t, foreign)
 
 
 def _title_refs(text: str, foreign: str | None) -> str:
-    """clean_title's refs in one stretch of a title, read as GitHub shows it.
+    """clean_title's refs in a title, read as GitHub shows it.
 
     A short ref goes into a code span; in another repo's title a bare ref is
     qualified as that repo's. One whose own text an entity spells goes into a
     code span as written instead (#693): "&#35;7" would link this repo's #7,
-    and escaping it makes GitHub link #35 [measured]. A ref in code is left.
+    and escaping it makes GitHub link #35 [measured]. A ref in code, a link
+    or a URL is left (#691, CR 2965).
     """
     view, pos = shown(text)
-    spans = code_spans(text)
+    spans = code_spans(text) + link_spans(text)[0]
     found = sorted(
         [(m.start(), m.end(), "short", m) for m in SHORT_REF_RE.finditer(view)]
         + [(m.start(), m.end(), "ref", m) for m in REF_RE.finditer(view)],
@@ -1107,7 +1107,7 @@ def _title_refs(text: str, foreign: str | None) -> str:
     out, last = [], 0
     for a, b, kind, m in found:
         start, end = pos[a], pos[b]
-        if start < last or any(x <= start < y for x, y in spans):
+        if start < last or any(x < end and start < y for x, y in spans):
             continue
         raw = text[start:end]
         if kind == "short":

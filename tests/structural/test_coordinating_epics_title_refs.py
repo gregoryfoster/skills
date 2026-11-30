@@ -161,3 +161,45 @@ def test_693_compact_writes_an_own_titles_short_ref_an_entity_spells_as_code(rig
     assert f"- [x] **#11** Bump `name&#35;7` pin · [verified]({link})\n" in rig.body(
         REPO, EPIC
     )
+
+
+# ---------------------------------------------------------------- review
+
+
+@pytest.mark.parametrize(
+    "title, child, clean",
+    [
+        (
+            "Run `pip install https://x.com/p.whl pkg#1`",
+            CHILD,
+            "Run `pip install https://x.com/p.whl pkg#1`",
+        ),
+        (
+            "Run `pip install https://x.com/p.whl pkg#1`",
+            None,
+            "Run `pip install https://x.com/p.whl pkg#1`",
+        ),
+        ("`see https://x.com #5`", CHILD, "`see https://x.com #5`"),
+        (
+            "`curl https://x.com` then #5",
+            CHILD,
+            "`curl https://x.com` then acme/gadgets#5",
+        ),
+        ("[a `b](u) c` #5", CHILD, "[a `b](u) c` acme/gadgets#5"),
+    ],
+    ids=[
+        "a-url-in-code-foreign",
+        "a-url-in-code-own",
+        "a-ref-in-code-after-a-url",
+        "a-ref-after-code-holding-a-url",
+        "code-outranks-a-links-brackets",
+    ],
+)
+def test_cr2965_a_titles_code_span_is_opaque_to_links_and_urls(title, child, clean):
+    """A title was split at URL and link boundaries before its code spans were
+    found, so a span holding a URL broke apart: a short ref in it got nested
+    backticks, and a foreign ref in it was qualified inside the code. GitHub
+    renders each of these titles' code spans whole, and links the #5 after
+    "[a `b](u) c`" [measured]: a span opened first outranks a link's
+    brackets."""
+    assert ee.clean_title(title, child, REPO) == clean
