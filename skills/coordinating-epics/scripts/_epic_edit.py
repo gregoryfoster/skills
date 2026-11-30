@@ -713,7 +713,10 @@ def shown(text: str) -> tuple[str, list[int]]:
             pos += range(last, m.start())
             ch = entity_char(m)
             view += ch
-            pos += [m.start()] * len(ch)
+            # Kept as written, an escape or an unknown name maps each of its
+            # characters to its own (CR 2967); a decoded one maps to its "&".
+            kept = ch == m.group(0)
+            pos += range(m.start(), m.end()) if kept else [m.start()] * len(ch)
             last = m.end()
         view += text[last:end]
         pos += range(last, end)
