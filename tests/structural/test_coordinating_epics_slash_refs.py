@@ -275,3 +275,40 @@ def test_691_clean_title_qualifies_a_ref_after_a_slash_but_no_url(title, clean):
     """A foreign title's bare ref is qualified where GitHub would link this
     repo's; a URL's fragment and a link's target are left as written."""
     assert ee.clean_title(title, "acme/gadgets", REPO) == clean
+
+
+# ---------------------------------------------------------------- review
+
+
+TABLE = ["| a | b |", "|---|---|"]
+
+
+@pytest.mark.parametrize(
+    "row, refs",
+    [
+        ("|https://example.com/x|#6|", {k(6)}),
+        ("| #5 x |https://example.com/x|#6|", {k(5), k(6)}),
+        ("|www.example.com/x|#7|", {k(7)}),
+        ("| https://example.com/x\\|#8 |", set()),
+    ],
+    ids=["a-url-cell", "a-row-led-by-a-ref", "a-www-cell", "an-escaped-pipe"],
+)
+def test_cr2964_a_url_ends_at_a_rows_cell_pipe(row, refs):
+    """GFM splits a row's cells before it reads a URL, so a bare URL ends at
+    the pipe and the next cell's ref links [measured: "|https://example.com/x|
+    #6|" as a body row links #6]. Outside a table the pipe is part of the URL
+    ["see https://example.com/x|#6 ok" is one link, measured]. An escaped pipe
+    splits no cell."""
+    assert ee.refs_in([*TABLE, row], REPO) == refs
+    assert ee.refs_in(["see https://example.com/x|#6 ok"], REPO) == set()
+
+
+def test_cr2964_the_lint_reads_a_rows_cells_apart():
+    problems = ee.lint(
+        ["|https://example.com/x|CannObserv/watcher#5, #6|"],
+        REPO,
+        False,
+        in_table=[True],
+        known=frozenset({6}),
+    )
+    assert any("bare #6 after CannObserv/watcher#" in p for p in problems), problems

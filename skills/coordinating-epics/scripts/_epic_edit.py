@@ -720,7 +720,7 @@ def shown(text: str) -> tuple[str, list[int]]:
     return "".join(view), pos + [len(text)]
 
 
-def ref_text(line: str, entities: bool = True) -> str:
+def ref_text(line: str, entities: bool = True, row: bool = False) -> str:
     """The line as refs read it: a link to an issue becomes its ref; any other, nothing.
 
     `[#400](https://github.com/o/r/issues/400)` is o/r#400, not this repo's #400,
@@ -738,7 +738,13 @@ def ref_text(line: str, entities: bool = True) -> str:
     doesn't: an under-read, accepted. entities=False is for text GitHub
     doesn't render as Markdown, a commit message: "&#183;" there references
     #183 [measured: 608c8094 on gregoryfoster/skills#183].
+
+    row=True reads a table row's cells apart, as GFM splits them first: a
+    bare URL ends at a cell's pipe, which outside a table is part of it
+    (CR 2964).
     """
+    if row:
+        return "|".join(ref_text(c, entities) for c in UNESCAPED_PIPE_RE.split(line))
 
     def sub(m: re.Match) -> str:
         u = GH_ISSUE_URL_RE.match(m.group("target").strip("<>"))
@@ -1430,7 +1436,7 @@ def refs_in(lines: list[str], host: str) -> set[str]:
     """
     out = set()
     for text, row in paragraphs(lines):
-        for m in REF_RE.finditer(ref_text(outside_code(text, row))):
+        for m in REF_RE.finditer(ref_text(outside_code(text, row), row=row)):
             out.add(key(m.group("repo"), m.group("num"), host))
     return out
 
@@ -2385,7 +2391,7 @@ def lint(
     in_fence = in_fence or [False] * len(new_lines)
     in_table = in_table or [False] * len(new_lines)
     problems = []
-    prose = []  # each line outside its code spans
+    prose = []  # each line outside its code spans, and whether it is a row
     for raw, code, row in zip(new_lines, in_fence, in_table):
         for rx in SECRET_RES:
             if rx.search(raw):
@@ -2399,7 +2405,7 @@ def lint(
         # ref in a code span, and finds spans before links: a span outranks a
         # link (#402).
         text = outside_code(raw, row)
-        prose.append(text)
+        prose.append((text, row))
         for rx, what, in_spans in PLACEHOLDER_RES:
             if rx.search(raw if in_spans else text):
                 problems.append(f"{what}: {raw.strip()[:120]}")
@@ -2407,7 +2413,7 @@ def lint(
             problems.append(
                 f"an unexpanded shell variable outside a code span: {raw.strip()[:120]}"
             )
-        ln = ref_text(text)
+        ln = ref_text(text, row=row)
         for m in SHORT_REF_RE.finditer(ln):
             problems.append(
                 f"short ref {m.group('ref')} links nowhere; write owner/repo#N: {raw.strip()[:120]}"
@@ -2420,8 +2426,8 @@ def lint(
                 )
     bare = {
         int(m.group("num"))
-        for text in prose
-        for m in REF_RE.finditer(ref_text(text))
+        for text, row in prose
+        for m in REF_RE.finditer(ref_text(text, row=row))
         if not m.group("repo")
     } - set(known)
     if bare:
@@ -2446,7 +2452,7 @@ def lint(
                 f"#{n} is above {host}'s highest number (#{top}); a ref from another repo?"
             )
     if check_links:
-        for text in prose:
+        for text, _ in prose:
             # A link quoted in a code span is an example, not a link (CR 310).
             for m in COMMENT_LINK_RE.finditer(text):
                 try:
