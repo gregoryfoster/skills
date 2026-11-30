@@ -112,7 +112,8 @@ Options:
                       lines are read instead. With --refresh-into, the after
                       reading: there's no default, since the newest run may
                       be weeks old, and a directory with no bulk line in its
-                      steps reads as no run. Against one with a bulk line,
+                      steps reads as no run, as does one whose steps can't
+                      be read, which not_read names. Against one with a bulk line,
                       each class's pending count is split beside it:
                       by_class.left_by_run and published_since, and
                       pending.since_run says when the bulk began, why it
@@ -6200,10 +6201,22 @@ for _r in ${KNOB_DATASTORE[@]+"${KNOB_DATASTORE[@]}"}; do
   in_words "$_u" "$DS_UNITS" || DS_UNITS="$DS_UNITS $_u"
 done
 
+# A run --run names whose steps can't be read is said (CR 2914): #719,
+# #720 and #721 each read it as no run, which would look like a reading
+# taken with none. --post-boot's own checks say it for theirs.
+read_run_named() {
+  local out
+  [ -n "$run" ] || return 0
+  capture out as_reader cat -- "$P_ROOT$run/steps"
+  [ "$CAP_RC" -ne 0 ] || return 0
+  not_read "the run --run names, $run: its steps couldn't be read${CAP_ERR:+ ($CAP_ERR)}, so it's read as no run: the pending set isn't split by it (#721), no in-use is carried from it (#719), and its bulk's commit isn't compared (#720)"
+}
+
 read_environment
 if [ "$postboot" -eq 1 ]; then
   read_post_boot
 else
+  read_run_named
   refresh_lists
   read_updates
   evaluate_posture

@@ -3197,6 +3197,20 @@ def test_an_after_reading_names_its_run_and_has_no_default(host):
     assert "--refresh-into" in r.stderr
 
 
+def test_a_run_that_cant_be_read_is_said_not_read_as_no_run(host):
+    # CR 2914: a named run whose steps can't be read reads as no run in
+    # #719, #720 and #721, so not_read says which run and what that costs.
+    refresh = host.refreshed()
+    gone = "/var/backups/patching-hosts-20990101T000000Z"
+    out = host.run(*refresh, "--no-language", "--run", gone)
+    assert out["probe"]["run"] == gone
+    [n] = [n for n in out["not_read"] if gone in n]
+    assert "#719" in n and "#720" in n and "#721" in n
+    host.write(f"{RUN}/steps", "bulk\tok\t1791000000\t\t\n")
+    out = host.run(*refresh, "--no-language", "--run", "/" + RUN)
+    assert not [n for n in out["not_read"] if RUN in n]
+
+
 @pytest.mark.parametrize(
     "props, ok",
     [
