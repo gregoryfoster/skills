@@ -207,7 +207,7 @@
 22844 9169 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
 4496 1769 skills/patching-hosts/references/environments/exe-dev-tailscale.md
 12264 4371 skills/patching-hosts/references/executor.md
-8020 2848 skills/patching-hosts/references/impact.md
+8357 2962 skills/patching-hosts/references/impact.md
 23351 8378 skills/patching-hosts/references/knob.md
 22518 8134 skills/patching-hosts/references/policy.md
 11208 4392 skills/patching-hosts/references/process-log.md
@@ -260,8 +260,8 @@
 6076 2333 skills/patching-hosts/references/process-log/2026/2026-11-24-co-processor.md
 15177 6175 skills/patching-hosts/references/process-log/2026/index.md
 12985 4586 skills/patching-hosts/references/pruning.md
-19956 7487 skills/patching-hosts/references/readings.md
-11027 4138 skills/patching-hosts/references/reboot-and-record.md
+22063 8216 skills/patching-hosts/references/readings.md
+11928 4437 skills/patching-hosts/references/reboot-and-record.md
 26222 9636 skills/patching-hosts/references/run.md
 14601 5155 skills/reviewing-architecture/SKILL.md
 14138 4667 skills/reviewing-architecture/references/dimensions.md
