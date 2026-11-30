@@ -148,19 +148,17 @@ def test_691_text_github_doesnt_autolink_holds_the_ref(line, refs):
         "https://#126",
         "see https://exa_mple.com/#128",
         "see www.exa_mple.com/#129",
-        "a.www.example.com/#130",
         "a https://github.com/CannObserv/watcher/issues/5/#14",
     ],
     ids=[
         "no-host",
         "underscore-in-the-host",
         "underscore-in-a-www-host",
-        "www-after-a-dot",
         "an-issue-url-with-a-trailing-slash",
     ],
 )
 def test_691_a_url_github_refuses_to_autolink_is_an_accepted_under_read(line):
-    """GitHub validates the host, so it links the ref in the first four, and
+    """GitHub validates the host, so it links the ref in the first three, and
     links the issue in the last. The readers take any http(s) or www. run as
     a URL: an under-read, the direction the base erred in for every one."""
     assert ee.refs_in([line], REPO) == set()
@@ -275,3 +273,90 @@ def test_691_clean_title_qualifies_a_ref_after_a_slash_but_no_url(title, clean):
     """A foreign title's bare ref is qualified where GitHub would link this
     repo's; a URL's fragment and a link's target are left as written."""
     assert ee.clean_title(title, "acme/gadgets", REPO) == clean
+
+
+# ---------------------------------------------------------------- review
+
+
+TABLE = ["| a | b |", "|---|---|"]
+
+
+@pytest.mark.parametrize(
+    "row, refs",
+    [
+        ("|https://example.com/x|#6|", {k(6)}),
+        ("| #5 x |https://example.com/x|#6|", {k(5), k(6)}),
+        ("|www.example.com/x|#7|", {k(7)}),
+        ("| https://example.com/x\\|#8 |", set()),
+    ],
+    ids=["a-url-cell", "a-row-led-by-a-ref", "a-www-cell", "an-escaped-pipe"],
+)
+def test_cr2964_a_url_ends_at_a_rows_cell_pipe(row, refs):
+    """GFM splits a row's cells before it reads a URL, so a bare URL ends at
+    the pipe and the next cell's ref links [measured: "|https://example.com/x|
+    #6|" as a body row links #6]. Outside a table the pipe is part of the URL
+    ["see https://example.com/x|#6 ok" is one link, measured]. An escaped pipe
+    splits no cell."""
+    assert ee.refs_in([*TABLE, row], REPO) == refs
+    assert ee.refs_in(["see https://example.com/x|#6 ok"], REPO) == set()
+
+
+def test_cr2964_the_lint_reads_a_rows_cells_apart():
+    problems = ee.lint(
+        ["|https://example.com/x|CannObserv/watcher#5, #6|"],
+        REPO,
+        False,
+        in_table=[True],
+        known=frozenset({6}),
+    )
+    assert any("bare #6 after CannObserv/watcher#" in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    "line, refs",
+    [
+        ("a.www.example.com/#5", {k(5)}),
+        ("x-www.example.com/#5", {k(5)}),
+        ("1www.example.com/#5", {k(5)}),
+        ("[www.example.com/#5", {k(5)}),
+        ('"www.example.com/#5', {k(5)}),
+        (":www.example.com/#5", {k(5)}),
+        ("éwww.example.com/#5", {k(5)}),
+        ("<www.example.com/#5", {k(5)}),
+        ("*www.example.com/#5*", set()),
+        ("(www.example.com/#5)", set()),
+        ("~www.example.com/#5~", set()),
+        ("_www.example.com/#5_", set()),
+        ("é www.example.com/#5", set()),
+        ("x-https://example.com/#5", set()),
+    ],
+    ids=[
+        "after-a-dot",
+        "after-a-hyphen",
+        "after-a-digit",
+        "after-a-bracket",
+        "after-a-quote",
+        "after-a-colon",
+        "after-a-non-ascii-letter",
+        "after-an-angle",
+        "after-a-star",
+        "after-a-paren",
+        "after-a-tilde",
+        "after-an-underscore",
+        "after-white-space",
+        "https-after-a-hyphen-still-is",
+    ],
+)
+def test_cr2966_www_autolinks_only_at_a_start_white_space_or_emphasis(line, refs):
+    """GitHub autolinks "www." only at a line's start, after white space, or
+    after "*", "_", "~" or "(" [each measured, 2026-11-30]; elsewhere it links
+    the ref after it. The http(s) side is looser, as measured for #691."""
+    assert ee.refs_in([line], REPO) == refs
+
+
+def test_cr2966_a_foreign_titles_ref_after_such_a_www_is_qualified():
+    """Left bare, it would link this repo's #5 in the line."""
+    title = "a.www.example.com/#5 thing"
+    assert ee.clean_title(title, "acme/gadgets", REPO) == (
+        "a.www.example.com/acme/gadgets#5 thing"
+    )

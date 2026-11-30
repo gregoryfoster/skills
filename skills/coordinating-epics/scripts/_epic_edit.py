@@ -336,13 +336,14 @@ ANGLED_ISSUE_URL_RE = re.compile(r"<" + _ISSUE_URL + r"[^<>\s]*>")
 # The fragment goes with it, as with the angled form, or "…#issuecomment-1, #6"
 # would hide the bare #6 from the lint (CR 311).
 BARE_ISSUE_URL_RE = re.compile(r"(?<![\w/<])" + _ISSUE_URL + r"(?:#[\w-]*)?")
-# GitHub's autolinks (#691): a bare "http(s)://" in any case or a lowercase
-# "www." that no ASCII letter stands before, to white space or "<", and an
+# GitHub's autolinks (#691): a bare "http(s)://" in any case that no ASCII
+# letter stands before, or a lowercase "www." at the start or after white
+# space, "*", "_", "~" or "(" (CR 2966), to white space or "<"; and an
 # <angled> http(s) or mailto one; "<ftp://…>" renders as text [each measured
 # with gh api markdown, 2026-11-30]. ref_text reads each as one mark, so its
 # fragment names nothing. GitHub also checks the host, which this doesn't:
 # "https://#5" reads no ref where GitHub links it, an under-read, accepted.
-BARE_URL_RE = re.compile(r"(?<![A-Za-z])(?:(?i:https?)://|www\.)[^\s<]*")
+BARE_URL_RE = re.compile(r"(?:(?<![A-Za-z])(?i:https?)://|(?<![^\s*_~(])www\.)[^\s<]*")
 ANGLED_URL_RE = re.compile(r"<(?i:https?|mailto):[^<>\s]*>")
 # Wider than OWNER_REPO on purpose: it picks the links to resolve, and a
 # ".../v.o/r/issues/5#issuecomment-N" that 404s is a finding (CR 335).
@@ -712,7 +713,10 @@ def shown(text: str) -> tuple[str, list[int]]:
             pos += range(last, m.start())
             ch = entity_char(m)
             view += ch
-            pos += [m.start()] * len(ch)
+            # Kept as written, an escape or an unknown name maps each of its
+            # characters to its own (CR 2967); a decoded one maps to its "&".
+            kept = ch == m.group(0)
+            pos += range(m.start(), m.end()) if kept else [m.start()] * len(ch)
             last = m.end()
         view += text[last:end]
         pos += range(last, end)
@@ -720,7 +724,7 @@ def shown(text: str) -> tuple[str, list[int]]:
     return "".join(view), pos + [len(text)]
 
 
-def ref_text(line: str, entities: bool = True) -> str:
+def ref_text(line: str, entities: bool = True, row: bool = False) -> str:
     """The line as refs read it: a link to an issue becomes its ref; any other, nothing.
 
     `[#400](https://github.com/o/r/issues/400)` is o/r#400, not this repo's #400,
@@ -738,7 +742,13 @@ def ref_text(line: str, entities: bool = True) -> str:
     doesn't: an under-read, accepted. entities=False is for text GitHub
     doesn't render as Markdown, a commit message: "&#183;" there references
     #183 [measured: 608c8094 on gregoryfoster/skills#183].
+
+    row=True reads a table row's cells apart, as GFM splits them first: a
+    bare URL ends at a cell's pipe, which outside a table is part of it
+    (CR 2964).
     """
+    if row:
+        return "|".join(ref_text(c, entities) for c in UNESCAPED_PIPE_RE.split(line))
 
     def sub(m: re.Match) -> str:
         u = GH_ISSUE_URL_RE.match(m.group("target").strip("<>"))
@@ -755,27 +765,26 @@ def ref_text(line: str, entities: bool = True) -> str:
     return decode_entities(line) if entities else line
 
 
-def outside_links(text: str, fn) -> str:
-    """fn applied to each stretch of text outside a link and a URL ref_text marks.
+def link_spans(text: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """(whole, targets): each link and URL ref_text marks, and its URL part.
 
-    So a title's ref can be rewritten without reaching into a URL's fragment
-    or a link's target (#691).
+    So a title's ref or "·" can be rewritten without reaching into a URL or a
+    link's target (#691). They are found with the code spans blanked, since a
+    span outranks a link as refs_in reads it (#402, CR 2965).
     """
-    spans = sorted(
-        (m.start(), m.end())
-        for rx in (MD_LINK_RE, ANGLED_URL_RE, BARE_URL_RE)
-        for m in rx.finditer(text)
-    )
-    out, last = [], 0
-    for start, end in spans:
-        if start >= last:
-            out.append(fn(text[last:start]))
-            out.append(text[start:end])
-            last = end
-        elif end > last:
-            out.append(text[last:end])
-            last = end
-    return "".join(out) + fn(text[last:])
+    masked = list(text)
+    for start, end in code_spans(text):
+        masked[start:end] = " " * (end - start)
+    masked = "".join(masked)
+    whole, targets = [], []
+    for m in MD_LINK_RE.finditer(masked):
+        whole.append(m.span())
+        targets.append(m.span("target"))
+    for rx in (ANGLED_URL_RE, BARE_URL_RE):
+        for m in rx.finditer(masked):
+            whole.append(m.span())
+            targets.append(m.span())
+    return whole, targets
 
 
 # Each ref after a line's lead that continues its subject (#662): a "+", ",",
@@ -1057,13 +1066,27 @@ def sub_bullets(lines: list[str], i: int, match: str) -> list[int]:
     return out
 
 
-def dash_entity_dots(text: str) -> str:
-    """The text with each entity outside code that shows as a "·" written "-" (#692)."""
-    spans = code_spans(text)
+DOT_RE = re.compile(r"·|" + ENTITY_RE.pattern)
+
+
+def dash_dots(text: str) -> str:
+    """The text with each "·" that could start a field written "-".
+
+    A literal one anywhere, and an entity's outside code, where GitHub shows
+    it as one (#692). Not one in a URL or a link's target: GitHub shows a
+    bare URL's entity as written and links its target with it, and a "·" in
+    one has no white space before it, so it starts no field (CR 2971).
+    """
+    code = code_spans(text)
+    urls = link_spans(text)[1]
     out, last = [], 0
-    for m in ENTITY_RE.finditer(text):
-        if entity_char(m) == "·" and not any(a <= m.start() < b for a, b in spans):
-            out += [text[last : m.start()], "-"]
+    for m in DOT_RE.finditer(text):
+        at = m.start()
+        if any(a <= at < b for a, b in urls):
+            continue
+        literal = m.group(0) == "·"
+        if literal or (entity_char(m) == "·" and not any(a <= at < b for a, b in code)):
+            out += [text[last:at], "-"]
             last = m.end()
     return "".join(out) + text[last:]
 
@@ -1071,28 +1094,29 @@ def dash_entity_dots(text: str) -> str:
 def clean_title(title: str, child: str | None, host: str) -> str:
     """An issue's title, made safe to stand in a checklist line (#654).
 
-    A "·" would start a field, so it becomes "-", an entity's too (#692);
-    then no word of it is a field, and "not planned" in it disposes nothing.
+    A "·" would start a field, so it becomes "-", an entity's too (#692),
+    but not one in a URL (CR 2971); then no word of it is a field, and "not
+    planned" in it disposes nothing.
     A bare name#N, which links nowhere, goes into a code span. In another
     repo's title a bare #N is that repo's, so it is qualified. Refs are read
     as GitHub shows them, outside links and URLs (#691, #693).
     """
-    t = " ".join(title.split()).replace("·", "-")
-    t = dash_entity_dots(t)
+    t = dash_dots(" ".join(title.split()))
     foreign = child if child and child.lower() != host.lower() else None
-    return outside_links(t, lambda s: _title_refs(s, foreign))
+    return _title_refs(t, foreign)
 
 
 def _title_refs(text: str, foreign: str | None) -> str:
-    """clean_title's refs in one stretch of a title, read as GitHub shows it.
+    """clean_title's refs in a title, read as GitHub shows it.
 
     A short ref goes into a code span; in another repo's title a bare ref is
     qualified as that repo's. One whose own text an entity spells goes into a
     code span as written instead (#693): "&#35;7" would link this repo's #7,
-    and escaping it makes GitHub link #35 [measured]. A ref in code is left.
+    and escaping it makes GitHub link #35 [measured]. A ref in code, a link
+    or a URL is left (#691, CR 2965).
     """
     view, pos = shown(text)
-    spans = code_spans(text)
+    spans = code_spans(text) + link_spans(text)[0]
     found = sorted(
         [(m.start(), m.end(), "short", m) for m in SHORT_REF_RE.finditer(view)]
         + [(m.start(), m.end(), "ref", m) for m in REF_RE.finditer(view)],
@@ -1101,7 +1125,7 @@ def _title_refs(text: str, foreign: str | None) -> str:
     out, last = [], 0
     for a, b, kind, m in found:
         start, end = pos[a], pos[b]
-        if start < last or any(x <= start < y for x, y in spans):
+        if start < last or any(x < end and start < y for x, y in spans):
             continue
         raw = text[start:end]
         if kind == "short":
@@ -1309,11 +1333,19 @@ def counts(lines: list[str]) -> dict[str, int]:
 # via #475): a field that is one of these phrases, or starts with one and then
 # punctuation, as "not planned: superseded" or "out of epic (moved)". A phrase
 # going on in words, "out of epic follow-up #20 filed", is text (CR 1489).
+# Its words are apart by any white space, which GitHub shows as one space:
+# "not&nbsp;planned" reads "not planned" (CR 2969).
 DISPOSITION_RE = re.compile(
-    r"[*_]*(?:not planned|out of epic)[*_]*(?:$|\s*[:;,.)(—–-])", re.I
+    r"[*_]*(?:not\s+planned|out\s+of\s+epic)[*_]*(?:$|\s*[:;,.)(—–-])", re.I
 )
 # A field starts after a " · ": a "·" with no space before it is text (CR 1488).
 FIELD_SEP_RE = re.compile(r"\s+·\s*")
+
+
+def lstrip_shown(text: str) -> str:
+    """The text without the white space GitHub shows at its start, an entity's too."""
+    view, pos = shown(text)
+    return text[pos[len(view) - len(view.lstrip())] :]
 
 
 def line_fields(line: str) -> list[tuple[str, str]]:
@@ -1430,7 +1462,7 @@ def refs_in(lines: list[str], host: str) -> set[str]:
     """
     out = set()
     for text, row in paragraphs(lines):
-        for m in REF_RE.finditer(ref_text(outside_code(text, row))):
+        for m in REF_RE.finditer(ref_text(outside_code(text, row), row=row)):
             out.add(key(m.group("repo"), m.group("num"), host))
     return out
 
@@ -1509,11 +1541,12 @@ def apply_ops(
                 i = find_ref_line(lines, parse_ref(op["ref"], host), host)
                 # The editor writes the " · " itself, so a text led by one, as
                 # notes were before it did, doesn't get a second (#405). An
-                # entity's "·" is one too (#692).
-                text = inject(op["text"], now, scan).strip()
+                # entity's "·" is one too (#692), and an entity's white space
+                # around it is white space (CR 2968).
+                text = lstrip_shown(inject(op["text"], now, scan).strip())
                 view, pos = shown(text)
                 if view.startswith("·"):
-                    text = text[pos[1] :].lstrip()
+                    text = lstrip_shown(text[pos[1] :])
                 if not text or "\n" in text:
                     raise Refused("note text must be one non-empty line")
                 head, close = lines[i].rstrip(), ""
@@ -2385,7 +2418,7 @@ def lint(
     in_fence = in_fence or [False] * len(new_lines)
     in_table = in_table or [False] * len(new_lines)
     problems = []
-    prose = []  # each line outside its code spans
+    prose = []  # each line outside its code spans, and whether it is a row
     for raw, code, row in zip(new_lines, in_fence, in_table):
         for rx in SECRET_RES:
             if rx.search(raw):
@@ -2399,7 +2432,7 @@ def lint(
         # ref in a code span, and finds spans before links: a span outranks a
         # link (#402).
         text = outside_code(raw, row)
-        prose.append(text)
+        prose.append((text, row))
         for rx, what, in_spans in PLACEHOLDER_RES:
             if rx.search(raw if in_spans else text):
                 problems.append(f"{what}: {raw.strip()[:120]}")
@@ -2407,7 +2440,7 @@ def lint(
             problems.append(
                 f"an unexpanded shell variable outside a code span: {raw.strip()[:120]}"
             )
-        ln = ref_text(text)
+        ln = ref_text(text, row=row)
         for m in SHORT_REF_RE.finditer(ln):
             problems.append(
                 f"short ref {m.group('ref')} links nowhere; write owner/repo#N: {raw.strip()[:120]}"
@@ -2420,8 +2453,8 @@ def lint(
                 )
     bare = {
         int(m.group("num"))
-        for text in prose
-        for m in REF_RE.finditer(ref_text(text))
+        for text, row in prose
+        for m in REF_RE.finditer(ref_text(text, row=row))
         if not m.group("repo")
     } - set(known)
     if bare:
@@ -2446,7 +2479,7 @@ def lint(
                 f"#{n} is above {host}'s highest number (#{top}); a ref from another repo?"
             )
     if check_links:
-        for text in prose:
+        for text, _ in prose:
             # A link quoted in a code span is an example, not a link (CR 310).
             for m in COMMENT_LINK_RE.finditer(text):
                 try:

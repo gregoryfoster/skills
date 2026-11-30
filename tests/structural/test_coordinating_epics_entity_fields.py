@@ -229,3 +229,90 @@ def test_692_compact_with_such_a_title_stays_done(rig):
     )
     s = summary(res)
     assert s["counts_after"] == s["counts_before"]
+
+
+# ---------------------------------------------------------------- review
+
+NOW = __import__("datetime").datetime(
+    2026, 11, 30, tzinfo=__import__("datetime").timezone.utc
+)
+
+
+@pytest.mark.parametrize(
+    "text, line",
+    [
+        ("&#32;&#183; x", "- [ ] #5 t · x"),
+        ("&nbsp;· x", "- [ ] #5 t · x"),
+        ("&#183;&#32;x", "- [ ] #5 t · x"),
+        ("· &#32; x", "- [ ] #5 t · x"),
+    ],
+    ids=["entity-space-then-dot", "nbsp-then-dot", "dot-then-entity-space", "spaces"],
+)
+def test_cr2968_a_note_led_by_a_separator_after_an_entity_space_takes_no_second(
+    text, line
+):
+    """ "&#32;&#183; x" was written after the editor's own " · ", and GitHub
+    shows the two separators [measured: "t · &#32;&#183; x" renders
+    "t ·  · x"]. The view is stripped of its white space first, then cut at
+    the mapped index."""
+    out, _, _ = ee.apply_ops(
+        ["- [ ] #5 t"], [{"op": "note", "ref": "#5", "text": text}], REPO, NOW
+    )
+    assert out == [line]
+
+
+def test_cr2968_a_note_that_is_only_a_separator_is_refused():
+    with pytest.raises(ee.Refused, match="non-empty"):
+        ee.apply_ops(
+            ["- [ ] #5 t"],
+            [{"op": "note", "ref": "#5", "text": "&#32;&#183;"}],
+            REPO,
+            NOW,
+        )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- [x] #5 t &#183; not&nbsp;planned",
+        "- [x] #5 t · not\xa0planned",
+        "- [x] #5 t · not\tplanned",
+        "- [x] #5 t · not  planned",
+        "- [x] #5 t · out&nbsp;of&#32;epic: moved",
+    ],
+    ids=["nbsp-entity", "nbsp", "tab", "two-spaces", "out-of-epic"],
+)
+def test_cr2969_a_disposition_reads_through_any_white_space(line):
+    """GitHub shows "not&nbsp;planned" as "not planned" after the field's "·"
+    [measured], and a tab or two spaces render as one space."""
+    assert ee.item_state(line) == "disposed"
+
+
+@pytest.mark.parametrize(
+    "title, clean",
+    [
+        ("Fix https://x.com/a&#183;b", "Fix https://x.com/a&#183;b"),
+        ("Fix https://x.com/a·b", "Fix https://x.com/a·b"),
+        ("See <https://x.com/a·b> · now", "See <https://x.com/a·b> - now"),
+        (
+            "See [a &#183; b](https://x.com/a&#183;b)",
+            "See [a - b](https://x.com/a&#183;b)",
+        ),
+        ("Fix `a · b` &#183; c", "Fix `a - b` - c"),
+    ],
+    ids=[
+        "entity-in-a-url",
+        "literal-in-a-url",
+        "angled",
+        "a-links-text-and-target",
+        "code",
+    ],
+)
+def test_cr2971_clean_title_leaves_a_dot_in_a_url_as_written(title, clean):
+    """GitHub shows a bare URL's entity as written and links its target with
+    it ["https://x.com/a&#183;b" and "https://x.com/a·b", measured], so a dash
+    there changes the target. A "·" in a URL has no white space before it,
+    so it starts no field anyway. Link text is Markdown and is dashed; a
+    literal "·" in code is dashed as the base dashed it, since the field
+    readers split a literal one there."""
+    assert ee.clean_title(title, None, REPO) == clean
