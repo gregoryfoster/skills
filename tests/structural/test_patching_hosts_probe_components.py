@@ -1438,19 +1438,19 @@ def test_a_host_units_line_is_quoted_by_its_word_alone(host):
     [
         (
             "Environment=BROKER_URL=redis://:hunter2@127.0.0.1:6379/0",
-            "Environment=BROKER_URL=redis://<hidden>@127.0.0.1:6379/0",
+            "Environment=BROKER_URL=redis://<redacted>@127.0.0.1:6379/0",
         ),
         (
             "ExecStartPre=/usr/bin/redis-cli -a hunter2 ping",
-            "ExecStartPre=/usr/bin/redis-cli -a <hidden> ping",
+            "ExecStartPre=/usr/bin/redis-cli -a <redacted> ping",
         ),
         (
             "Environment=REDIS_PASSWORD=hunter2",
-            "Environment=REDIS_PASSWORD=<hidden>",
+            "Environment=REDIS_PASSWORD=<redacted>",
         ),
         (
             "ExecStart=/srv/app/worker --redis-url redis://127.0.0.1 --password=hunter2",
-            "ExecStart=/srv/app/worker --redis-url redis://127.0.0.1 --password=<hidden>",
+            "ExecStart=/srv/app/worker --redis-url redis://127.0.0.1 --password=<redacted>",
         ),
     ],
     ids=["url", "flag", "assignment", "long-flag"],
@@ -1465,6 +1465,136 @@ def test_a_quoted_deploy_line_masks_its_secrets(host, line, quoted):
         f"deploy/replicator.service names it on a line that isn't a comment: {quoted}"
     )
     assert "hunter2" not in d["evidence"]
+
+
+# The name rule live_args and the backup log redact with, over the patterns
+# above (#726): a JSON key, a name's last word, a header, a unit's
+# Environment= assignment and a config file's directive.
+@pytest.mark.parametrize(
+    "rel, line, quoted",
+    [
+        (
+            "deploy/config.json",
+            '"redis": {"host": "localhost", "password": "zq9json1"},',
+            '"redis": {"host": "localhost", "password": "<redacted>"},',
+        ),
+        (
+            "deploy/app.service",
+            "ExecStart=/app --redis-password zq9opt1 --port 6379",
+            "ExecStart=/app --redis-password <redacted> --port 6379",
+        ),
+        (
+            "deploy/app.service",
+            "ExecStart=/app --redis-pass=zq9opt2",
+            "ExecStart=/app --redis-pass=<redacted>",
+        ),
+        (
+            "deploy/redis.conf",
+            "requirepass zq9conf1 # redis",
+            "requirepass <redacted> # redis",
+        ),
+        (
+            "deploy/redis.conf",
+            'masterauth "zq9conf2 x" # redis',
+            'masterauth "<redacted>" # redis',
+        ),
+        (
+            "deploy/app.service",
+            "Environment=REDIS_PASS=zq9env2",
+            "Environment=REDIS_PASS=<redacted>",
+        ),
+        (
+            "deploy/app.service",
+            'Environment="REDIS_PASS=zq9env3" "REDIS_DB=0"',
+            'Environment="REDIS_PASS=<redacted>" "REDIS_DB=0"',
+        ),
+        (
+            "deploy/app.service",
+            "ExecStart=/usr/bin/curl -H 'X-Api-Key: zq9hdr2' http://redis:8080",
+            "ExecStart=/usr/bin/curl -H 'X-Api-Key: <redacted>' http://redis:8080",
+        ),
+        (
+            "deploy/app.service",
+            "Environment=REDIS_PASSWORD=zq9ok1",
+            "Environment=REDIS_PASSWORD=<redacted>",
+        ),
+        (
+            "deploy/app.service",
+            "ExecStart=/app --auth zq9auth1 --redis",
+            "ExecStart=/app --auth <redacted> --redis",
+        ),
+    ],
+    ids=[
+        "json-key",
+        "option-word",
+        "option-glued",
+        "conf-directive",
+        "conf-directive-quoted",
+        "unit-assignment",
+        "unit-assignment-quoted",
+        "header",
+        "control",
+        "auth-flag",
+    ],
+)
+def test_a_quoted_deploy_line_redacts_by_the_name_rule(host, rel, line, quoted):
+    _repo(host, rel, f"{line}\n")
+    d = _dormant(_idle_redis(host).run(), "redis")
+    assert d["verdict"] == "in-use"
+    assert d["evidence"] == f"{rel} names it on a line that isn't a comment: {quoted}"
+    assert "zq9" not in d["evidence"]
+
+
+def test_a_host_units_word_redacts_by_the_name_rule(host):
+    # The word glues the secret to the component's name (#726).
+    host.write(
+        "etc/systemd/system/app.service",
+        "[Service]\nExecStart=/app --redis-pass=zq9w1 --port 6379\n",
+    )
+    d = _dormant(_idle_redis(host).run(), "redis")
+    assert d["verdict"] == "in-use"
+    assert d["evidence"] == (
+        "/etc/systemd/system/app.service names it on its ExecStart= line,"
+        " as --redis-pass=<redacted>"
+    )
+
+
+@pytest.mark.parametrize(
+    "rel, line",
+    [
+        (
+            "deploy/app.service",
+            "ExecStart=/usr/bin/redis-server  --port   6379 --bind 127.0.0.1",
+        ),
+        ("deploy/app.env", "REDIS_URL=redis://localhost:6379/0"),
+        ("deploy/redis.conf", "bind 127.0.0.1  # redis"),
+        ("deploy/config.json", '"redis": {"host": "localhost", "port": 6379},'),
+        ("deploy/app.service", "Environment=REDIS_HOST=localhost  REDIS_PORT=6379"),
+    ],
+    ids=["spacing", "url", "conf-directive", "json", "unit-assignment"],
+)
+def test_a_quoted_deploy_line_with_no_secret_reads_as_written(host, rel, line):
+    # The name rule joins words by one space; a line it hides nothing in
+    # keeps its own (#726).
+    _repo(host, rel, f"{line}\n")
+    d = _dormant(_idle_redis(host).run(), "redis")
+    assert d["evidence"] == f"{rel} names it on a line that isn't a comment: {line}"
+
+
+@pytest.mark.parametrize(
+    "rel, line",
+    [
+        ("deploy/config.json", '"redis_auth": "zq9json2",'),
+        ("deploy/app.service", "ExecStart=/app --redis-auth=zq9opt3"),
+    ],
+    ids=["json-key", "option-glued"],
+)
+def test_a_bare_auth_name_is_off_the_name_list(host, rel, line):
+    # The name rule's gap, not this path's: a name whose last word is a bare
+    # auth is on neither list (#726). Pinned, so a change to the list is seen.
+    _repo(host, rel, f"{line}\n")
+    d = _dormant(_idle_redis(host).run(), "redis")
+    assert d["evidence"] == f"{rel} names it on a line that isn't a comment: {line}"
 
 
 def test_idle_evidence_younger_than_30_days_is_unknown(tmp_path):
