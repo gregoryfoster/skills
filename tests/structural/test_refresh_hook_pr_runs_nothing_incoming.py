@@ -299,7 +299,7 @@ def test_a_refused_checkout_leaves_the_content_where_it_was(pr):
 
     assert r.returncode == 0, r.stderr
     assert content(c) == c.reviewed, "fixture: the checkout was not refused"
-    assert "not on the pointer the index records" in r.stderr, r.stderr
+    assert "behind the pointer the index records" in r.stderr, r.stderr
     assert "never checks its bump out" in r.stderr, r.stderr
     assert _ran(c) == [], f"ran {_ran(c)}:\n{log_text(c)}"
     assert _branch_gitlink(c) == newer, _calls(c.gh) + [log_text(c)]

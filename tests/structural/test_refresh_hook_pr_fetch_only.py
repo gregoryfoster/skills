@@ -505,3 +505,47 @@ def test_pins_and_paths_outside_skills_vendor_are_never_fetched(pr):
 
 def content_of(c, path: str) -> str:
     return git(c.path / path, "rev-parse", "HEAD").stdout.strip()
+
+
+# --- the review's findings (CR 3114, CR 3116) --------------------------------------
+
+
+def test_a_refused_checkout_over_an_earlier_runs_bump_proposes_nothing(pr):
+    """CR 3114: content ahead of the index's pointer, with no marker — a hook
+    from before #727 whose restore git refused, or a direct run's rollback
+    git refused. A pr run's checkout onto the pointer is refused again (a
+    local edit): the tree on disk may be the bump, so nothing is proposed,
+    and nothing is pushed through the consumer's pre-push hooks over it."""
+    c = pr
+    sub = c.path / VENDOR
+    git(sub, "fetch", "-q", "origin")
+    git(sub, "checkout", "-q", c.incoming)
+    with (sub / MS_SCRIPTS / "doctor.sh").open("a") as f:
+        f.write("# a local edit\n")
+
+    r = _session(c)
+
+    assert r.returncode == 0, r.stderr
+    assert content(c) == c.incoming, "fixture: the checkout was not refused"
+    assert "ahead of the recorded pointer" in r.stderr, r.stderr
+    assert _creates(c.gh) == [] and _branch_gitlink(c) == "", _calls(c.gh)
+    log = log_text(c)
+    assert "ahead of its pointer — nothing proposed this run" in log, log
+    assert "doctor not reinstalled" in log, log
+
+
+def test_unrelated_histories_name_gits_exit(pr):
+    """CR 3116: merge-tree refuses unrelated histories (exit 128). That is
+    not the git-version refusal (exit 129)."""
+    c = pr
+    sub = c.path / VENDOR
+    git(sub, "checkout", "-q", "--orphan", "elsewhere")
+    git(sub, "commit", "-qm", "an unrelated root")
+
+    r = _session(c)
+
+    assert "skills update failed" in r.stderr, r.stderr
+    log = log_text(c)
+    assert "git merge-tree exited 128" in log, log
+    assert "git >= 2.38" not in log, log
+    assert _creates(c.gh) == []
