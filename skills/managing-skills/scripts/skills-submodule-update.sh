@@ -96,7 +96,9 @@ Behaviour:
     commit while the rest keep refreshing (see Pin file below).
   - Installs or refreshes .skills/doctor.sh every session, on any branch,
     from the first vendored install-doctor.sh that succeeds — and again
-    after a refresh, so a pointer bump commits the doctor it ships. Every
+    after a refresh, so a pointer bump commits the doctor it ships. In pr
+    mode the bump's doctor.sh rides the pull request as data instead: a pr
+    run runs nothing from a bump before it is reviewed (#722). Every
     installer failing is reported on stderr, once, when the run's last
     install is the one that failed. A checkout whose
     skills-vendor/ submodules are not populated (a fresh worktree) has no
@@ -138,8 +140,10 @@ Behaviour:
   - After a bump that moves the vendored tree, runs each installed
     renderer's --check against it (#647): today install-cadence.sh, when
     .github/workflows/context-cadence.yml exists. A 're-render: behind'
-    line is logged and said once on stderr, and in pr mode written into
-    the body of a pull request this run opens. Nothing is re-rendered.
+    line is logged and said once on stderr. In pr mode the check waits for
+    reviewed code: it runs at the first refresh after main records new
+    pointers, and a pull request this run opens says when the bump changes
+    the renderer (#722). Nothing is re-rendered.
   - Logs each phase's elapsed time, and warns on stderr when a refresh
     passes 90 s of its 120 s timeout.
   - Logs to .git/skills-update.log (bounded to ~64 KiB / 200 lines).
@@ -1136,10 +1140,14 @@ _reconcile_pr() {
 # update, because call site 1 ran the PRE-bump installer against the PRE-bump
 # doctor (#299): without it, the session that advances the pointer commits
 # the old doctor beside the new pointer, and the refreshed one waits for the
-# next session that reaches call site 1. The third is _restore_content, after
-# it puts the content back on its pointer (#550): the heal, a rolled-back
-# push, a failed commit or update, and every pr-mode refresh, where it is
-# always the run's last call (CR 1794).
+# next session that reaches call site 1. Call site 2 is direct mode's only:
+# the installer it runs is the bump's, unreviewed, and merge_mode pr runs
+# nothing from the range before review (#722), so a pr run carries the bump's
+# doctor.sh into its pull request as data instead (_pr_doctor_source). The
+# third is _restore_content, after it puts the content back on its pointer
+# (#550): the heal, a rolled-back push, a failed commit or update, and every
+# pr-mode refresh, where it is always the run's last call (CR 1794) — and,
+# in pr mode, only once the content is back (#722).
 #
 # None fires in a checkout whose skills-vendor/* are empty gitlinks — every
 # fresh linked worktree, until something initializes them. The glob matches no
@@ -1267,6 +1275,14 @@ $1
 # path never stages anything in the checkout's index, so nothing staged under
 # these paths is the hook's to unstage. The checkout is to the commit the
 # index records, so an operator's own staged bump is kept, content and all.
+#
+# RESTORE_OK says whether the last restore put every path back. Where it did
+# not, the vendored tree on disk is still the bump's, so in merge_mode pr the
+# doctor is not reinstalled from it (#722): its installer is unreviewed code,
+# and the restore's reinstall was the pr path's third call into the range.
+# Direct mode reinstalls as before; it already runs the bump's installer.
+# PR_RESTORING marks a pr-mode marker's heal, whatever the knob says now.
+RESTORE_OK=1
 _restore_bump() {
   local after="$1"
   shift
@@ -1282,6 +1298,7 @@ _restore_bump() {
 _restore_content() {
   local after="$1" p idx head gitlinks=()
   shift
+  RESTORE_OK=1
   for p in "$@"; do
     if _listed "$p" "$REGISTERED"; then
       gitlinks+=("$p")
@@ -1304,8 +1321,14 @@ _restore_content() {
       fi
     done
   else
+    RESTORE_OK=0
     _log "could not restore ${gitlinks[*]} after $after — content is ahead of the recorded pointer"
     echo "skills update: ${gitlinks[*]} is ahead of the recorded pointer after $after — repo-side config may not match it until synced: git submodule update --checkout -- ${gitlinks[*]} (see $LOG)" >&2 || true
+  fi
+  if [ "$RESTORE_OK" = "0" ] &&
+    { [ "$MERGE_MODE" = "pr" ] || [ "${PR_RESTORING:-0}" = "1" ]; }; then
+    _log "doctor not reinstalled after $after: the vendored tree on disk is still the bump's, and merge_mode pr runs nothing from an unreviewed bump"
+    return 0
   fi
   _install_doctor "$after"
   return 0
@@ -1683,7 +1706,9 @@ LISTED_EOF
 # The marker goes too: a restore git refuses is said on stderr, and the next
 # refresh runs the same restore again.
 _heal_pr() {
-  local spath marked_paths=()
+  # Seen by _restore_content (bash scopes locals dynamically): a pr-mode
+  # marker's content is an unreviewed bump's, whatever the knob says now.
+  local spath marked_paths=() PR_RESTORING=1
   while IFS= read -r spath; do
     [ -n "$spath" ] || continue
     marked_paths+=("$spath")
@@ -1971,8 +1996,12 @@ _env_value() {
 #      a submodule; where the primary is this checkout, `.env` is its file)
 #      — read as data, held in PR_GH_TOKEN, and handed to gh (and
 #      to git's network calls for an https remote) per call. Never exported:
-#      the refresh runs the new pointer's own install-doctor.sh before any
-#      human has reviewed the bump, and the token must not reach it;
+#      a pr run executes nothing from the bump before review (#722), but
+#      anything else this hook runs — the reviewed doctor installer, a
+#      renderer's --check, the consumer's git hooks — needs no token, so
+#      none of it gets one. That is all an unexported token keeps out: the
+#      session's own environment, and gh's stored login, which any process
+#      can read, are as open to that code as to this hook;
 #   3. gh's own stored login (`gh auth token`, which reads it offline).
 # The .env outranks the stored login: a stale hosts.yml fails as a 401 that
 # reads like a bad token (#334's power-map case), while the .env is what the
@@ -2200,6 +2229,82 @@ _finish_refresh() {
   _stamp_lock
 }
 
+# _pr_doctor_source (#722) — in merge_mode pr, the bump's doctor.sh that the
+# pull request carries, into PR_DOCTOR_SRC; empty when there is none. It is
+# the one install-doctor.sh would copy: beside the first executable vendored
+# installer in glob order whose doctor.sh is there (_install_doctor tries the
+# next vendor when one fails, and a missing source is the vendor-specific
+# failure). Read as data, never run: the installer that would copy it is the
+# bump's, and pr mode runs nothing from a bump before review.
+#
+# Stricter than install-doctor.sh's `cp` in one way: a doctor.sh that is a
+# link, or reached through a directory link out of its submodule, is not
+# carried. Either can name any file on the host, which would then ride the
+# pull request to the remote.
+PR_DOCTOR_SRC=""
+_pr_doctor_source() {
+  local installer src sub dir top
+  PR_DOCTOR_SRC=""
+  for installer in skills-vendor/*/skills/managing-skills/scripts/install-doctor.sh; do
+    [ -x "$installer" ] || continue
+    src="${installer%/install-doctor.sh}/doctor.sh"
+    sub="${installer%%/skills/managing-skills/*}"
+    if [ ! -f "$src" ] || [ -L "$src" ]; then
+      continue
+    fi
+    dir="$(cd -P "${src%/*}" 2>/dev/null && pwd -P)" || continue
+    top="$(cd -P "$sub" 2>/dev/null && pwd -P)" || continue
+    case "$dir/" in
+      "$top"/*) ;;
+      *)
+        _log "pr: $src resolves outside $sub — not carried"
+        continue
+        ;;
+    esac
+    PR_DOCTOR_SRC=$src
+    _log "pr: the bump's doctor is $src, carried as data — nothing from the bump runs before review"
+    return 0
+  done
+  return 0
+}
+
+# _pr_doctor_entry — .skills/doctor.sh into the pull request's private index
+# from PR_DOCTOR_SRC, as call site 2's install and `git add` together would
+# have staged it (#722). Measured, install-doctor.sh does more than copy:
+# mkdir, a sweep of day-old temp files, two refusals, a no-op compare, then
+# copy, chmod 755 and rename. Only the refusals and the mode decide what the
+# pull request holds; the rest are working-tree writes this path no longer
+# makes. So:
+#   - a doctor install-doctor.sh refuses to overwrite (not a regular file, or
+#     no `# managing-skills-doctor:` header in its first 3 lines) is staged as
+#     the working tree has it, as it was when that install failed;
+#   - an ignored, untracked .skills/doctor.sh is not staged, as `git add`
+#     refuses it (a consumer that gitignores .skills/);
+#   - otherwise the blob is the bump's doctor.sh, through the consumer's
+#     attributes for the path (`--path`), mode 100755 — or the tracked mode
+#     where core.fileMode is false, as `git add` keeps it there.
+# Runs with GIT_INDEX_FILE set to the private index by its caller.
+_pr_doctor_entry() {
+  local dest=.skills/doctor.sh blob mode=100755 tracked
+  if [ -e "$dest" ] || [ -L "$dest" ]; then
+    if [ -f "$dest" ] && ! head -n 3 "$dest" 2>/dev/null | grep -q '^# managing-skills-doctor:'; then
+      _log "pr: $dest is not a managing-skills doctor — staged as it is, as install-doctor.sh refuses to overwrite it"
+      git add -- "$dest" >>"$LOG" 2>&1 || true
+      return 0
+    fi
+  fi
+  if git check-ignore -q -- "$dest" 2>/dev/null; then
+    return 0
+  fi
+  tracked="$(git ls-files -s -- "$dest" 2>/dev/null | awk 'NR == 1 { print $1 }')" || tracked=""
+  if [ -n "$tracked" ] && [ "$(git config --type=bool core.fileMode 2>/dev/null || true)" = "false" ]; then
+    mode=$tracked
+  fi
+  blob="$(git hash-object -w --path="$dest" -- "$PR_DOCTOR_SRC" 2>>"$LOG")" || return 1
+  git update-index --add --cacheinfo "$mode,$blob,$dest" 2>>"$LOG" || return 1
+  return 0
+}
+
 # Scope the update to the unpinned skills-vendor/ paths — never touch other
 # submodules, and never a pinned one.
 #
@@ -2263,7 +2368,16 @@ else
   # staged and committed below is the one that ships with the pointer this run
   # records — and so the -f guard there sees a doctor this call has only just
   # created.
-  _install_doctor
+  #
+  # Direct mode only (#722). That installer is the bump's, which in pr mode
+  # nobody has reviewed yet, so a pr run runs nothing from it: it names the
+  # bump's doctor.sh, which _pr_tree carries into the pull request as data,
+  # and the checkout's own doctor is never written from the bump.
+  if [ "$MERGE_MODE" = "pr" ]; then
+    _pr_doctor_source
+  else
+    _install_doctor
+  fi
 fi
 
 _phase "refresh"
@@ -2287,8 +2401,12 @@ if [ "${#UPDATE_PATHS[@]}" -gt 0 ]; then
   COMMIT_PATHS=("${UPDATE_PATHS[@]}")
 fi
 # Guarded on existence — `git add` errors on a path that isn't there, and
-# consumers that don't use the doctor must stay unaffected.
-if [ -f .skills/doctor.sh ]; then
+# consumers that don't use the doctor must stay unaffected. A pr run that
+# found the bump's doctor.sh also counts a path install-doctor.sh would
+# create: nothing there yet, or a dangling link (#722). _pr_tree never
+# `git add`s that path when it carries the doctor as data.
+if [ -f .skills/doctor.sh ] ||
+  { [ -n "$PR_DOCTOR_SRC" ] && [ ! -e .skills/doctor.sh ]; }; then
   COMMIT_PATHS+=(.skills/doctor.sh)
 fi
 # Nothing this hook is allowed to stage. An empty pathspec would widen every
@@ -2300,7 +2418,8 @@ fi
 
 # ------------------------------------------------------ merge_mode pr (#560)
 # The refresh above ran in place, as it always has: the same update, the same
-# post-bump doctor install (#299), the same pins. From here a `pr` run records
+# pins — but not the post-bump doctor install (#299), which would run the
+# bump's installer before review (#722). From here a `pr` run records
 # the bump in a commit built in a private index, never in the checkout's own,
 # puts the content back on the pointer the index records (#550) — main's,
 # unless a bump is staged with no marker (_pr_note_staged) — and only THEN
@@ -2312,9 +2431,16 @@ fi
 #
 # Why in place rather than fetching inside each submodule and writing the new
 # gitlinks without checking them out: `--remote --merge --init` and the pins
-# would have to be re-implemented, and the doctor that rides the commit must be
-# the one the new pointer's own installer writes, which needs that installer
-# checked out.
+# would have to be re-implemented. The cost (#722, accepted): between the
+# update and the restore the checkout holds the bump's tree, and anything
+# else that runs a vendored script then — another SessionStart hook, the
+# doctor's own sync_self — runs it. A run killed there, or a restore git
+# refuses, leaves that tree for the next session, which runs this hook from
+# it before its heal. This hook runs nothing from that tree in the window:
+# the update, then data reads, git commands that run no hook (read-tree,
+# add, hash-object, update-index, write-tree, diff), and the restore. The
+# git hooks the update and the restore run come from git config, not from
+# the tree, unless that config names a path under skills-vendor/.
 
 # Every path this hook may write, as a list and as an array: the registered
 # skills-vendor/ submodules and the doctor.
@@ -2366,13 +2492,27 @@ _pr_restore() {
 
 # _pr_tree <commit> <path>... — a tree: <commit>'s, with each path as the
 # working tree has it. The add is the commit step's own (`|| true` for the same
-# gitignored-.skills/ reason), in the private index.
+# gitignored-.skills/ reason), in the private index. The doctor is the
+# exception when the bump ships one (#722): _pr_doctor_entry stages the bump's
+# doctor.sh, which the working tree never holds.
 _pr_tree() {
-  local base="$1" tree
+  local base="$1" tree p doctor=0 paths=()
   shift
+  for p in "$@"; do
+    if [ "$p" = ".skills/doctor.sh" ] && [ -n "$PR_DOCTOR_SRC" ]; then
+      doctor=1
+    else
+      paths+=("$p")
+    fi
+  done
   rm -f "$PR_INDEX" "$PR_INDEX.lock" 2>/dev/null || true
   GIT_INDEX_FILE="$PR_INDEX" git read-tree "$base" 2>>"$LOG" || return 1
-  GIT_INDEX_FILE="$PR_INDEX" git add -- "$@" >>"$LOG" 2>&1 || true
+  if [ "${#paths[@]}" -gt 0 ]; then
+    GIT_INDEX_FILE="$PR_INDEX" git add -- "${paths[@]}" >>"$LOG" 2>&1 || true
+  fi
+  if [ "$doctor" = "1" ]; then
+    GIT_INDEX_FILE="$PR_INDEX" _pr_doctor_entry || return 1
+  fi
   tree="$(GIT_INDEX_FILE="$PR_INDEX" git write-tree 2>>"$LOG")" || return 1
   rm -f "$PR_INDEX" 2>/dev/null || true
   printf '%s\n' "$tree"
@@ -2584,14 +2724,14 @@ PRS_EOF
     return 0
   fi
   rc=0
-  # The renderers' drift goes in the body (#647). Only here, where the PR is
-  # opened: an open PR's body is the human's to edit, and the hook never
-  # does, so a later bump's drift reaches stderr and the log alone.
+  # A renderer the bump changes goes in the body (#647, #722). Only here,
+  # where the PR is opened: an open PR's body is the human's to edit, and the
+  # hook never does, so a later bump's note reaches stderr and the log alone.
   body=$PR_BODY
-  if [ -n "$RENDER_DRIFT" ]; then
+  if [ -n "$RENDER_MOVED" ]; then
     body="$body
 
-This bump leaves $RENDER_DRIFT behind what $RENDER_BY writes at the new pointer (its --check says \`re-render: behind\`). After this merges and main is pulled, re-render it with the command bash $RENDER_BY --check names, which keeps the installed schedule, and review the diff; re-rendered before then, it writes the old template."
+This bump changes $RENDER_BY, which renders $RENDER_MOVED. Nothing from the bump runs before this pull request is reviewed, so its --check has not run yet. After this merges and main is pulled, the first refresh runs bash $RENDER_BY --check on the merged tree and says on stderr if $RENDER_MOVED is behind; re-render it then, with the command that --check names, not before: re-rendered before the merge is pulled, it writes the old template."
   fi
   out="$(_gh pr create --head "$PR_BRANCH" --base "$PR_BASE_BRANCH" --title "$msg" --body "$body" 2>&1)" || rc=$?
   { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] gh pr create exited $rc:"; [ -z "$out" ] || printf '%s\n' "$out"; } >>"$LOG" 2>/dev/null || true
@@ -2613,28 +2753,41 @@ This bump leaves $RENDER_DRIFT behind what $RENDER_BY writes at the new pointer 
 # workflow stayed on a seven-week-old template through every daily bump.
 # Today's one renderer with a --check is curating-context's
 # install-cadence.sh, for .github/workflows/context-cadence.yml. Run against
-# the bumped tree, its `re-render: behind` line is the drift. Its exit 3 is
+# the tree a bump leaves on disk — direct mode's commit, or in pr mode the
+# merged tree once main is pulled (_pr_check_merged, #722) — its
+# `re-render: behind` line is the drift. Its exit 3 is
 # not: a clone without the per-clone merge drivers is exit 3 on every check.
 # The renderer is looked for where the rendered workflow looks for its
-# scripts. Anything that stops the check is a log line, never the hook's
-# failure, and nothing is re-rendered: a re-render is a reviewed change.
-# Sets RENDER_DRIFT to the artifact and RENDER_BY to its renderer.
+# scripts (_find_renderer). Anything that stops the check is a log line, never
+# the hook's failure, and nothing is re-rendered: a re-render is a reviewed
+# change. Sets RENDER_DRIFT to the artifact and RENDER_BY to its renderer.
 RENDER_DRIFT=""
 RENDER_BY=""
 BUMP_COMMIT=""
 PR_PUSHED=0
 PR_OPENED=0
+RENDER_WF=.github/workflows/context-cadence.yml
+# _find_renderer — the renderer of RENDER_WF, into RENDERER: the first
+# install-cadence.sh in scripts/, .claude/skills/curating-context/scripts/
+# and skills/curating-context/scripts/; empty when there is none.
+_find_renderer() {
+  local d
+  RENDERER=""
+  for d in scripts .claude/skills/curating-context/scripts skills/curating-context/scripts; do
+    if [ -f "$d/install-cadence.sh" ]; then
+      RENDERER="$d/install-cadence.sh"
+      return 0
+    fi
+  done
+  return 0
+}
 _check_renders() {
-  local wf=.github/workflows/context-cadence.yml d renderer="" out rc=0
+  local wf=$RENDER_WF renderer out rc=0
   RENDER_DRIFT=""
   RENDER_BY=""
   [ -f "$wf" ] || return 0
-  for d in scripts .claude/skills/curating-context/scripts skills/curating-context/scripts; do
-    if [ -f "$d/install-cadence.sh" ]; then
-      renderer="$d/install-cadence.sh"
-      break
-    fi
-  done
+  _find_renderer
+  renderer=$RENDERER
   if [ -z "$renderer" ]; then
     _log "renders: $wf is installed, but no install-cadence.sh in scripts/, .claude/skills/curating-context/scripts/ or skills/curating-context/scripts/ — not checked"
     return 0
@@ -2655,6 +2808,84 @@ _check_renders() {
   return 0
 }
 
+# _pr_renderer_moved <bumped tree> (#722) — in pr mode, whether the bump
+# changes the renderer of an installed RENDER_WF, without running anything:
+# into RENDER_MOVED (the artifact) and RENDER_BY (the renderer as found).
+# Read after the restore, from git's objects alone. The renderer is followed
+# through the consumer's links into a registered submodule, and its file
+# compared at that submodule's two pointers. One outside skills-vendor/ is the
+# consumer's own, which no bump changes. install-cadence.sh carries its
+# template inline, so its own file is all of it a bump can move.
+RENDER_MOVED=""
+_pr_renderer_moved() {
+  local bumped="$1" dir top sub found="" file old new rc=0
+  RENDER_MOVED=""
+  [ -f "$RENDER_WF" ] || return 0
+  _find_renderer
+  [ -n "$RENDERER" ] || return 0
+  dir="$(cd -P "${RENDERER%/*}" 2>/dev/null && pwd -P)" || return 0
+  top="$(pwd -P)"
+  while IFS= read -r sub; do
+    [ -n "$sub" ] || continue
+    case "$dir/" in
+      "$top/$sub"/*)
+        found=$sub
+        break
+        ;;
+    esac
+  done <<RENDERER_EOF
+$REGISTERED
+RENDERER_EOF
+  [ -n "$found" ] || return 0
+  file="${dir#"$top/$found"}/install-cadence.sh"
+  file=${file#/}
+  old="$(git rev-parse -q --verify "HEAD:$found" 2>/dev/null)" || old=""
+  new="$(git rev-parse -q --verify "$bumped:$found" 2>/dev/null)" || new=""
+  if [ -z "$old" ] || [ -z "$new" ] || [ "$old" = "$new" ]; then
+    return 0
+  fi
+  git -C "$found" diff --quiet --no-ext-diff --no-textconv "$old" "$new" -- "$file" 2>>"$LOG" || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    RENDER_MOVED=$RENDER_WF
+    RENDER_BY=$RENDERER
+    _log "renders: the bump changes $RENDERER, which renders $RENDER_WF — not run before review; checked once main records the bump"
+  elif [ "$rc" -ne 0 ]; then
+    _log "renders: could not compare $file in $found at ${old:0:7} and ${new:0:7} (git diff exited $rc)"
+  fi
+  return 0
+}
+
+# _pr_check_merged (#722) — pr mode's renderers' --check, on reviewed code
+# only: once a restore has put the content back on the pointers main records,
+# and once per set of them, keyed by HEAD's skills-vendor tree in $RENDERS.
+# That is the first refresh after a merged bump is pulled: `git pull` leaves
+# the vendored content where it was, and that refresh's restore moves it onto
+# the merged pointers. Direct mode checks at the same point, on the commit
+# that moves them. With no key yet (the first run), it checks once. Not
+# where the index disagrees with HEAD under skills-vendor/ (a bump staged by
+# hand, which nobody has reviewed), nor after a restore git refused.
+RENDERS="$gitdir/skills-update.renders"
+_pr_check_merged() {
+  local at seen=""
+  [ "$RESTORE_OK" = "1" ] || return 0
+  at="$(git rev-parse -q --verify 'HEAD:skills-vendor' 2>/dev/null)" || return 0
+  git diff --cached --quiet --ignore-submodules=none HEAD -- skills-vendor/ 2>/dev/null || return 0
+  if [ -f "$RENDERS" ]; then
+    seen="$(head -n 1 "$RENDERS" 2>/dev/null || true)"
+  fi
+  [ "$seen" != "$at" ] || return 0
+  _check_renders
+  if ! printf '%s\n' "$at" >"$RENDERS" 2>/dev/null; then
+    _log "renders: could not write $RENDERS — the next refresh checks again"
+  fi
+  if [ -n "$RENDER_DRIFT" ]; then
+    echo "skills update: main records skills-vendor/ pointers this checkout had not checked, and $RENDER_DRIFT is behind what $RENDER_BY writes at them, so the workflow runs the old template until it is re-rendered: re-render it with the command bash $RENDER_BY --check names, which keeps the installed schedule, and review the diff (see $LOG)" >&2 || true
+  fi
+  RENDER_DRIFT=""
+  RENDER_BY=""
+  return 0
+}
+
 PR_BODY='Proposed by the skills auto-refresh hook (managing-skills), because .skills/merge_mode is pr here: the hook never pushes to the default branch.
 
 Later sessions update this branch in place, at most once a day, while this pull request is open and its branch holds only the hook'"'"'s commit. Closing it unmerged declines this bump; the next upstream change is proposed again. To hold one submodule at a commit, use .skills/skills-pin.'
@@ -2662,22 +2893,30 @@ Later sessions update this branch in place, at most once a day, while this pull 
 # _pr_refresh — the whole pr path, from the refreshed working tree.
 _pr_refresh() {
   local bumped head_tree base base_tree tree rc=0 msg moves c
-  # 1. The bump, read off the working tree onto HEAD.
+  # 1. The bump, read off the working tree onto HEAD, with the bump's doctor
+  # carried as data. The renderers' --check no longer runs here, on the
+  # bumped tree (#647's step 1a): that ran the bump's renderer before review
+  # (#722). Nothing from the bump runs in a pr run.
   bumped="$(_pr_tree HEAD "${COMMIT_PATHS[@]}")" || rc=$?
-  # 1a. The renderers' --check (#647), while the bumped tree is the one
-  # checked out: the restore below puts main's back. Only for a bump that
-  # moved the vendored tree; a doctor-only refresh changes no template.
-  if [ "$rc" -eq 0 ] && [ -n "$bumped" ] &&
-    ! git diff --quiet HEAD "$bumped" -- skills-vendor/ 2>/dev/null; then
-    _check_renders
-  fi
   # 2. The content goes back before anything else, success or not.
   _pr_restore
+  # A restore git refused leaves the bump's tree checked out, and every step
+  # after this one runs the consumer's code over it — the push its pre-push
+  # hooks. Said on stderr by the restore; nothing is proposed (#722).
+  if [ "$RESTORE_OK" = "0" ]; then
+    _log "pr: the vendored tree is not back on its pointer — nothing proposed this run"
+    rm -f "$PR_INDEX" "$PR_INDEX.lock" 2>/dev/null || true
+    return 0
+  fi
+  # 2a. The check on reviewed code: main's pointers, once each (#722).
+  _pr_check_merged
   if [ "$rc" -ne 0 ] || [ -z "$bumped" ]; then
     _log "pr: could not record the bump in $PR_INDEX — nothing proposed"
     rm -f "$PR_INDEX" "$PR_INDEX.lock" 2>/dev/null || true
     return 0
   fi
+  # 2b. Whether the bump changes a renderer, read from objects (#722).
+  _pr_renderer_moved "$bumped"
   head_tree="$(git rev-parse --verify -q 'HEAD^{tree}' 2>/dev/null || true)"
   if [ "$bumped" = "$head_tree" ]; then
     _pr_nothing_left "nothing to propose — $BRANCH already records the refreshed pointers and doctor"
@@ -2741,9 +2980,9 @@ _pr_refresh() {
   # a PR opened over a bump an earlier run pushed (its `gh pr create` had
   # failed) carries the note in its body, so stderr says it too (CR 2298).
   # A later run finding the same bump already proposed says nothing more.
-  if { [ "$PR_PUSHED" = "1" ] || [ "$PR_OPENED" = "1" ]; } && [ -n "$RENDER_DRIFT" ]; then
-    _log "renders: $RENDER_DRIFT is behind the bump proposed on $PR_BRANCH — re-render after it merges"
-    echo "skills update: the bump proposed on $PR_BRANCH leaves $RENDER_DRIFT behind what $RENDER_BY writes at the new pointer. Once that pull request merges and main is pulled, re-render it with the command bash $RENDER_BY --check names and review the diff: re-rendered before then, it writes the template main records now (see $LOG)" >&2 || true
+  if { [ "$PR_PUSHED" = "1" ] || [ "$PR_OPENED" = "1" ]; } && [ -n "$RENDER_MOVED" ]; then
+    _log "renders: the bump proposed on $PR_BRANCH changes $RENDER_BY — its --check runs once the merge is pulled"
+    echo "skills update: the bump proposed on $PR_BRANCH changes $RENDER_BY, which renders $RENDER_MOVED; nothing from the bump runs before review. Once that pull request merges and main is pulled, the first refresh runs its --check on the merged tree and says if $RENDER_MOVED needs a re-render: re-rendered before then, it writes the template main records now (see $LOG)" >&2 || true
   fi
   return 0
 }

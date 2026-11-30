@@ -947,8 +947,10 @@ class TestTheDoctorReportAfterARestore:
     """`_restore_content` is a third caller of `_install_doctor`, and in `pr`
     mode always the run's last, so the EXIT trap reports the restore's
     install. When the restored pointer's installer is broken but the bump's
-    worked, the tree holds the doctor call site 2 installed from the bump,
-    and "left as it was" says the run did not change it."""
+    works, call site 2 used to install the bump's doctor into the tree, and
+    "left as it was" denied that. Since #722 a pr run never runs the bump's
+    installer: the tree keeps its doctor, the PR carries the bump's as data,
+    and the report is still the restore's."""
 
     def test_a_failed_reinstall_does_not_say_left_as_it_was(self, pr_consumer):
         c = pr_consumer
@@ -968,17 +970,18 @@ class TestTheDoctorReportAfterARestore:
 
         assert result.returncode == 0, result.stderr
         assert content(c) == broken, "the content did not go back"
-        assert (c.path / DOCTOR_PATH).read_text() == bumped_doctor, (
-            "fixture: call site 2 should have installed the bump's doctor"
+        assert (c.path / DOCTOR_PATH).read_text() == c.v1, (
+            "a pr run wrote the bump's doctor into the checkout (#722)"
         )
+        assert git(c.origin, "show", f"{PR_BRANCH}:{DOCTOR_PATH}").stdout == (
+            bumped_doctor
+        ), "the PR doesn't carry the bump's doctor"
         assert "could not" in result.stderr and DOCTOR_PATH in result.stderr, (
             result.stderr
         )
-        assert "left as it was" not in result.stderr, (
-            "the run replaced the doctor and could not put it back, and "
-            f"said it had left it as it was:\n{result.stderr}"
+        assert "restored pointer" in result.stderr, (
+            f"the report isn't the restore's:\n{result.stderr}"
         )
-        assert "restored pointer" in result.stderr, result.stderr
 
 
 def _second_clone(c, tmp_path):
