@@ -1074,22 +1074,47 @@ def clean_title(title: str, child: str | None, host: str) -> str:
     A "·" would start a field, so it becomes "-", an entity's too (#692);
     then no word of it is a field, and "not planned" in it disposes nothing.
     A bare name#N, which links nowhere, goes into a code span. In another
-    repo's title a bare #N is that repo's, so it is qualified.
+    repo's title a bare #N is that repo's, so it is qualified. Refs are read
+    as GitHub shows them, outside links and URLs (#691, #693).
     """
     t = " ".join(title.split()).replace("·", "-")
     t = dash_entity_dots(t)
-    t = outside_links(t, lambda s: SHORT_REF_RE.sub(lambda m: f"`{m.group('ref')}`", s))
-    if child and child.lower() != host.lower():
-        t = outside_links(
-            t,
-            lambda s: REF_RE.sub(
-                lambda m: (
-                    m.group(0) if m.group("repo") else f"{child}#{m.group('num')}"
-                ),
-                s,
-            ),
-        )
-    return t
+    foreign = child if child and child.lower() != host.lower() else None
+    return outside_links(t, lambda s: _title_refs(s, foreign))
+
+
+def _title_refs(text: str, foreign: str | None) -> str:
+    """clean_title's refs in one stretch of a title, read as GitHub shows it.
+
+    A short ref goes into a code span; in another repo's title a bare ref is
+    qualified as that repo's. One whose own text an entity spells goes into a
+    code span as written instead (#693): "&#35;7" would link this repo's #7,
+    and escaping it makes GitHub link #35 [measured]. A ref in code is left.
+    """
+    view, pos = shown(text)
+    spans = code_spans(text)
+    found = sorted(
+        [(m.start(), m.end(), "short", m) for m in SHORT_REF_RE.finditer(view)]
+        + [(m.start(), m.end(), "ref", m) for m in REF_RE.finditer(view)],
+        key=lambda f: f[:2],
+    )
+    out, last = [], 0
+    for a, b, kind, m in found:
+        start, end = pos[a], pos[b]
+        if start < last or any(x <= start < y for x, y in spans):
+            continue
+        raw = text[start:end]
+        if kind == "short":
+            new = f"`{raw}`"
+        elif m.group("repo") or not foreign:
+            continue
+        elif raw != view[a:b]:
+            new = f"`{raw}`"
+        else:
+            new = f"{foreign}#{m.group('num')}"
+        out += [text[last:start], new]
+        last = end
+    return "".join(out) + text[last:]
 
 
 def preamble_span(lines: list[str]) -> tuple[int, int]:
