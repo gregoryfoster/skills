@@ -81,7 +81,8 @@ if p[:1] == ["commits"] and len(p) == 2:
     if c is None:
         fail("HTTP 404: Not Found\nNo commit found for SHA: " + sha)
     out({"sha": sha, "parents": [{"sha": x} for x in c.get("parents", [])],
-         "commit": {"message": c.get("message", "a change")}})
+         "commit": {"message": c.get("message", "a change"),
+                    "tree": {"sha": c.get("tree", "f" * 40)}}})
 if p[:1] == ["compare"]:
     # GitHub's compare lists 300 files at most, on page 1; later pages are
     # empty (CR 2262).
@@ -652,3 +653,270 @@ def test_another_dynamic_workflow_still_counts(rig):
     rep = report(rig.run())
     assert rep["verdict"] == "red"
     assert rows(rep, "main-latest")["submit"]["advisory"] is False
+
+
+# ---------------------------------------------------------------- #724
+
+HEAD = "e" * 40  # the merged PR's head, M^2
+TREE = "1" * 40  # the merge commit's tree
+IF_UNTESTED = "${{ !cancelled() && needs.merge-check.outputs.tested != 'true' }}"
+GATED = f"""\
+name: CI
+on:
+  push: {{branches: [main]}}
+  pull_request: {{branches: [main]}}
+jobs:
+  merge-check:
+    if: github.event_name == 'push'
+    runs-on: x
+    outputs: {{tested: "${{{{ steps.rule.outputs.tested }}}}"}}
+    steps: [{{run: "true"}}]
+  lint:
+    needs: merge-check
+    if: {IF_UNTESTED}
+    runs-on: x
+    steps: [{{run: "true"}}]
+  test:
+    needs: merge-check
+    if: {IF_UNTESTED}
+    runs-on: x
+    steps: [{{run: "true"}}]
+  browser:
+    needs: merge-check
+    if: {IF_UNTESTED}
+    runs-on: x
+    steps: [{{run: "true"}}]
+"""
+CI_WF = ".github/workflows/ci.yml"
+
+
+def tree_step(tree=TREE):
+    return {"name": f"tested tree {tree}", "status": "completed"}
+
+
+def pr_run(rid=500, conclusion="success", repo=REPO, sha=HEAD):
+    return dict(
+        run_of(CI_WF, event="pull_request", sha=sha, rid=rid, branch="feat", repo=repo),
+        status="completed",
+        conclusion=conclusion,
+        html_url=f"https://github.com/{REPO}/actions/runs/{rid}",
+    )
+
+
+def pr_jobs(tree=TREE, test="success"):
+    return [
+        check("merge-check", conclusion="skipped", sha=HEAD),
+        dict(check("lint", sha=HEAD), steps=[tree_step(tree)]),
+        check("test", conclusion=test, sha=HEAD),
+        check("browser", sha=HEAD),
+    ]
+
+
+def push_skipped(sha=SHA, test="skipped"):
+    return [
+        check("merge-check", sha=sha),
+        check("lint", conclusion="skipped", sha=sha),
+        check("test", conclusion=test, sha=sha),
+        check("browser", conclusion="skipped", sha=sha),
+    ]
+
+
+@pytest.fixture
+def gated(rig):
+    """archiver's shape (#537 step 11): a merge whose push run's merge-check
+    passed and whose lint, test and browser were skipped on its output."""
+    rig.state["workflows"]["ci.yml"] = GATED
+    rig.state["commits"][SHA] = {"parents": [BASE, HEAD], "tree": TREE}
+    rig.state["checks"][SHA] = [push_skipped()]
+    rig.state["jobs"]["100"] = [push_skipped()]
+    rig.state["runs"][HEAD] = [pr_run()]
+    rig.state["jobs"]["500"] = [pr_jobs()]
+    return rig
+
+
+def test_724_archivers_shape_with_no_pr_run_is_not_green(gated):
+    """The false green #724 reports: every job skipped, nothing read."""
+    gated.state["runs"][HEAD] = []
+    rep = report(gated.run())
+    assert rep["verdict"] == "skipped-on-evidence", rep["because"]
+    (skip,) = rep["skips"]
+    assert (skip["gate"], skip["skipped"], skip["evidence"]) == (
+        "merge-check",
+        ["browser", "lint", "test"],
+        None,
+    )
+    assert "no passing pull_request run" in rep["because"][0]
+
+
+def test_724_a_pr_run_re_run_to_red_after_the_merge_is_not_green(gated):
+    gated.state["runs"][HEAD] = [pr_run(conclusion="failure")]
+    rep = report(gated.run())
+    assert rep["verdict"] == "skipped-on-evidence", rep["because"]
+
+
+def test_724_archivers_shape_with_the_pr_run_and_its_tree_is_green_naming_it(gated):
+    rep = report(gated.run())
+    assert rep["verdict"] == "green", rep["because"]
+    assert rep["skips"][0]["evidence"]["kind"] == "tested-tree"
+    (why,) = rep["because"]
+    assert "pull_request run 500" in why and "tested tree 111111111111" in why
+    assert "/actions/runs/500" in why
+
+
+@pytest.mark.parametrize(
+    "jobs, said",
+    [
+        (pr_jobs(tree="2" * 40), "tested tree 222222222222, not 111111111111"),
+        ([j for j in pr_jobs() if j["name"] != "browser"], "no browser in the run"),
+        (pr_jobs(test="failure"), "jobs test (failure)"),
+        (
+            [
+                check("lint", sha=HEAD),
+                check("test", sha=HEAD),
+                check("browser", sha=HEAD),
+            ],
+            "no job states a tested tree",
+        ),
+    ],
+    ids=["base-moved", "job-absent", "job-red", "no-tree-step"],
+)
+def test_724_a_pr_run_that_doesnt_prove_the_tree_is_not_evidence(gated, jobs, said):
+    gated.state["runs"][HEAD] = [dict(pr_run(), conclusion="success")]
+    gated.state["jobs"]["500"] = [jobs]
+    rep = report(gated.run())
+    assert rep["verdict"] == "skipped-on-evidence"
+    assert said in rep["because"][0], rep["because"]
+
+
+def test_724_a_fork_prs_run_isnt_evidence(gated):
+    gated.state["runs"][HEAD] = [pr_run(repo="stranger/widgets")]
+    assert report(gated.run())["verdict"] == "skipped-on-evidence"
+
+
+def test_724_some_jobs_skipped_and_others_run_behind_one_gate_is_never_green(gated):
+    """#724 point 1: anything but all skipped, with evidence, is not a pass,
+    though the PR run here would prove the tree."""
+    gated.state["checks"][SHA] = [push_skipped(test="success")]
+    gated.state["jobs"]["100"] = [push_skipped(test="success")]
+    rep = report(gated.run())
+    assert rep["verdict"] == "skipped-on-evidence"
+    assert rep["skips"][0]["ran"] == ["test"]
+    assert "never a pass" in rep["because"][0]
+
+
+def test_724_a_direct_push_with_a_gate_skip_is_not_green(gated):
+    gated.state["commits"][SHA] = {"parents": [BASE], "tree": TREE}
+    rep = report(gated.run())
+    assert rep["verdict"] == "skipped-on-evidence"
+    assert "isn't a merge" in rep["because"][0]
+
+
+def test_724_a_gate_that_failed_is_red_not_a_skip(gated):
+    gated.state["checks"][SHA] = [
+        [check("merge-check", conclusion="failure")] + push_skipped()[1:]
+    ]
+    rep = report(gated.run())
+    assert rep["verdict"] == "red"
+
+
+def test_724_a_plain_conditional_skip_stays_green(rig):
+    """deploy's `if:` reads the ref, no job's output: as green as before."""
+    rig.state["checks"][SHA] = [
+        GREEN[:3]
+        + [check("deploy", conclusion="skipped"), check("smoke", conclusion="skipped")]
+    ]
+    rep = report(rig.run())
+    assert rep["verdict"] == "green" and rep["because"] == [] and rep["skips"] == []
+
+
+def test_724_the_same_job_passing_on_the_same_commit_is_evidence(rig):
+    """broker's shape: pytest skipped on an attested push, and passing on the
+    same commit in the day's scheduled run."""
+    rig.state["workflows"]["ci.yml"] = """\
+name: CI
+on: {push: {branches: [main]}, schedule: [{cron: "0 6 * * *"}]}
+jobs:
+  test:
+    name: lint + test
+    runs-on: x
+    outputs: {attested: x}
+  pytest:
+    needs: test
+    if: >-
+      (needs.test.outputs.attested != 'yes'
+      || github.event_name != 'push') && !cancelled()
+    runs-on: x
+"""
+    rig.state["runs"][SHA] = [
+        run_of(CI_WF),
+        run_of(CI_WF, suite=2, event="schedule", rid=101),
+    ]
+    push = [check("lint + test"), check("pytest", conclusion="skipped")]
+    sched = [check("lint + test", suite=2), check("pytest", suite=2)]
+    rig.state["checks"][SHA] = [push + sched]
+    rig.state["jobs"]["100"] = [push]
+    rep = report(rig.run())
+    assert rep["verdict"] == "green", rep["because"]
+    assert rep["skips"][0]["evidence"]["kind"] == "same-commit"
+    assert "schedule run 101" in rep["because"][0]
+    # Without the scheduled pass, it's a gate's skip with nothing read.
+    rig.state["checks"][SHA] = [push]
+    rep = report(rig.run())
+    assert rep["verdict"] == "skipped-on-evidence", rep["because"]
+
+
+def test_724_a_job_needing_a_gated_job_is_skipped_with_it(rig):
+    """cannobserv's shape: a tag's publish run reused a tested build, so
+    `checks` (reading publish's output) and `publish-after-checks` (needing
+    it) were skipped. Its evidence isn't read here: never green by name."""
+    rig.state["workflows"]["publish.yml"] = """\
+on: {push: {tags: ["v*"]}}
+jobs:
+  publish:
+    runs-on: x
+    outputs: {reused: x}
+  checks:
+    needs: publish
+    if: ${{ needs['publish'].outputs.reused != 'true' }}
+    uses: ./.github/workflows/ci.yml
+  publish-after-checks:
+    needs: checks
+    runs-on: x
+"""
+    tag = run_of(".github/workflows/publish.yml", suite=2, rid=102, branch="v1.0.0")
+    rig.state["runs"][SHA] = [run_of(CI_WF), tag]
+    rig.state["commits"][SHA] = {"parents": [BASE, HEAD], "tree": TREE}
+    rig.state["checks"][SHA] = [
+        GREEN
+        + [
+            check("publish", suite=2),
+            check("checks", conclusion="skipped", suite=2),
+            check("publish-after-checks", conclusion="skipped", suite=2),
+        ]
+    ]
+    rep = report(rig.run())
+    assert rep["verdict"] == "skipped-on-evidence", rep["because"]
+    (skip,) = rep["skips"]
+    assert (skip["branch"], skip["gate"], skip["skipped"]) == (
+        "v1.0.0",
+        "publish",
+        ["checks", "publish-after-checks"],
+    )
+
+
+def test_724_the_tips_merge_is_read_once_though_two_targets_show_it(gated):
+    """The child is an older commit; main's tip is the merge, read as "main"
+    and as "main-latest", one skip, its evidence read from the tip's commit."""
+    gated.state["commits"][SHA] = {"parents": [BASE]}
+    gated.state["checks"][SHA] = [GREEN]
+    gated.state["workflows"]["ci.yml"] = GATED
+    gated.state["tip"] = TIP
+    gated.state["commits"][TIP] = {"parents": [SHA, HEAD], "tree": TREE}
+    gated.state["runs"][TIP] = [run_of(CI_WF, sha=TIP, rid=103)]
+    gated.state["checks"][TIP] = [push_skipped(sha=TIP)]
+    gated.state["latest"]["7"] = run_of(CI_WF, sha=TIP, rid=103)
+    gated.state["jobs"]["103"] = [push_skipped(sha=TIP)]
+    rep = report(gated.run())
+    (skip,) = rep["skips"]
+    assert skip["target"] == "main" and skip["sha"] == TIP
+    assert rep["verdict"] == "green", rep["because"]
