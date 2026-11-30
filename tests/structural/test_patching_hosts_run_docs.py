@@ -83,7 +83,7 @@ def test_approval_2_names_the_recovery_point_only_where_there_is_one():
 
 def test_the_record_takes_the_after_reading_with_refresh_into_last():
     s7 = _section(AFTER, "## 7. The record")
-    assert "`probe.sh --refresh-into <dir>`" in s7
+    assert "`probe.sh --refresh-into <dir> --run <the run's directory>`" in s7
     assert "in every run, whether it rebooted or not" in s7
     # The only probe that reads the language class.
     assert "`--post-boot`" in s7 and "language" in s7

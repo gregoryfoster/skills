@@ -3183,6 +3183,20 @@ def test_post_boot_reads_the_run_it_is_given(host):
     assert "--run" in r.stderr
 
 
+def test_an_after_reading_names_its_run_and_has_no_default(host):
+    # #718's corrections, P: #719, #720 and #721 read the run an after
+    # reading belongs to, so --refresh-into takes --run. Only --post-boot
+    # keeps the newest run as a default: an after reading's may be weeks old.
+    host.write(f"{RUN}/steps", "bulk\tok\t1791000000\t\t\n")
+    refresh = host.refreshed()
+    out = host.run(*refresh, "--no-language", "--run", "/" + RUN)
+    assert out["probe"]["run"] == "/" + RUN
+    assert host.run(*refresh, "--no-language")["probe"]["run"] is None
+    assert host.run("--post-boot")["probe"]["run"] == "/" + RUN
+    r = host.run("--dry-run-into", str(host.tmp / "dry"), "--run", "/" + RUN, rc=2)
+    assert "--refresh-into" in r.stderr
+
+
 @pytest.mark.parametrize(
     "props, ok",
     [

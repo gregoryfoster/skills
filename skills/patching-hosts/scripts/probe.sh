@@ -7,7 +7,7 @@ usage() {
 Usage: bash probe.sh [--config FILE] [--host NAME] [--root DIR] [--repo DIR]
                      [--refresh-into DIR] [--no-language] [--dry-run-into DIR]
                      [--lane security|maintenance|origin:<origin>]
-                     [--post-boot [--run DIR]] [--session-pid PID]
+                     [--post-boot] [--run DIR] [--session-pid PID]
                      [--no-sudo] [--today YYYY-MM-DD]
 
 Reads the host and prints one JSON object on stdout: its environment, what
@@ -103,11 +103,16 @@ Options:
   --post-boot         the checks after a reboot (reboot-and-record.md
                       section 6), not the readings before a run. Takes
                       neither --refresh-into nor --dry-run-into
-  --run DIR           with --post-boot: the run whose reboot chain copied a
+  --run DIR           the run this reading belongs to, with --post-boot or
+                      --refresh-into, and named as probe.run. With
+                      --post-boot: the run whose reboot chain copied a
                       volatile journal into DIR/journal (default: the newest
                       /var/backups/patching-hosts-<UTC>). A persistent
                       journal isn't copied: the previous boot's own last
-                      lines are read instead
+                      lines are read instead. With --refresh-into, the after
+                      reading: there's no default, since the newest run may
+                      be weeks old, and a directory with no bulk line in its
+                      steps reads as no run
   --session-pid PID   where the session's chain to PID 1 starts (default: the
                       probe itself)
   --no-sudo           never escalate. Without it, a non-root probe reads the
@@ -243,8 +248,8 @@ if [ -n "$refresh$dryrun" ] && [ "$postboot" -eq 1 ]; then
   echo "ERROR --post-boot takes neither --refresh-into nor --dry-run-into" >&2
   exit 2
 fi
-if [ -n "$run" ] && [ "$postboot" -ne 1 ]; then
-  echo "ERROR --run names the run whose reboot --post-boot checks: it goes with --post-boot" >&2
+if [ -n "$run" ] && [ "$postboot" -ne 1 ] && [ -z "$refresh" ]; then
+  echo "ERROR --run names the run a reading belongs to: it goes with --post-boot, or with --refresh-into for the after reading" >&2
   exit 2
 fi
 case $run in "" | /*) ;; *) echo "ERROR --run takes an absolute path" >&2; exit 2 ;; esac
@@ -5991,6 +5996,11 @@ jadds _p today "$today"
 jaddsn _p repo "$repo"
 jaddsn _p refreshed_into "$refresh"
 jaddsn _p dry_run_into "$dryrun"
+# The run read: --run, or under --post-boot the newest. Never a default for
+# an after reading, whose run directory is named or not read.
+_r=$run
+if [ "$postboot" -eq 1 ]; then post_run_dir _r; fi
+jaddsn _p run "$_r"
 
 printf '{\n'
 printf '  "probe": {%s},\n' "$_p"
