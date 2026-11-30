@@ -278,9 +278,10 @@
 2099 813 skills/shipping-work/references/stack-click.md
 2641 1077 skills/shipping-work/references/stack-fastapi.md
 2963 1170 skills/shipping-work/references/stack-php.md
-15949 5973 skills/using-git-worktrees/SKILL.md
+15923 5964 skills/using-git-worktrees/SKILL.md
 2257 801 skills/using-git-worktrees/references/destroy-flags.md
-3493 1334 skills/using-git-worktrees/references/pr-mode.md
+3094 1241 skills/using-git-worktrees/references/main-checkout.md
+3552 1358 skills/using-git-worktrees/references/pr-mode.md
 15891 5705 skills/using-mayfly-chat/SKILL.md
 7935 2500 skills/using-mayfly-chat/references/exchange-discipline.md
 7058 2450 skills/using-mayfly-chat/references/failure-modes.md

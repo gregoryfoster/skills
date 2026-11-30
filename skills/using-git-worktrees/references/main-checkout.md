@@ -38,9 +38,16 @@ main=$(git -C "$(git worktree list --porcelain | sed -n '1s/^worktree //p')" rev
   [ -n "$main" ] && { grep -qsxE '[[:space:]]*none[[:space:]]*' "$main/.skills/worktree_venv" || ln -s "$main/.venv" .venv; }
 ```
 
-Where `$main` fails, step 2 applies: link the `.venv` of the checkout it
-names, by hand. Link, don't re-create: a freshly resolved environment is a
-different one, which can collect fewer tests and still report green.
+Under `none` the command links nothing: provision the worktree's own venv
+instead, `uv sync`, sub-second against a warm cache. Only under `link`,
+don't re-create: a freshly resolved environment is a different one, which
+can collect fewer tests and still report green.
+
+Where `$main` fails, step 2 applies, and the knob still holds. Read
+`.skills/worktree_venv` where `worktree-create.sh` does, in the checkout
+`bash "<resolve-worktree-root.sh>" --project-root` prints (`<dir>` in a
+`.bare` layout, below). Unless it says `none`, link the `.venv` of the
+checkout step 2 names, by hand.
 
 ## A `.bare` layout
 

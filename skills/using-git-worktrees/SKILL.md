@@ -10,8 +10,6 @@ metadata:
 
 # Using Git Worktrees
 
-A workflow for parallel branch checkouts via `git worktree`. Standardizes creation, lifecycle, and cleanup so multiple branches can be worked on without colliding.
-
 ## The Iron Law
 
 ```
@@ -34,11 +32,11 @@ If the target branch is already checked out in another worktree (visible in `git
 
 ## Parameterized invocation
 
-Trigger phrases may include the target branch inline — e.g., `create worktree feature/foo`, `wt feature/foo`, `destroy worktree feature/foo`. Apply the appended branch as the explicit target; skip the "ask for branch name" fallback.
+Trigger phrases may include the target branch inline — e.g., `create worktree feature/foo`, `wt feature/foo`, `destroy worktree feature/foo`. Use it as the target; don't ask for a branch name.
 
 ## Script path resolution
 
-The skill's `scripts/` directory is not at the project root — it ships inside the skill. Resolve each script once, then substitute its printed path wherever its `<name.sh>` appears below ([#63](https://github.com/gregoryfoster/skills/issues/63)):
+The skill's `scripts/` ships inside the skill, not at the project root. Resolve each script once, then substitute its printed path wherever its `<name.sh>` appears below ([#63](https://github.com/gregoryfoster/skills/issues/63)):
 
 <!-- skill:required id=skill-scripts -->
 ```bash
@@ -77,7 +75,9 @@ Set it to `none` when **the main checkout is also a running service's `WorkingDi
 - **`uv run` reinstalls the project.** A readiness timer running `uv run …` in the main checkout restamps `importlib.metadata.version(...)` to *main's* version mid-run, so a worktree suite on a bumped version fails `assert '0.38.0' == '0.37.0'` in a full run and passes in isolation.
 - **`uv sync` prunes groups it was not asked for.** An `ExecStartPre=uv sync` deletes an opt-in dependency group whose test modules `pytest.importorskip` at module scope. Those become skips, not errors: hundreds of tests silently stop running against a suite that still reports green.
 
-The hazard runs both ways: a worktree's own `uv sync` mutates what the live workers import from. With `none`, `worktree-create.sh` creates no `.venv` and says so on stderr; provision one — sub-second against a warm cache.
+The hazard runs both ways: a worktree's own `uv sync` mutates what the live workers import from. It needs no service: an editable project's `uv sync` there points the main checkout's imports at the worktree's code, then at nothing once it is removed, so set `none` wherever that `.venv` runs anything (operator scripts, a hook; CannObserv/status#146).
+
+With `none`, `worktree-create.sh` creates no `.venv` and says so on stderr; provision one (`uv sync`) — sub-second against a warm cache.
 
 **Tracking.** Read from the **primary checkout**, so untracked works: such a file does not exist in a linked worktree at all, and reading the current checkout would drop the opt-out exactly where it is needed. Commit it only if it holds for every clone — a service's working directory is a property of one machine, not of the repo.
 
@@ -116,9 +116,9 @@ The script:
 
 ### Phase 3 — Work inside the worktree
 
-`cd` into the worktree path printed by Phase 2. Three responsibilities the calling agent must handle (the upstream skill cannot prescribe specifics — projects vary):
+`cd` into the worktree path printed by Phase 2. Three responsibilities are yours (projects vary, so the skill cannot prescribe specifics):
 
-- **Interpreter environment** — a worktree inherits no `.venv` / `node_modules`. `worktree-create.sh` links a `.venv` for you, but a worktree provisioned by something else — notably the Claude Code Agent tool's `isolation: "worktree"`, which calls `git worktree add` directly — never runs it. There, link the main checkout's by hand **before the first test run**, `ln -s <main>/.venv .venv`, as [references/main-checkout.md](references/main-checkout.md) shows. Link, don't re-create: a freshly resolved environment is a *different* one that can silently collect fewer tests and still report green.
+- **Interpreter environment** — a worktree inherits no `.venv` / `node_modules`. `worktree-create.sh` links a `.venv` for you, but a worktree made by something else — notably the Agent tool's `isolation: "worktree"`, which calls `git worktree add` directly — never runs it. There, **before the first test run**, link the main checkout's by hand, `ln -s <main>/.venv .venv`, unless its `.skills/worktree_venv` says `none`: then provision one ([references/main-checkout.md](references/main-checkout.md)). Under `link`, don't re-create: a freshly resolved environment is a *different* one that can silently collect fewer tests and still report green.
 - **Env separation** — if the project ships env files (`.env`, `/etc/<project>/.env`), copy or symlink them into the worktree. Consult the project's AGENTS.md.
 - **Port allocation** — if the branch runs a dev server, allocate a distinct port so it doesn't collide with the main checkout's. Project AGENTS.md is authoritative for the scheme; if none is documented, pick an unused port and record it in `<worktree>/.port` so destroy can free it.
 
@@ -130,7 +130,7 @@ Before doing substantial work:
 - `git status` is clean (or shows only the expected branch state)
 - The dev server (if any) listens on the allocated port
 
-If any check fails, fix before proceeding. Work in the wrong checkout silently lands on the wrong branch.
+Fix any failure first: work in the wrong checkout silently lands on the wrong branch.
 
 ### Phase 4 — Merge back to the main checkout
 
@@ -157,11 +157,11 @@ bash "<worktree-destroy.sh>" <branch> --unlock       # only when the destroy rep
 bash "<worktree-destroy.sh>" <branch> --dry-run      # preview the decision, change nothing
 ```
 
-Flags are position-independent here too: `--force <branch>` works, as with `worktree-create.sh`.
+Flags are position-independent here too (`--force <branch>` works).
 
 The script:
-- **Finds the worktree by branch**, via `git worktree list --porcelain`, so any layout works regardless of how the directory leaf is named. Only when the branch has no registered worktree does it fall back to the `<root>/<slug>` scheme `worktree-create.sh` uses, so a mistyped branch still names a concrete path.
-- Verifies the branch is an ancestor of the base ref (the actual "merged" check, not just "pushed"). Default base resolution: `.skills/default_branch` → origin's HEAD → a bare clone's HEAD → `main`, preferring `origin/<base>` over local `<base>` so unpublished local merges don't fool the gate. Pass `--base <ref>` to verify against an explicit non-default integration branch instead (e.g., `batch/<x>` in a multi-agent orchestration); the supplied ref is used as-given. Refuses if the branch is not merged AND `--descoped <reason>` was not supplied. In `pr` mode it fetches first and also accepts a merged PR headed at the tip (squash, rebase); gh failing is exit 2.
+- **Finds the worktree by branch**, via `git worktree list --porcelain`, so any layout works, whatever the directory is named. Only when the branch has no registered worktree does it fall back to the `<root>/<slug>` scheme `worktree-create.sh` uses, so a mistyped branch still names a concrete path.
+- Verifies the branch is an ancestor of the base ref (the actual "merged" check, not just "pushed"). Default base resolution: `.skills/default_branch` → origin's HEAD → a bare clone's HEAD → `main`, preferring `origin/<base>` over local `<base>` so unpublished local merges don't fool the gate. `--base <ref>` verifies against an explicit integration branch instead (e.g., `batch/<x>` in a multi-agent orchestration), used as given. Refuses if the branch is not merged AND `--descoped <reason>` was not supplied. In `pr` mode it fetches first and also accepts a merged PR headed at the tip (squash, rebase); gh failing is exit 2.
 - Refuses to destroy the worktree it is being run from, naming the main checkout to `cd` to.
 - If `<worktree>/.port` exists, kills any process bound to that port via `lsof -ti tcp:<port>` (portable to macOS + Linux). Falls back to a warning if `lsof` isn't installed.
 - Runs `git worktree remove <path>` (or `git worktree remove --force <path>` if `--force` was supplied)
@@ -170,7 +170,7 @@ The script:
 
 **Choosing a flag.** `--force` when the worktree contains submodules — it also discards uncommitted changes, so confirm the worktree is clean first. `--unlock` normally never: a held lock means the owner is still running **or** died without releasing — check which before overriding, and note `--force` is not the remedy. `--dry-run` previews the decision and exits with the code the real run would return. Harness-provisioned worktrees (`.claude/worktrees/agent-<id>`) need no flags — branch-first lookup reaches them. The reasoning behind each: [references/destroy-flags.md](references/destroy-flags.md).
 
-The branch ref itself is **not** deleted — that's a separate decision. Use `git branch -d <branch>` afterward if you also want to drop the local ref.
+The branch ref itself is **not** deleted: dropping it, `git branch -d <branch>` afterward, is a separate decision.
 
 ### Auditing for zombie processes
 
