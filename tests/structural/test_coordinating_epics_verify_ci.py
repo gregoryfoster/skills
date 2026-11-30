@@ -88,10 +88,12 @@ if p[:1] == ["compare"]:
     # empty (CR 2262).
     files = [{"filename": f} for f in st["files"][:300]]
     out({"files": files if page == 1 else []})
+# The workflows at ?ref=: one commit's own, when the state holds them (CR 3171).
+wfs = st.get("workflows_at", {}).get(q.get("ref"), st["workflows"])
 if p[:3] == ["contents", ".github", "workflows"] and len(p) == 3:
-    out([{"type": "file", "path": ".github/workflows/" + n} for n in st["workflows"]])
+    out([{"type": "file", "path": ".github/workflows/" + n} for n in wfs])
 if p[:3] == ["contents", ".github", "workflows"]:
-    text = st["workflows"][p[3]]
+    text = wfs[p[3]]
     out({"content": __import__("base64").b64encode(text.encode()).decode()})
 if p == ["actions", "runs"]:
     paged("workflow_runs", st["runs"].get(q["head_sha"], []))
@@ -920,3 +922,274 @@ def test_724_the_tips_merge_is_read_once_though_two_targets_show_it(gated):
     (skip,) = rep["skips"]
     assert skip["target"] == "main" and skip["sha"] == TIP
     assert rep["verdict"] == "green", rep["because"]
+
+
+# ---------------------------------------------------------------- CR 3164–3171
+
+
+def gated_wf(jobs: str) -> str:
+    return "name: CI\non: {push: {branches: [main]}}\njobs:\n" + jobs
+
+
+def one_run(rig, checks, wf=None):
+    if wf is not None:
+        rig.state["workflows"]["ci.yml"] = wf
+    rig.state["checks"][SHA] = [checks]
+    rig.state["jobs"]["100"] = [checks]
+
+
+@pytest.mark.parametrize(
+    "jobs, checks",
+    [
+        (
+            # release-please: publish runs only when a release was created.
+            """\
+  release-please:
+    runs-on: x
+  publish:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created }}
+    runs-on: x
+""",
+            [check("release-please"), check("publish", conclusion="skipped")],
+        ),
+        (
+            # paths-filter: backend changed, frontend didn't.
+            """\
+  changes:
+    runs-on: x
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: x
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    runs-on: x
+""",
+            [
+                check("changes"),
+                check("backend"),
+                check("frontend", conclusion="skipped"),
+            ],
+        ),
+    ],
+    ids=["release-please", "paths-filter"],
+)
+def test_cr_3164_a_job_run_when_an_output_is_set_is_conditional(rig, jobs, checks):
+    """Skipped because it wasn't needed, not because the work was proven
+    elsewhere: an un-negated read of the output stays green."""
+    one_run(rig, checks, gated_wf(jobs))
+    rep = report(rig.run())
+    assert rep["verdict"] == "green" and rep["skips"] == [], rep["because"]
+
+
+def test_cr_3165_a_dependent_skipped_by_its_own_if_isnt_the_gates(gated):
+    """archiver's shape on a direct push: merge-check said untested, every job
+    ran, and a tag-only deploy after test skipped by its own `if:`; and a
+    note job run only when tested, skipped."""
+    gated.state["workflows"]["ci.yml"] = (
+        GATED
+        + """\
+  deploy:
+    needs: test
+    if: github.ref_type == 'tag'
+    runs-on: x
+  note:
+    needs: merge-check
+    if: needs.merge-check.outputs.tested == 'true'
+    runs-on: x
+"""
+    )
+    ran = [check("merge-check"), check("lint"), check("test"), check("browser")]
+    skipped = [check(n, conclusion="skipped") for n in ("deploy", "note")]
+    one_run(gated, ran + skipped)
+    rep = report(gated.run())
+    assert rep["verdict"] == "green" and rep["skips"] == [], rep["because"]
+
+
+def test_cr_3166_a_job_reading_two_gates_is_judged_on_each(gated):
+    """changes runs on pull requests only, so it's skipped on the push; the
+    skip still rests on merge-check's output, which succeeded."""
+    gated.state["workflows"]["ci.yml"] = gated_wf("""\
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: x
+  merge-check:
+    runs-on: x
+  test:
+    needs: [changes, merge-check]
+    if: ${{ !cancelled() && needs.changes.outputs.py != 'false' && needs.merge-check.outputs.tested != 'true' }}
+    runs-on: x
+""")
+    one_run(
+        gated,
+        [
+            check("changes", conclusion="skipped"),
+            check("merge-check"),
+            check("test", conclusion="skipped"),
+        ],
+    )
+    gated.state["runs"][HEAD] = []
+    rep = report(gated.run())
+    assert rep["verdict"] == "skipped-on-evidence", rep["because"]
+    assert [(s["gate"], s["skipped"]) for s in rep["skips"]] == [
+        ("merge-check", ["test"])
+    ]
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        "needs.merge-check['outputs'].tested",
+        "needs['merge-check']['outputs']['tested']",
+        "needs.Merge-Check.outputs.tested",
+        "NEEDS.merge-check.OUTPUTS.tested",
+    ],
+)
+def test_cr_3167_each_form_of_an_output_reference_is_read(gated, ref):
+    gated.state["workflows"]["ci.yml"] = GATED.replace(
+        "needs.merge-check.outputs.tested", ref
+    )
+    gated.state["runs"][HEAD] = []
+    rep = report(gated.run())
+    assert rep["verdict"] == "skipped-on-evidence", rep["because"]
+
+
+SUITE = """\
+on: {workflow_call: {inputs: {tested: {type: string}}}}
+jobs:
+  lint:
+    if: inputs.tested != 'true'
+    runs-on: x
+  test:
+    if: inputs.tested != 'true'
+    runs-on: x
+  deploy:
+    if: github.ref_type == 'tag'
+    runs-on: x
+"""
+
+
+def test_cr_3168_a_gates_output_passed_to_a_reusable_workflow_is_read(gated):
+    """The output reaches the called workflow's jobs through `with:`: a false
+    green before CR 3168."""
+    gated.state["workflows"]["ci.yml"] = gated_wf("""\
+  merge-check:
+    runs-on: x
+  suite:
+    needs: merge-check
+    uses: ./.github/workflows/suite.yml
+    with: {tested: "${{ needs.merge-check.outputs.tested }}"}
+""")
+    gated.state["workflows"]["suite.yml"] = SUITE
+    skipped = [check(f"suite / {n}", conclusion="skipped") for n in ("lint", "test")]
+    one_run(
+        gated,
+        [check("merge-check")]
+        + skipped
+        + [check("suite / deploy", conclusion="skipped")],
+    )
+    gated.state["runs"][HEAD] = []
+    rep = report(gated.run())
+    assert rep["verdict"] == "skipped-on-evidence", rep["because"]
+    assert rep["skips"][0]["skipped"] == ["suite / lint", "suite / test"]
+
+
+def test_cr_3168_a_gated_caller_that_ran_isnt_skipped_by_an_inner_job(gated):
+    """The caller reads the gate itself and ran; deploy inside skipped by its
+    own `if:`, which isn't the caller's skip, nor a partial run."""
+    gated.state["workflows"]["ci.yml"] = gated_wf("""\
+  merge-check:
+    runs-on: x
+  suite:
+    needs: merge-check
+    if: needs.merge-check.outputs.tested != 'true'
+    uses: ./.github/workflows/suite.yml
+""")
+    gated.state["workflows"]["suite.yml"] = SUITE.replace("inputs.tested", "'x'")
+    one_run(
+        gated,
+        [
+            check("merge-check"),
+            check("suite / lint"),
+            check("suite / test"),
+            check("suite / deploy", conclusion="skipped"),
+        ],
+    )
+    rep = report(gated.run())
+    assert rep["verdict"] == "green" and rep["skips"] == [], rep["because"]
+
+
+BROKERISH = gated_wf("""\
+  gate:
+    runs-on: x
+  pytest:
+    needs: gate
+    if: needs.gate.outputs.attested != 'yes'
+    strategy: {matrix: {py: ["3.11", "3.12"]}}
+    runs-on: x
+""")
+
+
+@pytest.mark.parametrize(
+    "event, legs, green",
+    [
+        ("schedule", ["success", "success"], True),
+        ("schedule", ["success", "neutral"], False),
+        ("pull_request_target", ["success", "success"], False),
+    ],
+    ids=["every-leg-passed", "one-leg-not-passed", "a-strangers-pr-run"],
+)
+def test_cr_3169_a_same_commit_pass_is_every_leg_of_an_own_run(rig, event, legs, green):
+    rig.state["workflows"]["ci.yml"] = BROKERISH
+    rig.state["runs"][SHA] = [
+        run_of(CI_WF),
+        run_of(CI_WF, suite=2, event=event, rid=101),
+    ]
+    push = [check("gate"), check("pytest", conclusion="skipped")]
+    other = [check("gate", suite=2)] + [
+        check(f"pytest ({py})", conclusion=c, suite=2)
+        for py, c in zip(("3.11", "3.12"), legs)
+    ]
+    rig.state["checks"][SHA] = [push + other]
+    rig.state["jobs"]["100"] = [push]
+    rep = report(rig.run())
+    assert (rep["verdict"] == "green") is green, rep["because"]
+
+
+def test_cr_3171_a_skip_on_main_latest_reads_its_own_commits_workflows(rig):
+    """The nightly's latest run is on an older commit, whose workflow had a
+    gate the child's commit dropped: that run is judged by its own file."""
+    rig.state["workflows"]["nightly.yml"] = NIGHTLY
+    rig.state["commits"][BASE] = {"parents": []}
+    rig.state["workflows_at"] = {
+        BASE: dict(
+            rig.state["workflows"],
+            **{
+                "nightly.yml": """\
+on: {schedule: [{cron: "0 3 * * *"}]}
+jobs:
+  fresh:
+    runs-on: x
+  e2e:
+    needs: fresh
+    if: needs.fresh.outputs.ran_today != 'true'
+    runs-on: x
+"""
+            },
+        )
+    }
+    rig.state["active"].append(
+        {"id": 8, "path": ".github/workflows/nightly.yml", "state": "active"}
+    )
+    rig.state["latest"]["8"] = run_of(
+        ".github/workflows/nightly.yml", event="schedule", sha=BASE, rid=200
+    )
+    rig.state["jobs"]["200"] = [
+        [check("fresh", sha=BASE), check("e2e", conclusion="skipped", sha=BASE)]
+    ]
+    rep = report(rig.run())
+    assert rep["verdict"] == "skipped-on-evidence", rep["because"]
+    (skip,) = rep["skips"]
+    assert (skip["target"], skip["sha"], skip["gate"]) == ("main-latest", BASE, "fresh")
