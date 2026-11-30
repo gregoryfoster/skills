@@ -119,9 +119,12 @@ def _cut_scalars(fm: str, path: str = "") -> list[str]:
     In a plain scalar, " #" starts a comment, so `triggers: a, I finished #N, b`
     parses as "a, I finished". The parsed length can't tell: a quoted value
     with \\" escapes parses shorter than its line with nothing lost. The node's
-    own span can: whatever follows a scalar on its last line is a comment YAML
-    dropped. A block scalar (| or >) holds no comment, and its span ends on
-    the next line, so it is skipped.
+    own span can: a "#" after a plain scalar on its last line is a comment YAML
+    cut off. Only a plain scalar is read so (CR 2970): a quoted one ends at its
+    quote, so a comment after it loses nothing, and a "," or "]" after a value
+    in a flow collection is punctuation. A comment meant to follow a plain value
+    is flagged too, since YAML can't tell it from cut text: quote the value. A
+    block scalar (| or >) holds no comment, and its span ends on the next line.
     """
     out: list[str] = []
 
@@ -132,11 +135,10 @@ def _cut_scalars(fm: str, path: str = "") -> list[str]:
         elif isinstance(node, yaml.SequenceNode):
             for i, v in enumerate(node.value):
                 walk(v, f"{where}[{i}]")
-        elif isinstance(node, yaml.ScalarNode) and node.style not in ("|", ">"):
-            end = node.end_mark.index
-            rest = fm[end:].split("\n", 1)[0]
-            if rest.strip():
-                out.append(f"{where}: {rest.strip()!r} follows the value")
+        elif isinstance(node, yaml.ScalarNode) and node.style is None:
+            rest = fm[node.end_mark.index :].split("\n", 1)[0].strip()
+            if rest.startswith("#"):
+                out.append(f"{where}: {rest!r} follows the value")
 
     walk(yaml.compose(fm), path)
     return out
@@ -162,6 +164,12 @@ class TestFrontmatterNotCutByComments:
             ("description: >-\n  a, I finished #N,\n  b\n", []),
             ("description: a\n  b #c\n", ["description"]),
             ("description: C#5 and v#2\n", []),
+            # CR 2970: punctuation in a flow collection, and a comment after a
+            # quoted value, cut nothing.
+            ("metadata: {a: b, c: d}\n", []),
+            ("tags: [x, y]\n", []),
+            ('version: "0.1"  # bump on release\n', []),
+            ("version: 0.1  # bump on release\n", ["version"]),
         ],
     )
     def test_the_guard_reads_the_span(self, fm, want):
