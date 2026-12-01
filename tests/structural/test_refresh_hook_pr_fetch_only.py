@@ -21,9 +21,10 @@ reads the vendored path (the sentinel) and runs the vendored renderer through
 the consumer's `skills/` link, as a concurrent hook would.
 
 The semantics a fetch-only path keeps, each tested below: `--remote`'s tip
-(`submodule.<name>.branch`, then the remote's HEAD), the pins, `--merge` over
-local commits, `--init` on a half-healed checkout (#176), and a submodule
-outside the hook's scope left alone. `direct` mode runs in place, as before.
+(`submodule.<name>.branch`, then the remote's HEAD), the pins, `--init` on a
+half-healed checkout (#176), and a submodule outside the hook's scope left
+alone. `--merge` over local commits is no longer proposed (#729): its result
+is a pointer only this clone holds. `direct` mode runs in place, as before.
 """
 
 from __future__ import annotations
@@ -57,6 +58,7 @@ from tests.utils.refresh_hook_consumer import (
     finish_hook,
     git,
     gitlink,
+    lock,
     log_text,
     origin_gitlink,
 )
@@ -387,7 +389,10 @@ class TestRemoteTip:
         assert content(c) == gitlink(c) == c.reviewed
 
 
-def _local_commit(c, at: str, *, branch: str = "") -> str:
+def _local_commit(c, at: str, *, branch: str = "", doctor: str = "") -> str:
+    """A commit on top of `at` in the vendored checkout that its remote does
+    not hold: an operator's fix tried in place, or an experiment not pushed.
+    `doctor` also rewrites the vendored doctor.sh in it."""
     sub = c.path / VENDOR
     git(sub, "fetch", "-q", "origin")
     if branch:
@@ -395,44 +400,154 @@ def _local_commit(c, at: str, *, branch: str = "") -> str:
     else:
         git(sub, "checkout", "-q", at)
     (sub / "LOCAL").write_text("a local commit\n")
-    git(sub, "add", "LOCAL")
+    if doctor:
+        _write(sub / MS_SCRIPTS / "doctor.sh", doctor)
+    git(sub, "add", "-A")
     git(sub, "commit", "-qm", "local")
     return git(sub, "rev-parse", "HEAD").stdout.strip()
 
 
-class TestMergeOverLocalCommits:
-    """`--merge`'s result, as the in-place update reached it — measured at
-    c96dd729 to be a pointer only this clone holds (noted on #727)."""
+def _upstream_branch(c, name: str, at: str) -> str:
+    """A commit on top of `at`, on a branch of the vendored upstream: one the
+    remote holds, though not on the branch `--remote` reads."""
+    git(c.up, "checkout", "-q", "-b", name, at)
+    (c.up / "FEATURE").write_text("on the remote\n")
+    git(c.up, "add", "FEATURE")
+    git(c.up, "commit", "-qm", "feature")
+    sha = git(c.up, "rev-parse", "HEAD").stdout.strip()
+    git(c.up, "checkout", "-q", "main")
+    return sha
 
-    def test_commits_past_the_tip_are_kept(self, pr):
+
+class TestAPointerTheRemoteDoesNotHoldIsNeverProposed:
+    """#729: `--merge`'s result over local commits is a pointer only this
+    clone holds (measured at c96dd729, noted on #727). Merged, it breaks every
+    other clone's `git submodule update`. The submodule is left out of the
+    bump, and stderr says why; its other submodules still bump."""
+
+    def test_commits_past_the_tip_propose_nothing_for_it(self, pr):
         c = pr
         local = _local_commit(c, c.incoming)
 
-        _session(c)
+        r = _session(c)
 
-        assert _branch_gitlink(c) == local, log_text(c)
-        assert "already contains the tip" in log_text(c)
+        assert r.returncode == 0, r.stderr
+        assert _creates(c.gh) == [], _calls(c.gh)
+        assert _branch_gitlink(c) == "", log_text(c)
+        assert (
+            f"skills update: {VENDOR} carries 1 commit origin does not hold "
+            f"(at {local[:7]}), so a bump would record a pointer no other clone "
+            "can fetch — none is proposed for it"
+        ) in r.stderr, r.stderr
+        assert "push it to origin" in r.stderr, r.stderr
+        assert f"leaving {local[:7]} only in its reflog" in r.stderr, r.stderr
+        assert f"pr: {VENDOR} carries 1 commit origin does not hold" in log_text(c)
+        # The restore is every pr run's, as before: main's pointer.
+        assert content(c) == gitlink(c) == c.reviewed
+        # A refusal is how the run ends, not a failure: the day is spent.
+        assert lock(c).exists()
 
-    def test_diverged_is_merged_from_objects(self, pr):
+        _new_day(c)
+        r = _session(c)
+
+        # Back on main's pointer, the next day's run proposes the remote's tip.
+        assert _branch_gitlink(c) == c.incoming, log_text(c)
+        assert "does not hold" not in r.stderr, r.stderr
+
+    def test_diverged_proposes_nothing_for_it(self, pr):
         c = pr
         local = _local_commit(c, c.reviewed, branch="work")
         sub = c.path / VENDOR
 
-        _session(c)
+        r = _session(c)
 
-        proposed = _branch_gitlink(c)
-        parents = git(sub, "log", "-1", "--format=%P", proposed).stdout.split()
-        assert parents == [local, c.incoming], log_text(c)
-        subject = git(sub, "log", "-1", "--format=%s", proposed).stdout.strip()
-        assert subject == f"Merge commit '{c.incoming}' into work"
-        files = git(sub, "ls-tree", "--name-only", proposed).stdout.split()
-        assert "LOCAL" in files and SENTINEL in files
-        # Nothing of it was checked out, and the branch did not move.
+        assert r.returncode == 0, r.stderr
+        assert _creates(c.gh) == [], _calls(c.gh)
+        assert (
+            f"{VENDOR} carries 1 commit origin does not hold (at {local[:7]})"
+        ) in r.stderr, r.stderr
+        assert f"leaving {local[:7]} on its branch work" in r.stderr, r.stderr
+        assert "a merge with" not in log_text(c), log_text(c)
         assert git(sub, "rev-parse", "work").stdout.strip() == local
         assert content(c) == gitlink(c) == c.reviewed
         assert _ran(c) == []
 
-    def test_a_conflict_fails_the_update(self, pr):
+    def test_a_head_the_remote_holds_that_diverged_proposes_nothing(self, pr):
+        """No local commit, but HEAD is on another branch of the remote: the
+        merge `--merge` would make is itself a commit only this clone has."""
+        c = pr
+        feature = _upstream_branch(c, "feature", c.reviewed)
+        sub = c.path / VENDOR
+        git(sub, "fetch", "-q", "origin")
+        git(sub, "checkout", "-q", feature)
+
+        r = _session(c)
+
+        assert _creates(c.gh) == [], _calls(c.gh)
+        assert (
+            f"skills update: {VENDOR} is at {feature[:7]}, which origin holds but "
+            "which has diverged from origin/HEAD, so a bump would be a merge "
+            "commit no other clone can fetch — none is proposed for it"
+        ) in r.stderr, r.stderr
+
+    def test_the_other_submodules_still_bump(self, pr):
+        c = pr
+        other = _second_vendor(c, "skills-vendor/other-skills")
+        _local_commit(c, c.incoming)
+
+        r = _session(c)
+
+        assert r.returncode == 0, r.stderr
+        assert len(_creates(c.gh)) == 1, _calls(c.gh)
+        moved = git(c.origin, "rev-parse", f"{PR_BRANCH}:{other.path}").stdout.strip()
+        assert moved == other.after, log_text(c)
+        assert _branch_gitlink(c) == c.reviewed, log_text(c)
+        assert f"{VENDOR} carries 1 commit" in r.stderr, r.stderr
+
+    def test_a_refused_submodules_doctor_is_main_pointers(self, pr):
+        """Left out of the bump, the submodule's doctor is read from the
+        pointer main records — never from the local commit on disk, which
+        would ride the pull request as an unreviewed doctor-only bump."""
+        c = pr
+        shebang, header, rest = c.v2.split("\n", 2)
+        _local_commit(
+            c, c.incoming, doctor=f"{shebang}\n{header}\n# a local doctor\n{rest}"
+        )
+
+        r = _session(c)
+
+        assert _creates(c.gh) == [], _calls(c.gh) + [log_text(c)]
+        assert f"{VENDOR} carries 1 commit" in r.stderr, r.stderr
+
+    def test_a_commit_the_remote_holds_is_proposed(self, pr):
+        """Control: past the tip, but on a branch the remote holds — any
+        clone can fetch it, so it is proposed, as before."""
+        c = pr
+        feature = _upstream_branch(c, "feature", c.incoming)
+        sub = c.path / VENDOR
+        git(sub, "fetch", "-q", "origin")
+        git(sub, "checkout", "-q", feature)
+
+        r = _session(c)
+
+        assert _branch_gitlink(c) == feature, log_text(c)
+        assert "already contains the tip" in log_text(c)
+        assert "does not hold" not in r.stderr, r.stderr
+
+    def test_a_fast_forward_to_the_tip_proposes_as_before(self, pr):
+        """Control: no local commits, the measured case on every cohort
+        checkout (#729's comment, 2026-11-30)."""
+        c = pr
+
+        r = _session(c)
+
+        assert _branch_gitlink(c) == c.incoming, log_text(c)
+        assert "a fast-forward" in log_text(c)
+        assert "does not hold" not in r.stderr, r.stderr
+
+    def test_a_local_commit_that_would_conflict_is_left_out_not_failed(self, pr):
+        """Diverged is left out before any merge is tried, so a conflict no
+        longer fails the update: no merge is ever built here (#729)."""
         c = pr
         sub = c.path / VENDOR
         git(sub, "checkout", "-q", c.reviewed)
@@ -441,8 +556,9 @@ class TestMergeOverLocalCommits:
 
         r = _session(c)
 
-        assert "skills update failed" in r.stderr, r.stderr
-        assert "conflicts" in log_text(c), log_text(c)
+        assert "skills update failed" not in r.stderr, r.stderr
+        assert f"{VENDOR} carries 1 commit origin does not hold" in r.stderr, r.stderr
+        assert "conflicts" not in log_text(c), log_text(c)
         assert _creates(c.gh) == []
 
 
@@ -475,7 +591,8 @@ def _second_vendor(c, path: str) -> SimpleNamespace:
     git(c.path, "push", "-q", "origin", "main")
     (up / "f").write_text("2\n")
     git(up, "commit", "-qam", "2")
-    return SimpleNamespace(path=path, before=before)
+    after = git(up, "rev-parse", "HEAD").stdout.strip()
+    return SimpleNamespace(path=path, before=before, after=after)
 
 
 def _remote_main(c, path: str) -> str:
@@ -534,9 +651,9 @@ def test_a_refused_checkout_over_an_earlier_runs_bump_proposes_nothing(pr):
     assert "doctor not reinstalled" in log, log
 
 
-def test_unrelated_histories_name_gits_exit(pr):
-    """CR 3116: merge-tree refuses unrelated histories (exit 128). That is
-    not the git-version refusal (exit 129)."""
+def test_unrelated_histories_are_left_out(pr):
+    """CR 3116 named merge-tree's exit for unrelated histories. An unrelated
+    root is a commit the remote doesn't hold: left out, never merged (#729)."""
     c = pr
     sub = c.path / VENDOR
     git(sub, "checkout", "-q", "--orphan", "elsewhere")
@@ -544,8 +661,8 @@ def test_unrelated_histories_name_gits_exit(pr):
 
     r = _session(c)
 
-    assert "skills update failed" in r.stderr, r.stderr
-    log = log_text(c)
-    assert "git merge-tree exited 128" in log, log
-    assert "git >= 2.38" not in log, log
+    assert "skills update failed" not in r.stderr, r.stderr
+    assert f"{VENDOR} carries 1 commit origin does not hold" in r.stderr, r.stderr
+    assert "on its branch elsewhere" in r.stderr, r.stderr
+    assert "merge-tree" not in log_text(c), log_text(c)
     assert _creates(c.gh) == []
