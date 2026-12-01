@@ -419,6 +419,20 @@ def _upstream_branch(c, name: str, at: str) -> str:
     return sha
 
 
+def _fork_fix(c, at: str) -> str:
+    """A fix on top of `at`, pushed with `push -u fork fix` to the
+    operator's fork of the vendored upstream: HEAD tracks the fork."""
+    fork = c.path.parent / "fork.git"
+    git(c.path.parent, "clone", "-q", "--bare", str(c.up), str(fork))
+    sub = c.path / VENDOR
+    git(sub, "remote", "add", "fork", str(fork))
+    local = _local_commit(c, at, branch="fix")
+    git(sub, "push", "-q", "-u", "fork", "fix")
+    git(sub, "fetch", "-q", "fork")
+    git(sub, "remote", "set-head", "fork", "main")
+    return local
+
+
 class TestAPointerTheRemoteDoesNotHoldIsNeverProposed:
     """#729: `--merge`'s result over local commits is a pointer only this
     clone holds (measured at c96dd729, noted on #727). Merged, it breaks every
@@ -440,7 +454,11 @@ class TestAPointerTheRemoteDoesNotHoldIsNeverProposed:
             "can fetch — none is proposed for it"
         ) in r.stderr, r.stderr
         assert "push it to origin" in r.stderr, r.stderr
-        assert f"leaving {local[:7]} only in its reflog" in r.stderr, r.stderr
+        assert (
+            f"To keep it, push it to origin: {local[:7]} is on no branch, and every "
+            "pr run checks"
+        ) in r.stderr, r.stderr
+        assert "only in the submodule's reflog" in r.stderr, r.stderr
         assert f"pr: {VENDOR} carries 1 commit origin does not hold" in log_text(c)
         # The restore is every pr run's, as before: main's pointer.
         assert content(c) == gitlink(c) == c.reviewed
@@ -466,8 +484,7 @@ class TestAPointerTheRemoteDoesNotHoldIsNeverProposed:
         assert (
             f"{VENDOR} carries 1 commit origin does not hold (at {local[:7]})"
         ) in r.stderr, r.stderr
-        assert f"leaving {local[:7]} on its branch work" in r.stderr, r.stderr
-        assert "a merge with" not in log_text(c), log_text(c)
+        assert f"its branch work keeps {local[:7]}" in r.stderr, r.stderr
         assert git(sub, "rev-parse", "work").stdout.strip() == local
         assert content(c) == gitlink(c) == c.reviewed
         assert _ran(c) == []
@@ -503,6 +520,73 @@ class TestAPointerTheRemoteDoesNotHoldIsNeverProposed:
         assert moved == other.after, log_text(c)
         assert _branch_gitlink(c) == c.reviewed, log_text(c)
         assert f"{VENDOR} carries 1 commit" in r.stderr, r.stderr
+
+    def test_a_fork_does_not_count_as_holding_it(self, pr):
+        """CR 3214: the fix pushed to the operator's fork, its branch
+        tracking the fork. Another clone fetches from the URL main records,
+        not the fork, so the remote that must hold it is that one."""
+        c = pr
+        local = _fork_fix(c, c.incoming)
+
+        r = _session(c)
+
+        assert _creates(c.gh) == [], _calls(c.gh)
+        assert f"{VENDOR} carries 1 commit origin does not hold" in r.stderr, r.stderr
+        assert "push it to origin" in r.stderr, r.stderr
+        assert local[:7] in r.stderr
+
+    def test_main_pointers_own_divergence_is_said_every_run(self, pr):
+        """CR 3215: the branch the submodule follows is switched to one that
+        diverged from main's pointer. HEAD is that pointer, so the restore
+        changes nothing, and each day says so with the way out."""
+        c = pr
+        git(c.up, "checkout", "-q", "-b", "stable", c.before)
+        (c.up / "STABLE").write_text("s\n")
+        git(c.up, "add", "STABLE")
+        git(c.up, "commit", "-qm", "stable")
+        git(c.up, "checkout", "-q", "main")
+        git(
+            c.path,
+            "config",
+            "-f",
+            ".gitmodules",
+            f"submodule.{VENDOR}.branch",
+            "stable",
+        )
+        git(c.path, "commit", "-qam", "track stable")
+        git(c.path, "push", "-q", "origin", "main")
+        said = (
+            f"skills update: {VENDOR} is at {c.reviewed[:7]}, the pointer main "
+            "records, which origin holds but which has diverged from origin/stable"
+        )
+        way_out = (
+            "Every refresh says so until that pointer moves: check origin/stable "
+            f"out in {VENDOR}, then commit {VENDOR}"
+        )
+
+        for _day in range(2):
+            r = _session(c)
+
+            assert said in r.stderr and way_out in r.stderr, r.stderr
+            assert "reflog" not in r.stderr, r.stderr
+            assert _creates(c.gh) == [], _calls(c.gh)
+            _new_day(c)
+
+    def test_a_refused_restore_leaves_the_refusal_true(self, pr):
+        """CR 3216: git refuses the restore (a local edit), so the checkout
+        stays on the local commit. The refusal claims nothing about it; the
+        restore's own line says where the content is."""
+        c = pr
+        local = _local_commit(c, c.incoming)
+        c.refuse_flag.write_text("")
+
+        r = _session(c)
+
+        assert content(c) == local
+        assert f"{VENDOR} carries 1 commit origin does not hold" in r.stderr, r.stderr
+        assert "ahead of the recorded pointer" in r.stderr, r.stderr
+        assert "leaving" not in r.stderr, r.stderr
+        assert _creates(c.gh) == [], _calls(c.gh)
 
     def test_a_refused_submodules_doctor_is_main_pointers(self, pr):
         """Left out of the bump, the submodule's doctor is read from the
@@ -558,7 +642,6 @@ class TestAPointerTheRemoteDoesNotHoldIsNeverProposed:
 
         assert "skills update failed" not in r.stderr, r.stderr
         assert f"{VENDOR} carries 1 commit origin does not hold" in r.stderr, r.stderr
-        assert "conflicts" not in log_text(c), log_text(c)
         assert _creates(c.gh) == []
 
 
@@ -663,6 +746,5 @@ def test_unrelated_histories_are_left_out(pr):
 
     assert "skills update failed" not in r.stderr, r.stderr
     assert f"{VENDOR} carries 1 commit origin does not hold" in r.stderr, r.stderr
-    assert "on its branch elsewhere" in r.stderr, r.stderr
-    assert "merge-tree" not in log_text(c), log_text(c)
+    assert "its branch elsewhere keeps" in r.stderr, r.stderr
     assert _creates(c.gh) == []

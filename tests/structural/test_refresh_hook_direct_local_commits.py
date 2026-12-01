@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import sys
 
-from tests.structural.test_refresh_hook_pr_fetch_only import _second_vendor
+from tests.structural.test_refresh_hook_pr_fetch_only import _fork_fix, _second_vendor
 from tests.utils.refresh_hook_consumer import (
     VENDOR,
     ahead,
@@ -66,6 +66,7 @@ def test_commits_past_the_tip_are_left_out(tmp_path):
     assert _refusal(VENDOR, 1, local) in r.stderr, r.stderr
     remedy = f"git -C {VENDOR} reset --hard origin/HEAD"
     assert "push it to origin" in r.stderr and remedy in r.stderr, r.stderr
+    assert f"{local[:7]} stays checked out, detached" in r.stderr, r.stderr
     # What `--merge` left in place stays: only the record changes.
     assert content(c) == local
     assert ahead(c) == 0
@@ -83,7 +84,7 @@ def test_diverged_is_left_out_with_the_merge_it_made(tmp_path):
     merged = content(c)
     assert origin_gitlink(c) == c.before, log_text(c)
     assert _refusal(VENDOR, 2, merged) in r.stderr, r.stderr
-    assert "on its branch work" in r.stderr, r.stderr
+    assert "stays checked out, on its branch work" in r.stderr, r.stderr
     sub = c.path / VENDOR
     assert git(sub, "rev-parse", "work").stdout.strip() == merged
 
@@ -100,6 +101,54 @@ def test_the_other_submodules_still_bump(tmp_path):
     assert moved == other.after, log_text(c)
     assert origin_gitlink(c) == c.before, log_text(c)
     assert f"{VENDOR} carries 1 commit" in r.stderr, r.stderr
+
+
+def test_a_fork_does_not_count_as_holding_it(tmp_path):
+    """CR 3214: pushed to the operator's fork and tracking it."""
+    c = build(tmp_path)
+    local = _fork_fix(c, c.after)
+
+    r = run_hook(c)
+
+    assert origin_gitlink(c) == c.before, log_text(c)
+    assert _refusal(VENDOR, 1, local) in r.stderr, r.stderr
+    assert "push it to origin" in r.stderr, r.stderr
+
+
+def test_a_failed_commit_leaves_the_left_out_checkout_alone(tmp_path):
+    """CR 3216: the failed commit's restore puts the bump's paths back, and
+    the left-out submodule was never part of the bump."""
+    c = build(tmp_path)
+    _second_vendor(c, "skills-vendor/other-skills")
+    local = _local(c, c.after)
+    hook = c.path / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+
+    r = run_hook(c)
+
+    assert "the commit failed" in r.stderr, r.stderr
+    assert content(c) == local, log_text(c)
+    assert origin_gitlink(c) == c.before
+
+
+def test_with_a_pin_the_left_out_path_is_still_left_out(tmp_path):
+    """Pinned, COMMIT_PATHS is the unpinned paths by name already."""
+    c = build(tmp_path)
+    other = _second_vendor(c, "skills-vendor/other-skills")
+    (c.path / ".skills" / "skills-pin").write_text(f"{other.path} {other.before}\n")
+    git(c.path, "add", ".skills/skills-pin")
+    git(c.path, "commit", "-qm", "pin")
+    git(c.path, "push", "-q", "origin", "main")
+    local = _local(c, c.after)
+
+    r = run_hook(c)
+
+    assert _refusal(VENDOR, 1, local) in r.stderr, r.stderr
+    assert origin_gitlink(c) == c.before, log_text(c)
+    held = git(c.origin, "rev-parse", f"main:{other.path}").stdout.strip()
+    assert held == other.before
 
 
 def test_a_commit_the_remote_holds_is_committed(tmp_path):
