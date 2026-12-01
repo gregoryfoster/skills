@@ -1622,19 +1622,35 @@ def test_a_quoted_deploy_line_with_no_secret_reads_as_written(host, rel, line):
 
 
 @pytest.mark.parametrize(
-    "rel, line",
+    "rel, line, quoted",
     [
-        ("deploy/config.json", '"redis_auth": "zq9json2",'),
-        ("deploy/app.service", "ExecStart=/app --redis-auth=zq9opt3"),
+        ("deploy/config.json", '"redis_auth": "zq9json2",', '"redis_auth": "<redacted>",'),
+        (
+            "deploy/app.service",
+            "ExecStart=/app --redis-auth=zq9opt3",
+            "ExecStart=/app --redis-auth=<redacted>",
+        ),
+        (
+            "deploy/app.service",
+            "ExecStart=/app --redis-requirepass=zq9opt4",
+            "ExecStart=/app --redis-requirepass=<redacted>",
+        ),
+        ("deploy/config.json", '"redis_auth": "required",', '"redis_auth": "required",'),
+        (
+            "deploy/app.service",
+            "ExecStart=/app --redis --enable-auth --port 6379",
+            "ExecStart=/app --redis --enable-auth --port 6379",
+        ),
     ],
-    ids=["json-key", "option-glued"],
+    ids=["json-key", "option-glued", "requirepass-glued", "json-mode-word", "switch"],
 )
-def test_a_bare_auth_name_is_off_the_name_list(host, rel, line):
-    # The name rule's gap, not this path's: a name whose last word is a bare
-    # auth is on neither list (#726). Pinned, so a change to the list is seen.
+def test_a_bare_auth_name_hides_a_secret_and_keeps_a_plain_value(host, rel, line, quoted):
+    # #730: the gap #726 pinned here. auth names a secret only with a value
+    # that isn't a boolean or a mode word; requirepass as a name's last word.
     _repo(host, rel, f"{line}\n")
     d = _dormant(_idle_redis(host).run(), "redis")
-    assert d["evidence"] == f"{rel} names it on a line that isn't a comment: {line}"
+    assert d["evidence"] == f"{rel} names it on a line that isn't a comment: {quoted}"
+    assert "zq9" not in d["evidence"]
 
 
 # The lines the review measured (#726, CR 3064): what CR 2158's patterns

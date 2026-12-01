@@ -1,0 +1,223 @@
+"""patching-hosts: the name rule's `auth`, `requirepass` and `masterauth` (#730).
+
+The name rule (_probe-lib.sh's secret_arg_name) has three readers: live_args
+(probe.sh's redacted_cmdline_of, an argv), the backup log (recovery-point.sh's
+three calls over a journal line) and the dormant evidence (probe.sh's
+quote_line). `requirepass` and `masterauth` name a secret as a name's last
+word too (--redis-requirepass=x). Bare `auth` names one only with a value
+that isn't a boolean or a mode word, so `auth: required`, `"auth": true` and
+`--require-auth yes` read as written, and a switch before another option
+(--enable-auth --port 6379) doesn't take that option as its value.
+
+Every row runs through all three readers, under LC_ALL=C as the scripts run,
+from the library and probe.sh's own text.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from tests.structural.patching_hosts_rig import SKILL, clean_env
+
+SCRIPTS = SKILL / "scripts"
+
+
+def _block(text: str, start: str, fn: str) -> str:
+    begin = text.index(f"\n{start}") + 1
+    return text[begin : text.index("\n}\n", text.index(f"\n{fn}() {{")) + 3]
+
+
+def _readers(rows: list[list[str]]) -> list[tuple[str, str, str]]:
+    """Each argv as live_args shows it, and its line as the backup log and
+    the evidence quote it."""
+    probe = (SCRIPTS / "probe.sh").read_text()
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        (root / "proc" / "1").mkdir(parents=True)
+        recs = root / "rows"
+        recs.write_bytes(
+            b"".join(b"\x1f".join(a.encode() for a in r) + b"\x1e" for r in rows)
+        )
+        body = (
+            f'set -uo pipefail; . "{SCRIPTS / "_probe-lib.sh"}"\n'
+            f"{_block(probe, 'ARGS_MAX=', 'redacted_cmdline_of')}\n"
+            f"{_block(probe, 'MASK_V=', 'quote_line')}\n"
+            f'P_ROOT="{root}"\n'
+            "while IFS= read -r -d $'\\x1e' rec; do\n"
+            "  printf '%s\\x1f' \"$rec\" | tr '\\037' '\\000' >\"$P_ROOT/proc/1/cmdline\"\n"
+            "  redacted_cmdline_of a 1\n"
+            "  l=${rec//$'\\x1f'/ }\n"
+            '  RW_QUOTE=""; redact_url_spans b "$l"; ws=()\n'
+            '  read -r -a ws <<<"$b" || true\n'
+            '  redact_words b ${ws[@]+"${ws[@]}"}; redact_pairs b "$b"\n'
+            '  quote_line q "$l"\n'
+            "  printf '%s\\x1f%s\\x1f%s\\x1e' \"$a\" \"$b\" \"$q\"\n"
+            f'done <"{recs}"\n'
+        )
+        r = subprocess.run(
+            ["bash", "-c", body],
+            capture_output=True,
+            text=True,
+            env={**clean_env(), "LC_ALL": "C"},
+            check=True,
+            timeout=120,
+        )
+    out = [tuple(x.split("\x1f")) for x in r.stdout.split("\x1e")[:-1]]
+    assert len(out) == len(rows), r.stderr
+    return out  # type: ignore[return-value]
+
+
+# The issue's secret forms, and their kin: each reader hides the value.
+SECRET_ROWS = [
+    (["app", "--redis-auth=zq9a01"], "app --redis-auth=<redacted>"),
+    (["app", "--auth", "zq9a02", "--port", "6379"], "app --auth <redacted> --port 6379"),
+    (["app", "--basicAuth", "zq9a03"], "app --basicAuth <redacted>"),
+    (["env", "REDIS_AUTH=zq9a04", "app"], "env REDIS_AUTH=<redacted> app"),
+    (["app", "basic_auth=zq9a05"], "app basic_auth=<redacted>"),
+    (["app", '"redis_auth":', '"zq9a06"'], 'app "redis_auth": "<redacted>"'),
+    (["app", "auth:", "zq9a07"], "app auth: <redacted>"),
+    (["app", "auth:zq9a08"], "app auth:<redacted>"),
+    (["curl", "-H", "X-Auth:", "zq9a09", "u"], "curl -H X-Auth: <redacted> u"),
+    (["curl", "https://h/x?auth=zq9a10&a=1"], "curl https://h/x?auth=<redacted>&a=1"),
+    (["app", "--redis-requirepass=zq9a11"], "app --redis-requirepass=<redacted>"),
+    (["app", "--redis-masterauth", "zq9a12"], "app --redis-masterauth <redacted>"),
+    (["app", "--redisRequirepass=zq9a13"], "app --redisRequirepass=<redacted>"),
+    (['app', '{"auth":"zq9a14","port":6379}'], 'app {"auth":"<redacted>","port":6379}'),
+    (["app", '--auth="zq9a15"'], 'app --auth="<redacted>"'),
+    # A value that starts like a plain word but runs on is a secret's.
+    (["app", "--redis-auth=yeszq9a16"], "app --redis-auth=<redacted>"),
+    (["app", "REDIS_AUTH=Truezq9a17"], "app REDIS_AUTH=<redacted>"),
+]
+SECRET_IDS = [
+    "option-glued",
+    "option-next",
+    "camel",
+    "env",
+    "assignment",
+    "json-key",
+    "pair",
+    "pair-glued",
+    "header",
+    "url",
+    "requirepass-last-word",
+    "masterauth-last-word",
+    "requirepass-camel",
+    "json-glued",
+    "option-quoted",
+    "plain-prefix",
+    "env-plain-prefix",
+]
+
+
+@pytest.mark.parametrize("argv, shown", SECRET_ROWS, ids=SECRET_IDS)
+def test_an_auth_name_with_a_secret_s_value_hides_it_in_each_reader(argv, shown):
+    [(live, log, quoted)] = _readers([argv])
+    assert live == shown
+    assert log == shown
+    assert "zq9" not in quoted, quoted
+
+
+# The issue's benign forms: a boolean or a mode word, or no value at all.
+PLAIN_ROWS = [
+    ["app", "auth:", "required"],
+    ["app", "auth:ok"],
+    ["app", '"auth":', '"basic"'],
+    ["app", '{"auth":true}'],
+    ["app", "--http-auth", "basic"],
+    ["app", "--require-auth", "yes"],
+    ["app", "proxy_auth=on"],
+    ["app", "--enable-auth", "--port", "6379"],
+    ["env", "REDIS_AUTH=Off", "app"],
+    ["curl", "https://h/x?auth=none&a=1"],
+    ["curl", "-H", "X-Auth:", "Bearer"],
+    ["app", "--redis-auth=", "--port", "6379"],
+    ["app", "--Redis-Auth=TRUE"],
+]
+PLAIN_IDS = [
+    "pair-required",
+    "pair-glued-ok",
+    "json-basic",
+    "json-true",
+    "http-auth-basic",
+    "require-auth-yes",
+    "assignment-on",
+    "switch-before-option",
+    "env-off",
+    "url-none",
+    "header-scheme",
+    "empty",
+    "upper-case",
+]
+
+
+@pytest.mark.parametrize("argv", PLAIN_ROWS, ids=PLAIN_IDS)
+def test_an_auth_name_with_a_plain_value_reads_as_written(argv):
+    [(live, log, quoted)] = _readers([argv])
+    line = " ".join(argv)
+    assert (live, log, quoted) == (line, line, line)
+
+
+def test_the_evidence_s_floor_still_hides_auth_s_value_whatever_it_is():
+    # CR 2158's pattern hides --auth's value before the rule reads the line
+    # (#726), so the evidence hides a plain one too: the floor stays.
+    [(live, log, quoted)] = _readers([["redis-server", "--auth", "yes"]])
+    assert (live, log) == ("redis-server --auth yes",) * 2
+    assert quoted == "redis-server --auth <redacted>"
+
+
+# A plain value doesn't stop the line's next secret from being read.
+MIXED_ROWS = [
+    (
+        ['app', '{"auth":true,"password":"zq9m01"}'],
+        'app {"auth":true,"password":"<redacted>"}',
+    ),
+    (
+        ["app", "--require-auth", "yes", "--password", "zq9m02"],
+        "app --require-auth yes --password <redacted>",
+    ),
+    (
+        ["app", "--enable-auth", "--token", "zq9m03"],
+        "app --enable-auth --token <redacted>",
+    ),
+    (["app", "auth:", "basic", "token:", "zq9m04"], "app auth: basic token: <redacted>"),
+    (
+        ["curl", "https://h/x?auth=on&token=zq9m05"],
+        "curl https://h/x?auth=on&token=<redacted>",
+    ),
+]
+
+
+@pytest.mark.parametrize("argv, shown", MIXED_ROWS, ids=["json", "option", "switch", "pair", "url"])
+def test_a_plain_auth_value_leaves_the_next_secret_to_the_rule(argv, shown):
+    [(live, log, quoted)] = _readers([argv])
+    assert (live, log) == (shown, shown)
+    assert "zq9" not in quoted, quoted
+
+
+# Unchanged: names whose last word isn't auth, a --no- boolean, and lines
+# that hold auth as a word, not a name.
+UNCHANGED_ROWS = [
+    ["app", "--oauth", "o1"],
+    ["app", "--auth-method", "scram"],
+    ["app", "auth_type=x1"],
+    ["app", "--authSource", "admin"],
+    ["app", "--no-auth", "--port", "1"],
+    ["ssh", "-o", "PreferredAuthentications=publickey"],
+    ["auth", "required", "pam_unix.so"],
+    ["host", "all", "all", "0.0.0.0/0", "md5"],
+]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    UNCHANGED_ROWS,
+    ids=["oauth", "auth-method", "auth-type", "authSource", "no-auth", "ssh", "pam", "pg-hba"],
+)
+def test_a_name_that_only_holds_auth_reads_as_written(argv):
+    [(live, log, quoted)] = _readers([argv])
+    line = " ".join(argv)
+    assert (live, log, quoted) == (line, line, line)
