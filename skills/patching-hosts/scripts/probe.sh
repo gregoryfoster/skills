@@ -5178,6 +5178,15 @@ ql_secret_name() {  # <word>: 0 when it's an option or a bare name that marks a 
     *) [[ $1 =~ $QL_NAME_RE ]] && secret_env_name "$1" ;;
   esac
 }
+ql_secret_word() {  # <word>: 0 when it's an option or a header's or pair's name that marks a secret
+  local _qw=$1
+  case $_qw in
+    -?*)
+      _qw=${_qw#"${_qw%%[!-]*}"}
+      secret_arg_name "${_qw%%=*}" ;;
+    *) secret_pair_name "$_qw" ;;
+  esac
+}
 quote_line() {  # <var> <line>
   local _ql=$2 _qk="" _qd="" _qr _qj _qo _qi _qn _qp _qc _qs _qx _qf _qa
   local -a _qw=() _qv=()
@@ -5213,8 +5222,11 @@ quote_line() {  # <var> <line>
             :?*) [[ $_qp == -* ]] || _qj=$_qc _qx=${_qc:1} _qf=0 ;;
           esac
         fi
-        # An auth name joins only a secret's value: secret_value's, or
-        # secret_next's for one that's a word of its own (#730).
+        # A word of its own that the rule reads as a secret's name, an
+        # option or a header's or pair's, isn't joined as the value: the
+        # rule hides its own (CR 3272). An auth name joins only a secret's
+        # value: secret_value's, or secret_next's for a word of its own.
+        if [ -n "$_qj" ] && [ "$_qf" -eq 1 ] && ql_secret_word "$_qx"; then _qj=""; fi
         if [ -n "$_qj" ] && [ "$_qs" -eq 2 ]; then
           if [ "$_qf" -eq 1 ]; then
             secret_next "$_qx" || _qj=""

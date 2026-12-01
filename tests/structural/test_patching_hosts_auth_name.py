@@ -263,10 +263,14 @@ REVIEW_ROWS = [
     ["app", '"redis_auth":', '" zq9r15"'],
     ["app", "--redis-auth=yes'zq9r16'"],
     ["sh", "-c", "--require-auth=on --password zq9r17"],
+    # The verify pass (CR 3272): quote_line's spaced join took another
+    # secret's name as the value of one that now matches.
+    ["--redis-masterauth=", "--token", '"zq9r18 c"'],
+    ["+", "--redis-requirepass", "=", "Authorization:", "Bearer", "zq9r19"],
 ]
 
 
-@pytest.mark.parametrize("argv", REVIEW_ROWS, ids=[f"r{i:02}" for i in range(1, 18)])
+@pytest.mark.parametrize("argv", REVIEW_ROWS, ids=[f"r{i:02}" for i in range(1, 20)])
 def test_the_review_s_shapes_stay_hidden(argv):
     [(live, log, quoted)] = _readers([argv])
     for shown in (live, log, quoted):
@@ -292,10 +296,26 @@ def test_the_review_s_plain_values_read_as_written(argv):
     assert (live, log, quoted) == (line, line, line)
 
 
-def test_the_evidence_s_floor_eats_a_quoted_option_after_auth():
-    # CR 2158's --auth pattern masks the next word, a quoted option too, so
-    # the rule can't read it as a name: --password "--token" x reads the
-    # same at the base. live_args and the backup log read it (CR 3265).
-    [(live, log, quoted)] = _readers([["app", "--auth", '"--password"', "zq9f1"]])
-    assert live == log == 'app --auth "--password" <redacted>'
-    assert quoted == "app --auth <redacted> zq9f1"
+@pytest.mark.parametrize(
+    "argv, live, quoted",
+    [
+        (
+            ["app", "--auth", '"--password"', "zq9f1"],
+            'app --auth "--password" <redacted>',
+            "app --auth <redacted> zq9f1",
+        ),
+        (
+            ["--password=", "--token", '"zq9f2 c"'],
+            "--password=<redacted> --token <redacted>",
+            '--password=<redacted> "zq9f2 c"',
+        ),
+    ],
+    ids=["auth-quoted-option", "password-spaced-option"],
+)
+def test_the_evidence_s_floor_eats_an_option_after_its_name(argv, live, quoted):
+    # CR 2158's patterns mask the word after --auth or password=, an option
+    # too, so the rule can't read it as a name: the base reads both alike.
+    # live_args and the backup log read it (CR 3265, CR 3272).
+    [(lv, log, q)] = _readers([argv])
+    assert lv == log == live
+    assert q == quoted
