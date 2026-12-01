@@ -2300,13 +2300,16 @@ _finish_refresh() {
 #             .gitmodules, else HEAD (`.` is main's own branch); the remote
 #             the submodule's branch's, else its only one, else origin;
 #   --merge   a tip HEAD already contains leaves HEAD; a fast-forward takes
-#             the tip; diverged, the merge commit `git merge` would make, its
-#             tree from `git merge-tree --write-tree` (git >= 2.38), never a
-#             merge in a working tree;
+#             the tip. Diverged, `git merge` would make a merge commit, which
+#             only this clone would hold, so the submodule is left out of the
+#             bump (#729), as is a HEAD carrying commits its remote does not
+#             hold: _not_on_remote;
 #   pins      the scope is UPDATE_PATHS, which the pins already narrowed.
 # A submodule outside skills-vendor/ is never named, so never fetched.
 PR_BUMP_PATHS=()
 PR_BUMP_NEW=()
+# Left out with no pointer in HEAD (#729, CR 3217): never read for a doctor.
+PR_UNREAD=""
 
 # _pr_bump_of <path> — the commit the fetch-only refresh records for a
 # submodule; nothing when it did not reach it.
@@ -2341,6 +2344,7 @@ _pr_name_of() {
 # ref it read, into PR_TIP_REF (git's own rule: see the head of this block).
 PR_TIP=""
 PR_TIP_REF=""
+PR_TIP_REMOTE=""
 _pr_tip() {
   local p="$1" name branch="" remote="" on="" remotes
   PR_TIP=""
@@ -2365,6 +2369,7 @@ _pr_tip() {
     fi
   fi
   PR_TIP_REF="refs/remotes/$remote/$branch"
+  PR_TIP_REMOTE=$remote
   PR_TIP="$(git -C "$p" rev-parse -q --verify "$PR_TIP_REF^{commit}" 2>/dev/null)" || {
     _log "pr: unable to find $PR_TIP_REF revision in submodule path '$p'"
     return 1
@@ -2373,50 +2378,141 @@ _pr_tip() {
 }
 
 # _pr_pointer <path> <head> <tip> — `--merge`'s result, into PR_NEW, and how
-# it was reached, into PR_HOW. The merge commit is built as `git merge` would
-# build it (message included), in the submodule's object store only.
+# it was reached, into PR_HOW. Only the two results any clone can fetch: a tip
+# HEAD already contains leaves HEAD, and a fast-forward takes the tip. A HEAD
+# that diverged leaves PR_NEW empty: the merge commit `git merge` would make
+# exists only here, so no bump can carry it (#729), and none is built.
 PR_NEW=""
 PR_HOW=""
 _pr_pointer() {
-  local p="$1" head="$2" tip="$3" tree rc=0 on into=" into HEAD"
+  local p="$1" head="$2" tip="$3"
   PR_NEW=""
+  PR_HOW="diverged"
   if [ "$head" = "$tip" ] || git -C "$p" merge-base --is-ancestor "$tip" "$head" 2>/dev/null; then
     PR_NEW=$head
     PR_HOW="already contains the tip"
   elif git -C "$p" merge-base --is-ancestor "$head" "$tip" 2>/dev/null; then
     PR_NEW=$tip
     PR_HOW="a fast-forward"
-  else
-    tree="$(git -C "$p" merge-tree --write-tree "$head" "$tip" 2>>"$LOG")" || rc=$?
-    if [ "$rc" -eq 1 ]; then
-      _log "pr: merging ${tip:0:7} into $p's ${head:0:7} conflicts — as git merge would refuse it"
-      return 1
-    elif [ "$rc" -eq 129 ]; then
-      _log "pr: $p carries commits its remote's tip does not, and merging them without a checkout needs git merge-tree --write-tree (git >= 2.38)"
-      return 1
-    elif [ "$rc" -ne 0 ]; then
-      _log "pr: git merge-tree exited $rc merging ${tip:0:7} into $p's ${head:0:7} — git's words above"
-      return 1
-    fi
-    tree="${tree%%$'\n'*}"
-    on="$(git -C "$p" symbolic-ref -q --short HEAD 2>/dev/null)" || on=""
-    case "$on" in
-      '') into=" into HEAD" ;;
-      main | master) into="" ;;
-      *) into=" into $on" ;;
-    esac
-    PR_NEW="$(git -C "$p" commit-tree "$tree" -p "$head" -p "$tip" \
-      -m "Merge commit '$tip'$into" 2>>"$LOG")" || return 1
-    PR_HOW="a merge with ${head:0:7}, which carries local commits"
   fi
   return 0
+}
+
+# _held_remote <path> (CR 3214) — into HELD_REMOTE, the submodule's remote
+# other clones fetch from: the one whose URL is the superproject's
+# submodule.<name>.url (.git/config, then .gitmodules). A branch tracking a
+# fork makes `--remote` read the fork (PR_TIP_REMOTE), and a fork's push is
+# not what another clone's `git submodule update` reaches. No remote with
+# that URL (a relative .gitmodules URL, say) falls back to PR_TIP_REMOTE, as
+# a mismatch in spelling must not refuse every run.
+HELD_REMOTE=""
+_held_remote() {
+  local p="$1" name url r
+  HELD_REMOTE=$PR_TIP_REMOTE
+  name="$(_pr_name_of "$p")" || return 0
+  url="$(git config "submodule.$name.url" 2>/dev/null)" ||
+    url="$(git config -f .gitmodules "submodule.$name.url" 2>/dev/null)" ||
+    return 0
+  [ "$(git -C "$p" remote get-url "$PR_TIP_REMOTE" 2>/dev/null || true)" != "$url" ] || return 0
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    if [ "$(git -C "$p" remote get-url "$r" 2>/dev/null || true)" = "$url" ]; then
+      HELD_REMOTE=$r
+      return 0
+    fi
+  done <<REMOTES_EOF
+$(git -C "$p" remote 2>/dev/null || true)
+REMOTES_EOF
+  return 0
+}
+
+# _not_on_remote <path> <commit> (#729) — true when <commit>, the pointer a
+# refresh would record for a submodule, is not reachable from HELD_REMOTE's
+# remote-tracking refs (_held_remote): no other clone, and no CI checkout,
+# could fetch it, and a pointer merged to it breaks every other clone's
+# `git submodule update`. Read after the fetch, so those refs are current.
+# `rev-list --count`, not `branch -r --contains`: the one walk gives the
+# count stderr names, and it is scoped to that remote, where every remote's
+# refs would let a fork's push count as held. Into LOCAL_N, the count; empty
+# when git could not answer, which counts as not held.
+LOCAL_N=""
+_not_on_remote() {
+  _held_remote "$1"
+  LOCAL_N="$(git -C "$1" rev-list --count "$2" --not --remotes="$HELD_REMOTE" -- 2>>"$LOG")" || {
+    LOCAL_N=""
+    _log "$1: could not read whether $HELD_REMOTE holds ${2:0:7} — git's words above; treated as not held"
+    return 0
+  }
+  [ "$LOCAL_N" != "0" ]
+}
+
+# _say_not_on_remote <mode> <path> <head> <recorded> — the refusal, once in
+# the log and once on stderr, naming the path, the count, where HEAD is and
+# the remedies (#729). <mode> is pr (nothing proposed for it) or direct (left
+# out of the commit and the push; the checkout keeps what `--merge` made in
+# place). Worded to hold whether or not a pr run's restore, which puts the
+# checkout on main's pointer, is refused afterwards (CR 3216); that restore
+# says so itself. A HEAD on main's own pointer is refused every run until
+# the pointer moves (CR 3215): the branch the submodule follows diverged from
+# it, or the remote rewrote it.
+_say_not_on_remote() {
+  local mode="$1" p="$2" head="$3" recorded="$4" ref on noun it what lead tail
+  ref="${PR_TIP_REF#refs/remotes/}"
+  [ "$HELD_REMOTE" = "$PR_TIP_REMOTE" ] || ref="$HELD_REMOTE/${PR_TIP_REF#refs/remotes/"$PR_TIP_REMOTE"/}"
+  on="$(git -C "$p" symbolic-ref -q --short HEAD 2>/dev/null)" || on=""
+  if [ "$LOCAL_N" = "1" ]; then
+    noun="1 commit"
+    it=it
+  else
+    noun="$LOCAL_N commits"
+    it=them
+  fi
+  case "$LOCAL_N" in
+    '') what="could not be checked against $HELD_REMOTE (git's words in the log), so it counts as one no other clone can fetch" ;;
+    0) what="$HELD_REMOTE holds but which has diverged from ${PR_TIP_REF#refs/remotes/}, so a bump would be a merge commit no other clone can fetch" ;;
+    *) what="carries $noun $HELD_REMOTE does not hold" ;;
+  esac
+  if [ "$mode" = "direct" ]; then
+    lead="$p carries $noun $HELD_REMOTE does not hold (at ${head:0:7}), so committing its pointer would record one no other clone can fetch"
+    [ -n "$LOCAL_N" ] || lead="$p is at ${head:0:7}, which $what"
+    if [ -n "$on" ]; then
+      on="on its branch $on"
+    else
+      on="detached"
+    fi
+    _log "$lead — left out of the commit and the push"
+    echo "skills update: $lead — this run leaves it out of the commit and the push: push ${it} to $HELD_REMOTE, or drop ${it} by resetting $p onto $ref (git -C $p reset --hard $ref). Until then each day's refresh leaves it out, and ${head:0:7} stays checked out, $on (see $LOG)" >&2 || true
+    return 0
+  fi
+  if [ "$head" = "$recorded" ]; then
+    case "$LOCAL_N" in
+      0) lead="$p is at ${head:0:7}, the pointer $BRANCH records, which $what" ;;
+      '') lead="$p is at ${head:0:7}, the pointer $BRANCH records, which $what" ;;
+      *) lead="$p is at ${head:0:7}, the pointer $BRANCH records, which $what, so no bump can carry it forward" ;;
+    esac
+    tail="Every refresh says so until that pointer moves: check $ref out in $p, then commit $p"
+  else
+    case "$LOCAL_N" in
+      0 | '') lead="$p is at ${head:0:7}, which $what" ;;
+      *) lead="$p $what (at ${head:0:7}), so a bump would record a pointer no other clone can fetch" ;;
+    esac
+    if [ "$LOCAL_N" = "0" ]; then
+      tail="Every pr run checks $p out at the pointer $BRANCH records"
+    elif [ -n "$on" ]; then
+      tail="To keep $it, push $it to $HELD_REMOTE; its branch $on keeps ${head:0:7} when a pr run checks $p out at the pointer $BRANCH records, as every one does"
+    else
+      tail="To keep $it, push $it to $HELD_REMOTE: ${head:0:7} is on no branch, and every pr run checks $p out at the pointer $BRANCH records, which leaves it only in the submodule's reflog"
+    fi
+  fi
+  _log "pr: $lead — none is proposed for it"
+  echo "skills update: $lead — none is proposed for it. $tail (see $LOG)" >&2 || true
 }
 
 # _pr_fetch_bump — the fetch-only refresh: PR_BUMP_PATHS and PR_BUMP_NEW.
 # Logs under the same timestamped header the in-place update did. Fails as
 # `git submodule update` does, whole, on any path.
 _pr_fetch_bump() {
-  local p scope=() uninit=() line head
+  local p scope=() uninit=() line head recorded
   PR_BUMP_PATHS=()
   PR_BUMP_NEW=()
   while IFS= read -r p; do
@@ -2455,7 +2551,27 @@ SCOPE_EOF
       _log "pr: $p has no HEAD commit"
       return 1
     }
-    _pr_pointer "$p" "$head" "$PR_TIP" || return 1
+    _pr_pointer "$p" "$head" "$PR_TIP"
+    # A pointer the remote doesn't hold is left out (#729): the bump records
+    # the one main does, so its doctor is read from main's pointer too, never
+    # from the local commit on disk. Only a pointer that moves is checked.
+    recorded="$(git rev-parse -q --verify "HEAD:$p" 2>/dev/null)" || recorded=""
+    if [ -z "$PR_NEW" ]; then
+      _not_on_remote "$p" "$head" || true
+    fi
+    if [ -z "$PR_NEW" ] || { [ "$PR_NEW" != "$recorded" ] && _not_on_remote "$p" "$PR_NEW"; }; then
+      _say_not_on_remote pr "$p" "$head" "$recorded"
+      if [ -z "$recorded" ]; then
+        # No pointer of main's to read its doctor from either (CR 3217).
+        PR_UNREAD="$PR_UNREAD$p
+"
+        continue
+      fi
+      PR_BUMP_PATHS+=("$p")
+      PR_BUMP_NEW+=("$recorded")
+      _log "pr: $p fetched: $PR_TIP_REF is ${PR_TIP:0:7}; HEAD is ${head:0:7}, $PR_HOW; the bump records ${recorded:0:7}, the pointer $BRANCH records — never checked out here"
+      continue
+    fi
     PR_BUMP_PATHS+=("$p")
     PR_BUMP_NEW+=("$PR_NEW")
     _log "pr: $p fetched: $PR_TIP_REF is ${PR_TIP:0:7}; the bump records ${PR_NEW:0:7}, $PR_HOW — never checked out here"
@@ -2491,6 +2607,7 @@ _pr_doctor_source() {
   PR_DOCTOR_FILE=""
   for d in skills-vendor/*/; do
     sub="${d%/}"
+    ! _listed "$sub" "$PR_UNREAD" || continue
     src="$sub/$PR_SCRIPTS/doctor.sh"
     new="$(_pr_bump_of "$sub")"
     if [ -n "$new" ]; then
@@ -2758,6 +2875,35 @@ _pr_check_merged() {
 #
 # That is direct mode's update, in place. merge_mode pr keeps every part of
 # it without checking the bump out (#727): _pr_fetch_bump.
+#
+# _direct_not_on_remote (#729) — after direct mode's update, each refreshed
+# submodule whose HEAD is off the pointer HEAD records and is one its remote
+# doesn't hold (local commits, or the merge `--merge` made over them), into
+# DIRECT_LEFT_OUT, said on stderr; COMMIT_PATHS then leaves it out. direct
+# refuses as pr does, rather than recording the limit: its commit reaches the
+# default branch with no review between, so such a pointer breaks every other
+# clone's `git submodule update` at once (measured at 57d4448a: ahead,
+# diverged, and a tip that never moved each pushed one). The checkout keeps
+# what `--merge` made in place, as it always has.
+DIRECT_LEFT_OUT=()
+_direct_not_on_remote() {
+  local p head recorded
+  for p in "${REFRESH_PATHS[@]}"; do
+    [ "$p" != ".skills/doctor.sh" ] || continue
+    [ -e "$p/.git" ] || continue
+    head="$(git -C "$p" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || continue
+    recorded="$(git rev-parse -q --verify "HEAD:$p" 2>/dev/null)" || recorded=""
+    [ "$head" != "$recorded" ] || continue
+    if ! _pr_tip "$p"; then
+      _log "direct: no remote-tracking tip in $p to check ${head:0:7} against — its pointer is committed unchecked (#729)"
+      continue
+    fi
+    _not_on_remote "$p" "$head" || continue
+    _say_not_on_remote direct "$p" "$head" "$recorded"
+    DIRECT_LEFT_OUT+=("$p")
+  done
+  return 0
+}
 _refresh_update() {
   if [ "$MERGE_MODE" = "pr" ]; then
     _pr_fetch_bump
@@ -2809,6 +2955,9 @@ else
     _log "submodule refresh incomplete — still uninitialized after --init: ${UNINIT% }"
     echo "skills update: still uninitialized after refresh: ${UNINIT% } (see $LOG)" >&2
   fi
+  if [ "$MERGE_MODE" != "pr" ]; then
+    _direct_not_on_remote
+  fi
 
   # _install_doctor, call site 2 of 3 (#299): the update may just have
   # replaced the vendored install-doctor.sh and doctor.sh, so run the
@@ -2848,6 +2997,23 @@ COMMIT_PATHS=()
 if [ "${#UPDATE_PATHS[@]}" -gt 0 ]; then
   COMMIT_PATHS=("${UPDATE_PATHS[@]}")
 fi
+# A submodule direct mode left out (#729) stays out by naming the others, each
+# a gitlink in the index: `skills-vendor/` wholesale would stage it, and a
+# path git does not know would fail the whole add.
+# A failed commit's restore leaves it alone too (CR 3216): never part of the
+# bump, its checkout is the operator's.
+REFRESH_KEEP=("${REFRESH_PATHS[@]}")
+if [ "${#DIRECT_LEFT_OUT[@]}" -gt 0 ]; then
+  COMMIT_PATHS=()
+  REFRESH_KEEP=(.skills/doctor.sh)
+  for KEEP_PATH in "${REFRESH_PATHS[@]}"; do
+    [ "$KEEP_PATH" != ".skills/doctor.sh" ] || continue
+    ! _listed "$KEEP_PATH" "$(printf '%s\n' "${DIRECT_LEFT_OUT[@]}")" || continue
+    REFRESH_KEEP+=("$KEEP_PATH")
+    git ls-files -s -- "$KEEP_PATH" 2>/dev/null | awk '$1 == "160000" { f = 1 } END { exit !f }' || continue
+    COMMIT_PATHS+=("$KEEP_PATH")
+  done
+fi
 # Guarded on existence — `git add` errors on a path that isn't there, and
 # consumers that don't use the doctor must stay unaffected. A pr run that
 # found the bump's doctor.sh also counts a path install-doctor.sh would
@@ -2885,10 +3051,10 @@ fi
 # data) and because `--remote --merge --init` and the pins seemed to need the
 # checkout (they do not: _pr_fetch_bump). This hook runs nothing from the
 # bump: fetches, data reads of objects, and git commands that run no hook
-# (read-tree, hash-object, update-index, write-tree, merge-tree, commit-tree,
-# diff). The fetch and the checkout onto the index's pointer run the git hooks
-# and drivers git config names, which can name a path under skills-vendor/:
-# that path then holds reviewed code, as it always does here.
+# (read-tree, hash-object, update-index, write-tree, commit-tree, diff). The
+# fetch and the checkout onto the index's pointer run the git hooks and
+# drivers git config names, which can name a path under skills-vendor/: that
+# path then holds reviewed code, as it always does here.
 
 # Every path this hook may write, as a list and as an array: the registered
 # skills-vendor/ submodules and the doctor.
@@ -3439,7 +3605,7 @@ if [ "$STATUS_RC" -eq 0 ] && [ -n "$STATUS_OUT" ]; then
           echo "commit failed — undoing the bump: unstaging, then the content and the doctor back on the recorded pointer"
           echo "skills update: the commit failed (git's words in $LOG), so this run undoes its bump — the staging, the vendored content and the doctor; anything it cannot put back is said separately. The next day's refresh tries again" >&2 || true
           _unstage "a failed commit" "${COMMIT_PATHS[@]}"
-          _restore_content "a failed commit" "${REFRESH_PATHS[@]}"
+          _restore_content "a failed commit" "${REFRESH_KEEP[@]}"
         fi
       fi
     fi
