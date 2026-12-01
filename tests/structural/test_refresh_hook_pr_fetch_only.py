@@ -573,6 +573,10 @@ class TestAPointerTheRemoteDoesNotHoldIsNeverProposed:
             f"(git -C {VENDOR} branch --set-upstream-to=origin/<branch>)"
         ) in r.stderr, r.stderr
         assert "the pointer main records" not in r.stderr, r.stderr
+        # CR 3221: origin is fetched too, so the count is the fork's one
+        # commit, not that plus origin's own newer commits it hadn't read.
+        assert f"at {tip[:7]}, which carries 1 commit origin does not hold" in r.stderr
+        assert f"fetch origin in {VENDOR}, the remote other clones" in log_text(c)
 
     def test_main_pointers_own_divergence_is_said_every_run(self, pr):
         """CR 3215: the branch the submodule follows is switched to one that

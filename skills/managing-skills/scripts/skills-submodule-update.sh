@@ -2430,7 +2430,10 @@ REMOTES_EOF
 # refresh would record for a submodule, is not reachable from HELD_REMOTE's
 # remote-tracking refs (_held_remote): no other clone, and no CI checkout,
 # could fetch it, and a pointer merged to it breaks every other clone's
-# `git submodule update`. Read after the fetch, so those refs are current.
+# `git submodule update`. Read after the fetch, so those refs are current: the
+# refresh fetched PR_TIP_REMOTE, so a HELD_REMOTE that differs is fetched here
+# first (CR 3221), or its stale refs would count commits it holds as missing.
+# A fetch that fails is logged, and the refs are read as they are.
 # `rev-list --count`, not `branch -r --contains`: the one walk gives the
 # count stderr names, and it is scoped to that remote, where every remote's
 # refs would let a fork's push count as held. Into LOCAL_N, the count; empty
@@ -2438,6 +2441,11 @@ REMOTES_EOF
 LOCAL_N=""
 _not_on_remote() {
   _held_remote "$1"
+  if [ "$HELD_REMOTE" != "$PR_TIP_REMOTE" ]; then
+    if ! { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] fetch $HELD_REMOTE in $1, the remote other clones fetch it from:"; git -C "$1" fetch "$HELD_REMOTE" 2>&1; } >>"$LOG"; then
+      _log "$1: fetching $HELD_REMOTE failed — its refs are read as they are"
+    fi
+  fi
   LOCAL_N="$(git -C "$1" rev-list --count "$2" --not --remotes="$HELD_REMOTE" -- 2>>"$LOG")" || {
     LOCAL_N=""
     _log "$1: could not read whether $HELD_REMOTE holds ${2:0:7} — git's words above; treated as not held"
