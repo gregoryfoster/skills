@@ -109,7 +109,7 @@ The historical minimal set was `E,F,I,W,UP`; the additions codify rules the coho
 ```toml
 [tool.ruff]
 line-length = 100
-target-version = "py314"
+target-version = "py313"
 extend-exclude = ["skills-vendor/"]
 
 [tool.ruff.lint]
@@ -127,7 +127,7 @@ known-first-party = ["src"]
 ```toml
 [tool.ruff]
 line-length = 100
-target-version = "py314"
+target-version = "py313"
 extend-exclude = ["skills-vendor/"]
 
 [tool.ruff.lint]
