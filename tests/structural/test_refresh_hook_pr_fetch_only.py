@@ -578,6 +578,29 @@ class TestAPointerTheRemoteDoesNotHoldIsNeverProposed:
         assert f"at {tip[:7]}, which carries 1 commit origin does not hold" in r.stderr
         assert f"fetch origin in {VENDOR}, the remote other clones" in log_text(c)
 
+    def test_a_count_git_cannot_make_is_refused_without_a_number(self, pr):
+        """CR 3222: `rev-list --count` fails, so the pointer counts as not
+        held, and the message names no count and agrees with itself."""
+        c = pr
+        local = _local_commit(c, c.incoming)
+        real_git = shutil.which("git") or "/usr/bin/git"
+        shim = c.bindir / "git"
+        shim.write_text(
+            "#!/usr/bin/env bash\n"
+            'case " $* " in *" rev-list --count "*) echo "fatal: no" >&2; exit 128 ;; esac\n'
+            f'exec {real_git} "$@"\n'
+        )
+        shim.chmod(0o755)
+
+        r = _session(c)
+
+        assert _creates(c.gh) == [], _calls(c.gh)
+        assert (
+            f"skills update: {VENDOR} is at {local[:7]}, which could not be "
+            "checked against origin"
+        ) in r.stderr, r.stderr
+        assert "To keep it, push it to origin" in r.stderr, r.stderr
+
     def test_main_pointers_own_divergence_is_said_every_run(self, pr):
         """CR 3215: the branch the submodule follows is switched to one that
         diverged from main's pointer. HEAD is that pointer, so the restore

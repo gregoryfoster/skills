@@ -2473,6 +2473,10 @@ _say_not_on_remote() {
   if [ "$LOCAL_N" = "1" ]; then
     noun="1 commit"
     it=it
+  elif [ -z "$LOCAL_N" ]; then
+    # git could not count (CR 3222): no number to agree with.
+    noun="commits"
+    it=it
   else
     noun="$LOCAL_N commits"
     it=them
