@@ -55,7 +55,7 @@ def _readers(rows: list[list[str]]) -> list[tuple[str, str, str]]:
             '  read -r -a ws <<<"$b" || true\n'
             '  redact_words b ${ws[@]+"${ws[@]}"}; redact_pairs b "$b"\n'
             '  quote_line q "$l"\n'
-            "  printf '%s\\x1f%s\\x1f%s\\x1e' \"$a\" \"$b\" \"$q\"\n"
+            '  printf \'%s\\x1f%s\\x1f%s\\x1e\' "$a" "$b" "$q"\n'
             f'done <"{recs}"\n'
         )
         r = subprocess.run(
@@ -74,7 +74,10 @@ def _readers(rows: list[list[str]]) -> list[tuple[str, str, str]]:
 # The issue's secret forms, and their kin: each reader hides the value.
 SECRET_ROWS = [
     (["app", "--redis-auth=zq9a01"], "app --redis-auth=<redacted>"),
-    (["app", "--auth", "zq9a02", "--port", "6379"], "app --auth <redacted> --port 6379"),
+    (
+        ["app", "--auth", "zq9a02", "--port", "6379"],
+        "app --auth <redacted> --port 6379",
+    ),
     (["app", "--basicAuth", "zq9a03"], "app --basicAuth <redacted>"),
     (["env", "REDIS_AUTH=zq9a04", "app"], "env REDIS_AUTH=<redacted> app"),
     (["app", "basic_auth=zq9a05"], "app basic_auth=<redacted>"),
@@ -86,8 +89,9 @@ SECRET_ROWS = [
     (["app", "--redis-requirepass=zq9a11"], "app --redis-requirepass=<redacted>"),
     (["app", "--redis-masterauth", "zq9a12"], "app --redis-masterauth <redacted>"),
     (["app", "--redisRequirepass=zq9a13"], "app --redisRequirepass=<redacted>"),
-    (['app', '{"auth":"zq9a14","port":6379}'], 'app {"auth":"<redacted>","port":6379}'),
-    (["app", '--auth="zq9a15"'], 'app --auth="<redacted>"'),
+    (["app", '{"auth":"zq9a14","port":6379}'], 'app {"auth":"<redacted>","port":6379}'),
+    # The value's quotes go with it, as --password="x"'s do.
+    (["app", '--auth="zq9a15"'], "app --auth=<redacted>"),
     # A value that starts like a plain word but runs on is a secret's.
     (["app", "--redis-auth=yeszq9a16"], "app --redis-auth=<redacted>"),
     (["app", "REDIS_AUTH=Truezq9a17"], "app REDIS_AUTH=<redacted>"),
@@ -116,8 +120,7 @@ SECRET_IDS = [
 @pytest.mark.parametrize("argv, shown", SECRET_ROWS, ids=SECRET_IDS)
 def test_an_auth_name_with_a_secret_s_value_hides_it_in_each_reader(argv, shown):
     [(live, log, quoted)] = _readers([argv])
-    assert live == shown
-    assert log == shown
+    assert (live, log) == (shown, shown)
     assert "zq9" not in quoted, quoted
 
 
@@ -172,7 +175,7 @@ def test_the_evidence_s_floor_still_hides_auth_s_value_whatever_it_is():
 # A plain value doesn't stop the line's next secret from being read.
 MIXED_ROWS = [
     (
-        ['app', '{"auth":true,"password":"zq9m01"}'],
+        ["app", '{"auth":true,"password":"zq9m01"}'],
         'app {"auth":true,"password":"<redacted>"}',
     ),
     (
@@ -183,7 +186,10 @@ MIXED_ROWS = [
         ["app", "--enable-auth", "--token", "zq9m03"],
         "app --enable-auth --token <redacted>",
     ),
-    (["app", "auth:", "basic", "token:", "zq9m04"], "app auth: basic token: <redacted>"),
+    (
+        ["app", "auth:", "basic", "token:", "zq9m04"],
+        "app auth: basic token: <redacted>",
+    ),
     (
         ["curl", "https://h/x?auth=on&token=zq9m05"],
         "curl https://h/x?auth=on&token=<redacted>",
@@ -191,7 +197,9 @@ MIXED_ROWS = [
 ]
 
 
-@pytest.mark.parametrize("argv, shown", MIXED_ROWS, ids=["json", "option", "switch", "pair", "url"])
+@pytest.mark.parametrize(
+    "argv, shown", MIXED_ROWS, ids=["json", "option", "switch", "pair", "url"]
+)
 def test_a_plain_auth_value_leaves_the_next_secret_to_the_rule(argv, shown):
     [(live, log, quoted)] = _readers([argv])
     assert (live, log) == (shown, shown)
@@ -215,7 +223,16 @@ UNCHANGED_ROWS = [
 @pytest.mark.parametrize(
     "argv",
     UNCHANGED_ROWS,
-    ids=["oauth", "auth-method", "auth-type", "authSource", "no-auth", "ssh", "pam", "pg-hba"],
+    ids=[
+        "oauth",
+        "auth-method",
+        "auth-type",
+        "authSource",
+        "no-auth",
+        "ssh",
+        "pam",
+        "pg-hba",
+    ],
 )
 def test_a_name_that_only_holds_auth_reads_as_written(argv):
     [(live, log, quoted)] = _readers([argv])

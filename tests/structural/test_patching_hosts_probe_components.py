@@ -1624,7 +1624,11 @@ def test_a_quoted_deploy_line_with_no_secret_reads_as_written(host, rel, line):
 @pytest.mark.parametrize(
     "rel, line, quoted",
     [
-        ("deploy/config.json", '"redis_auth": "zq9json2",', '"redis_auth": "<redacted>",'),
+        (
+            "deploy/config.json",
+            '"redis_auth": "zq9json2",',
+            '"redis_auth": "<redacted>",',
+        ),
         (
             "deploy/app.service",
             "ExecStart=/app --redis-auth=zq9opt3",
@@ -1635,7 +1639,11 @@ def test_a_quoted_deploy_line_with_no_secret_reads_as_written(host, rel, line):
             "ExecStart=/app --redis-requirepass=zq9opt4",
             "ExecStart=/app --redis-requirepass=<redacted>",
         ),
-        ("deploy/config.json", '"redis_auth": "required",', '"redis_auth": "required",'),
+        (
+            "deploy/config.json",
+            '"redis_auth": "required",',
+            '"redis_auth": "required",',
+        ),
         (
             "deploy/app.service",
             "ExecStart=/app --redis --enable-auth --port 6379",
@@ -1644,7 +1652,9 @@ def test_a_quoted_deploy_line_with_no_secret_reads_as_written(host, rel, line):
     ],
     ids=["json-key", "option-glued", "requirepass-glued", "json-mode-word", "switch"],
 )
-def test_a_bare_auth_name_hides_a_secret_and_keeps_a_plain_value(host, rel, line, quoted):
+def test_a_bare_auth_name_hides_a_secret_and_keeps_a_plain_value(
+    host, rel, line, quoted
+):
     # #730: the gap #726 pinned here. auth names a secret only with a value
     # that isn't a boolean or a mode word; requirepass as a name's last word.
     _repo(host, rel, f"{line}\n")

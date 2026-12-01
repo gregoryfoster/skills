@@ -4050,7 +4050,8 @@ cmdline_of() {  # <var> <pid>
 # wrapper's script string or an argv rewritten as one string, is read by its
 # lines and words, and its quotes, too (CR 2768, CR 2785, #707). One that
 # names a secret is one value, redacted whole; one whose last word names a
-# secret takes the next element as its value; and a URL's userinfo or
+# secret takes the next element as its value, an auth one only if
+# secret_next says it's a secret's (#730); and a URL's userinfo or
 # parameter is redacted across the whole element first, spaces and all
 # (CR 2832, CR 2833, CR 2840). Every element is read up to ARGS_MAX bytes,
 # cut back to its last whole word, and the argv up to ARGS_MAX in all: what's
@@ -4075,6 +4076,10 @@ redacted_cmdline_of() {  # <var> <pid>
         *[$' \t\n']*) _rc_w=${_rc_w%[$' \t\n']*} ;;
         *) _rc_w="" ;;
       esac
+    fi
+    if [ "$_rc_next" -eq 2 ]; then
+      _rc_next=0
+      if secret_next "$_rc_w"; then _rc_next=1; fi
     fi
     if [ "$_rc_next" -eq 1 ]; then
       _rc_next=0
@@ -5162,20 +5167,20 @@ QL_DIRECTIVE_WORDS="password passwd passphrase token secret apikey"
 ql_directive() {  # <name>: 0 when a config file's directive by that name holds a secret
   rp_listed "$1" "$SECRET_ARG_NAMES" || rp_listed "${1##*[._-]}" "$QL_DIRECTIVE_WORDS"
 }
-ql_secret_name() {  # <word>: 0 when it's an option or a bare name that marks a secret
+ql_secret_name() {  # <word>: 0 when it's an option or a bare name that marks a secret; 2 when only its value can say
   case $1 in
     -*) secret_arg_name "${1#"${1%%[!-]*}"}" ;;
     *) [[ $1 =~ $QL_NAME_RE ]] && secret_env_name "$1" ;;
   esac
 }
 quote_line() {  # <var> <line>
-  local _ql=$2 _qk="" _qd="" _qr _qj _qo _qi _qn _qp _qc
+  local _ql=$2 _qk="" _qd="" _qr _qj _qo _qi _qn _qp _qc _qs _qx _qf _qa
   local -a _qw=() _qv=()
   _ql=${_ql#"${_ql%%[![:space:]]*}"}
   mask_secrets _ql "$_ql"
   if [[ $_ql =~ $QL_KEY_RE ]]; then
     _qk=${BASH_REMATCH[0]}
-    if secret_env_name "${_qk%=}"; then _qk=""; else _ql=${_ql:${#_qk}}; fi
+    if secret_env_named "${_qk%=}" "${_ql:${#_qk}}"; then _qk=""; else _ql=${_ql:${#_qk}}; fi
   fi
   # The words as read, joined as the rule joins them: what it shows of a
   # line it hides nothing in.
@@ -5188,20 +5193,31 @@ quote_line() {  # <var> <line>
     _qc=${_qw[$_qi]}
     if [ "$_qi" -gt 0 ]; then
       _qp=${_qv[${#_qv[@]} - 1]}
-      if ql_secret_name "${_qp%=}"; then
-        _qj=""
+      _qs=0
+      ql_secret_name "${_qp%=}" || _qs=$?
+      if [ "$_qs" -ne 1 ]; then
+        _qj="" _qx="" _qf=1 _qa=0
         if [ "$_qp" != "${_qp%=}" ]; then
-          _qj=$_qc
+          _qj=$_qc _qx=$_qc
         else
           case $_qc in
-            =) [ "$((_qi + 1))" -ge "$_qn" ] || _qj="=${_qw[$((_qi + 1))]}" _qi=$((_qi + 1)) ;;
-            :) [[ $_qp == -* ]] || _qj=":" ;;
-            =?*) _qj=$_qc ;;
-            :?*) [[ $_qp == -* ]] || _qj=$_qc ;;
+            =) [ "$((_qi + 1))" -ge "$_qn" ] || _qj="=${_qw[$((_qi + 1))]}" _qx=${_qw[$((_qi + 1))]} _qa=1 ;;
+            :) [[ $_qp == -* ]] || _qj=":" _qx=${_qw[$((_qi + 1))]-} ;;
+            =?*) _qj=$_qc _qx=${_qc:1} _qf=0 ;;
+            :?*) [[ $_qp == -* ]] || _qj=$_qc _qx=${_qc:1} _qf=0 ;;
           esac
         fi
+        # An auth name joins only a secret's value: secret_value's, or
+        # secret_next's for one that's a word of its own (#730).
+        if [ -n "$_qj" ] && [ "$_qs" -eq 2 ]; then
+          if [ "$_qf" -eq 1 ]; then
+            secret_next "$_qx" || _qj=""
+          else
+            secret_value "$_qx" || _qj=""
+          fi
+        fi
         if [ -n "$_qj" ]; then
-          _qv[${#_qv[@]} - 1]=$_qp$_qj _qi=$((_qi + 1))
+          _qv[${#_qv[@]} - 1]=$_qp$_qj _qi=$((_qi + _qa + 1))
           continue
         fi
       fi
