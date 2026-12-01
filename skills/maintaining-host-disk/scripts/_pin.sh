@@ -37,12 +37,11 @@ case "${0##*/}" in
   _pin.sh) case "${1-}" in -h | --help) pin_usage; exit 0 ;; esac ;;
 esac
 
-# VERSION 4: of the VS Code server builds newer than the newest live one,
-# only the newest is kept (2026-11-01, #551).
+# VERSION 5: a docstring only; behaves as VERSION 4 (2026-11-14, #638).
 DISK_GC_REGISTRY=https://ghcr.io
 DISK_GC_REPOSITORY=cannobserv/co-image-base
-DISK_GC_TAG=d675fcbcd20db77a7af5576bd133fc0c577d3808
-DISK_GC_MANIFEST_DIGEST=sha256:25d9289e246b42a9e00589482cb39afd0ceb013be1a9a950083186f0c241fded
-DISK_GC_VERSION=4
-# From the release (#551); the puller's step 8 matched it, 2026-11-02.
-DISK_GC_MANIFEST_SHA256=89059897fdde255419676ba486742bd0ee63ce7063a61c0c5ee3a316bd3fc00a
+DISK_GC_TAG=4ed0817cd962650ca0082a2aabc1f0e8e0f187aa
+DISK_GC_MANIFEST_DIGEST=sha256:b0ca3360825cc2a4b49c8bbbd9c86cd10421cc4422bc42b23f338dc95a9fff21
+DISK_GC_VERSION=5
+# From the release (#638); the puller's step 8 matched it, 2026-11-30.
+DISK_GC_MANIFEST_SHA256=b5e151a9827f10fb67b54e91d67e95f200adbf67a2ed386f350c6fd37fb5d731

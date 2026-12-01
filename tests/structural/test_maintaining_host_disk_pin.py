@@ -13,14 +13,14 @@ from tests.structural import maintaining_host_disk_rig as rig
 
 PIN = rig.SCRIPTS / "_pin.sh"
 
-# VERSION 4 (2026-11-01), from
-# https://github.com/gregoryfoster/skills/issues/551
-TAG = "d675fcbcd20db77a7af5576bd133fc0c577d3808"
-DIGEST = "sha256:25d9289e246b42a9e00589482cb39afd0ceb013be1a9a950083186f0c241fded"
+# VERSION 5 (2026-11-14), from
+# https://github.com/gregoryfoster/skills/issues/638
+TAG = "4ed0817cd962650ca0082a2aabc1f0e8e0f187aa"
+DIGEST = "sha256:b0ca3360825cc2a4b49c8bbbd9c86cd10421cc4422bc42b23f338dc95a9fff21"
 # The layer's own MANIFEST, from the same issue. pull-disk-gc.sh at this pin
-# staged layer sha256:7cb85040…b291 (23,132 bytes) and its step 8 matched
-# this, 2026-11-02.
-MANIFEST_SHA256 = "89059897fdde255419676ba486742bd0ee63ce7063a61c0c5ee3a316bd3fc00a"
+# staged layer sha256:cbf7fe5c…120c (23,135 bytes) and its step 8 matched
+# this, 2026-11-30.
+MANIFEST_SHA256 = "b5e151a9827f10fb67b54e91d67e95f200adbf67a2ed386f350c6fd37fb5d731"
 
 
 def pin_values() -> dict:
@@ -29,11 +29,11 @@ def pin_values() -> dict:
     )
 
 
-def test_pin_is_version_4():
+def test_pin_is_version_5():
     values = pin_values()
     assert values["DISK_GC_TAG"] == TAG
     assert values["DISK_GC_MANIFEST_DIGEST"] == DIGEST
-    assert values["DISK_GC_VERSION"] == "4"
+    assert values["DISK_GC_VERSION"] == "5"
     assert values["DISK_GC_MANIFEST_SHA256"] == MANIFEST_SHA256
     assert values["DISK_GC_REGISTRY"] == "https://ghcr.io"
     assert values["DISK_GC_REPOSITORY"] == "cannobserv/co-image-base"

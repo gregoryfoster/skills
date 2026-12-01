@@ -111,8 +111,8 @@
 9493 3835 skills/init-socraticode/references/loopback-containers.md
 11188 4182 skills/init-socraticode/references/socraticode-doc.md
 26773 9946 skills/init-socraticode/references/troubleshooting.md
-13123 4987 skills/maintaining-host-disk/SKILL.md
-5649 2142 skills/maintaining-host-disk/references/editor-builds.md
+13334 5084 skills/maintaining-host-disk/SKILL.md
+5740 2182 skills/maintaining-host-disk/references/editor-builds.md
 2449 931 skills/maintaining-host-disk/references/repo-knobs.md
 9573 3629 skills/maintaining-host-disk/references/retiring.md
 10060 4034 skills/maintaining-host-disk/references/turning-on.md
@@ -265,7 +265,7 @@
 12985 4586 skills/patching-hosts/references/pruning.md
 22662 8465 skills/patching-hosts/references/readings.md
 11928 4437 skills/patching-hosts/references/reboot-and-record.md
-26222 9636 skills/patching-hosts/references/run.md
+26218 9633 skills/patching-hosts/references/run.md
 14601 5155 skills/reviewing-architecture/SKILL.md
 14138 4667 skills/reviewing-architecture/references/dimensions.md
 13021 4814 skills/reviewing-code-php/SKILL.md
