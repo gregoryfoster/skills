@@ -28,7 +28,7 @@ import time
 import pytest
 
 from tests.structural import test_patching_hosts_probe as _probe
-from tests.structural.patching_hosts_rig import DAY, dispatcher
+from tests.structural.patching_hosts_rig import DAY, SKILL, dispatcher
 from tests.structural.patching_hosts_rig import clean_env as _clean_env
 from tests.structural.test_patching_hosts_probe import (
     PROBE,
@@ -1523,6 +1523,28 @@ def test_a_quoted_deploy_line_masks_its_secrets(host, line, quoted):
             "ExecStart=/app --auth zq9auth1 --redis",
             "ExecStart=/app --auth <redacted> --redis",
         ),
+        (
+            "deploy/redis.toml",
+            "password = zq9sp1 # redis",
+            "password=<redacted> # redis",
+        ),
+        ("deploy/redis.ini", "REDIS_PASSWORD = zq9sp2", "REDIS_PASSWORD=<redacted>"),
+        (
+            "deploy/redis.conf",
+            "requirepass = zq9sp3 # redis",
+            "requirepass=<redacted> # redis",
+        ),
+        ("deploy/redis.yml", "redis_token : zq9sp4", "redis_token: <redacted>"),
+        (
+            "deploy/app.service",
+            "ExecStart=/app --token = zq9sp5 --redis",
+            "ExecStart=/app --token=<redacted> --redis",
+        ),
+        (
+            "deploy/redis.toml",
+            "password = 'zq9sp6 zq9sp7' # redis",
+            "password=<redacted> # redis",
+        ),
     ],
     ids=[
         "json-key",
@@ -1535,6 +1557,12 @@ def test_a_quoted_deploy_line_masks_its_secrets(host, line, quoted):
         "header",
         "control",
         "auth-flag",
+        "spaced-equals",
+        "spaced-env-name",
+        "spaced-directive",
+        "spaced-colon",
+        "spaced-option",
+        "spaced-quoted",
     ],
 )
 def test_a_quoted_deploy_line_redacts_by_the_name_rule(host, rel, line, quoted):
@@ -1570,8 +1598,20 @@ def test_a_host_units_word_redacts_by_the_name_rule(host):
         ("deploy/redis.conf", "bind 127.0.0.1  # redis"),
         ("deploy/config.json", '"redis": {"host": "localhost", "port": 6379},'),
         ("deploy/app.service", "Environment=REDIS_HOST=localhost  REDIS_PORT=6379"),
+        ("deploy/nginx.conf", "proxy_pass http://redis:6379;"),
+        ("deploy/nginx.conf", "ssl_certificate_key /etc/ssl/private/redis.key;"),
+        ("deploy/app.service", "ExecStart=/app --port = 6379 --redis"),
     ],
-    ids=["spacing", "url", "conf-directive", "json", "unit-assignment"],
+    ids=[
+        "spacing",
+        "url",
+        "conf-directive",
+        "json",
+        "unit-assignment",
+        "upstream-directive",
+        "key-path-directive",
+        "spaced-option",
+    ],
 )
 def test_a_quoted_deploy_line_with_no_secret_reads_as_written(host, rel, line):
     # The name rule joins words by one space; a line it hides nothing in
@@ -1595,6 +1635,64 @@ def test_a_bare_auth_name_is_off_the_name_list(host, rel, line):
     _repo(host, rel, f"{line}\n")
     d = _dormant(_idle_redis(host).run(), "redis")
     assert d["evidence"] == f"{rel} names it on a line that isn't a comment: {line}"
+
+
+# The lines the review measured (#726, CR 3064): what CR 2158's patterns
+# hide alone, each with its own secret.
+FLOOR_LINES = [
+    "password = zq9f01",
+    "REDIS_PASSWORD = zq9f02",
+    "password = 'zq9f03 zq9f04'",
+    "token = zq9f05",
+    "secret : zq9f06",
+    "--password = zq9f07",
+    "cmd --token = zq9f08 redis",
+    "password= zq9f09",
+    "redis-cli -a zq9f10 ping",
+    "ExecStart=/app --auth zq9f11 --redis",
+    "Environment=BROKER_URL=redis://user:zq9f12@redis:6379/0",
+    "Environment=REDIS_PASSWORD=zq9f13 REDIS_DB=0",
+    "tokenfile=zq9f14 redis",
+    'apikey: "zq9f15 zq9f16"',
+    "--requirepass zq9f17 --port 6379",
+]
+
+
+def _quote_lines(fn: str, lines: list[str]) -> list[str]:
+    # probe.sh's quoting, run alone: the block from MASK_V to quote_line's
+    # end, over the library, under LC_ALL=C as the probe runs.
+    text = (SKILL / "scripts" / "probe.sh").read_text()
+    start = text.index("\nMASK_V=") + 1
+    end = text.index("\n}\n", text.index("\nquote_line() {")) + 3
+    body = (
+        f'set -euo pipefail; . "{SKILL / "scripts" / "_probe-lib.sh"}"\n'
+        f"{text[start:end]}\n"
+        f'while IFS= read -r l; do {fn} q "$l"; printf "%s\\n" "$q"; done'
+    )
+    r = subprocess.run(
+        ["bash", "-c", body],
+        input="".join(f"{line}\n" for line in lines),
+        capture_output=True,
+        text=True,
+        env={**_clean_env(), "LC_ALL": "C"},
+        check=True,
+        timeout=60,
+    )
+    return r.stdout.splitlines()
+
+
+def test_nothing_the_mask_hides_shows_in_a_quoted_line():
+    # The name rule reads what the mask shows (CR 3064): it took a lone =
+    # as password = x's value, and the mask after it saw no pattern left.
+    masked = _quote_lines("mask_secrets", FLOOR_LINES)
+    quoted = _quote_lines("quote_line", FLOOR_LINES)
+    assert len(masked) == len(quoted) == len(FLOOR_LINES)
+    for line, m, q in zip(FLOOR_LINES, masked, quoted):
+        hidden = {
+            w for w in line.replace("'", " ").replace('"', " ").split() if w not in m
+        }
+        assert not {w for w in hidden if w in q.split()}, (line, m, q)
+        assert "zq9" not in q, (line, q)
 
 
 def test_idle_evidence_younger_than_30_days_is_unknown(tmp_path):

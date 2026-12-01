@@ -5105,42 +5105,74 @@ word_ere() {  # <var> <ere>: VAR := an ERE matching <ere> only where it begins a
 # A quoted line's secrets, masked (CR 2158): the probe names a secret, never
 # its value (SP_RE), and evidence lands in run records and issues. A URL's
 # user and password, a credential assignment's value, and a password flag's
-# argument (redis-cli -a) read as <redacted>. The floor under the name rule
-# in quote_line (#726): it alone hides -a's and --auth's value, a URL's
-# user, and a name that starts with a secret's word.
+# argument (redis-cli -a) read as <redacted>, a quoted value whole (#726).
+# The floor under the name rule in quote_line: it alone hides -a's and
+# --auth's value, a URL's user, and a name that starts with a secret's word.
+MASK_V="(\"[^\"]*\"|'[^']*'|[^[:space:]<][^[:space:]]*)"
 MASK_RE=(
   '([A-Za-z][A-Za-z0-9+.-]*://)[^/@[:space:]<][^/@[:space:]]*@'
-  '((password|passwd|secret|token|api_?key|auth_?key)[A-Za-z_]*[[:space:]]*[=:][[:space:]]*)[^[:space:]<][^[:space:]]*'
-  '((^|[[:space:]])(-a|--pass|--password|--requirepass|--auth)([[:space:]]+|=))[^[:space:]<-][^[:space:]]*'
+  "((password|passwd|secret|token|api_?key|auth_?key)[A-Za-z_]*[[:space:]]*[=:][[:space:]]*)$MASK_V"
+  "((^|[[:space:]])(-a|--pass|--password|--requirepass|--auth)([[:space:]]*[=:][[:space:]]*|[[:space:]]+))(\"[^\"]*\"|'[^']*'|[^[:space:]<=:-][^[:space:]]*)"
 )
 MASK_TO=('<redacted>@' '<redacted>' '<redacted>')
 mask_secrets() {  # <var> <text>
-  local _ms=$2 _mi _nc=0
+  local _ms=$2 _mi _nc=0 _mv _mq
   if shopt -q nocasematch; then _nc=1; fi
   shopt -s nocasematch
   for _mi in "${!MASK_RE[@]}"; do
-    # The value can't begin with <, so each pass masks one more.
+    # The value can't begin with <, so each pass masks one more. A value,
+    # the last group, keeps a quote it closes but didn't open
+    # ("PASSWORD=x" "HOST=y"), so the name rule after it reads the next
+    # word as the line has it (#726).
     while [[ $_ms =~ ${MASK_RE[$_mi]} ]]; do
-      _ms=${_ms/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]}${MASK_TO[$_mi]}"}
+      _mq=""
+      if [ "$_mi" -gt 0 ]; then
+        _mv=${BASH_REMATCH[${#BASH_REMATCH[@]} - 1]}
+        case $_mv in
+          *\") _mq=${_mv//[!\"]/} ;;
+          *\') _mq=${_mv//[!\']/} ;;
+        esac
+        [ "${#_mq}" -eq 1 ] || _mq=""
+      fi
+      _ms=${_ms/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]}${MASK_TO[$_mi]}$_mq"}
     done
   done
   if [ "$_nc" -eq 0 ]; then shopt -u nocasematch; fi
   printf -v "$1" '%s' "$_ms"
 }
 
-# A line quoted as evidence: trimmed, redacted by the name rule the backup
-# log uses (#726), then masked, and cut at 160 characters. Two forms of a
-# deploy/ file come first. A unit's Key= whose key isn't a secret's is set
-# aside, so Environment=REDIS_PASS=x reads as the assignment it holds. A
-# line whose first word is a secret's name, with a value after it, is a
-# config file's directive (requirepass x), read as its option. The rule
-# joins words by one space, so a line it hides nothing in stays as written.
+# A line quoted as evidence: trimmed, masked, redacted by the name rule the
+# backup log uses (#726), masked again, and cut at 160 characters. The rule
+# reads what the mask shows, so nothing the mask hid can show. Three forms
+# of a deploy/ file come first:
+# - a unit's Key= whose key isn't a secret's is set aside, so
+#   Environment=REDIS_PASS=x reads as the assignment it holds;
+# - an = or : spaced from a secret's name joins it, and the value after an
+#   = (password = x, --token= x, key ="x y", secret : x), as the rule
+#   reads a name;
+# - a first word that names a secret by a directive's word, with a value
+#   after it, is a config file's directive (requirepass x), read as its
+#   option. Not by pass or key: proxy_pass and ssl_certificate_key name an
+#   upstream and a path, which is what the evidence shows.
+# The rule joins words by one space, so a line it hides nothing in stays as
+# the mask left it.
 QL_KEY_RE='^[[:alpha:]][[:alnum:]]*='
-QL_DIRECTIVE_RE='^[[:alpha:]][[:alnum:]_.-]*$'
+QL_NAME_RE='^[[:alpha:]][[:alnum:]_.-]*$'
+QL_DIRECTIVE_WORDS="password passwd passphrase token secret apikey"
+ql_directive() {  # <name>: 0 when a config file's directive by that name holds a secret
+  rp_listed "$1" "$SECRET_ARG_NAMES" || rp_listed "${1##*[._-]}" "$QL_DIRECTIVE_WORDS"
+}
+ql_secret_name() {  # <word>: 0 when it's an option or a bare name that marks a secret
+  case $1 in
+    -*) secret_arg_name "${1#"${1%%[!-]*}"}" ;;
+    *) [[ $1 =~ $QL_NAME_RE ]] && secret_env_name "$1" ;;
+  esac
+}
 quote_line() {  # <var> <line>
-  local _ql=$2 _qk="" _qd="" _qr _qj _qo
-  local -a _qw=()
+  local _ql=$2 _qk="" _qd="" _qr _qj _qo _qi _qn _qp _qc
+  local -a _qw=() _qv=()
   _ql=${_ql#"${_ql%%[![:space:]]*}"}
+  mask_secrets _ql "$_ql"
   if [[ $_ql =~ $QL_KEY_RE ]]; then
     _qk=${BASH_REMATCH[0]}
     if secret_env_name "${_qk%=}"; then _qk=""; else _ql=${_ql:${#_qk}}; fi
@@ -5151,12 +5183,38 @@ quote_line() {  # <var> <line>
   _qo=${_qw[*]-}
   redact_url_spans _qr "$_ql"
   read -r -a _qw <<<"$_qr" || true
-  if [ -z "$_qk" ] && [ "${#_qw[@]}" -gt 1 ] && [[ ${_qw[0]} =~ $QL_DIRECTIVE_RE ]] &&
-    secret_arg_name "${_qw[0]}"; then
-    _qd=-- _qw[0]=--${_qw[0]}
+  _qn=${#_qw[@]} _qi=0
+  while [ "$_qi" -lt "$_qn" ]; do
+    _qc=${_qw[$_qi]}
+    if [ "$_qi" -gt 0 ]; then
+      _qp=${_qv[${#_qv[@]} - 1]}
+      if ql_secret_name "${_qp%=}"; then
+        _qj=""
+        if [ "$_qp" != "${_qp%=}" ]; then
+          _qj=$_qc
+        else
+          case $_qc in
+            =) [ "$((_qi + 1))" -ge "$_qn" ] || _qj="=${_qw[$((_qi + 1))]}" _qi=$((_qi + 1)) ;;
+            :) [[ $_qp == -* ]] || _qj=":" ;;
+            =?*) _qj=$_qc ;;
+            :?*) [[ $_qp == -* ]] || _qj=$_qc ;;
+          esac
+        fi
+        if [ -n "$_qj" ]; then
+          _qv[${#_qv[@]} - 1]=$_qp$_qj _qi=$((_qi + 1))
+          continue
+        fi
+      fi
+    fi
+    _qv+=("$_qc")
+    _qi=$((_qi + 1))
+  done
+  if [ -z "$_qk" ] && [ "${#_qv[@]}" -gt 1 ] && [[ ${_qv[0]} =~ $QL_NAME_RE ]] &&
+    [[ ${_qv[1]} != [=:] ]] && ql_directive "${_qv[0]}"; then
+    _qd=-- _qv[0]=--${_qv[0]}
   fi
   RW_QUOTE=""
-  redact_words _qj ${_qw[@]+"${_qw[@]}"}
+  redact_words _qj ${_qv[@]+"${_qv[@]}"}
   redact_pairs _qj "$_qj"
   _qj=${_qj#"$_qd"}
   if [ "$_qj" != "$_qo" ]; then _ql=$_qj; fi
