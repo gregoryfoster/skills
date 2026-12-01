@@ -2446,7 +2446,7 @@ _not_on_remote() {
   [ "$LOCAL_N" != "0" ]
 }
 
-# _say_not_on_remote <mode> <path> <head> <recorded> — the refusal, once in
+# _say_not_on_remote <mode> <path> <head> <recorded> [<new>] — the refusal, once in
 # the log and once on stderr, naming the path, the count, where HEAD is and
 # the remedies (#729). <mode> is pr (nothing proposed for it) or direct (left
 # out of the commit and the push; the checkout keeps what `--merge` made in
@@ -2454,9 +2454,11 @@ _not_on_remote() {
 # checkout on main's pointer, is refused afterwards (CR 3216); that restore
 # says so itself. A HEAD on main's own pointer is refused every run until
 # the pointer moves (CR 3215): the branch the submodule follows diverged from
-# it, or the remote rewrote it.
+# it, or the remote rewrote it. <new>, in pr mode, is the pointer refused:
+# a fast-forward to a tip the held remote lacks is the tip's, not HEAD's, and
+# is said as the tip's, with the way out (CR 3220).
 _say_not_on_remote() {
-  local mode="$1" p="$2" head="$3" recorded="$4" ref on noun it what lead tail
+  local mode="$1" p="$2" head="$3" recorded="$4" new="${5:-}" ref on noun it what lead tail
   ref="${PR_TIP_REF#refs/remotes/}"
   [ "$HELD_REMOTE" = "$PR_TIP_REMOTE" ] || ref="$HELD_REMOTE/${PR_TIP_REF#refs/remotes/"$PR_TIP_REMOTE"/}"
   on="$(git -C "$p" symbolic-ref -q --short HEAD 2>/dev/null)" || on=""
@@ -2484,7 +2486,14 @@ _say_not_on_remote() {
     echo "skills update: $lead — this run leaves it out of the commit and the push: push ${it} to $HELD_REMOTE, or drop ${it} by resetting $p onto $ref (git -C $p reset --hard $ref). Until then each day's refresh leaves it out, and ${head:0:7} stays checked out, $on (see $LOG)" >&2 || true
     return 0
   fi
-  if [ "$head" = "$recorded" ]; then
+  if [ -n "$new" ] && [ "$new" != "$head" ]; then
+    lead="$p follows ${PR_TIP_REF#refs/remotes/}, at ${new:0:7}, which carries $noun $HELD_REMOTE does not hold, so a bump would record a pointer no other clone can fetch"
+    if [ -n "$on" ]; then
+      tail="Its branch $on tracks $PR_TIP_REMOTE: track a branch of $HELD_REMOTE instead (git -C $p branch --set-upstream-to=$HELD_REMOTE/<branch>)"
+    else
+      tail="Its tip is read from $PR_TIP_REMOTE, and only commits $HELD_REMOTE holds can be proposed"
+    fi
+  elif [ "$head" = "$recorded" ]; then
     case "$LOCAL_N" in
       0) lead="$p is at ${head:0:7}, the pointer $BRANCH records, which $what" ;;
       '') lead="$p is at ${head:0:7}, the pointer $BRANCH records, which $what" ;;
@@ -2560,7 +2569,7 @@ SCOPE_EOF
       _not_on_remote "$p" "$head" || true
     fi
     if [ -z "$PR_NEW" ] || { [ "$PR_NEW" != "$recorded" ] && _not_on_remote "$p" "$PR_NEW"; }; then
-      _say_not_on_remote pr "$p" "$head" "$recorded"
+      _say_not_on_remote pr "$p" "$head" "$recorded" "$PR_NEW"
       if [ -z "$recorded" ]; then
         # No pointer of main's to read its doctor from either (CR 3217).
         PR_UNREAD="$PR_UNREAD$p

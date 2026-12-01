@@ -433,6 +433,26 @@ def _fork_fix(c, at: str) -> str:
     return local
 
 
+def _fork_ahead(c) -> str:
+    """HEAD on branch `fix` at main's pointer, tracking a fork whose main
+    carries a commit the vendored upstream lacks. Returns the fork's tip."""
+    fork = c.path.parent / "fork.git"
+    git(c.path.parent, "clone", "-q", "--bare", str(c.up), str(fork))
+    work = c.path.parent / "fork-work"
+    git(c.path.parent, "clone", "-q", str(fork), str(work))
+    (work / "FORK-ONLY").write_text("only on the fork\n")
+    git(work, "add", "-A")
+    git(work, "commit", "-qm", "fork only")
+    git(work, "push", "-q", "origin", "HEAD:main")
+    sub = c.path / VENDOR
+    git(sub, "remote", "add", "fork", str(fork))
+    git(sub, "fetch", "-q", "fork")
+    git(sub, "remote", "set-head", "fork", "main")
+    git(sub, "checkout", "-q", "-B", "fix", c.reviewed)
+    git(sub, "branch", "-q", "--set-upstream-to=fork/main")
+    return git(work, "rev-parse", "HEAD").stdout.strip()
+
+
 class TestAPointerTheRemoteDoesNotHoldIsNeverProposed:
     """#729: `--merge`'s result over local commits is a pointer only this
     clone holds (measured at c96dd729, noted on #727). Merged, it breaks every
@@ -534,6 +554,25 @@ class TestAPointerTheRemoteDoesNotHoldIsNeverProposed:
         assert f"{VENDOR} carries 1 commit origin does not hold" in r.stderr, r.stderr
         assert "push it to origin" in r.stderr, r.stderr
         assert local[:7] in r.stderr
+
+    def test_a_fork_tip_its_branch_follows_is_said_as_the_tips(self, pr):
+        """CR 3220: the branch tracks a fork whose main is ahead, so the
+        bump would fast-forward to a commit only the fork holds. The refusal
+        names that tip, not HEAD, which origin holds, and the way out."""
+        c = pr
+        tip = _fork_ahead(c)
+
+        r = _session(c)
+
+        assert _creates(c.gh) == [], _calls(c.gh)
+        assert (
+            f"skills update: {VENDOR} follows fork/HEAD, at {tip[:7]}, which carries "
+        ) in r.stderr, r.stderr
+        assert (
+            "Its branch fix tracks fork: track a branch of origin instead "
+            f"(git -C {VENDOR} branch --set-upstream-to=origin/<branch>)"
+        ) in r.stderr, r.stderr
+        assert "the pointer main records" not in r.stderr, r.stderr
 
     def test_main_pointers_own_divergence_is_said_every_run(self, pr):
         """CR 3215: the branch the submodule follows is switched to one that
