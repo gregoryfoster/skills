@@ -1376,18 +1376,28 @@ secret_arg_name() {  # <name, dashes stripped, no value> [<more words>]: 0 when 
   return "$_sn_rc"
 }
 # What a SECRET_VALUE_WORDS name's value may be and stay shown: empty, a
-# boolean, or a mode word, the issue's and an HTTP scheme's (RP_SCHEMES),
-# alone in its quotes, to its word's end or a , ; ) ] } & | # or ?. A
-# value that runs on (yesX) is a secret's. Any case.
+# boolean, or a mode word, the issue's, pg_hba's, SASL's and an HTTP
+# scheme's (RP_SCHEMES), in any case. A value that opens a quote is plain
+# only if the same quote closes right after its word ("basic"); one that
+# doesn't is a secret's ("Bearer x", CR 3267). After the word only its end
+# or a , ; ) ] } & | # or ? may follow: one that runs on (yesX) is a
+# secret's.
 SECRET_PLAIN_VALUES="true false yes no on off y n 1 0 ok none required optional
-  enable enabled disable disabled"
+  enable enabled disable disabled default md5 trust peer ident password ldap gss
+  gssapi sspi cert pam radius reject plain login sasl tls x509 kerberos"
 SV_WORD_RE='^[A-Za-z0-9_.+-]*'
 secret_value() {  # <value, as its word has it>: 0 when it's a secret's
-  local _sv=$1
-  case $_sv in \\[\"\']*) _sv=${_sv:2} ;; [\"\']*) _sv=${_sv:1} ;; esac
+  local _sv=$1 _sv_q=""
+  case $_sv in \\[\"\']*) _sv_q=${_sv:0:2} ;; [\"\']*) _sv_q=${_sv:0:1} ;; esac
+  _sv=${_sv:${#_sv_q}}
   [[ $_sv =~ $SV_WORD_RE ]]
-  case ${_sv:${#BASH_REMATCH[0]}} in
-    "" | [\\\"\',\;\)\]\}\&\|#?]*) ;;
+  _sv=${_sv:${#BASH_REMATCH[0]}}
+  if [ -n "$_sv_q" ]; then
+    [ "${_sv:0:${#_sv_q}}" = "$_sv_q" ] || return 0
+    _sv=${_sv:${#_sv_q}}
+  fi
+  case $_sv in
+    "" | [,\;\)\]\}\&\|#?]*) ;;
     *) return 0 ;;
   esac
   [ -n "${BASH_REMATCH[0]}" ] || return 1
@@ -1400,8 +1410,25 @@ secret_named() {  # <name, as secret_arg_name takes it> <value> [<more words>]: 
   if [ "$_sd" -eq 2 ]; then secret_value "$2" || return 1; return 0; fi
   return "$_sd"
 }
-secret_next() {  # <word>: 0 when the word after a SECRET_VALUE_WORDS name is its secret value, not another option
-  case $1 in -*) return 1 ;; esac
+SP_NAME_RE='^[A-Za-z][A-Za-z0-9_.-]*$'
+secret_pair_name() {  # <word>: 0 when it's a pair's or header's name whose value redact_pairs hides (token:, X-Api-Key:, "token":), so it isn't the last name's value (CR 3265)
+  local _sp=$1 _sp_k=0
+  case $_sp in \\[\"\']*) _sp=${_sp:2} ;; [\"\']*) _sp=${_sp:1} ;; esac
+  _sp=${_sp%,}
+  case $_sp in *:) _sp=${_sp%:} ;; *) return 1 ;; esac
+  _sp=${_sp%[\"\']}
+  _sp=${_sp%\\}
+  [[ $_sp =~ $SP_NAME_RE ]] || return 1
+  rp_key "$_sp" || _sp_k=$?
+  return "$_sp_k"
+}
+secret_next() {  # <word>: 0 when the word after a SECRET_VALUE_WORDS name is its secret value; 3 when it's a lone = or :, and the word after it is
+  local _sx=$1
+  case $_sx in = | :) return 3 ;; esac
+  # Another option, quoted or not, or a header's or a pair's name, isn't
+  # its value, but a name of its own (CR 3265).
+  case $_sx in \\[\"\']*) _sx=${_sx:2} ;; [\"\']*) _sx=${_sx:1} ;; esac
+  case $_sx in -* | *: | *:, | *:[\"\']) return 1 ;; esac
   secret_value "$1"
 }
 # A URL parameter: a name after ? & # or ;. A secret one's value runs to the
@@ -1613,7 +1640,7 @@ redact_value() {  # <value> <the quote it starts in, or empty> <1 when a list's 
 }
 redact_word() {  # <text> [<separator before it>]: RS_OUT += the text under the name rule, from RS_*'s state, which it leaves for the next
   local _rd_w=$1 _rd_sep _rd_pre _rd_q _rd_n _rd_v _rd_out _rd_red _rd_list _rd_sp _rd_x _rd_i=0
-  local _rd_whole _rd_orig _rd_l _rd_n0 _rd_cont _rd_s=1
+  local _rd_whole _rd_orig _rd_l _rd_n0 _rd_cont _rd_s=1 _rd_k _rd_v0
   local -a _rd_ws=()
   if [ $# -gt 1 ]; then _rd_sep=$2; elif [ -n "$RS_OUT" ]; then _rd_sep=" "; else _rd_sep=""; fi
   while [ -n "$_rd_w" ]; do
@@ -1626,9 +1653,11 @@ redact_word() {  # <text> [<separator before it>]: RS_OUT += the text under the 
       continue
     fi
     if [ "$RS_NEXT" -eq 2 ]; then
-      RS_NEXT=0
-      if secret_next "$_rd_w"; then RS_NEXT=1; fi
+      RS_NEXT=0 _rd_k=0
+      secret_next "$_rd_w" || _rd_k=$?
+      case $_rd_k in 0) RS_NEXT=1 ;; 3) RS_NEXT=2 ;; esac
     fi
+    if [ "$RS_NEXT" -eq 1 ] && secret_pair_name "$_rd_w"; then RS_NEXT=0; fi
     if [ "$RS_NEXT" -eq 1 ]; then
       RS_NEXT=0
       redact_value "$_rd_w" "" "$RS_LIST"
@@ -1657,7 +1686,7 @@ redact_word() {  # <text> [<separator before it>]: RS_OUT += the text under the 
       elif [[ $_rd_w =~ $ARG_SET_OPEN ]]; then
         # secret_env_name's own match resets BASH_REMATCH.
         _rd_pre=${BASH_REMATCH[0]}
-        if secret_env_named "${BASH_REMATCH[1]}" "${_rd_w#*=}"; then _rd_pre=""; fi
+        if secret_env_name "${BASH_REMATCH[1]}"; then _rd_pre=""; fi
       fi
       if [ -n "$_rd_pre" ]; then _rd_w=${_rd_w:${#_rd_pre}} _rd_list=1; fi
       case $_rd_w in \'?* | \"?*) _rd_q=${_rd_w:0:1} _rd_w=${_rd_w:1} ;; esac
@@ -1685,7 +1714,12 @@ redact_word() {  # <text> [<separator before it>]: RS_OUT += the text under the 
         if [ "$_rd_s" -ne 1 ]; then
           case $_rd_w in
             *=*)
-              if [ "$_rd_s" -eq 0 ] || secret_value "${_rd_w#*=}"; then
+              # A raw argument's value holding spaces is judged by its
+              # first word: a plain one leaves it to the line's reading
+              # (CR 3268).
+              _rd_v0=${_rd_w#*=}
+              [ "$_rd_sp" -eq 0 ] || _rd_v0=${_rd_v0%%[$' \t\n']*}
+              if [ "$_rd_s" -eq 0 ] || secret_value "$_rd_v0"; then
                 _rd_v=${_rd_w#*=} _rd_out="${_rd_w%%=*}=<redacted>" _rd_red=1
               fi ;;
             *) [ "$_rd_sp" -eq 1 ] || _rd_red=2 ;;
@@ -1695,7 +1729,9 @@ redact_word() {  # <text> [<separator before it>]: RS_OUT += the text under the 
       # an option with no dash (CR 2792).
       [A-Za-z_]*=*)
         _rd_n=${_rd_w%%=*}
-        if [[ $_rd_n =~ $ENV_NAME ]] && secret_env_named "$_rd_n" "${_rd_w#*=}"; then
+        _rd_v0=${_rd_w#*=}
+        [ "$_rd_sp" -eq 0 ] || _rd_v0=${_rd_v0%%[$' \t\n']*}
+        if [[ $_rd_n =~ $ENV_NAME ]] && secret_env_named "$_rd_n" "$_rd_v0"; then
           _rd_v=${_rd_w#*=} _rd_out="$_rd_n=<redacted>" _rd_red=1
         fi ;;
     esac
@@ -1860,8 +1896,17 @@ rp_word() {  # <word>: RP_P := what it shows; RP_G := 1 when it joins the last w
   while :; do
     case $RP_V$RP_M in
       1j | 1w | 1q | 1r)
-        RP_V=0
-        if ! secret_value "$_pw_s"; then RP_M="" RP_N=""; fi ;;
+        # In q the value is the rest of the quote the name opened in; a
+        # word of its own may be another name (CR 3265, CR 3267).
+        RP_V=0 _pw_k=0
+        if [ "$RP_M" = q ]; then
+          secret_value "$RP_D$_pw_s" || _pw_k=1
+        elif [ "$_pw_f" -eq 1 ] && [ -z "$RP_P" ]; then
+          secret_next "$_pw_s" || _pw_k=1
+        else
+          secret_value "$_pw_s" || _pw_k=1
+        fi
+        if [ "$_pw_k" -eq 1 ]; then RP_M="" RP_N=""; fi ;;
     esac
     case $RP_M in
       r)

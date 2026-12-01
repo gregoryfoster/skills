@@ -4059,7 +4059,7 @@ cmdline_of() {  # <var> <pid>
 # (CR 2835, CR 2839, CR 2841). cmdline_of stays whole for the probe's reads.
 ARGS_MAX=16384
 redacted_cmdline_of() {  # <var> <pid>
-  local _rc_w _rc_out="" _rc_next=0 _rc_cut _rc_pc=0 _rc_was
+  local _rc_w _rc_out="" _rc_next=0 _rc_cut _rc_pc=0 _rc_was _rc_k
   local -a _rc_a=()
   while IFS= read -r -d '' _rc_w || [ -n "$_rc_w" ]; do
     _rc_a+=("$_rc_w")
@@ -4077,10 +4077,13 @@ redacted_cmdline_of() {  # <var> <pid>
         *) _rc_w="" ;;
       esac
     fi
+    _rc_k=0
     if [ "$_rc_next" -eq 2 ]; then
       _rc_next=0
-      if secret_next "$_rc_w"; then _rc_next=1; fi
+      secret_next "$_rc_w" || _rc_k=$?
+      [ "$_rc_k" -ne 0 ] || _rc_next=1
     fi
+    if [ "$_rc_next" -eq 1 ] && secret_pair_name "$_rc_w"; then _rc_next=0; fi
     if [ "$_rc_next" -eq 1 ]; then
       _rc_next=0
       _rc_out="$_rc_out <redacted>"
@@ -4090,6 +4093,8 @@ redacted_cmdline_of() {  # <var> <pid>
     RS_OUT="" RS_Q="" RS_NEXT=0 RS_LIST=0 RS_WRAP="" RS_WHOLE=1 RS_SCANNED=0
     redact_word "$_rc_w"
     _rc_next=$RS_NEXT
+    # A lone = or : leaves an auth name's value to the next (CR 3266).
+    [ "$_rc_k" -ne 3 ] || _rc_next=2
     # #712's forms, over what it shows, from where the last element left
     # them: a name that ends one takes the next as its value.
     _rc_was=$RS_OUT
@@ -5180,7 +5185,8 @@ quote_line() {  # <var> <line>
   mask_secrets _ql "$_ql"
   if [[ $_ql =~ $QL_KEY_RE ]]; then
     _qk=${BASH_REMATCH[0]}
-    if secret_env_named "${_qk%=}" "${_ql:${#_qk}}"; then _qk=""; else _ql=${_ql:${#_qk}}; fi
+    _qx=${_ql:${#_qk}}
+    if secret_env_named "${_qk%=}" "${_qx%%[[:space:]]*}"; then _qk=""; else _ql=${_ql:${#_qk}}; fi
   fi
   # The words as read, joined as the rule joins them: what it shows of a
   # line it hides nothing in.

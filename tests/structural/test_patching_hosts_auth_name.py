@@ -43,7 +43,7 @@ def _readers(rows: list[list[str]]) -> list[tuple[str, str, str]]:
             b"".join(b"\x1f".join(a.encode() for a in r) + b"\x1e" for r in rows)
         )
         body = (
-            f'set -uo pipefail; . "{SCRIPTS / "_probe-lib.sh"}"\n'
+            f'set -euo pipefail; . "{SCRIPTS / "_probe-lib.sh"}"\n'
             f"{_block(probe, 'ARGS_MAX=', 'redacted_cmdline_of')}\n"
             f"{_block(probe, 'MASK_V=', 'quote_line')}\n"
             f'P_ROOT="{root}"\n'
@@ -238,3 +238,64 @@ def test_a_name_that_only_holds_auth_reads_as_written(argv):
     [(live, log, quoted)] = _readers([argv])
     line = " ".join(argv)
     assert (live, log, quoted) == (line, line, line)
+
+
+# The review's shapes (CR 3264-3268): each hides its secret in all three
+# readers. A list assigned to an auth name is read element by element, as
+# at the base; another secret's name, quoted or as a header, isn't an auth
+# switch's value; a lone = or : leaves the value to the next word; and a
+# value that opens a quote is plain only if the quote closes after its word.
+REVIEW_ROWS = [
+    ["app", "AUTH=['--password',", "'zq9r01']"],
+    ["app", "redis_auth=(--token", "zq9r02)"],
+    ["app", "--enable-auth", "X-Api-Key:", "zq9r03"],
+    ["app", "proxy_auth:", "token:", "zq9r04"],
+    ["redis-cli", "-auth", "'--password',", "'zq9r05'"],
+    ["app", "--redis-masterauth", "X-Api-Key:", "zq9r07"],
+    ["app", "--password", "token:", "zq9r06"],
+    ["app", "--enable-auth", "=", "zq9r08"],
+    ["app", "--require-auth", ":", "zq9r09"],
+    ["app", '--redis-auth="on zq9r10"'],
+    ["app", '"auth":', '"Bearer zq9r11"'],
+    ["app", '{"auth":"Basic zq9r12"}'],
+    ["app", 'redis_auth="token zq9r13"'],
+    ["sh", "-c", "curl -H 'X-Auth: Bearer zq9r14' u"],
+    ["app", '"redis_auth":', '" zq9r15"'],
+    ["app", "--redis-auth=yes'zq9r16'"],
+    ["sh", "-c", "--require-auth=on --password zq9r17"],
+]
+
+
+@pytest.mark.parametrize("argv", REVIEW_ROWS, ids=[f"r{i:02}" for i in range(1, 18)])
+def test_the_review_s_shapes_stay_hidden(argv):
+    [(live, log, quoted)] = _readers([argv])
+    for shown in (live, log, quoted):
+        assert "zq9" not in shown, (live, log, quoted)
+
+
+# And the plain ones it found hidden (CR 3266, CR 3268, CR 3269).
+REVIEW_PLAIN_ROWS = [
+    ["app", "--redis-auth", "=", "on"],
+    ["sh", "-c", "REDIS_AUTH=yes exec app --port 1"],
+    ["app", "--redis-auth=md5"],
+    ["app", "auth:", "trust"],
+    ["app", '"auth":', '"scram-sha-256"'],
+]
+
+
+@pytest.mark.parametrize(
+    "argv", REVIEW_PLAIN_ROWS, ids=["spaced-equals", "script", "md5", "trust", "scram"]
+)
+def test_the_review_s_plain_values_read_as_written(argv):
+    [(live, log, quoted)] = _readers([argv])
+    line = " ".join(argv)
+    assert (live, log, quoted) == (line, line, line)
+
+
+def test_the_evidence_s_floor_eats_a_quoted_option_after_auth():
+    # CR 2158's --auth pattern masks the next word, a quoted option too, so
+    # the rule can't read it as a name: --password "--token" x reads the
+    # same at the base. live_args and the backup log read it (CR 3265).
+    [(live, log, quoted)] = _readers([["app", "--auth", '"--password"', "zq9f1"]])
+    assert live == log == 'app --auth "--password" <redacted>'
+    assert quoted == "app --auth <redacted> zq9f1"
