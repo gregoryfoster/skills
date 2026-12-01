@@ -1655,6 +1655,10 @@ FLOOR_LINES = [
     "tokenfile=zq9f14 redis",
     'apikey: "zq9f15 zq9f16"',
     "--requirepass zq9f17 --port 6379",
+    # Hidden only by the mask before the rule (CR 3070): the rule takes
+    # the second option as the first's value.
+    "secret --pass zq9f18",
+    "redis-cli --password -a zq9f19 ping",
 ]
 
 
@@ -1688,10 +1692,7 @@ def test_nothing_the_mask_hides_shows_in_a_quoted_line():
     quoted = _quote_lines("quote_line", FLOOR_LINES)
     assert len(masked) == len(quoted) == len(FLOOR_LINES)
     for line, m, q in zip(FLOOR_LINES, masked, quoted):
-        hidden = {
-            w for w in line.replace("'", " ").replace('"', " ").split() if w not in m
-        }
-        assert not {w for w in hidden if w in q.split()}, (line, m, q)
+        assert "zq9" not in m, (line, m)
         assert "zq9" not in q, (line, q)
 
 
