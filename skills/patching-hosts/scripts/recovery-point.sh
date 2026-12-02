@@ -128,6 +128,10 @@ The record, one line each (run.md section 2):
   counts qdrant <unit> <path>
   backup <unit> <datastore unit, or <unit>:<database>>...
   persistence redis <unit> <aof, rdb, none or unknown>
+  aof-base redis <unit> <base file> <seq>, or aof-base redis <unit> unknown
+                           under appendonly yes: the AOF manifest's base,
+                           read as root from <dir>/<appenddirname>/
+                           <appendfilename>.manifest, with no login (#733)
   local <path>             personal <path>
 
 Output: one JSON object on stdout. Keys: recovery_point, refused, gate, then
@@ -489,10 +493,14 @@ gate_backup() {
 # How each Redis persists, dumped or shipped, from its own file and
 # arguments: under appendonly yes it loads the AOF at start and ignores
 # dump.rdb, so an RDB file restores nothing unless it's staged as the AOF's
-# base (#381; broker's docs/RECOVERY.md). The record says which.
-REDIS_PERSIST=()
+# base (#381; broker's docs/RECOVERY.md). The record says which. Under
+# appendonly yes it also holds the AOF manifest's base, read as root with no
+# login, so --post-boot and a held step can say whether the run rewrote it
+# (#733): INFO's aof_rewrites resets with the process. Unreadable is no
+# failure; the line says unknown.
+REDIS_PERSIST=() REDIS_AOF=()
 gate_persistence() {
-  local r u p e a=""
+  local r u p b e a=""
   local -a f=()
   for r in ${KNOB_DATASTORE[@]+"${KNOB_DATASTORE[@]}"}; do
     IFS=$KNOB_US read -r -a f <<<"$r"
@@ -504,6 +512,12 @@ gate_persistence() {
     e=""
     jadds e unit "$u"
     jadds e persistence "$p"
+    if [ "$p" = aof ]; then
+      aof_base b
+      REDIS_AOF+=("$u $b")
+      jadds e aof_base "$b"
+      [ -z "$AB_WHY" ] || jadds e aof_base_why "$AB_WHY"
+    fi
     jpush a "{$e}"
   done
   [ -z "$a" ] || jadd J_GATE redis_persistence "[$a]"
@@ -1524,6 +1538,9 @@ fi
 for _p in $PERSONAL_PATHS; do REC_LINES="${REC_LINES}personal $_p"$'\n'; done
 for _r in ${REDIS_PERSIST[@]+"${REDIS_PERSIST[@]}"}; do
   REC_LINES="${REC_LINES}persistence redis $_r"$'\n'
+done
+for _r in ${REDIS_AOF[@]+"${REDIS_AOF[@]}"}; do
+  REC_LINES="${REC_LINES}aof-base redis $_r"$'\n'
 done
 if [ "${#FAILED[@]}" -eq 0 ]; then
   if printf '%s' "$REC_LINES" | root_write "$run/recovery-point"; then

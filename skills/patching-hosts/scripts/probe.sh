@@ -6225,6 +6225,56 @@ check_redis() {
   done
 }
 
+# Each Redis under appendonly yes, its AOF manifest's base against the one
+# its recovery point recorded (#733): a moved base is a rewrite, whichever
+# process did it, which INFO's aof_rewrites, reset with the process, can't
+# say. Its own check, since a post_boot entry carries no notice: ok with the
+# move named, unknown where a side can't be read, never a failure, since a
+# rewrite loses nothing. One whose file says appendonly no, and whose record
+# holds no base, gets none.
+check_redis_aof() {
+  local r u p rd="" rec="" rec_read=0 before="" now
+  local -a f=()
+  for r in ${KNOB_DATASTORE[@]+"${KNOB_DATASTORE[@]}"}; do
+    IFS=$KNOB_US read -r -a f <<<"$r"
+    [ "${f[0]}" = redis ] || continue
+    unit_name u "${f[1]}"
+    if [ "$P_LIVE" -ne 1 ] || [ "$P_PRIV" = none ]; then
+      redis_conf "$u"
+      redis_persistence p
+      [ "$p" = rdb ] || [ "$p" = none ] ||
+        check "redis-aof:$u" "" "its AOF's base needs a running system, read as root"
+      continue
+    fi
+    if [ "$rec_read" -eq 0 ]; then
+      rec_read=1
+      post_run_dir rd
+      if [ -n "$rd" ]; then
+        capture rec as_root cat "$P_ROOT$rd/recovery-point"
+        [ "$CAP_RC" -eq 0 ] || rec=""
+      fi
+    fi
+    before=""
+    aof_base_recorded before "$rec" "$u"
+    redis_conf "$u"
+    redis_persistence p
+    if [ -z "$before" ] && { [ "$p" = rdb ] || [ "$p" = none ]; }; then continue; fi
+    if [ -z "$rd" ]; then
+      check "redis-aof:$u" "" "no run directory under /var/backups/patching-hosts-<UTC>: pass --run, the run whose recovery point recorded its AOF's base"
+    elif [ -z "$rec" ]; then
+      check "redis-aof:$u" "" "$rd/recovery-point couldn't be read as root"
+    elif [ -z "$before" ]; then
+      check "redis-aof:$u" "" "$rd/recovery-point holds no AOF base of it: it's older than #733, it didn't run appendonly yes then, or its persistence read unknown then (an include line, or a file root couldn't read), so its base wasn't read"
+    elif [ "$before" = unknown ]; then
+      check "redis-aof:$u" "" "the recovery point couldn't read its AOF's base, so whether it moved can't be said"
+    else
+      aof_base now
+      aof_compare "$before" "$now" "at the recovery point"
+      check "redis-aof:$u" "$AC_OK" "$AC_WHY"
+    fi
+  done
+}
+
 # PID 1's own shutdown lines in the previous boot, judged by their presence
 # (#684). The new boot's pid1_log_target isn't the target the shutdown ran
 # on: the first reload after a boot can move PID 1 to the console, as
@@ -6378,6 +6428,7 @@ read_post_boot() {
   fi
   check_qdrant
   check_redis
+  check_redis_aof
   read_reboot post-boot
   check_tailscale_auto_update
   if is_int "$REBOOT_DEL"; then
