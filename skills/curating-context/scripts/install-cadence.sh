@@ -28,7 +28,7 @@ Options:
                    the installed schedule, as it keeps the checkout pin, and
                    says so when that differs from the derived slot (#664). A
                    first install takes a weekly slot derived from the repo
-                   name, so a twelve-repo cohort spreads across the window
+                   name, so the cohort spreads across the window
                    instead of firing at once. `--cron derived` moves an
                    installed workflow back to that slot.
   --file PATH      Workflow path. Default: .github/workflows/context-cadence.yml
@@ -230,8 +230,8 @@ if [ "$LEDGER_SET" -eq 0 ] && [ -n "$INSTALLED_LEDGER" ]; then
   LEDGER="$INSTALLED_LEDGER"
 fi
 
-# Stagger the cohort. Twelve repos on one cron produce twelve simultaneous
-# count_tokens bursts and twelve commits in the same minute; worse, they all
+# Stagger the cohort. Every repo on one cron produces simultaneous
+# count_tokens bursts and one commit per repo in the same minute; worse, they all
 # land in GitHub's most contended slot (the top of the hour), where scheduled
 # runs are delayed most. Derive an offset from the repo name so the spread needs
 # no per-repo decision and is stable across re-runs of this installer.
