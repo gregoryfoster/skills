@@ -228,6 +228,22 @@ def test_two_failures_fail_the_unit_with_exit_4(host, codes):
     assert len((host.curl_state / "urls").read_text().split()) == 2
 
 
+@pytest.mark.parametrize("code", ["202", "204"])
+def test_a_code_the_service_never_answers_is_said_once(host, code):
+    # Not retried, so never "twice" (CR 3327).
+    host.codes(code)
+    r = host.report(send=True, rc=4)
+    assert f"ERROR HTTP {code}, once" in r.stderr
+    assert "twice" not in r.stderr
+    assert len((host.curl_state / "urls").read_text().split()) == 1
+
+
+def test_two_5xx_say_twice(host):
+    host.codes("503", "502")
+    r = host.report(send=True, rc=4)
+    assert "ERROR HTTP 502, twice" in r.stderr
+
+
 def test_no_credentials_directory_refuses_to_send(host):
     r = host.report(send=True, key=None, rc=2)
     assert "CREDENTIALS_DIRECTORY" in r.stderr

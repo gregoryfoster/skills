@@ -61,7 +61,7 @@ With `maps: null` it stays in, and plans a reboot.
 | 1 | the report couldn't be built: the host's name unreadable, or still over the cap |
 | 2 | no `report` line for the host, a glob section's only, or no key under `$CREDENTIALS_DIRECTORY` |
 | 3 | 401 (the key is missing, unknown or revoked), 403 (a key for another `vm`), 413, 422 (the service names the path), another 4xx, or a redirect: the knob's URL isn't the service's own |
-| 4 | a 5xx or a transport error, twice: one retry, 60 s after the first |
+| 4 | a 5xx or a transport error, twice: one retry, 60 s after the first; or a code the service never answers, once |
 
 ## The units
 

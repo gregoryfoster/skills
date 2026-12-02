@@ -50,7 +50,8 @@ Exit codes:
   3  refused: 401 (the key is missing, unknown or revoked), 403 (a key for
      another vm), 413 (too large), 422 (not the contract: the service names
      the path), another 4xx, or a redirect (a 3xx: the URL is wrong)
-  4  not sent: a 5xx or a transport error, twice
+  4  not sent: a 5xx or a transport error, twice; or a code the service
+     never answers (a 1xx, or a 2xx but 200 and 201), once
 USAGE
 }
 
@@ -207,11 +208,13 @@ send() {  # -> CODE (000 on a transport error) and CURL_RC
   [ -n "$CODE" ] || CODE=000
 }
 send
+tries=once
 case $CODE in
   5[0-9][0-9] | 000)
     echo "WARNING not sent (HTTP $CODE, curl $CURL_RC): retrying once in ${retry_delay}s" >&2
     sleep "$retry_delay"
-    send ;;
+    send
+    tries=twice ;;
 esac
 # What the service said, capped and on one line: a 422 names the path and
 # the problem, never a value.
@@ -231,7 +234,8 @@ case $CODE in
   # knob's URL (CR 3318).
   3[0-9][0-9]) echo "ERROR $CODE: the service redirected; the knob's report URL isn't the service's own${said:+: $said}" >&2; exit 3 ;;
   000)
-    echo "ERROR not sent: curl exited $CURL_RC twice ($(head -c 256 "$tmp/curl.err" | tr -c '[:print:]' ' '))" >&2
+    echo "ERROR not sent: curl exited $CURL_RC $tries ($(head -c 256 "$tmp/curl.err" | tr -c '[:print:]' ' '))" >&2
     exit 4 ;;
-  *) echo "ERROR HTTP $CODE twice${said:+: $said}" >&2; exit 4 ;;
+  # Only a 5xx or a transport error was retried: say what happened (CR 3327).
+  *) echo "ERROR HTTP $CODE, $tries${said:+: $said}" >&2; exit 4 ;;
 esac
