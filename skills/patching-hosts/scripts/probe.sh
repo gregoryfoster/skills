@@ -5180,7 +5180,17 @@ MASK_RE=(
   "((password|passwd|secret|token|api_?key|auth_?key)[A-Za-z_]*[[:space:]]*[=:][[:space:]]*)$MASK_V"
   "((^|[[:space:]])(-a|--pass|--password|--requirepass|--auth)([[:space:]]*[=:][[:space:]]*|[[:space:]]+))(\"[^\"]*\"|'[^']*'|\"[^\"]*\$|'[^']*\$|[^[:space:]<=:-][^[:space:]]*)"
 )
-MASK_TO=('<redacted>@' '<redacted>' '<redacted>')
+# The last pass's own (#736), after the rule and the cut: a password flag
+# after a quote (app "--auth= x"), and a value after a spaced = or : that
+# follows a hidden word (PASSWORD "--" : -x). In the first pass they hide a
+# word the rule reads as a name (-a : "--auth" = "x y), and the line after
+# it showed. Past MASK_LAST, they run only when mask_secrets is told late.
+MASK_LAST=3
+MASK_RE+=(
+  "(([\"'])(-a|--pass|--password|--requirepass|--auth)([[:space:]]*[=:][[:space:]]*|[[:space:]]+))(\"[^\"]*\"|'[^']*'|\"[^\"]*\$|'[^']*\$|[^[:space:]<=:-][^[:space:]]*)"
+  "(<redacted>[[:space:]]+[=:][[:space:]]*)$MASK_V"
+)
+MASK_TO=('<redacted>@' '<redacted>' '<redacted>' '<redacted>' '<redacted>')
 MASK_NEXT="^([[:space:]]+([=:][[:space:]]*)?)$MASK_V"
 mask_name() {  # <word the floor hid> <the value after it>: 0 when the word is a secret's name the rule reads, so the value is a secret's
   local _mw=$1 _mr=0
@@ -5211,11 +5221,12 @@ mask_plain() {  # <word>: 0 when it's a value no reading takes for a name, and h
   ql_secret_name "$_mp_w" || _mp_r=$?
   [ "$_mp_r" -eq 1 ]
 }
-mask_secrets() {  # <var> <text>
-  local _ms=$2 _mi _nc=0 _mv _mq _mo _mr _mp _ma _mm _mg _mh _mn _mx _mz
+mask_secrets() {  # <var> <text> [late]: the first MASK_LAST patterns, or with late the rest
+  local _ms=$2 _m0=0 _mk=$MASK_LAST _mi _nc=0 _mv _mq _mo _mr _mp _ma _mm _mg _mh _mn _mx _mz
   if shopt -q nocasematch; then _nc=1; fi
   shopt -s nocasematch
-  for _mi in "${!MASK_RE[@]}"; do
+  if [ -n "${3-}" ]; then _m0=$MASK_LAST _mk=${#MASK_RE[@]}; fi
+  for ((_mi = _m0; _mi < _mk; _mi++)); do
     # Each match is cut from the text by its length, and the scan goes on
     # after it: a substitution from the line's start made a line of dense
     # pairs cubic, 35 s at 4 KB (#731). The text before a match is the
@@ -5271,7 +5282,8 @@ mask_secrets() {  # <var> <text>
 }
 
 # A line quoted as evidence: trimmed, masked, redacted by the name rule the
-# backup log uses (#726), masked again, and cut at 160 characters. The rule
+# backup log uses (#726), masked again, cut at 160 characters, and masked
+# by the last pass's own patterns (#736). The rule
 # reads what the mask shows, so nothing the mask hid can show. Three forms
 # of a deploy/ file come first:
 # - a unit's Key= whose key isn't a secret's is set aside, so
@@ -5307,7 +5319,7 @@ ql_secret_word() {  # <word>: 0 when it's an option or a header's or pair's name
   esac
 }
 quote_line() {  # <var> <line>
-  local _ql=$2 _qk="" _qd="" _qr _qj _qo _qi _qn _qp _qc _qs _qx _qf _qa
+  local _ql=$2 _qk="" _qd="" _qr _qj _qo _qi _qn _qp _qc _qs _qx _qf _qa _qe=""
   local -a _qw=() _qv=()
   _ql=${_ql#"${_ql%%[![:space:]]*}"}
   # A line past QS_MAX isn't quoted (#731): its time grows faster than its
@@ -5379,8 +5391,11 @@ quote_line() {  # <var> <line>
   _qj=${_qj#"$_qd"}
   if [ "$_qj" != "$_qo" ]; then _ql=$_qj; fi
   mask_secrets _ql "$_qk$_ql"
-  if [ "${#_ql}" -gt 160 ]; then _ql="${_ql:0:157}..."; fi
-  printf -v "$1" '%s' "$_ql"
+  # The last pass runs on the cut line: a value it hides before the cut
+  # brings nothing past it into view (#736).
+  if [ "${#_ql}" -gt 160 ]; then _ql=${_ql:0:157} _qe=...; fi
+  mask_secrets _ql "$_ql" late
+  printf -v "$1" '%s' "$_ql$_qe"
 }
 
 # What the repo says of a component (#491). Only a deploy/ line that isn't a
