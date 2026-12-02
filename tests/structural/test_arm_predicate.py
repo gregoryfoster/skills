@@ -245,8 +245,8 @@ class TestTheRosterSaysWhatItsAnnotationsAre:
 
 
 class TestAnUnpairedMemberIsListedNotPaired:
-    """A roster entry with a wave and no `pair:` — broker, which postdates the
-    baseline the pairs were matched on and has no size neighbour (#280). Its
+    """A roster entry with a wave and no `pair:` — broker when this was written
+    (#280), status since #343: no size neighbour among the members. Its
     roster comment says "safety gates only", and that is two claims: the gate
     lists it and leaves the pairwise verdict alone, and it still counts for
     the safety gates, because `arm()` keeps a repo in its arm whether or not it

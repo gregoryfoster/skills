@@ -2146,8 +2146,8 @@ class TestRosterAnnotations:
         A half-assigned roster would produce a verdict from whichever repos
         happened to be annotated.
 
-        An unpaired member is legitimate: broker postdates the baseline the
-        pairs were matched on and has no size neighbour (#280), and the gate
+        An unpaired member is legitimate: status joined with no size neighbour
+        left (#343), as broker once did (#280), and the gate
         scores such a repo on the safety gates alone. But an omitted `pair:`
         and a deliberate one parse identically, so the deliberate one must say
         so in the comment block directly above it, opening `# unpaired`."""
@@ -2165,7 +2165,8 @@ class TestRosterAnnotations:
         for _, _, wave, pair in rows:
             if pair:
                 by_pair.setdefault(pair, []).append(wave)
-        assert len(by_pair) == 6, by_pair
+        # Eight: pairs 1-6 from the 2026-08-05 baseline, 7 and 8 from #343.
+        assert len(by_pair) == 8, by_pair
         assert all(sorted(v) == ["a", "b"] for v in by_pair.values()), by_pair
 
         # Stripped, and the entry found by its first token before any `#`: the
