@@ -45,8 +45,9 @@ Exit codes:
   1  the report couldn't be built: the probe's library missing, the host's
      name unreadable, or a body still over the cap with maps and
      candidates dropped
-  2  usage error, an unreadable knob, no report line for this host, or no
-     key under $CREDENTIALS_DIRECTORY
+  2  usage error, an unreadable knob, no report line for this host, no
+     key under $CREDENTIALS_DIRECTORY, or a key file that isn't one line of
+     printable characters without spaces
   3  refused: 401 (the key is missing, unknown or revoked), 403 (a key for
      another vm), 413 (too large), 422 (not the contract: the service names
      the path), another 4xx, or a redirect (a 3xx: the URL is wrong)
