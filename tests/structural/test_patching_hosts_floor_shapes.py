@@ -55,7 +55,10 @@ def test_a_value_after_a_spaced_separator_after_a_hidden_word_is_hidden(line, qu
 
 
 AS_BEFORE = [
-    # A quoted option alone, with no value after it.
+    # A quoted option alone, with its value as a word of its own: the
+    # shell reads it as -a ok, but neither the floor nor the rule takes a
+    # quoted whole option. Shown at the base too, and accepted here; the
+    # follow-up's (CR 3416).
     ('echo "-a" ok', 'echo "-a" ok'),
     # CR 2158's password= takes the quoted option already.
     ('"--password= x"', '"--password=<redacted>"'),
@@ -92,3 +95,12 @@ def test_a_value_hidden_after_the_cut_brings_nothing_past_it_into_view():
     [q] = _quoted([line])
     assert "zq9cut" not in q
     assert q == "PASSWORD <redacted> : <redacted> " + "a" * 14 + "..."
+
+
+def test_the_last_pass_keeps_the_quote_within_160_characters():
+    # Each value it hides may grow to <redacted>: cut again (CR 3421).
+    line = "app" + ' "-a x"' * 30
+    [q] = _quoted([line])
+    assert len(q) == 160
+    assert q.endswith("...")
+    assert " x" not in q

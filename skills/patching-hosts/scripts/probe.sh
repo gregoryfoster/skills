@@ -5392,10 +5392,13 @@ quote_line() {  # <var> <line>
   if [ "$_qj" != "$_qo" ]; then _ql=$_qj; fi
   mask_secrets _ql "$_qk$_ql"
   # The last pass runs on the cut line: a value it hides before the cut
-  # brings nothing past it into view (#736).
+  # brings nothing past it into view (#736). Its <redacted> may be longer
+  # than the value, so the line is cut again after it (CR 3421).
   if [ "${#_ql}" -gt 160 ]; then _ql=${_ql:0:157} _qe=...; fi
   mask_secrets _ql "$_ql" late
-  printf -v "$1" '%s' "$_ql$_qe"
+  _ql+=$_qe
+  if [ "${#_ql}" -gt 160 ]; then _ql="${_ql:0:157}..."; fi
+  printf -v "$1" '%s' "$_ql"
 }
 
 # What the repo says of a component (#491). Only a deploy/ line that isn't a
