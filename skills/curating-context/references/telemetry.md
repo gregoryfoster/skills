@@ -50,10 +50,12 @@ The tags are the only mechanism connecting a token delta to its cause. Without
 them the ledger records that a repo got smaller and nothing about how, which
 makes the cohort roll-up unable to answer the question it exists to answer.
 
-Use `verb:target`:
+Use `verb:target`. A `<section>` may name a part of a heading rather than the
+whole of it (`demote:Conventions/naming`):
 
 - `demote:<section>` — moved to a reference doc
-- `prune:<section>` — tightened in place (class C)
+- `prune:<section>` or `tighten:<section>` — tightened in place (class C). The
+  cohort writes both, so a reader keys on either
 - `delete:<section>` — removed with a warrant (class D)
 - `split:<doc>` — an over-budget reference doc divided
 - `fix:dead-link`, `fix:stale-command`, `fix:stale-issue-ref` — Phase 2 repairs
@@ -106,13 +108,9 @@ nothing.
 `--baseline` appends a measurement-only row for the surface **as found**, before
 any edit. It is what makes this run scorable at all.
 
-The validation gate takes a run's before-state from the previous ledger row for
-the same file, and a first curation is the run that *creates* the ledger — so
-without this row the scored run is precisely the run that can never be scored,
-and the `docs_orphaned` safety gate has nothing to compare against and cannot
-trip. That is not hypothetical: it is what happened to all twelve cohort repos
-in [experiment 1](experiment-log.md), which scored nothing
-([#116](https://github.com/gregoryfoster/skills/issues/116)).
+Without it a first curation has no before-state, so the gate cannot score it
+and `docs_orphaned` cannot trip: [experiment 1](experiment-log.md) scored nothing
+for exactly this reason (the section above).
 
 The row costs one command and lands in the same commit as the curation. Phase 7
 appends the after-row; **never rewrite the baseline row to match it** — the pair
