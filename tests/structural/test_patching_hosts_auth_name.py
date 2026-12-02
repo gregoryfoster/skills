@@ -302,20 +302,200 @@ def test_the_review_s_plain_values_read_as_written(argv):
         (
             ["app", "--auth", '"--password"', "zq9f1"],
             'app --auth "--password" <redacted>',
-            "app --auth <redacted> zq9f1",
+            "app --auth <redacted> <redacted>",
         ),
         (
             ["--password=", "--token", '"zq9f2 c"'],
             "--password=<redacted> --token <redacted>",
-            '--password=<redacted> "zq9f2 c"',
+            '--password=<redacted> "<redacted>"',
         ),
     ],
     ids=["auth-quoted-option", "password-spaced-option"],
 )
-def test_the_evidence_s_floor_eats_an_option_after_its_name(argv, live, quoted):
-    # CR 2158's patterns mask the word after --auth or password=, an option
-    # too, so the rule can't read it as a name: the base reads both alike.
-    # live_args and the backup log read it (CR 3265, CR 3272).
+def test_the_evidence_s_floor_hides_the_value_after_a_name_it_hides(argv, live, quoted):
+    # #731: CR 2158's patterns hide the word after --auth or password=, an
+    # option too, so the rule can't read it as a name, and its value showed.
+    # The floor now hides that value as well, a quoted one inside its
+    # quotes (CR 3365). live_args and the backup log
+    # read the name (CR 3265, CR 3272).
     [(lv, log, q)] = _readers([argv])
     assert lv == log == live
     assert q == quoted
+
+
+def _quoted(lines: list[str], timeout: int = 60, fn: str = "quote_line") -> list[str]:
+    """Each line as the evidence quotes it, quote_line alone (or fn)."""
+    probe = (SCRIPTS / "probe.sh").read_text()
+    body = (
+        f'set -euo pipefail; . "{SCRIPTS / "_probe-lib.sh"}"\n'
+        f"{_block(probe, 'MASK_V=', 'quote_line')}\n"
+        f'while IFS= read -r l; do {fn} q "$l"; printf "%s\\n" "$q"; done'
+    )
+    r = subprocess.run(
+        ["bash", "-c", body],
+        input="".join(f"{line}\n" for line in lines),
+        capture_output=True,
+        text=True,
+        env={**clean_env(), "LC_ALL": "C"},
+        check=True,
+        timeout=timeout,
+    )
+    out = r.stdout.splitlines()
+    assert len(out) == len(lines), r.stderr
+    return out
+
+
+# A word the floor hides that the rule reads as a secret's name, with no
+# value of its own, hides the value after it too (#731), whichever's it is.
+NAME_AFTER_FLOOR = [
+    # The next name isn't a plain word: the rule reads it (CR 3365).
+    (
+        'app --auth "--password" "--token" zq9f3',
+        'app --auth <redacted> "--token" <redacted>',
+    ),
+    ('app --auth "X-Api-Key:" zq9f4', "app --auth <redacted> <redacted>"),
+    (
+        "app -a '--redis-pass' 'zq9f5 c' --port 1",
+        "app -a <redacted> '<redacted>' --port 1",
+    ),
+    ("password= --token= zq9f6", "password=<redacted> <redacted>"),
+    # A quoted name ending in = opens a quote to token='s pattern, which
+    # then runs to the line's end (CR 3364): all of it hidden.
+    ('app --pass "--token=" zq9f6 --port 1', "app --pass <redacted>"),
+    ('app -a "--token" = zq9f7', "app -a <redacted> = <redacted>"),
+    ("token: --secret zq9f8", "token: <redacted> <redacted>"),
+    # An auth name's value only when it's a secret's (#730).
+    ('app --auth "--redis-auth" zq9f9', "app --auth <redacted> <redacted>"),
+    ('app --auth "--redis-auth" on', "app --auth <redacted> on"),
+    # A name with its value is the floor's value whole.
+    ('app --auth "--token=zq9f10" --port 1', "app --auth <redacted> --port 1"),
+]
+
+
+@pytest.mark.parametrize("line, quoted", NAME_AFTER_FLOOR)
+def test_a_name_the_floor_hides_hides_its_value_too(line, quoted):
+    [q] = _quoted([line])
+    assert q == quoted
+
+
+# A password that starts with a dash, read as the chosen form says (#731):
+# the floor keeps it whatever its words, so a password whose last word the
+# rule reads as a name (-secret, -x7-token, -hunter2Key) stays hidden, and
+# the word after it goes with it. "The floor's value can't be an option"
+# and "can't be a word the rule reads as a name" both showed these.
+DASHED_PASSWORDS = [
+    ('redis-cli -a "-secret"', "redis-cli -a <redacted>"),
+    ('redis-cli -a "-secret" ping', "redis-cli -a <redacted> <redacted>"),
+    ("redis-cli -a '-x7-token' ping", "redis-cli -a <redacted> <redacted>"),
+    ('app --auth "-hunter2Key"', "app --auth <redacted>"),
+    ('app --auth "-zq9d1"', "app --auth <redacted>"),
+    ("password= -masterauth", "password=<redacted>"),
+    # Unquoted after -a or --auth, an option the floor never took
+    # (-a --no-auth-warning), and the rule reads -secret as a name and
+    # hides the word after it: the password shows, at the base too. An
+    # accepted limitation.
+    ("redis-cli -a -secret ping", "redis-cli -a -secret <redacted>"),
+]
+
+
+@pytest.mark.parametrize("line, quoted", DASHED_PASSWORDS)
+def test_a_dashed_password_after_the_floor_s_name_reads_as_pinned(line, quoted):
+    [q] = _quoted([line])
+    assert q == quoted
+
+
+@pytest.mark.parametrize(
+    "line, quoted",
+    [
+        ('password="zq9o1 zq9o2', "password=<redacted>"),
+        ("redis-cli -a 'zq9o3 zq9o4", "redis-cli -a <redacted>"),
+        ('token: "zq9o5 zq9o6 # redis', "token: <redacted>"),
+    ],
+)
+def test_a_floor_value_whose_quote_stays_open_runs_to_the_line_s_end(line, quoted):
+    # CR 3364: a value's quote that doesn't close on its line took only its
+    # first word, and the rest showed.
+    [q] = _quoted([line])
+    assert q == quoted
+
+
+def test_a_line_of_dense_auth_pairs_is_quoted_in_linear_time():
+    # #731: 400 --auth pairs (4 KB) took about 35 s, each substitution
+    # scanning the line from its start. Bound: 10 s, under a test's load.
+    line = "ExecStart=/app" + " --auth on" * 400
+    [q] = _quoted([line], timeout=10)
+    assert q.startswith("ExecStart=/app --auth <redacted> --auth <redacted>")
+    assert q.endswith("...") and len(q) == 160
+
+
+def test_a_line_past_qs_max_is_not_quoted():
+    # #731: past QS_MAX (4,096 bytes) the line isn't quoted at all. A cut
+    # could close no quote it opened, and what isn't read isn't shown.
+    line = "ExecStart=/app" + " --auth on" * 4000 + " --password zq9q1"
+    [q] = _quoted([line], timeout=10)
+    assert q == f"<a line of {len(line)} bytes, not quoted>"
+
+
+# CR 3365: the word after a hidden name is hidden only when it's plain. A
+# name there (-a, password=, auth :, Authorization:, a pair's key) is left
+# to the floor and the rule, which hide its value as at the base.
+REVIEW_NAME_ROWS = [
+    ('--auth "--password" -a zq9r1', "--auth <redacted> -a <redacted>"),
+    ('redis-cli -a "-secret" -a zq9r2', "redis-cli -a <redacted> -a <redacted>"),
+    (
+        'secret: --Token password= "zq9r3 zq9r4"',
+        "secret: <redacted> password=<redacted>",
+    ),
+    (
+        'secret: --Token password="zq9r5 zq9r6"',
+        "secret: <redacted> password=<redacted>",
+    ),
+    (
+        'password = --token auth : "zq9r7 zq9r8"',
+        'password=<redacted> auth: "<redacted>"',
+    ),
+    (
+        'password = --token REDIS_PASS= "zq9r9 zq9r10"',
+        "password=<redacted> REDIS_PASS=<redacted>",
+    ),
+    (
+        '--auth "--password" Authorization: Bearer zq9r11',
+        "--auth <redacted> Authorization: Bearer <redacted>",
+    ),
+    (
+        'SECRET_KEY = \'X-Api-Key:\' "token":"zq9r12 zq9r13"',
+        'SECRET_KEY=<redacted> "token":"<redacted>"',
+    ),
+]
+
+
+@pytest.mark.parametrize("line, quoted", REVIEW_NAME_ROWS)
+def test_a_name_after_a_hidden_name_keeps_its_own_value_hidden(line, quoted):
+    [q] = _quoted([line])
+    assert q == quoted
+    assert "zq9" not in q
+
+
+def test_an_open_quote_s_other_quote_still_reads_as_closing():
+    # CR 3367, stet: the ' after "x y is kept, as the base keeps a quote a
+    # value closes, and the rule drops what follows it (<...>). Read as
+    # opening none, it let a glued "x"y' show the line after it.
+    [q] = _quoted(["password=\"zq9c1 zq9c2'"])
+    assert q == "password=<redacted> <...>"
+
+
+def test_the_floor_s_caret_is_the_line_s_start_not_the_scan_s():
+    # A match right after a quoted value isn't at the line's start
+    # (--auth "x y"-a z): the scan doesn't read -a as the floor's name
+    # there, as the base's scan from the line's start didn't.
+    [m] = _quoted(['--auth "x y"-a z'], fn="mask_secrets")
+    assert m == "--auth <redacted>-a z"
+
+
+def test_qs_max_is_counted_after_the_leading_space():
+    # 4,096 bytes are quoted, 4,097 aren't, leading spaces not counted.
+    at = "  x" + "y" * 4095
+    past = "x" + "y" * 4096
+    q_at, q_past = _quoted([at, past], timeout=30)
+    assert q_at == ("x" + "y" * 4095)[:157] + "..."
+    assert q_past == "<a line of 4097 bytes, not quoted>"
