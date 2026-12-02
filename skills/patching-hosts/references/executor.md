@@ -121,6 +121,11 @@ The knob's rebuild section ([knob.md](knob.md), #673) says how an executor moves
 
 `rebuild-sync none` runs nothing: it's the owner's claim that the host keeps no state beyond its repo, its image and its `rebuild-secret` files, never inferred. A section of the host's own without the line is `rebuild-incomplete`. It changes nothing for a declared `datastore`, which keeps its recovery point through `recovery-point.sh`; the sync is the host's own command, and may well start the backup unit a `backup` line names.
 
+**The daily report moves with the host** (#486, [report.md](report.md)). A host whose knob has a `report` line reports once a day, and the cohort's service plans nothing for one with no reading in 36 hours. So the executor carries it, whatever the knob's rebuild section says:
+- **In the rehearsal,** on `<name>-next`: run `install-report.sh --host <name>` from the checkout `rebuild-install` made, and copy the key file `read-knob.sh` prints as `report.key_file` from the old VM, with its mode and owner, as a `rebuild-secret` is copied. The key is minted for `<name>`, which the new VM becomes, so the same key serves.
+- **The timer stays off until the cutover renames the VM.** Before then, `<name>-next` would push under `<name>`'s key, and the service would take it as `<name>`'s reading.
+- **After the cutover:** `systemctl enable patching-hosts-report.timer`, then `systemctl start patching-hosts-report.service` as the move's last check. A non-zero exit stops the move, rather than the host going stale a day and a half later.
+
 ## What stays out of a plan or a standing approval
 
 - **Pruning:** `prune.sh` takes the owner's approval in the host's own session only. A removal is one-way.
