@@ -88,6 +88,7 @@ The primitives these scripts reach a host through:
   redis_conf UNIT           RC_* := what a Redis unit's file, read as root,
                             and its own arguments set: port, bind, socket,
                             logfile, dir, dbfilename, save, appendonly,
+                            appenddirname, appendfilename,
                             whether an aclfile or a user line sets the users
                             (RC_ACL_WHY says which), and whether an include
                             is there
@@ -95,6 +96,15 @@ The primitives these scripts reach a host through:
                             redis_conf read (-s, or -h and -p), RA_PORT its
                             port; with tcp, its port over a socket unless 0
   redis_persistence VAR     aof, rdb, none or unknown, from redis_conf
+  aof_base VAR              "<file> <seq>", the AOF manifest's base, read as
+                            root from redis_conf's place, or unknown, with
+                            AB_WHY (#733)
+  aof_base_recorded VAR REC UNIT
+                            a recovery point's aof-base line's rest for
+                            UNIT, or empty
+  aof_compare BEFORE AFTER WHEN
+                            AC_OK (1, or "" unread), AC_MOVED (1, 0 or "")
+                            and AC_WHY: whether the base moved since WHEN
   hold_group_versions VAR SIM
                             "<pkg>=<version>" for each pending package a hold
                             group takes, from apt-get -s dist-upgrade's SIM
@@ -2318,7 +2328,7 @@ redis_engine() {  # <unit>
 #   says where the first one is, and RC_READ is 0 where the unit names a
 #   file root couldn't read. An included file isn't read.
 RC_CONF="" RC_PORT="" RC_BIND="" RC_SOCK="" RC_LOGFILE="" RC_DIR="" RC_DBFILENAME=""
-RC_SAVE="" RC_AOF="" RC_ACL=0 RC_ACL_WHY="" RC_INCLUDE=0 RC_INCLUDE_IN="" RC_READ=1
+RC_SAVE="" RC_AOF="" RC_AOFDIR="" RC_AOFNAME="" RC_ACL=0 RC_ACL_WHY="" RC_INCLUDE=0 RC_INCLUDE_IN="" RC_READ=1
 _RC_ACLFILE=0 _RC_USER_IN=""
 # unit_show sets them by name.
 U_ExecStart="" U_MainPID=""
@@ -2343,6 +2353,8 @@ _rc_set() {  # <key> <value> <where it's set, for a message>
     [Ss][Aa][Vv][Ee]) if [ -n "$_rs" ]; then RC_SAVE=on; else RC_SAVE=off; fi ;;
     [Aa][Pp][Pp][Ee][Nn][Dd][Oo][Nn][Ll][Yy])
       case $_rs in [Yy][Ee][Ss]) RC_AOF=yes ;; *) RC_AOF=no ;; esac ;;
+    [Aa][Pp][Pp][Ee][Nn][Dd][Dd][Ii][Rr][Nn][Aa][Mm][Ee]) RC_AOFDIR=$_rs ;;
+    [Aa][Pp][Pp][Ee][Nn][Dd][Ff][Ii][Ll][Ee][Nn][Aa][Mm][Ee]) RC_AOFNAME=$_rs ;;
     [Aa][Cc][Ll][Ff][Ii][Ll][Ee]) RC_ACL=1 _RC_ACLFILE=1 ;;
     [Uu][Ss][Ee][Rr]) RC_ACL=1 _RC_USER_IN=${_RC_USER_IN:-$3} ;;
     [Ii][Nn][Cc][Ll][Uu][Dd][Ee]) RC_INCLUDE=1 RC_INCLUDE_IN=${RC_INCLUDE_IN:-$3} ;;
@@ -2352,7 +2364,7 @@ redis_conf() {  # <unit>
   local _rf_t="" _rf_w _rf_l _rf_k _rf_v _rf_i
   local -a _rf_a=()
   RC_CONF="" RC_PORT="" RC_BIND="" RC_SOCK="" RC_LOGFILE="" RC_DIR=""
-  RC_DBFILENAME=dump.rdb RC_SAVE=on RC_AOF=no RC_ACL=0 RC_ACL_WHY="" RC_INCLUDE=0 RC_INCLUDE_IN="" RC_READ=1
+  RC_DBFILENAME=dump.rdb RC_SAVE=on RC_AOF=no RC_AOFDIR=appendonlydir RC_AOFNAME=appendonly.aof RC_ACL=0 RC_ACL_WHY="" RC_INCLUDE=0 RC_INCLUDE_IN="" RC_READ=1
   _RC_ACLFILE=0 _RC_USER_IN=""
   if redis_engine "$1"; then
     _rf_t=${U_ExecStart#*argv[]=}
@@ -2374,7 +2386,7 @@ redis_conf() {  # <unit>
   for ((_rf_i = 0; _rf_i < ${#_rf_a[@]}; _rf_i++)); do
     _rf_w=${_rf_a[_rf_i]}
     case $_rf_w in
-      --port | --bind | --unixsocket | --logfile | --dir | --dbfilename | --save | --appendonly | --aclfile | --user | --include)
+      --port | --bind | --unixsocket | --logfile | --dir | --dbfilename | --save | --appendonly | --appenddirname | --appendfilename | --aclfile | --user | --include)
         # An empty argument (--save "") reads as none at all: the next
         # word is then another option, not its value.
         _rf_v=${_rf_a[_rf_i + 1]:-}
@@ -2425,6 +2437,100 @@ redis_persistence() {  # <var>
     _rp=rdb
   fi
   printf -v "$1" '%s' "$_rp"
+}
+
+# The AOF's base, from its manifest (#733): under multi-part AOF (7.0 and
+# later, Valkey's too) <dir>/<appenddirname>/<appendfilename>.manifest names
+# it as file <name> seq <n> type b. A rewrite writes the next seq's base,
+# and a restart, clean or killed, keeps it, as does Valkey 7.2 starting on
+# 7.0's AOF; an old single-file AOF becomes base appendonly.aof seq 1 at its
+# first start (all measured on noble's 7.0 and Valkey 7.2). So a moved base
+# is a rewrite, whichever process did it: INFO's aof_rewrites resets with the
+# process. Read as root, with no login, after redis_conf. A name the
+# manifest quotes, or anything but one base, reads unknown.
+AB_WHY=""
+aof_base() {  # <var>
+  local _ab_d=$RC_AOFDIR _ab_m _ab_t _ab_i _ab_f _ab_s _ab_y _ab_n=0 _ab_r=""
+  local -a _ab_w=()
+  AB_WHY=""
+  case $_ab_d in
+    /*) ;;
+    *) case $RC_DIR in /*) _ab_d=$RC_DIR/$_ab_d ;; *) _ab_d="" ;; esac ;;
+  esac
+  if [ -z "$_ab_d" ]; then
+    AB_WHY="its file sets no absolute dir, so its AOF's manifest can't be found"
+  else
+    _ab_m=$_ab_d/$RC_AOFNAME.manifest
+    capture _ab_t as_root cat -- "$P_ROOT$_ab_m"
+    if [ "$CAP_RC" -ne 0 ]; then
+      AB_WHY="$_ab_m couldn't be read as root"
+    else
+      while read -r -a _ab_w; do
+        case ${_ab_w[0]:-} in '' | '#'*) continue ;; esac
+        _ab_f="" _ab_s="" _ab_y=""
+        for ((_ab_i = 0; _ab_i + 1 < ${#_ab_w[@]}; _ab_i += 2)); do
+          case ${_ab_w[_ab_i]} in
+            file) _ab_f=${_ab_w[_ab_i + 1]} ;;
+            seq) _ab_s=${_ab_w[_ab_i + 1]} ;;
+            type) _ab_y=${_ab_w[_ab_i + 1]} ;;
+          esac
+        done
+        [ "$_ab_y" = b ] || continue
+        _ab_n=$((_ab_n + 1))
+        case $_ab_f in
+          '' | *[\"\'\\]*) _ab_r="" ;;
+          *) if is_int "$_ab_s"; then _ab_r="$_ab_f $_ab_s"; else _ab_r=""; fi ;;
+        esac
+      done <<<"$_ab_t"
+      if [ "$_ab_n" -ne 1 ]; then
+        AB_WHY="$_ab_m names $_ab_n bases, not one"
+      elif [ -z "$_ab_r" ]; then
+        AB_WHY="$_ab_m's base line isn't one this reads (a quoted name, or no seq)"
+      fi
+    fi
+  fi
+  [ -z "$AB_WHY" ] || _ab_r=unknown
+  printf -v "$1" '%s' "$_ab_r"
+}
+
+# A recovery point's aof-base line for a unit: "<file> <seq>", unknown, or
+# empty where it holds none.
+aof_base_recorded() {  # <var> <record text> <unit>
+  local _ar_k _ar_e _ar_u _ar_r _ar_p=""
+  while read -r _ar_k _ar_e _ar_u _ar_r; do
+    [ "$_ar_k $_ar_e" = "aof-base redis" ] || continue
+    unit_name _ar_u "$_ar_u"
+    if [ "$_ar_u" = "$3" ]; then _ar_p=$_ar_r; fi
+  done <<<"$2"
+  printf -v "$1" '%s' "$_ar_p"
+}
+
+# Whether the base moved since WHEN ("at the recovery point", "before the
+# step"). A move isn't a loss, so never AC_OK 0: it says the AOF was
+# rewritten, so an in-place engine rollback that needs the old base is over
+# (7.0 can't load Valkey 7.2's rewritten base: RDB format version 11).
+AC_OK="" AC_MOVED="" AC_WHY=""
+aof_compare() {  # <before> <after> <when>
+  local _ac_bf _ac_bs _ac_af _ac_as
+  AC_OK="" AC_MOVED="" AC_WHY=""
+  if [ "$1" = unknown ] || [ -z "$1" ]; then
+    AC_WHY="its AOF's base couldn't be read $3, so whether it moved can't be said"
+    return 0
+  fi
+  if [ "$2" = unknown ] || [ -z "$2" ]; then
+    AC_WHY="its AOF's base couldn't be read now${AB_WHY:+: $AB_WHY}"
+    return 0
+  fi
+  read -r _ac_bf _ac_bs <<<"$1"
+  read -r _ac_af _ac_as <<<"$2"
+  AC_OK=1
+  if [ "$1" = "$2" ]; then
+    AC_MOVED=0
+    AC_WHY="its AOF's base didn't move: $_ac_af (seq $_ac_as), as $3, so the AOF wasn't rewritten since"
+  else
+    AC_MOVED=1
+    AC_WHY="its AOF's base moved from $_ac_bf (seq $_ac_bs) $3 to $_ac_af (seq $_ac_as): the AOF was rewritten since, whichever process did it, so an in-place engine rollback that needs the old base is over"
+  fi
 }
 
 # The origins that are Ubuntu's or Canonical's own: they need no knob

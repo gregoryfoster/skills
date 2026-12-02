@@ -503,9 +503,11 @@ def test_the_record_says_how_each_redis_persists(tmp_path, conf, persistence):
     # staged as the AOF's base.
     host = _redis(_ready(Host(tmp_path)), conf=conf)
     out = host.recover()
-    assert out["gate"]["redis_persistence"] == [
-        {"unit": "redis-server.service", "persistence": persistence}
-    ]
+    [g] = out["gate"]["redis_persistence"]
+    assert (g["unit"], g["persistence"]) == ("redis-server.service", persistence)
+    # Under appendonly yes, the AOF's base too (#733): here its file sets no
+    # dir, so it reads unknown.
+    assert ("aof_base" in g) == (persistence == "aof")
     assert f"persistence redis redis-server.service {persistence}\n" in host.record(
         "recovery-point"
     )

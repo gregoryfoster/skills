@@ -1621,6 +1621,9 @@ gate_recovery() {
           ?*:aof | ?*:rdb | ?*:none | ?*:unknown) ;;
           *) kind=bad ;;
         esac ;;
+      # The AOF manifest's base, for the check after a restart (#733).
+      aof-base:redis)
+        [[ $unit:$rest =~ ^[^:]+:(unknown|[^[:space:]]+\ [0-9]+)$ ]] || kind=bad ;;
       # A backup line names its unit and each datastore unit it covered, or
       # <unit>:<db> for each database it covered of one (#480).
       backup:*)
@@ -2907,10 +2910,14 @@ held_installed() {  # <packages>...
 
 # Each Redis datastore's start, before a held step, so a restart the step
 # caused (noble's redis-server postinst restarts it) is checked from its own
-# log after it, as --post-boot checks one after a boot (#380).
-RD_UNITS=() RD_ENTER=()
+# log after it, as --post-boot checks one after a boot (#380). Under
+# appendonly yes, its AOF manifest's base too, read here, just before the
+# step, rather than from the recovery point's record: the step may run before
+# or after the recovery point, and what the step moved is the change from
+# this reading, not from one taken earlier (#733).
+RD_UNITS=() RD_ENTER=() RD_AOF=()
 redis_mark() {
-  local r u t
+  local r u t b p
   local -a f=()
   for r in ${KNOB_DATASTORE[@]+"${KNOB_DATASTORE[@]}"}; do
     IFS=$KNOB_US read -r -a f <<<"$r"
@@ -2918,12 +2925,16 @@ redis_mark() {
     unit_name u "${f[1]}"
     t="?"
     if unit_show "$u" ActiveEnterTimestamp; then t=$U_ActiveEnterTimestamp; fi
-    RD_UNITS+=("$u") RD_ENTER+=("$t")
+    redis_conf "$u"
+    redis_persistence p
+    b=""
+    if [ "$p" = aof ]; then aof_base b; fi
+    RD_UNITS+=("$u") RD_ENTER+=("$t") RD_AOF+=("$b")
   done
 }
 
 redis_after() {
-  local i u a="" e n t
+  local i u a="" e n t b
   for i in ${RD_UNITS[@]+"${!RD_UNITS[@]}"}; do
     u=${RD_UNITS[$i]}
     e=""
@@ -2958,6 +2969,19 @@ redis_after() {
     jaddb e ok "$RL_OK"
     jaddn e attempts "$n"
     jadds e evidence "$RL_WHY"
+    # redis_restart_check read its file again: a base read before the step
+    # is read again now.
+    if [ -n "${RD_AOF[$i]}" ]; then
+      aof_base b
+      jadds e aof_base_before "${RD_AOF[$i]}"
+      jadds e aof_base_after "$b"
+      aof_compare "${RD_AOF[$i]}" "$b" "before the step"
+      if [ "$AC_MOVED" = 1 ]; then
+        NEXT+=("$u restarted in this step, and $AC_WHY.")
+      elif [ -z "$AC_OK" ]; then
+        NEXT+=("$u restarted in this step, and $AC_WHY: read its AOF manifest's base line by hand (file <name> seq <n> type b) against the recovery point's aof-base line.")
+      fi
+    fi
     jpush a "{$e}"
     if [ "$RL_OK" = 0 ]; then
       fail "$u after the step: $RL_WHY"

@@ -97,7 +97,9 @@ def test_the_manifest_is_found_by_the_files_appenddirname_and_appendfilename(
 
 
 def test_the_units_own_arguments_set_the_manifests_place_over_the_file(tmp_path):
-    host, data = _recovering(tmp_path, "", _manifest(4, "own.aof"), "own")
+    host, data = _recovering(tmp_path, "", None)
+    (data / "own").mkdir()
+    (data / "own" / "own.aof.manifest").write_text(_manifest(4, "own.aof"))
     conf = host.tmp / "redis.conf"
     conf.write_text(f"appendonly yes\ndir {data}\nappenddirname elsewhere\n")
     host.cases["systemctl"] = [c for c in host.cases["systemctl"] if UNIT not in c[0]]
@@ -143,7 +145,7 @@ def test_a_datastore_under_appendonly_no_gets_no_aof_base_line(tmp_path):
     out = host.recover()
     assert "aof-base" not in host.record("recovery-point")
     [g] = out["gate"]["redis_persistence"]
-    assert g["aof_base"] is None
+    assert "aof_base" not in g
 
 
 # --- after the boot ---------------------------------------------------------
