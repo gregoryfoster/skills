@@ -18,6 +18,8 @@ of the contract has a case that holds it:
 - Tailscale: null with no binary; otherwise systemctl's stdout as printed,
   Version and BackendState at the top, Self's HostName, DNSName (its dot
   dropped) and first IPv4, never a peer's; a key read twice is null;
+- another program's read is bounded: a tailscale or a runtime's binary
+  that blocks is a failed read, its fields null (CR 3326);
 - runtimes in #486's 11-13 read order, each origin from the index that lists
   the installed version, dpkg where none does, unlabeled with no o=, and
   binary for one no package owns.
@@ -645,6 +647,44 @@ def test_a_binary_version_the_grammar_refuses_is_null_with_its_origin(tmp_path):
     out, _ = _json(tmp_path, "rp_runtimes", stubs=stubs)
     assert out["node"] == {"version": None, "origin": "binary"}
     assert out["php"] is None
+
+
+# timeout -k K N CMD..., as coreutils' behaves for one process: macOS has
+# none, so the rig brings its own. The stubs exec, so the kill reaches the
+# process that blocks.
+TIMEOUT = """shift 2; n=$1; shift
+"$@" & p=$!
+( sleep "$n"; kill -TERM "$p" 2>/dev/null ) >/dev/null 2>&1 & w=$!
+rc=0; wait "$p" || rc=$?
+kill "$w" 2>/dev/null
+[ "$rc" -ne 143 ] || exit 124
+exit "$rc"
+"""
+
+
+def test_a_tailscale_that_blocks_is_a_failed_read(tmp_path):
+    stubs = {
+        "timeout": TIMEOUT,
+        "systemctl": "case $1 in is-enabled) echo enabled ;; is-active) echo active ;; esac",
+        "tailscale": "exec sleep 60",
+    }
+    t = time.monotonic()
+    out, _ = _json(tmp_path, "RP_READ_TIMEOUT=1; rp_tailscale", stubs=stubs)
+    assert time.monotonic() - t < 30
+    assert out["tailscaled_active"] == "active"
+    assert out["version"] is None and out["dns_name"] is None
+
+
+def test_a_runtime_binary_that_blocks_has_no_version(tmp_path):
+    stubs = {
+        "timeout": TIMEOUT,
+        "dpkg-query": "exit 1",
+        "node": "exec sleep 60",
+    }
+    t = time.monotonic()
+    out, _ = _json(tmp_path, "RP_READ_TIMEOUT=1; rp_runtimes", stubs=stubs)
+    assert time.monotonic() - t < 30
+    assert out["node"] == {"version": None, "origin": "binary"}
 
 
 def test_a_policy_that_cant_be_read_is_a_failed_read_never_a_guess(tmp_path):

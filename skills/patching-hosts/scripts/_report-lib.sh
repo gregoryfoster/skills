@@ -468,6 +468,19 @@ rp_body() {  # <var>
 
 # --- the reporter's own reads -------------------------------------------------
 
+# Another program's read, bounded (CR 3326): a wedged tailscaled, or a
+# binary that blocks, would otherwise hold the oneshot to its 15-minute
+# limit, and nothing would be sent. A read that runs out fails, as any
+# failed read does: its fields are null. Unbounded where there's no timeout.
+RP_READ_TIMEOUT=20
+rp_bounded() {  # <command> [args...]
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -k 2 "$RP_READ_TIMEOUT" "$@"
+  else
+    "$@"
+  fi
+}
+
 # tailscale status --json's top-level Version and BackendState, and Self's
 # HostName, DNSName and first IPv4, by a bounded reader: a key read twice,
 # or a string with an escape, reads as nothing, never a guess. Prints
@@ -525,7 +538,7 @@ rp_tailscale() {  # <var>
   _en=$(systemctl is-enabled tailscaled 2>/dev/null) || true
   _ac=$(systemctl is-active tailscaled 2>/dev/null) || true
   _en=${_en%%$'\n'*} _ac=${_ac%%$'\n'*}
-  if _out=$(tailscale status --json --peers=false 2>/dev/null); then
+  if _out=$(rp_bounded tailscale status --json --peers=false 2>/dev/null); then
     _out=$(printf '%s\n' "$_out" | awk "$RP_TS_AWK") || _out=""
     while IFS=$'\t' read -r _k _w; do
       case $_k in
@@ -719,15 +732,15 @@ rp_origin() {  # <var> <package>
 # A runtime's binary's own version, by its known first line: php --version
 # and openssl version print a word, then the version; nginx -v prints
 # "nginx version: nginx/<v>"; node --version prints v<v>. Taken whole or
-# not at all.
+# not at all, and bounded: a binary that blocks reads as no version.
 rp_binary_version() {  # <var> <runtime> <binary path>
   local _o="" _a _b _c
   printf -v "$1" '%s' ""
   case $2 in
-    php) _o=$("$3" --version 2>/dev/null) || _o="" ;;
-    nginx) _o=$("$3" -v 2>&1) || _o="" ;;
-    openssl) _o=$("$3" version 2>/dev/null) || _o="" ;;
-    node) _o=$("$3" --version 2>/dev/null) || _o="" ;;
+    php) _o=$(rp_bounded "$3" --version 2>/dev/null) || _o="" ;;
+    nginx) _o=$(rp_bounded "$3" -v 2>&1) || _o="" ;;
+    openssl) _o=$(rp_bounded "$3" version 2>/dev/null) || _o="" ;;
+    node) _o=$(rp_bounded "$3" --version 2>/dev/null) || _o="" ;;
   esac
   _o=${_o%%$'\n'*}
   read -r _a _b _c _ <<<"$_o" || true
