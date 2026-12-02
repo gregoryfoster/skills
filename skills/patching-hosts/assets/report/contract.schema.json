@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/gregoryfoster/skills/skills/patching-hosts/assets/report/contract.schema.json",
+  "title": "patching-hosts daily report, schema 1",
+  "description": "The reporter's copy of the inventory service's contract for one reading (gregoryfoster/skills#486: issuecomment-7314948327, confirmed with additions in -7315482995, live in -7326789228). The service's model is the authority; this schema copies its table, and the fixtures beside it pass or fail it as the service's test does.",
+  "$comment": "What JSON Schema can't say, and the contract test checks: the body is at most 262,144 bytes; no number is NaN or an infinity, and the body parses strictly; read_at is ISO 8601 with an offset, and the service also refuses one more than 5 minutes ahead of its own clock; an int is never a float (1.0) or a string ('1'), which type: integer already refuses for strings and the test refuses for 1.0; vm equals the host in the push URL, and the key must be that host's (403).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "vm", "read_at", "hostname", "image_conf", "tailscale", "probe", "disk_gc"],
+  "properties": {
+    "schema": {"const": 1},
+    "vm": {"$ref": "#/$defs/str"},
+    "read_at": {"$ref": "#/$defs/iso8601"},
+    "hostname": {"$ref": "#/$defs/str"},
+    "image_conf": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "created": {"$ref": "#/$defs/strn"},
+        "revision": {"$ref": "#/$defs/strn"},
+        "version": {"$ref": "#/$defs/strn"},
+        "source": {"$ref": "#/$defs/strn"},
+        "ref_name": {"$ref": "#/$defs/strn"}
+      }
+    },
+    "tailscale": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "tailscaled_enabled": {"$ref": "#/$defs/strn"},
+        "tailscaled_active": {"$ref": "#/$defs/strn"},
+        "version": {"$ref": "#/$defs/strn"},
+        "backend_state": {"$ref": "#/$defs/strn"},
+        "host_name": {"$ref": "#/$defs/strn"},
+        "dns_name": {"$ref": "#/$defs/strn"},
+        "ipv4": {"$ref": "#/$defs/strn"}
+      }
+    },
+    "probe": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "probe": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "version": {"type": ["integer", "null"]},
+            "privilege": {"$ref": "#/$defs/strn"},
+            "live": {"type": ["boolean", "null"]},
+            "skill": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["commit", "dirty"],
+              "properties": {
+                "commit": {
+                  "type": ["string", "null"],
+                  "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                },
+                "dirty": {"type": ["boolean", "null"]}
+              }
+            }
+          }
+        },
+        "profile": {"$ref": "#/$defs/strn"},
+        "generation": {"$ref": "#/$defs/strn"},
+        "markers": {
+          "type": ["object", "null"],
+          "maxProperties": 64,
+          "propertyNames": {"maxLength": 256, "pattern": "^[^\\u0000]*$"},
+          "additionalProperties": {
+            "anyOf": [
+              {"$ref": "#/$defs/str"},
+              {"type": ["boolean", "integer", "number", "null"]}
+            ]
+          }
+        },
+        "pending": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["packages", "reboot_required"],
+          "properties": {
+            "packages": {
+              "type": ["object", "null"],
+              "additionalProperties": false,
+              "required": ["security", "updates", "esm", "third_party", "ubuntu_other"],
+              "properties": {
+                "security": {"$ref": "#/$defs/names"},
+                "updates": {"$ref": "#/$defs/names"},
+                "esm": {"$ref": "#/$defs/names"},
+                "third_party": {"$ref": "#/$defs/names"},
+                "ubuntu_other": {"$ref": "#/$defs/names"}
+              }
+            },
+            "reboot_required": {"type": ["boolean", "null"]},
+            "candidates": {
+              "type": ["array", "null"],
+              "maxItems": 2048,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "version", "class"],
+                "properties": {
+                  "name": {"$ref": "#/$defs/name"},
+                  "version": {"$ref": "#/$defs/version"},
+                  "class": {"$ref": "#/$defs/class"}
+                }
+              }
+            },
+            "maps": {
+              "type": ["array", "null"],
+              "maxItems": 256,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["unit", "packages"],
+                "properties": {
+                  "unit": {"$ref": "#/$defs/unit"},
+                  "packages": {"$ref": "#/$defs/names"}
+                }
+              }
+            },
+            "pid1_deleted_maps": {"type": ["integer", "null"], "minimum": 0},
+            "lists_refreshed": {"type": ["boolean", "null"]}
+          }
+        }
+      }
+    },
+    "disk_gc": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "version": {"$ref": "#/$defs/strn"},
+        "held_since": {
+          "anyOf": [{"$ref": "#/$defs/iso8601"}, {"type": "null"}]
+        },
+        "alert_at": {"type": ["integer", "null"]},
+        "clear_at": {"type": ["integer", "null"]}
+      }
+    },
+    "disk": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "size_bytes": {"type": ["integer", "null"]},
+        "used_bytes": {"type": ["integer", "null"]}
+      }
+    },
+    "runtimes": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["php", "nginx", "openssl", "node"],
+      "properties": {
+        "php": {"$ref": "#/$defs/runtime"},
+        "nginx": {"$ref": "#/$defs/runtime"},
+        "openssl": {"$ref": "#/$defs/runtime"},
+        "node": {"$ref": "#/$defs/runtime"}
+      }
+    }
+  },
+  "$defs": {
+    "str": {"type": "string", "maxLength": 256, "pattern": "^[^\\u0000]*$"},
+    "strn": {"anyOf": [{"$ref": "#/$defs/str"}, {"type": "null"}]},
+    "iso8601": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "name": {"type": "string", "maxLength": 128, "pattern": "^[a-z0-9][a-z0-9+.-]*(:[a-z0-9-]+)?$"},
+    "names": {"type": "array", "maxItems": 2048, "items": {"$ref": "#/$defs/name"}},
+    "version": {"type": "string", "maxLength": 256, "pattern": "^[0-9][A-Za-z0-9.+~:_-]*$"},
+    "class": {
+      "type": "string",
+      "pattern": "^(security|updates|esm|ubuntu-other|third-party:[A-Za-z0-9._+-]{1,64})$"
+    },
+    "unit": {"type": "string", "maxLength": 256, "pattern": "^[A-Za-z0-9][A-Za-z0-9@._:-]*$"},
+    "runtime": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["version", "origin"],
+      "properties": {
+        "version": {"anyOf": [{"$ref": "#/$defs/version"}, {"type": "null"}]},
+        "origin": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9]([A-Za-z0-9 ._+-]*[A-Za-z0-9._+-])?$"
+        }
+      }
+    }
+  }
+}
