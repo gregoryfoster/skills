@@ -88,6 +88,20 @@ def test_the_install_never_enables_starts_or_stops_a_unit():
     assert enables == ["systemctl enable --now patching-hosts-report.timer"]
 
 
+def test_every_doc_that_turns_the_timer_on_starts_it_too():
+    # A plain enable waits for the next boot: a cutover that renames the VM
+    # without one would send the manual start's reading, then none (CR 3325).
+    docs = [SKILL / "SKILL.md", *sorted((SKILL / "references").rglob("*.md"))]
+    found = []
+    for doc in docs:
+        for m in re.finditer(
+            r"systemctl enable[^`]*patching-hosts-report\.timer", doc.read_text()
+        ):
+            found.append((doc.name, m.group(0)))
+    assert found, "no doc turns the report's timer on"
+    assert all("--now" in cmd for _, cmd in found), found
+
+
 def _install_at(tmp_path, knob):
     knob.parent.mkdir(parents=True)
     knob.write_text(KNOB)
