@@ -2479,7 +2479,7 @@ aof_base() {  # <var>
         _ab_n=$((_ab_n + 1))
         case $_ab_f in
           '' | *[\"\'\\]*) _ab_r="" ;;
-          *) if is_int "$_ab_s"; then _ab_r="$_ab_f $_ab_s"; else _ab_r=""; fi ;;
+          *) if [[ $_ab_s =~ ^[0-9]+$ ]]; then _ab_r="$_ab_f $_ab_s"; else _ab_r=""; fi ;;
         esac
       done <<<"$_ab_t"
       if [ "$_ab_n" -ne 1 ]; then

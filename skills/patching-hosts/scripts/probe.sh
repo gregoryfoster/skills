@@ -6215,7 +6215,7 @@ check_redis() {
 # rewrite loses nothing. One whose file says appendonly no, and whose record
 # holds no base, gets none.
 check_redis_aof() {
-  local r u p rd="" rec="" read=0 before="" now
+  local r u p rd="" rec="" rec_read=0 before="" now
   local -a f=()
   for r in ${KNOB_DATASTORE[@]+"${KNOB_DATASTORE[@]}"}; do
     IFS=$KNOB_US read -r -a f <<<"$r"
@@ -6228,8 +6228,8 @@ check_redis_aof() {
         check "redis-aof:$u" "" "its AOF's base needs a running system, read as root"
       continue
     fi
-    if [ "$read" -eq 0 ]; then
-      read=1
+    if [ "$rec_read" -eq 0 ]; then
+      rec_read=1
       post_run_dir rd
       if [ -n "$rd" ]; then
         capture rec as_root cat "$P_ROOT$rd/recovery-point"
@@ -6246,7 +6246,7 @@ check_redis_aof() {
     elif [ -z "$rec" ]; then
       check "redis-aof:$u" "" "$rd/recovery-point couldn't be read as root"
     elif [ -z "$before" ]; then
-      check "redis-aof:$u" "" "$rd/recovery-point holds no AOF base of it: it's older than #733, or it didn't run appendonly yes then"
+      check "redis-aof:$u" "" "$rd/recovery-point holds no AOF base of it: it's older than #733, it didn't run appendonly yes then, or its persistence read unknown then (an include line, or a file root couldn't read), so its base wasn't read"
     elif [ "$before" = unknown ]; then
       check "redis-aof:$u" "" "the recovery point couldn't read its AOF's base, so whether it moved can't be said"
     else

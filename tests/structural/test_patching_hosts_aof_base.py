@@ -123,8 +123,10 @@ def test_the_units_own_arguments_set_the_manifests_place_over_the_file(tmp_path)
         (None, False),
         ("file appendonly.aof.1.incr.aof seq 1 type i\n", False),
         (_manifest(3), True),
+        # A seq apply.sh's gate wouldn't read back (CR 3417).
+        ("file a.base.rdb seq -3 type b\n", False),
     ],
-    ids=["no-manifest", "no-base", "relative-dir"],
+    ids=["no-manifest", "no-base", "relative-dir", "negative-seq"],
 )
 def test_a_base_it_cant_read_is_recorded_as_unknown(tmp_path, manifest, relative):
     host, data = _recovering(tmp_path, "", manifest)
