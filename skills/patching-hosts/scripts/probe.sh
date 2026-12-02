@@ -5169,9 +5169,11 @@ word_ere() {  # <var> <ere>: VAR := an ERE matching <ere> only where it begins a
 # --auth's value, a URL's user, and a name that starts with a secret's word.
 # A word of its own it hides that the rule reads as a secret's name, with
 # no value of its own (--auth "--password" x, --password= --token "x y"),
-# hides the value after it too (#731): the rule can't read a name the
-# floor hid, and that value is the one or the other's. So a password that
-# starts with a dash (-a "-secret" ping) stays hidden, with the word after.
+# hides the value after it too (#731), when that's a plain word: the rule
+# can't read a name the floor hid, and that value is the one or the
+# other's. So a password that starts with a dash (-a "-secret" ping) stays
+# hidden, with the word after. A word after it that may be a name (-a,
+# password=, Authorization:) is left to the floor and the rule (CR 3365).
 MASK_V="(\"[^\"]*\"|'[^']*'|\"[^\"]*\$|'[^']*\$|[^[:space:]<][^[:space:]]*)"
 MASK_RE=(
   '([A-Za-z][A-Za-z0-9+.-]*://)[^/@[:space:]<][^/@[:space:]]*@'
@@ -5193,6 +5195,21 @@ mask_name() {  # <word the floor hid> <the value after it>: 0 when the word is a
   # An auth name's only when the value is a secret's (#730).
   if [ "$_mr" -eq 2 ]; then secret_next "$2" || return 1; return 0; fi
   return "$_mr"
+}
+MASK_PLAIN_RE='^[A-Za-z0-9][A-Za-z0-9_.@%+/~-]*$'
+MASK_PLAIN_Q_RE='^[A-Za-z0-9_.@%+/~ -]*$'
+mask_plain() {  # <word>: 0 when it's a value no reading takes for a name, and holds no quote, = or :
+  local _mp_w=$1 _mp_r=0
+  case $_mp_w in
+    \"*\" | \'*\')
+      _mp_w=${_mp_w:1:$((${#_mp_w} - 2))}
+      [[ $_mp_w =~ $MASK_PLAIN_Q_RE ]] || return 1
+      case $_mp_w in -* | *" -"*) return 1 ;; esac ;;
+    *) [[ $_mp_w =~ $MASK_PLAIN_RE ]] || return 1 ;;
+  esac
+  [[ $_mp_w =~ (password|passwd|secret|token|api_?key|auth_?key) ]] && return 1
+  ql_secret_name "$_mp_w" || _mp_r=$?
+  [ "$_mp_r" -eq 1 ]
 }
 mask_secrets() {  # <var> <text>
   local _ms=$2 _mi _nc=0 _mv _mq _mo _mr _mp _ma _mm _mg _mh _mn _mx _mz
@@ -5221,7 +5238,17 @@ mask_secrets() {  # <var> <text>
         while [[ $_ma =~ $MASK_NEXT ]]; do
           _mn=${BASH_REMATCH[0]} _mx=${BASH_REMATCH[3]} _mz=${BASH_REMATCH[1]}
           mask_name "$_mv" "$_mx" || break
-          _mh+="$_mz<redacted>" _mv=$_mx _ma=${_ma:${#_mn}}
+          # Only a plain word: one the rule could read as a name, or that
+          # moves its quotes, is left to the scan and the rule, as before.
+          mask_plain "$_mx" || break
+          case ${_ma:${#_mn}:1} in "" | [[:space:]]) ;; *) break ;; esac
+          # Its quotes stay, so the rule pairs the line's quotes after it
+          # as it did before.
+          case $_mx in
+            [\"\']*) _mh+="$_mz${_mx:0:1}<redacted>${_mx:0:1}" ;;
+            *) _mh+="$_mz<redacted>" ;;
+          esac
+          _mv=$_mx _ma=${_ma:${#_mn}}
         done
       fi
       # A value, the last group, keeps a quote it closes but didn't open
