@@ -308,3 +308,167 @@ class TestTheWarrantStaysALineWarrant:
         assert r.returncode == 0
         assert "The index warrant:" in r.stdout, r.stdout
         assert "    index      " in r.stdout, r.stdout
+
+
+# --- #338 point 2: a description reworded after content moved into its doc --
+# A demotion moves a section into the doc an index line already links, and the
+# line then under-describes it. Rewording the description loses the old line,
+# and the extension check cannot hold: words changed. The reword holds when the
+# doc the line links received relocated lines in this same run — which this
+# script already knows — and the line is new, keeps every atom, and adds no
+# link and no atom that was not relocated into the doc it links.
+CONTRACT = "[docs/CONTRACT.md](docs/CONTRACT.md)"
+INDEX_LINE = f"- {CONTRACT} — the issuer contract's shape"
+REWORDED = f"- {CONTRACT} — the issuer contract: signing and retry rules"
+REWORD_ENTRY = f"index :: - {CONTRACT} — the issuer contract's shape"
+MOVED = (
+    "The issuer signs every `content.replicate` event before publishing.",
+    "Retries back off to `300s`, then park in the DLQ.",
+)
+CHARTER = "https://github.com/CannObserv/cannobserv/blob/main/docs/BOUNDARIES.md"
+
+
+def _reword_repo(
+    tmp_path: Path,
+    now_line: str,
+    *,
+    moved_to: str | None = "CONTRACT",
+    base_line: str = INDEX_LINE,
+    base_extra: str = "",
+    now_extra: str = "",
+) -> Path:
+    """AGENTS.md holds a two-line section and an index line at --base. The run
+    moves the section into docs/<moved_to>.md (None: it stays inline) and
+    writes `now_line` where the index line was."""
+    section = "## Signing\n\n" + "\n".join(MOVED) + "\n"
+    repo = _repo(
+        tmp_path,
+        f"# P\n\n{section}\n## Detail Docs\n\n{base_line}\n{base_extra}",
+    )
+    (repo / "docs").mkdir()
+    for name in ("CONTRACT", "OTHER"):
+        (repo / "docs" / f"{name}.md").write_text(f"# {name}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "the docs")
+    kept = section + "\n" if moved_to is None else ""
+    if moved_to is not None:
+        (repo / "docs" / f"{moved_to}.md").write_text(f"# {moved_to}\n\n{section}")
+    (repo / "AGENTS.md").write_text(
+        f"# P\n\n{kept}## Detail Docs\n\n{now_line}\n{now_extra}"
+    )
+    return repo
+
+
+class TestARewordedDescriptionAfterAMove:
+    """The warrant's second shape (#338 point 2): checked, as the first is."""
+
+    def test_the_reword_holds_when_its_doc_received_the_move(self, tmp_path: Path):
+        repo = _reword_repo(tmp_path, REWORDED)
+        _ack(repo, REWORD_ENTRY)
+        r = _prove(repo)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "loss_warranted: 1" in r.stdout, r.stdout
+        assert "WARRANTED index" in r.stdout, r.stdout
+        assert "rewords: docs/CONTRACT.md" in r.stdout, r.stdout
+
+    def test_it_holds_under_claims_too(self, tmp_path: Path):
+        repo = _reword_repo(tmp_path, REWORDED)
+        _ack(repo, REWORD_ENTRY)
+        r = _prove(repo, "--claims")
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "claims_dropped: 0" in r.stdout, r.stdout
+
+    def test_it_may_name_what_moved_into_the_doc(self, tmp_path: Path):
+        """A span relocated into the doc it links is what the description now
+        routes to, not a new claim: the check finds it in the moved lines."""
+        now = f"- {CONTRACT} — the issuer contract: `content.replicate` signing"
+        repo = _reword_repo(tmp_path, now)
+        _ack(repo, REWORD_ENTRY)
+        r = _prove(repo)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+
+class TestTheRewordIsChecked:
+    def _refused(self, repo: Path, reason: str) -> None:
+        r = _prove(repo)
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "`index` entry(ies) not borne out" in r.stderr, r.stderr
+        assert reason in r.stderr, r.stderr
+        assert "loss_warranted" not in r.stdout, r.stdout
+
+    def test_no_move_into_its_doc_is_refused(self, tmp_path: Path):
+        """The same rewording with nothing relocated: a description changed
+        for no reason this run can show."""
+        repo = _reword_repo(tmp_path, REWORDED, moved_to=None)
+        _ack(repo, REWORD_ENTRY)
+        self._refused(repo, "received no relocated line")
+
+    def test_a_move_into_another_doc_is_refused(self, tmp_path: Path):
+        repo = _reword_repo(tmp_path, REWORDED, moved_to="OTHER")
+        _ack(repo, REWORD_ENTRY)
+        self._refused(repo, "received no relocated line")
+
+    def test_a_dropped_atom_is_refused(self, tmp_path: Path):
+        base = f"- {CONTRACT} — the issuer contract's shape, `co/v1`"
+        repo = _reword_repo(tmp_path, REWORDED, base_line=base)
+        _ack(repo, f"index :: {base}")
+        self._refused(repo, "drops `co/v1`")
+
+    def test_an_added_link_is_refused(self, tmp_path: Path):
+        now = REWORDED + "; see [docs/OTHER.md](docs/OTHER.md)"
+        repo = _reword_repo(tmp_path, now)
+        _ack(repo, REWORD_ENTRY)
+        self._refused(repo, "adds a link")
+
+    def test_a_span_the_move_did_not_carry_is_refused(self, tmp_path: Path):
+        now = REWORDED + " (run `make sign` first)"
+        repo = _reword_repo(tmp_path, now)
+        _ack(repo, REWORD_ENTRY)
+        self._refused(repo, "`make sign`")
+
+    def test_an_untouched_line_cannot_vouch_for_a_deleted_one(self, tmp_path: Path):
+        """The holder is a line this run wrote. Deleting the index line while
+        another line already linked the doc at --base is a loss of its words,
+        whatever moved into the doc."""
+        other = f"See {CONTRACT} for the contract."
+        repo = _reword_repo(tmp_path, other, base_extra=f"{other}\n", now_extra="")
+        _ack(repo, REWORD_ENTRY)
+        self._refused(repo, "no line this run wrote")
+
+
+class TestALinkToAnotherRepoGoesOnItsOwnLine:
+    """#433: a cross-repo doc names no file here, so `index` never covers a
+    URL. The refusal says what to do instead: the new line, nested under the
+    one it relates to, loses nothing and needs no warrant."""
+
+    def _own_line(self, repo: Path) -> None:
+        r = _prove(repo)
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "on its own line" in r.stderr, r.stderr
+        assert "needs no warrant" in r.stderr, r.stderr
+
+    def test_a_url_extending_an_index_line_is_refused(self, tmp_path: Path):
+        now = INDEX_LINE + f", annex to cannobserv's [charter]({CHARTER})"
+        repo = _reword_repo(tmp_path, now, moved_to=None)
+        _ack(repo, REWORD_ENTRY)
+        self._own_line(repo)
+
+    def test_a_move_into_the_doc_does_not_admit_it(self, tmp_path: Path):
+        now = INDEX_LINE + f", annex to cannobserv's [charter]({CHARTER})"
+        repo = _reword_repo(tmp_path, now)
+        _ack(repo, REWORD_ENTRY)
+        self._own_line(repo)
+
+    def test_the_own_line_shape_needs_no_warrant(self, tmp_path: Path):
+        """What the replicator run did, pinned as the passing shape."""
+        now = f"{INDEX_LINE}\n  - [cohort charter]({CHARTER}) — its parent"
+        repo = _reword_repo(tmp_path, now, moved_to=None)
+        r = _prove(repo)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "lost: 0" in r.stdout, r.stdout
+
+    def test_the_help_says_so(self):
+        r = subprocess.run(
+            ["bash", str(PROVE), "--help"], capture_output=True, text=True, timeout=30
+        )
+        assert "on its own line" in r.stdout, r.stdout
