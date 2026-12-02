@@ -36,7 +36,7 @@ One JSON object, schema `1`, built key by key from values each checked against t
 | `disk_gc` | maintaining-host-disk's GC: `VERSION`, and `sensor.json`'s hold as the GC itself reads it, or null where it isn't installed |
 | `disk`, `runtimes` | `df -B1 /`; PHP, nginx, OpenSSL and Node in #486's 11-13 order, each `{version, origin}` or null |
 
-**How it reads them.** `probe.sh --refresh-into <its own temp dir> --no-language --report-facts <file>`: the lists it fetches into its temp dir are removed with it, and the host's `/var/lib/apt/lists` is never written. `--report-facts` writes the facts the report takes, one per line ([readings.md](readings.md)); the classes are the probe's own, keyed on each repo's Origin (#695). `runtimes` reads `apt-cache policy` against the same fresh lists, so an installed version they no longer list reads `origin: dpkg`. A runtime's binary that no package owns reads `origin: binary`, its version from its own first line: `php --version`'s and `openssl version`'s second word, `nginx -v`'s `nginx/<v>`, `node --version` without its `v`.
+**How it reads them.** `probe.sh --refresh-into <its own temp dir> --no-language --report-facts <file>`: the lists it fetches into its temp dir are removed with it, and the host's `/var/lib/apt/lists` is never written. `--report-facts` writes the facts the report takes, one per line (`probe.sh --help` names it); the classes are the probe's own, keyed on each repo's Origin (#695). `runtimes` reads `apt-cache policy` against the same fresh lists, so an installed version they no longer list reads `origin: dpkg`. A runtime's binary that no package owns reads `origin: binary`, its version from its own first line: `php --version`'s and `openssl version`'s second word, `nginx -v`'s `nginx/<v>`, `node --version` without its `v`.
 
 **A field the contract would refuse is sent as null, never failing the push.** One refused field refuses the whole push, and the host goes stale for every answer the reading feeds. Each field is all or nothing: a name, version or class the pattern refuses nulls `candidates`, a name nulls `packages` too, a unit nulls `maps`. The journal says which field and which pattern, never the value: `NOTE probe.pending.candidates is null: a candidate's class fails the class pattern` is apt's Label text standing in for an Origin it couldn't map.
 
@@ -60,12 +60,14 @@ With `maps: null` it stays in, and plans a reboot.
 | 0 | 201, a new reading; 200, the same bytes again |
 | 1 | the report couldn't be built: the host's name unreadable, or still over the cap |
 | 2 | no `report` line for the host, a glob section's only, or no key under `$CREDENTIALS_DIRECTORY` |
-| 3 | 401 (the key is missing, unknown or revoked), 403 (a key for another `vm`), 413, 422 (the service names the path), another 4xx |
+| 3 | 401 (the key is missing, unknown or revoked), 403 (a key for another `vm`), 413, 422 (the service names the path), another 4xx, or a redirect: the knob's URL isn't the service's own |
 | 4 | a 5xx or a transport error, twice: one retry, 60 s after the first |
 
 ## The units
 
 `patching-hosts-report.service` and `.timer`, in `/etc/systemd/system`, rendered from [assets/report/](../assets/report/patching-hosts-report.service.tmpl). The service is a `Type=oneshot` as root, so `systemctl start` blocks and fails on anything but a 200 or 201. It runs under `ProtectSystem=strict`, `ProtectHome=read-only` and `PrivateTmp`, the sandbox #486 measured, with `TimeoutStartSec=15min`. Its `ExecStart=` pins this checkout's `report.sh`, `--host` and `--config`; `LoadCredential=inventory-key:<key-file>` hands the key over, which `report.sh` passes to curl on stdin. As root with no `SUDO_USER`, the probe refuses the knob's `health` commands: the report carries no findings.
+
+**It runs this checkout's scripts as root, daily.** Whoever can write the checkout, or the vendored skill in it, gets code run as root once a day: no change where that user already has `sudo`, as a cohort host's owner does, but an escalation for anything else running as that user. Keep the checkout writable by its owner alone.
 
 `install-report.sh --check` writes nothing and exits 1 when a unit would change: an executor's verify. To remove it: `systemctl disable --now patching-hosts-report.timer`, remove both files, `systemctl daemon-reload`.
 

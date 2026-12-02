@@ -181,13 +181,29 @@ def test_a_200_is_the_same_reading_again(host):
     assert "sent: 200" in host.report(send=True).stdout
 
 
-@pytest.mark.parametrize("code", ["401", "403", "413", "422", "404"])
+@pytest.mark.parametrize("code", ["401", "403", "413", "422", "404", "301", "308"])
 def test_a_refusal_fails_the_unit_with_exit_3(host, code):
     host.codes(code)
     r = host.report(send=True, rc=3)
     assert f"ERROR {code}" in r.stderr
     # Never retried: the same body would be refused again.
     assert len((host.curl_state / "urls").read_text().split()) == 1
+
+
+def test_a_redirect_is_a_refusal_and_names_the_url(host):
+    # curl follows none, and the key mustn't follow one either (CR 3318).
+    host.codes("308")
+    r = host.report(send=True, rc=3)
+    assert "the knob's report URL isn't the service's own" in r.stderr
+    assert "twice" not in r.stderr
+
+
+def test_curl_reads_no_curlrc(host):
+    # -q first: root's ~/.curlrc could add -v, -L or a proxy (CR 3319).
+    host.codes("201")
+    host.report(send=True)
+    argv = [c[1] for c in host.calls("curl")]
+    assert argv and all(a.startswith("-q ") for a in argv), argv
 
 
 def test_a_422_says_the_services_path(host):

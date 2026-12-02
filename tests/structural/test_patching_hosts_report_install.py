@@ -70,8 +70,57 @@ def test_the_first_install_writes_both_units_and_leaves_the_timer_off(tmp_path):
     assert out["service"] == "patching-hosts-report.service"
     assert (out["host"], out["vm"]) == ("web-1", "web-1")
     assert out["timer_enabled"] is None
-    # Nothing turned it on: no wants link.
-    assert not (tmp_path / "root" / UNITS / "timers.target.wants").exists()
+
+
+def test_the_install_never_enables_starts_or_stops_a_unit():
+    # Under --root it calls no systemctl at all, so the claim is pinned on
+    # the code that runs on a host (CR 3324): daemon-reload and is-enabled,
+    # and enable only in the usage's advice to the owner.
+    text = (SKILL / "scripts" / "install-report.sh").read_text() + (
+        SKILL / "scripts" / "_unit-lib.sh"
+    ).read_text()
+    assert set(re.findall(r"systemctl ([a-z-]+)", text)) == {
+        "daemon-reload",
+        "is-enabled",
+        "enable",
+    }
+    enables = [line.strip() for line in text.splitlines() if "systemctl enable" in line]
+    assert enables == ["systemctl enable --now patching-hosts-report.timer"]
+
+
+def _install_at(tmp_path, knob):
+    knob.parent.mkdir(parents=True)
+    knob.write_text(KNOB)
+    return subprocess.run(
+        [
+            "bash",
+            str(INSTALL),
+            "--host",
+            "web-1",
+            "--config",
+            str(knob),
+            "--root",
+            str(tmp_path / "root"),
+        ],
+        capture_output=True,
+        text=True,
+        env=clean_env(),
+    )
+
+
+def test_a_path_with_an_ampersand_renders_whole(tmp_path):
+    # Bash 5.2's patsub_replacement would turn & into the match (CR 3317).
+    knob = tmp_path / "R&D" / ".skills" / "patching-hosts"
+    r = _install_at(tmp_path, knob)
+    assert r.returncode == 0, r.stderr
+    assert f"--config {knob}" in _unit(tmp_path, "patching-hosts-report.service")
+
+
+def test_a_dollar_in_a_path_refuses(tmp_path):
+    # systemd expands $VAR in ExecStart= (CR 3321).
+    r = _install_at(tmp_path, tmp_path / "a$b" / ".skills" / "patching-hosts")
+    assert r.returncode == 2
+    assert "can't hold this path" in r.stderr
 
 
 def test_the_service_is_a_sandboxed_oneshot_with_its_key_as_a_credential(tmp_path):

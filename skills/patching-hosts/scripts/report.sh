@@ -30,8 +30,10 @@ Options:
   --host NAME        whose knob sections apply (default: `hostname`). The
                      install pins it: on <name>-next, during a move, it's
                      still <name>. The VM's name is the knob's, never this
-  --root DIR         read DIR's files instead of /'s, as probe.sh --root
-                     does: for fixtures
+  --root DIR         for fixtures: the probe reads DIR as probe.sh --root
+                     does, and the disk GC's files are read under DIR;
+                     hostname, df, tailscale, dpkg-query, apt-cache and the
+                     runtimes' binaries still read the live system
   --print            print the report and send nothing; needs no key
   --read-at ISO      with --print only: read_at, for a fixture's bytes
   --retry-delay SECONDS  the wait before the one retry (default 60)
@@ -47,7 +49,7 @@ Exit codes:
      key under $CREDENTIALS_DIRECTORY
   3  refused: 401 (the key is missing, unknown or revoked), 403 (a key for
      another vm), 413 (too large), 422 (not the contract: the service names
-     the path) or another 4xx
+     the path), another 4xx, or a redirect (a 3xx: the URL is wrong)
   4  not sent: a 5xx or a transport error, twice
 USAGE
 }
@@ -159,7 +161,7 @@ else
 fi
 rp_fact _v lists_refreshed
 if [ "$_v" = 1 ] && [ -d "$tmp/apt/lists" ]; then
-  RP_APT_OPTS=(-o "Dir::State::Lists=$tmp/apt/lists/")
+  RP_APT_OPTS+=(-o "Dir::State::Lists=$tmp/apt/lists/")
 fi
 
 _h=$(hostname 2>/dev/null) || _h=""
@@ -196,8 +198,10 @@ printf '%s' "$body" >"$tmp/body"
 endpoint="$url/api/v1/inventory/$vm/readings"
 send() {  # -> CODE (000 on a transport error) and CURL_RC
   CURL_RC=0
+  # -q first: root's ~/.curlrc never applies, whose -v would write the key's
+  # header to curl.err, and whose -L or proxy would send it elsewhere (CR 3319).
   CODE=$(printf 'X-API-Key: %s\n' "$key" |
-    curl -sS -o "$tmp/resp" -w '%{http_code}' --max-time 60 \
+    curl -q -sS -o "$tmp/resp" -w '%{http_code}' --max-time 60 \
       -H @- -H 'Content-Type: application/json' \
       --data-binary @"$tmp/body" "$endpoint" 2>"$tmp/curl.err") || CURL_RC=$?
   [ -n "$CODE" ] || CODE=000
@@ -223,6 +227,9 @@ case $CODE in
   413) echo "ERROR 413: the body was too large${said:+: $said}" >&2; exit 3 ;;
   422) echo "ERROR 422: the service refused the report as not the contract${said:+: $said}" >&2; exit 3 ;;
   4[0-9][0-9]) echo "ERROR $CODE${said:+: $said}" >&2; exit 3 ;;
+  # curl follows no redirect, and the key mustn't follow one either: fix the
+  # knob's URL (CR 3318).
+  3[0-9][0-9]) echo "ERROR $CODE: the service redirected; the knob's report URL isn't the service's own${said:+: $said}" >&2; exit 3 ;;
   000)
     echo "ERROR not sent: curl exited $CURL_RC twice ($(head -c 256 "$tmp/curl.err" | tr -c '[:print:]' ' '))" >&2
     exit 4 ;;

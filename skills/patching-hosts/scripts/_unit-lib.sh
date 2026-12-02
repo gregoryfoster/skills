@@ -21,7 +21,8 @@ This file is a library. Source it; do not run it:
   . "<dir>/_unit-lib.sh"
   unit_value_ok <value>
       0 when VALUE can stand in a unit file as written: an absolute path or
-      a name with no whitespace, quote, backslash, % or control character
+      a name with no whitespace, quote, backslash, %, $ or control character
+      (systemd expands % and $ in ExecStart=)
   unit_render <var> <template> <KEY=VALUE>...
       VAR := the template, each @KEY@ replaced by its VALUE; returns 1 when
       an @...@ is left unreplaced
@@ -48,7 +49,7 @@ UNIT_CHANGED=() UNIT_DIFFERS=()
 
 unit_value_ok() {  # <value>
   case $1 in
-    "" | *[[:space:]]* | *[[:cntrl:]]* | *\"* | *\'* | *\\* | *%*) return 1 ;;
+    "" | *[[:space:]]* | *[[:cntrl:]]* | *\"* | *\'* | *\\* | *%* | *\$*) return 1 ;;
   esac
   return 0
 }
@@ -59,7 +60,9 @@ unit_render() {  # <var> <template file> <KEY=VALUE>...
   shift 2
   for _ur_kv in "$@"; do
     _ur_k=${_ur_kv%%=*} _ur_v=${_ur_kv#*=}
-    _ur_t=${_ur_t//@$_ur_k@/$_ur_v}
+    # Quoted: under bash 5.2's patsub_replacement an unquoted & is the match
+    # (CR 3317).
+    _ur_t=${_ur_t//@$_ur_k@/"$_ur_v"}
   done
   printf -v "$_ur_var" '%s\n' "$_ur_t"
   case $_ur_t in *@[A-Z_]*@*) return 1 ;; esac

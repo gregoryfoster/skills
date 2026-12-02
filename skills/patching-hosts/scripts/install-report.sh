@@ -108,7 +108,7 @@ if [ -z "$KNOB_REPORT_LINE" ]; then
 fi
 for _v in "$_libdir/report.sh" "$config" "$host" "$KNOB_REPORT_KEY"; do
   if ! unit_value_ok "$_v"; then
-    echo "ERROR a unit file can't hold this path or name as written (whitespace, a quote, a backslash or %): ${_v//[![:print:]]/?}" >&2
+    echo "ERROR a unit file can't hold this path or name as written (whitespace, a quote, a backslash, % or \$): ${_v//[![:print:]]/?}" >&2
     exit 2
   fi
 done
