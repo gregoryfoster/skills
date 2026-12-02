@@ -1734,8 +1734,8 @@ def claims_suffix(r):
     """`/c`, `/c2w`, `/c3d` — whether the claim check ran, and what it found.
 
     The bare `/c` carries most of the value (#253): `tighten` is refused
-    without --claims, so its absence on a row tagged `prune:` is the one thing
-    saying the tightening's own check was never run. Same isinstance shape as
+    without --claims, so its absence on a row tagged `prune:` or `tighten:`
+    is the one thing saying the tightening's own check was never run. Same isinstance shape as
     above, and for the same reason — every row predating the field is null, and
     a null must not render as a check that ran and found nothing.
     """
