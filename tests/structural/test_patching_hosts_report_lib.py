@@ -389,6 +389,8 @@ def test_a_hold_reads_as_the_gc_reads_it(tmp_path, indent):
         {"held_since": HELD, "alert_at": True, "clear_at": 80},
         {"held_since": HELD, "clear_at": 80},
         {"held_since": HELD, "alert_at": "85", "clear_at": 80},
+        {"held_since": 999999999999.5, "alert_at": 85, "clear_at": 80},
+        {"held_since": 253402300800, "alert_at": 85, "clear_at": 80},
     ],
     ids=[
         "no-file",
@@ -401,6 +403,8 @@ def test_a_hold_reads_as_the_gc_reads_it(tmp_path, indent):
         "bool-line",
         "no-alert",
         "string-line",
+        "year-33658",
+        "year-10000",
     ],
 )
 def test_anything_the_gc_wouldnt_take_is_no_hold(tmp_path, doc):
@@ -412,6 +416,12 @@ def test_anything_the_gc_wouldnt_take_is_no_hold(tmp_path, doc):
         "alert_at": None,
         "clear_at": None,
     }
+
+
+def test_the_last_second_of_9999_is_still_a_hold(tmp_path):
+    # CR 3314: a five-digit year is past the contract's date pattern.
+    doc = {"held_since": 253402300799, "alert_at": 85, "clear_at": 80}
+    assert _gc(tmp_path, json.dumps(doc))["held_since"] == "9999-12-31T23:59:59+00:00"
 
 
 def test_a_key_written_twice_is_no_hold(tmp_path):
@@ -646,13 +656,57 @@ def test_a_policy_that_cant_be_read_is_a_failed_read_never_a_guess(tmp_path):
 
 
 def test_no_dpkg_query_is_a_failed_read(tmp_path):
-    env_path = f"{tmp_path}/bin"
-    os.makedirs(env_path, exist_ok=True)
+    # A PATH of bash's own needs alone: a usr-merged /bin holds dpkg-query
+    # (CR 3324), so the system's can't stand in for none.
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for tool in ("cat", "awk", "head", "tr"):
+        for d in ("/usr/bin", "/bin"):
+            if os.path.exists(f"{d}/{tool}"):
+                (bin_ / tool).symlink_to(f"{d}/{tool}")
+                break
     r = subprocess.run(
-        ["bash", "-c", f'. "{LIB}"; rp_runtimes R; printf "%s" "$R"'],
+        ["/bin/bash", "-c", f'. "{LIB}"; rp_runtimes R; printf "%s" "$R"'],
         capture_output=True,
         text=True,
-        env={**clean_env(), "PATH": env_path + ":/bin"},
+        env={**clean_env(), "PATH": str(bin_)},
     )
-    # /bin holds no dpkg-query on either a Mac or a Debian runner.
-    assert r.stdout == "null" or "dpkg-query" in os.listdir("/bin")
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == "null"
+
+
+def test_an_index_with_no_release_line_is_unlabeled_never_the_next_ones(tmp_path):
+    # A flat repo without a Release file prints no release line (CR 3316).
+    policy = """local:
+  Installed: 1.0
+  Candidate: 1.0
+  Version table:
+ *** 1.0 500
+        500 file:/opt/repo ./ Packages
+        100 /var/lib/dpkg/status
+"""
+    plain = """Package files:
+ 500 file:/opt/repo ./ Packages
+ 500 https://ppa.launchpadcontent.net/ondrej/php/ubuntu noble/main amd64 Packages
+     release v=24.04,o=LP-PPA-ondrej-php,a=noble,n=noble,c=main,b=amd64
+     origin ppa.launchpadcontent.net
+"""
+    (tmp_path / "pkg").write_text(policy)
+    (tmp_path / "all").write_text(plain)
+    stubs = {
+        "apt-cache": f'for a; do last=$a; done; case $last in policy) cat "{tmp_path / "all"}" ;; *) cat "{tmp_path / "pkg"}" ;; esac'
+    }
+    r = _lib(tmp_path, 'rp_origin O local; printf "%s" "$O"', stubs=stubs)
+    assert r.stdout == "unlabeled"
+
+
+def test_apt_cache_never_writes_its_cache_files(tmp_path):
+    # A root apt-cache would rewrite /var/cache/apt's from lists removed
+    # moments later (CR 3315).
+    r = _lib(tmp_path, 'printf "%s\\n" "${RP_APT_OPTS[@]}"')
+    assert r.stdout.split() == [
+        "-o",
+        "Dir::Cache::pkgcache=",
+        "-o",
+        "Dir::Cache::srcpkgcache=",
+    ]

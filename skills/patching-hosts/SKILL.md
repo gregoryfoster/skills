@@ -1,11 +1,11 @@
 ---
 name: patching-hosts
-description: Patches a Linux host's OS packages safely and records the run. It compares the host's actual update state against the posture its knob declares (automatic security-only upgrades, or a scheduled run at the host's cadence), measures the pending set by class (security, -updates, third-party, Ubuntu Pro/ESM, outside apt, language dependencies), then runs a gated apply in held steps with a recovery point, needrestart held to list mode, a detached in-guest reboot chain, and post-boot verification. Also reports dormant components and provisioning leftovers. Use when the user says "patch the host", "OS updates", "security updates", "apply updates", "unattended-upgrades", "needrestart", or "is this host patched".
+description: Patches a Linux host's OS packages safely and records the run. It compares the host's actual update state against the posture its knob declares (automatic security-only upgrades, or a scheduled run at the host's cadence), measures the pending set by class (security, -updates, third-party, Ubuntu Pro/ESM, outside apt, language dependencies), then runs a gated apply in held steps with a recovery point, needrestart held to list mode, a detached in-guest reboot chain, and post-boot verification. Also reports dormant components and provisioning leftovers. Also installs the host's daily report to the cohort's inventory service. Use when the user says "patch the host", "OS updates", "security updates", "apply updates", "unattended-upgrades", "needrestart", "is this host patched", or "daily report".
 compatibility: Designed for Claude Code or a similar harness with a Bash tool, on a Debian or Ubuntu host with apt, unattended-upgrades and needrestart, reached as a user with sudo. The first environment profile is exe.dev's exeuntu image (Ubuntu 24.04); other hosts use the generic apt path.
 metadata:
   author: gregoryfoster
   version: "0.1"
-  triggers: patch the host, OS updates, security updates, apply updates, unattended-upgrades, needrestart, is this host patched
+  triggers: patch the host, OS updates, security updates, apply updates, unattended-upgrades, needrestart, is this host patched, daily report
 ---
 
 # Patching Hosts
@@ -14,7 +14,7 @@ Gets a host's OS packages patched without surprising anyone: no unapproved resta
 
 **Status: in development.** Everything but owner notices is here; they land in a later step of [the plan](https://github.com/gregoryfoster/skills/blob/main/docs/plans/2026-09-25-patching-hosts-skill.md).
 
-**Activation triggers:** "patch the host", "OS updates", "security updates", "apply updates", "unattended-upgrades", "needrestart", "is this host patched".
+**Activation triggers:** "patch the host", "OS updates", "security updates", "apply updates", "unattended-upgrades", "needrestart", "is this host patched", "daily report".
 
 ## The Iron Law
 
@@ -47,7 +47,7 @@ The skill's `scripts/` directory ships inside the skill, not at the project root
 <!-- skill:required id=skill-scripts -->
 ```bash
 N=patching-hosts
-for S in read-knob.sh probe.sh recovery-point.sh apply.sh reboot-chain.sh prune-plan.sh prune.sh; do SD=
+for S in read-knob.sh probe.sh recovery-point.sh apply.sh reboot-chain.sh prune-plan.sh prune.sh report.sh install-report.sh; do SD=
   for d in scripts ".claude/skills/$N/scripts" "$HOME/.claude/skills/$N/scripts"; do
     [ -f "$d/$S" ] && { SD="$d"; break; }
   done
@@ -69,6 +69,8 @@ done
 Steps 4–7 in full, with each trap: [run.md](references/run.md), then [reboot-and-record.md](references/reboot-and-record.md). The probe's `environment.profile` names the environment profile the host matches, and its image generation. That profile holds the environment's quirks: which packages restart themselves, `/tmp`, clean-shutdown evidence. The one so far: [environments/exe-dev-exeuntu.md](references/environments/exe-dev-exeuntu.md).
 
 **A dormant component** is pruned apart from the run, one stage at a time: disable, then remove, then purge, each after the last one's soak, and a savepoint lets the purge skip the remove. `bash "<prune-plan.sh>" --component <name> --out <file>` reads what it would take, for a component the probe names or any other apt package as `apt:<package>`; `bash "<prune.sh>" --stage <stage> --plan <file>` prints the stage's commands, and with `--approve` runs exactly those. The calendar, what each purge script deletes, and the traps: [pruning.md](references/pruning.md).
+
+**The daily report** (#486): a host whose knob has a `report` line sends the inventory service a reading once a day, with no session. `bash "<install-report.sh>" --host <name>` installs its units and leaves the timer off; `bash "<report.sh>" --print` shows what it sends. The owner's steps, what it sends and what costs a host its plan: [report.md](references/report.md).
 
 ## Hosts no profile matches
 
@@ -95,6 +97,7 @@ It never unmasks a timer, edits apt or needrestart config beyond the approved dr
 - [references/policy.md](references/policy.md) — the two postures, the two lanes, pending classes, exceptions, dormant components, owners
 - [references/pruning.md](references/pruning.md) — pruning a dormant component: the calendar, the plan, the stages, and what a purge deletes
 - [references/knob.md](references/knob.md) — the `.skills/patching-hosts` grammar
+- [references/report.md](references/report.md) — the daily report: setting it up, what it sends, its answers and units
 - [references/executor.md](references/executor.md) — a fleet executor's plan, and a host's standing approval: what each step checks, the envelope and the limits, what's recorded
 - [references/environments/exe-dev-exeuntu.md](references/environments/exe-dev-exeuntu.md) — the exe.dev exeuntu profile
 - [references/process-log.md](references/process-log.md) — one entry per run, the rules promoted from them, and how to add an entry

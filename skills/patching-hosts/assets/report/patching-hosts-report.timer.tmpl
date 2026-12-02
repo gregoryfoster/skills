@@ -1,0 +1,12 @@
+# patching-hosts' daily report (#486): rendered by install-report.sh, which
+# never enables it. systemctl enable --now patching-hosts-report.timer
+[Unit]
+Description=patching-hosts: the host's daily report, once a day
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

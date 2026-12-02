@@ -1,0 +1,21 @@
+# patching-hosts' daily report (#486): rendered by install-report.sh from
+# skills/patching-hosts/assets/report/. Don't edit it here: change the knob's
+# report line, or the skill, and run the install again.
+[Unit]
+Description=patching-hosts: the host's daily report to the inventory service
+Documentation=https://github.com/gregoryfoster/skills/blob/main/skills/patching-hosts/references/report.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# A oneshot, so systemctl start blocks, and fails on anything but a 200 or 201.
+Type=oneshot
+User=root
+ExecStart=/bin/bash @REPORT@ --host @HOST@ --config @CONFIG@
+# The knob's key file, root's and 0600, as $CREDENTIALS_DIRECTORY/inventory-key.
+LoadCredential=inventory-key:@KEY@
+TimeoutStartSec=15min
+# The sandbox #486 measured: the probe's lists go to PrivateTmp's /tmp.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes

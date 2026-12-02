@@ -1,0 +1,78 @@
+# The daily report
+
+A host reports a few facts about itself once a day, with no session: its pending set, its image, its kernel markers, Tailscale, its disk GC's hold and its runtimes. The cohort's inventory service takes the reading over the tailnet. Its executor plans nothing for a host whose newest reading is more than 36 hours old, so a host that stops reporting stops being patched ([#486](https://github.com/gregoryfoster/skills/issues/486)).
+
+`scripts/report.sh` builds the reading and sends it. `scripts/install-report.sh` installs the units that run it daily. Nothing here turns the timer on: that's the owner's step.
+
+## Setting it up on a host
+
+The owner's steps, once:
+
+1. **Bump the vendored skill first.** A knob older than this skill reads a `report` line as malformed, and a malformed line makes the host report-only for patching too.
+2. **Add the knob line,** in the host's own `[host <name>]` section, or in the global lines of a one-host knob ([knob.md](knob.md)):
+
+   ```
+   report <vm> http://<service>:<port> /etc/patching-hosts/inventory-key
+   ```
+
+   `<vm>` is the VM's name as the service knows it, never read from `hostname`.
+3. **Install the units,** as root, from the repo's checkout: `sudo bash <install-report.sh> --host <name>`. It prints JSON naming what it wrote, the timer's state and whether the key file is ready. It needs no key, and re-running it changes nothing that already matches.
+4. **Put the key file in place:** root's, mode `0600`, at the path the line names. The service mints the key for `<vm>`; it never goes in the knob, an environment, argv or this repo.
+5. **Send one by hand,** and read the answer: `sudo systemctl start patching-hosts-report.service; journalctl -u patching-hosts-report.service -n 20`. A failure is the unit's, so `systemctl --failed` shows it.
+6. **Turn the timer on:** `sudo systemctl enable --now patching-hosts-report.timer`. It's `OnCalendar=daily`, `RandomizedDelaySec=1h`, `Persistent=true`.
+
+`sudo bash <report.sh> --host <name> --print` prints the reading and sends nothing, with no key.
+
+## What it sends
+
+One JSON object, schema `1`, built key by key from values each checked against the contract: never filtered from the probe's JSON, which carries cmdlines, apt URIs and findings. The contract is the service's model as it states it on #486 ([issuecomment-7314948327](https://github.com/gregoryfoster/skills/issues/486#issuecomment-7314948327), [-7315482995](https://github.com/gregoryfoster/skills/issues/486#issuecomment-7315482995), [-7326789228](https://github.com/gregoryfoster/skills/issues/486#issuecomment-7326789228)). [assets/report/contract.schema.json](../assets/report/contract.schema.json) copies it.
+
+| Key | From |
+|---|---|
+| `schema`, `vm`, `read_at`, `hostname` | `1`; the knob's line; the time the read began, with its offset; `hostname` |
+| `image_conf` | `/exe.dev/etc/image.conf`'s five OCI labels, through the probe; null off exe.dev or where the file doesn't read |
+| `tailscale` | null with no `tailscale` binary; else `systemctl is-enabled` / `is-active tailscaled` as printed, and `tailscale status --json --peers=false`'s `Version`, `BackendState`, and `Self`'s `HostName`, `DNSName` (its dot dropped) and first IPv4, each null when that fails |
+| `probe` | the probe's block (`version`, `privilege`, `live`, `skill`), `profile`, `generation`, `markers`, and `pending`: `packages` by class, `reboot_required`, `candidates`, `maps` (unit and packages only), `pid1_deleted_maps`, `lists_refreshed`. Null when the probe fails |
+| `disk_gc` | maintaining-host-disk's GC: `VERSION`, and `sensor.json`'s hold as the GC itself reads it, or null where it isn't installed |
+| `disk`, `runtimes` | `df -B1 /`; PHP, nginx, OpenSSL and Node in #486's 11-13 order, each `{version, origin}` or null |
+
+**How it reads them.** `probe.sh --refresh-into <its own temp dir> --no-language --report-facts <file>`: the lists it fetches into its temp dir are removed with it, and the host's `/var/lib/apt/lists` is never written. `--report-facts` writes the facts the report takes, one per line (`probe.sh --help` names it); the classes are the probe's own, keyed on each repo's Origin (#695). `runtimes` reads `apt-cache policy` against the same fresh lists, so an installed version they no longer list reads `origin: dpkg`. A runtime's binary that no package owns reads `origin: binary`, its version from its own first line: `php --version`'s and `openssl version`'s second word, `nginx -v`'s `nginx/<v>`, `node --version` without its `v`.
+
+**A field the contract would refuse is sent as null, never failing the push.** One refused field refuses the whole push, and the host goes stale for every answer the reading feeds. Each field is all or nothing: a name, version or class the pattern refuses nulls `candidates`, a name nulls `packages` too, a unit nulls `maps`. The journal says which field and which pattern, never the value: `NOTE probe.pending.candidates is null: a candidate's class fails the class pattern` is apt's Label text standing in for an Origin it couldn't map.
+
+**The cap is 262,144 bytes.** Over it, `maps` goes first (the host plans a reboot instead), then `candidates` (it loses the day's run), then the run fails. A full set measured 215,407 bytes on the service's side.
+
+## What costs a host its plan
+
+The service's planner leaves a host out of the day's plan, as the service states it:
+- `probe.pending.packages` absent, null or empty;
+- `candidates` null;
+- `lists_refreshed` anything but `true`;
+- `read_at` more than 36 hours old at launch;
+- `tailscale` null, or a `dns_name` that isn't a MagicDNS name. **A host without Tailscale reports, but is never planned.**
+
+With `maps: null` it stays in, and plans a reboot.
+
+## The answers
+
+| Exit | Meaning |
+|---|---|
+| 0 | 201, a new reading; 200, the same bytes again |
+| 1 | the report couldn't be built: the host's name unreadable, or still over the cap |
+| 2 | no `report` line for the host, a glob section's only, or no key under `$CREDENTIALS_DIRECTORY` |
+| 3 | 401 (the key is missing, unknown or revoked), 403 (a key for another `vm`), 413, 422 (the service names the path), another 4xx, or a redirect: the knob's URL isn't the service's own |
+| 4 | a 5xx or a transport error, twice: one retry, 60 s after the first |
+
+## The units
+
+`patching-hosts-report.service` and `.timer`, in `/etc/systemd/system`, rendered from [assets/report/](../assets/report/patching-hosts-report.service.tmpl). The service is a `Type=oneshot` as root, so `systemctl start` blocks and fails on anything but a 200 or 201. It runs under `ProtectSystem=strict`, `ProtectHome=read-only` and `PrivateTmp`, the sandbox #486 measured, with `TimeoutStartSec=15min`. Its `ExecStart=` pins this checkout's `report.sh`, `--host` and `--config`; `LoadCredential=inventory-key:<key-file>` hands the key over, which `report.sh` passes to curl on stdin. As root with no `SUDO_USER`, the probe refuses the knob's `health` commands: the report carries no findings.
+
+**It runs this checkout's scripts as root, daily.** Whoever can write the checkout, or the vendored skill in it, gets code run as root once a day: no change where that user already has `sudo`, as a cohort host's owner does, but an escalation for anything else running as that user. Keep the checkout writable by its owner alone.
+
+`install-report.sh --check` writes nothing and exits 1 when a unit would change: an executor's verify. To remove it: `systemctl disable --now patching-hosts-report.timer`, remove both files, `systemctl daemon-reload`.
+
+**For another scheduled job on a host** (#625, #627): `scripts/_unit-lib.sh` is the pattern. Fixed unit names, templates in `assets/`, render, compare the bytes, write through a temp file only on a difference, reload only then, and never enable: the owner turns a timer on. What they'd share is that library and this page's shape; each keeps its own templates and knob line.
+
+## The fixtures, for the service's gate
+
+`assets/report/fixtures/*.json` are `report.sh`'s own output on three fixture hosts, and pass; `fixtures/*.invalid.json` are one mutation per refusal class, and fail. The service globs both through its vendored checkout, so a contract break shows on its gate before its live API sees one. `tests/structural/test_patching_hosts_report_contract.py` regenerates each byte for byte.

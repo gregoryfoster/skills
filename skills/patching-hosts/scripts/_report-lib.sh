@@ -588,7 +588,9 @@ rp_disk_gc() {  # <var> <root, or empty>
   # A finite, non-negative number: an integer or a plain decimal, whose
   # whole seconds are the hold's start. JSON's exponent form, never
   # written by the GC, reads as no hold rather than a guess.
-  if [[ $_hs =~ ^(0|[1-9][0-9]{0,11})(\.[0-9]+)?$ ]] &&
+  # Past 9999-12-31 it would print a five-digit year, which the contract's
+  # date refuses: read as no hold (CR 3314).
+  if [[ $_hs =~ ^(0|[1-9][0-9]{0,11})(\.[0-9]+)?$ ]] && [ "${_hs%%.*}" -le 253402300799 ] &&
     [[ $_al =~ ^-?(0|[1-9][0-9]{0,17})$ ]] && [[ $_cl =~ ^-?(0|[1-9][0-9]{0,17})$ ]]; then
     rp_iso _since "${_hs%%.*}"
     rp_json_str _since "$_since"
@@ -621,9 +623,11 @@ rp_disk() {  # <var>
 
 # --- runtimes (#486, 11-13) -----------------------------------------------------
 
-# apt-cache's options: report.sh points them at the lists the probe fetched,
-# so runtimes and candidates read one moment.
-RP_APT_OPTS=()
+# apt-cache's options: never its cache files, which a root apt-cache would
+# rewrite from lists removed moments later, as the probe's own APT_OPTS
+# (CR 3315); report.sh adds the lists the probe fetched, so runtimes and
+# candidates read one moment.
+RP_APT_OPTS=(-o Dir::Cache::pkgcache= -o Dir::Cache::srcpkgcache=)
 RP_POLICY_ALL="" RP_POLICY_READ=0
 
 # A package's installed version, when ${db:Status-Abbrev}'s second letter is
@@ -688,6 +692,11 @@ rp_origin() {  # <var> <package>
     _t=${_l#"${_l%%[![:space:]]*}"}
     if [ "$_next" -eq 1 ]; then
       case $_t in
+        # The next index line: this one printed no release line, as a flat
+        # repo without a Release file doesn't (CR 3316).
+        [0-9]*" "*)
+          printf -v "$1" unlabeled
+          return 0 ;;
         "release "*)
           case ",${_t#release }," in
             *",o="*)
