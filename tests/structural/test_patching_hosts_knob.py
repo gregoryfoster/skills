@@ -884,6 +884,7 @@ EVERY_DIRECTIVE = {
     "origin": "origin tailscale follow",
     "exception": "exception keep:nginx 2026-12-31 ships with the image",
     "records": "records example-org/host-records",
+    "report": "report web-1 http://inventory.example.ts.net:8000 /etc/inventory/key",  # #486
     # #673: one row in knob.md documents the whole rebuild-* family.
     "rebuild-image": "rebuild-image example-org/base-image\n"
     "rebuild-install bash scripts/install.sh\n"

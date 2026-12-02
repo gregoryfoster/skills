@@ -9,7 +9,7 @@ The guest can't see its own image digest (CannObserv/broker#65, 2026-09-25), and
 - its commit, `org.opencontainers.image.revision`;
 - its channel, `org.opencontainers.image.version`: `main` on 11 hosts, `nightly` on 2.
 
-The probe reports the three labels in `environment.image_conf` (#388), each null where the file lacks it or can't be read. It still detects the image by markers, since `image.conf` comes with the platform's `/exe.dev/` and an offline tree of the image has none. It reads each marker on its own, and names the profile and the generation in `environment.profile`.
+The probe reports the three labels in `environment.image_conf` (#388), and the image's `source` and `ref.name` beside them (#486), each null where the file lacks it or can't be read. It still detects the image by markers, since `image.conf` comes with the platform's `/exe.dev/` and an offline tree of the image has none. It reads each marker on its own, and names the profile and the generation in `environment.profile`.
 
 The platform's exist only on an exe.dev VM:
 - the kernel's `init=/exe.dev/bin/exe-init` in `/proc/cmdline`;
