@@ -208,10 +208,12 @@ The index warrant:
   new claim, not an index repair.
 
   Or, the second shape (#338): a description reworded because content moved
-  into the doc it links. It holds when a line absent at --base links every doc
-  the lost line linked, one of them received relocated lines in this run, and
-  the line drops no atom, adds no link, and adds only atoms found in lines
-  relocated into that doc. Its words may change.
+  into the doc it links. Both lines are index lines (list items opening with
+  a link). It holds when a line absent at --base links every doc the lost line
+  linked, one of them received content in this run (relocated lines of 40+
+  characters it did not hold at --base), and the line drops no atom, adds no
+  link, and adds only atoms found in that content. Its words may change; an
+  anchor on a kept link is the same link; each new line vouches for one.
 
   A link to a doc in ANOTHER repo is a URL, which names no file here, so
   neither shape covers it (#433): put it on its own line, nested under the
@@ -1373,12 +1375,18 @@ if broad:
 # line already links, and the line then under-describes it. Rewording it fails
 # the first shape (words changed), and neither `retarget` (the link did not
 # move) nor `tighten` (more claims, not fewer words) is true of it. Its evidence
-# is mechanical too: `relocated` already says which docs received lines. It
-# holds on a line this run WROTE (absent at --base, so an untouched line that
-# happens to link the doc cannot vouch for a deleted one) that links every doc
-# the lost line linked, one of them a receiver, dropping no atom and adding no
-# link; any other atom it adds must be one the move carried into that doc, so
-# the description may name what now lives there without making a new claim.
+# is mechanical too: `relocated` already says which docs received lines. Both
+# lines are INDEX lines, list items opening with their link, so a prose rule
+# that links the doc cannot borrow the reword. The holder is a line this run
+# WROTE (absent at --base, so an untouched line that happens to link the doc
+# cannot vouch for a deleted one), and it vouches for ONE lost line. It links
+# every doc the lost line linked (an anchor added or changed is the same
+# link), one of them a receiver, dropping no atom and adding no link; any other
+# atom it adds must be one the move carried into that doc, so the description
+# may name what now lives there without making a new claim. A doc RECEIVED a
+# move only through a relocated line of at least DUP_MIN_CHARS that the doc did
+# not hold at --base: a dropped `---`, a fence or a twin the doc already had is
+# no content moving into it (CR 3464, CR 3465).
 #
 # Neither shape admits a URL (#433). The refusal names the shape that needs no
 # warrant at all: the cross-repo link on its own line.
@@ -1417,14 +1425,65 @@ SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.I)
 OWN_LINE = ("it adds a link to a doc in another repo, which `index` never "
             "covers: put that link on its own line, nested under the line it "
             "relates to — a new line loses nothing and needs no warrant (#433)")
-base_lines = {normalise(raw) for raw in before} - {""}
-# Keyed as link_path() writes a path, so a link and a destination compare.
-relocated_into = {os.path.normpath(os.path.relpath(p)): v
-                  for p, v in relocated.items()}
+# Not `base_lines`: that name holds the raw lines the matched-nothing report
+# reads, and shadowing it changed that report (CR 3466).
+base_norm = {normalise(raw) for raw in before} - {""}
+# A list item that opens with its link, the label bold or backticked or bare.
+INDEX_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\*\*|`)?\[")
+# Holders the reword shape has spent: each vouches for one lost line (CR 3464).
+reword_spent = set()
+
+
+def at_base(path):
+    """The doc's lines at --base, normalised; empty for a doc this run made."""
+    if not base_sha:
+        return set()
+    spec = f"{base_sha}:./{path}"
+    if subprocess.run(["git", "cat-file", "-e", spec],
+                      capture_output=True).returncode != 0:
+        return set()
+    r = subprocess.run(["git", "show", spec], capture_output=True, text=True,
+                       errors="replace")
+    if r.returncode != 0:
+        print(f"ERROR git show {spec}: {r.stderr.strip()}", file=sys.stderr)
+        sys.exit(2)
+    lines, _ = strip_frontmatter(r.stdout.splitlines())
+    return {n for n in (normalise(x) for x in lines) if n}
+
+
+# Keyed as link_path() writes a path, so a link and a destination compare. Only
+# lines that are content, and content the doc did not already hold, count.
+relocated_into = {}
+for _p, _v in relocated.items():
+    _had = None
+    for _raw in _v:
+        _n = normalise(_raw)
+        if len(_n) < DUP_MIN_CHARS:
+            continue
+        if _had is None:
+            _had = at_base(_p)
+        if _n not in _had:
+            relocated_into.setdefault(
+                os.path.normpath(os.path.relpath(_p)), []).append(_raw)
 
 
 def linked_docs(line):
     return {link_path(t) for t in LINK_TARGET.findall(line)} - {None}
+
+
+def link_atoms(line):
+    """The link atoms of a line, as atoms_of() writes them: targets and URLs."""
+    bare = delink(line.strip())
+    return set(LINK_TARGET.findall(bare)) | {
+        m.rstrip(URL_TRAILING) for m in BARE_URL.findall(bare)}
+
+
+def adds_url(line, old_atoms):
+    """Whether LINE, written by this run, adds a link with a scheme."""
+    if normalise(line) in base_norm:
+        return False
+    added = (atoms_of([line])[0] - old_atoms) & link_atoms(line)
+    return any(SCHEME.match(a) for a in added)
 
 
 def extension_evidence(lost_line, old_words, old_atoms):
@@ -1434,10 +1493,10 @@ def extension_evidence(lost_line, old_words, old_atoms):
     if not holders:
         return None, (f"no line of {policy} now keeps every word and atom of "
                       "it — an index line extended in place loses nothing"), False
-    why, adds_url = None, False
+    why, url = None, False
     for line in holders:
         added = atoms_of([line])[0] - old_atoms
-        adds_url = adds_url or any(SCHEME.match(a) for a in added)
+        url = url or adds_url(line, old_atoms)
         docs, labels = set(), set()
         for target in LINK_TARGET.findall(line):
             path = link_path(target)
@@ -1462,34 +1521,50 @@ def extension_evidence(lost_line, old_words, old_atoms):
                           "check could weigh")
         else:
             return sorted(docs), None, False
-    return None, why, adds_url
+    return None, why, url
 
 
 def reword_evidence(lost_line, old_atoms):
     """The second shape (#338 point 2): (docs, why, adds_url)."""
     linked = linked_docs(lost_line)
-    if not linked:
-        return None, "it links no doc here, so it is no index line", False
+    if not linked or not INDEX_ITEM.match(lost_line):
+        return None, ("it is no list item opening with a link to a doc here, "
+                      "and only an index line can be reworded"), False
+    holders = [i for i, c in enumerate(current) if c.strip()
+               and INDEX_ITEM.match(c) and normalise(c) not in base_norm
+               and linked <= linked_docs(c)]
+    # Asked before the move is: a URL is refused the same way either way.
+    url = any(adds_url(current[i], old_atoms) for i in holders)
     received = sorted(p for p in linked if p in relocated_into)
     if not received:
         return None, (f"{', '.join(sorted(linked))} received no relocated "
-                      "line in this run"), False
-    holders = [c for c in current if c.strip()
-               and normalise(c) not in base_lines and linked <= linked_docs(c)]
-    if not holders:
-        return None, (f"no line this run wrote links {', '.join(sorted(linked))}"
-                      " — a reworded description is a new line"), False
+                      "line in this run"), url
+    free = [i for i in holders if i not in reword_spent]
+    if not free:
+        why = (f"no index line this run wrote links {', '.join(sorted(linked))}"
+               " — a reworded description is a new line")
+        if holders:
+            why = (f"the index line this run wrote for {', '.join(sorted(linked))}"
+                   " already rewords another lost line, and each vouches for one")
+        return None, why, url
     moved = atoms_of([x for p in received for x in relocated_into[p]])[0]
-    why, adds_url = None, False
-    for line in holders:
-        new = atoms_of([line])[0]
-        bare = delink(line.strip())
-        links = set(LINK_TARGET.findall(bare)) | {
-            m.rstrip(URL_TRAILING) for m in BARE_URL.findall(bare)}
-        dropped = sorted(old_atoms - new)
-        added_links = sorted(a for a in new - old_atoms if a in links)
-        stray = sorted(a for a in new - old_atoms - moved if a not in links)
-        adds_url = adds_url or any(SCHEME.match(a) for a in added_links)
+
+    def unanchored(atoms, links):
+        # An anchor added or changed on a kept link is the same link (CR 3470).
+        return {a.split("#", 1)[0] if a in links and not SCHEME.match(a) else a
+                for a in atoms}
+
+    old_links = link_atoms(lost_line)
+    old = unanchored(old_atoms, old_links)
+    why = None
+    for i in free:
+        line = current[i]
+        links = link_atoms(line)
+        new = unanchored(atoms_of([line])[0], links)
+        bare_links = unanchored(links, links)
+        dropped = sorted(old - new)
+        added_links = sorted(a for a in new - old if a in bare_links)
+        stray = sorted(a for a in new - old - moved if a not in bare_links)
         if dropped:
             quoted = ", ".join(f"`{a}`" for a in dropped)
             why = why or f"the reworded line drops {quoted[:100]}"
@@ -1501,8 +1576,9 @@ def reword_evidence(lost_line, old_atoms):
             why = why or (f"the reworded line adds {quoted[:100]}, which no line "
                           f"relocated into {', '.join(received)} carries")
         else:
+            reword_spent.add(i)
             return received, None, False
-    return None, why, adds_url
+    return None, why, url
 
 
 def index_evidence(lost_line):

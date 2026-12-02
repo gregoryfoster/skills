@@ -445,7 +445,7 @@ class TestTheRewordIsChecked:
         r = _prove(repo, "--claims")
         assert r.returncode == 1, r.stdout + r.stderr
         assert "2 `index` entry(ies) not borne out" in r.stderr, r.stderr
-        assert "is no index line" in r.stderr, r.stderr
+        assert "only an index line can be reworded" in r.stderr, r.stderr
 
     def test_one_reworded_line_vouches_for_one_lost_line(self, tmp_path: Path):
         """CR 3464: two index lines for the same doc, both deleted, and one
@@ -465,7 +465,8 @@ class TestTheRewordIsChecked:
             tmp_path, REWORDED, moved_to=None, base_extra="\n---\n", now_extra=""
         )
         (repo / "docs" / "CONTRACT.md").write_text("# CONTRACT\n\n---\n\nMore.\n")
-        _git(repo, "commit", "-qam", "a rule in the doc")
+        _git(repo, "add", "docs/CONTRACT.md")
+        _git(repo, "commit", "-qm", "a rule in the doc")
         (repo / "AGENTS.md").write_text(
             "# P\n\n## Signing\n\n"
             + "\n".join(MOVED)
@@ -481,7 +482,7 @@ class TestTheRewordIsChecked:
         dedupe, not a move into the doc."""
         repo = _reword_repo(tmp_path, REWORDED, moved_to=None)
         (repo / "docs" / "CONTRACT.md").write_text(f"# CONTRACT\n\n{MOVED[1]}\n")
-        _git(repo, "add", "-A")
+        _git(repo, "add", "docs/CONTRACT.md")
         _git(repo, "commit", "-qm", "the twin")
         (repo / "AGENTS.md").write_text(
             f"# P\n\n## Signing\n\n{MOVED[0]}\n\n## Detail Docs\n\n{REWORDED}\n"
