@@ -34,10 +34,11 @@
 # cohort first is still worth doing, and the pairing below is still the right
 # way to choose which half.
 #
-# Pairs are adjacent in the 2026-08-05 exact baseline, so the two members of a
-# pair started at a comparable size, and the wave assignment within each pair
+# Pairs 1-6 are adjacent in the 2026-08-05 exact baseline, so the two members of
+# a pair started at a comparable size, and the wave assignment within each pair
 # balances the secondary axis (whether the repo already had a Detail Docs index):
-# two indexed repos in each arm. Rationale, metric, and adoption rule:
+# two indexed repos in each arm. A later member is matched on a fresh exact
+# measure when it joins (#343). Rationale, metric, and adoption rule:
 # skills/curating-context/references/validation-gate.md
 
 # pair 1 — 52,953 / 49,103
@@ -49,7 +50,7 @@ CannObserv/observo                       wave:a pair:2
 CannObserv/cannobserv                    wave:b pair:2
 
 # pair 3 — 14,633 / 19,715. The weakest match in the roster: 29% apart, where
-# every other pair is within 8%. `watcher` has no size neighbour, so a difference
+# every other pair is within 13%. `watcher` has no size neighbour, so a difference
 # here is partly a difference in difficulty — read it accordingly rather than
 # dropping it. It is also the one pair where wave A holds the SMALLER member;
 # every other line runs larger-then-smaller, so the ordering looks like a
@@ -71,11 +72,24 @@ CannObserv/address-validator             wave:b pair:5
 CannObserv/notifier                      wave:a pair:6
 CannObserv/wslcb-licensing-tracker       wave:b pair:6
 
-# unpaired — 2,569, exact, from broker's own 2026-09-11 pre-curation baseline: it
-# postdates the 2026-08-05 baseline the pairs were matched on (#280). Less than
-# half the smallest member, so it has no size neighbour, and like pair 6 it is
-# under budget: safety gates only. score-cohort.sh lists it under "not in any
-# pair" and leaves the pairwise verdict alone. Wave B, opposite archiver, whose
-# layout it inherited — the way each pair puts its two like members in opposite
-# waves.
-CannObserv/broker                        wave:b
+# pair 7 — 5,962 / 5,926, exact, both measured 2026-12-02: under 1% apart (#343).
+# Broker was unpaired from 2026-09-11 (#280), at 2,569 with no size neighbour;
+# both are now under budget, so like pair 6 this pair counts for the safety
+# gates only. Broker keeps wave B, opposite archiver, whose layout it inherited.
+CannObserv/processor                     wave:a pair:7
+CannObserv/broker                        wave:b pair:7
+
+# pair 8 — 5,762 / 5,077, exact, both measured 2026-12-02: 13% apart (#343).
+# Both under budget: safety gates only. Provisioner is private. Its name may
+# appear here (#659) and its contents may not, and cohort-report.sh prints each
+# member's action tags, which name sections of its AGENTS.md: keep provisioner's
+# row of that report out of anything public (an accepted limitation, #343).
+CannObserv/provisioner                   wave:a pair:8
+CannObserv/index                         wave:b pair:8
+
+# unpaired — 7,093, exact, measured 2026-12-02 (#343). It joined with processor,
+# index and provisioner, and pairing those three with broker gave the closest
+# matches, which left status with no size neighbour. Over budget, but unpaired:
+# score-cohort.sh lists it under "not in any pair" and scores it on the safety
+# gates alone. The waves are 8/8 without it; nothing argues for either.
+CannObserv/status                        wave:a

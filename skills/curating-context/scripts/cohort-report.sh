@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # cohort-report.sh — roll up per-repo context-metrics ledgers into one table, so
 # the cohort's aggregate trend and the most effective optimisations are visible
-# without opening twelve repos.
+# without opening each repo.
 #
 # Reads each repo's ledger over `gh api` (no clone needed) or from a local path.
 set -euo pipefail

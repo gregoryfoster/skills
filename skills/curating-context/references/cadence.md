@@ -43,7 +43,7 @@ prefix, so both remain states to `classify_run` and neither counts as a run.
 This also keeps the `runs` column honest: baseline rows are states, not runs, so
 a year of faithful weekly measurement with no curation reports `0 runs`, and the
 `latest` column is where a reader sees the repo is alive. **`cohort-report.sh` is
-the dashboard** — twelve Actions tabs are not a place anybody looks.
+the dashboard** — one Actions tab per repo is not a place anybody looks.
 
 ## The prerequisite that makes or breaks it
 
@@ -418,10 +418,10 @@ the pin between it and `install-cadence.sh` is protecting:
 
 ## Stagger the cron across the cohort
 
-Twelve repos all firing at `0 15 * * 1` produce twelve simultaneous
-`count_tokens` bursts and twelve commits in one minute. `install-cadence.sh`
+Every cohort repo firing at `0 15 * * 1` produces simultaneous `count_tokens`
+bursts and one commit per repo in a single minute. `install-cadence.sh`
 derives a per-repo offset from the repo name so the cohort spreads across the
-window without anybody choosing twelve times. Pass `--cron` to override. A
+window without anybody choosing a slot per repo. Pass `--cron` to override. A
 re-run keeps an installed schedule, even a slot derived under an older formula
 or repo name, and says when it differs from today's slot. `--cron derived`
 moves back to that slot (#664).

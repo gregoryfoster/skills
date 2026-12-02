@@ -14,7 +14,7 @@ strictly higher than the current skill on the held-out validation split." Across
 six benchmarks, seven models and three execution modes it was best or tied-best in
 all 52 cells.
 
-**The cohort repos are the held-out split** — the twelve in size-matched pairs,
+**The cohort repos are the held-out split** — the members in size-matched pairs,
 and any unpaired member for the safety gates alone. That is the thing most skills
 cannot manufacture, and it is the only reason this gate is buildable here.
 
@@ -142,21 +142,23 @@ above; `version_canon()` says why.
 
 ## The pairs
 
-Six, adjacent in the 2026-08-05 exact baseline so both members started at a
-comparable size, with the wave assignment balancing whether the repo already had
-a Detail Docs index — two indexed repos in each arm.
+Pairs 1–6 are adjacent in the 2026-08-05 exact baseline so both members started
+at a comparable size, with the wave assignment balancing whether the repo already
+had a Detail Docs index — two indexed repos in each arm. A later member is paired
+on a fresh exact measure when it joins
+([#343](https://github.com/gregoryfoster/skills/issues/343)).
 
 **The pairing itself lives in `.skills/cohort`**, one comment per pair carrying
 both sizes: why pair 3 is the weakest match at 29% apart where every other pair
-is within 8%, and why pairs 5 and 6 are expected to be uninformative for
-effectiveness — pair 6 starts under budget and pair 5 within 6% of it, so closure
-saturates. Both still carry the safety gates. Kept in one place deliberately: a
+is within 13%, and why pairs 5–8 are expected to be uninformative for
+effectiveness — pairs 6–8 start under budget and pair 5 within 6% of it, so
+closure saturates. All still carry the safety gates. Kept in one place deliberately: a
 second copy here is the roster and the gate disagreeing about the experiment's
 own assignment.
 
 **That leaves four informative pairs at best.** A clean sweep of four is p=0.062
 under a one-sided sign test — suggestive, not significant. The gate says so in its
-own output rather than letting a sweep read as proof. Twelve paired repos is the
+own output rather than letting a sweep read as proof. The paired members are the
 sample that exists; the alternative is not a better experiment but no experiment.
 
 ## The metric
