@@ -238,17 +238,17 @@ def _service_argv(host, argv: list[str]) -> dict:
 def test_a_secret_named_argument_never_reaches_the_reading(host):
     # #698: cloudflared's unit runs `tunnel run --token <token>`, and a
     # reading is made to be copied off the host. The issue's fixture: no
-    # "abc" anywhere in the JSON, so the step copies apply.sh keeps
+    # "zqx" anywhere in the JSON, so the step copies apply.sh keeps
     # (probe-after-<step>.json, this output verbatim) carry none either.
     e = _service_argv(
         host,
-        ["/usr/bin/cloudflared", "tunnel", "run", "--token", "abc", "--password=abc"],
+        ["/usr/bin/cloudflared", "tunnel", "run", "--token", "zqx", "--password=zqx"],
     )
     assert e["args"] == (
         "/usr/bin/cloudflared tunnel run --token <redacted> --password=<redacted>"
     )
     assert e["pid"] == 515
-    assert "abc" not in host.result.stdout
+    assert "zqx" not in host.result.stdout
 
 
 @pytest.mark.parametrize(
@@ -257,27 +257,27 @@ def test_a_secret_named_argument_never_reaches_the_reading(host):
         # Each name the issue lists, its suffixes, any case, and Go's
         # single-dash long form (cloudflared's flags take both).
         (
-            ["d", "--secret", "abc", "--api-key=abc", "--key", "abc"],
+            ["d", "--secret", "zqx", "--api-key=zqx", "--key", "zqx"],
             "d --secret <redacted> --api-key=<redacted> --key <redacted>",
         ),
         (
             [
                 "d",
                 "--tunnel-token",
-                "abc",
-                "--DB-PASSWORD=abc",
+                "zqx",
+                "--DB-PASSWORD=zqx",
                 "--client-secret",
-                "abc",
+                "zqx",
             ],
             "d --tunnel-token <redacted> --DB-PASSWORD=<redacted> --client-secret <redacted>",
         ),
         (
-            ["d", "-token", "abc", "--access_key=abc", "--auth_token", "abc"],
+            ["d", "-token", "zqx", "--access_key=zqx", "--auth_token", "zqx"],
             "d -token <redacted> --access_key=<redacted> --auth_token <redacted>",
         ),
         # A URL's password, wherever it stands: a database URL passed whole.
         (
-            ["d", "--db", "postgres://app:abc@db:5432/x", "redis://:abc@r/0"],
+            ["d", "--db", "postgres://app:zqx@db:5432/x", "redis://:zqx@r/0"],
             "d --db postgres://app:<redacted>@db:5432/x redis://:<redacted>@r/0",
         ),
         # A name that says where a secret is, not what it is, stays
@@ -294,7 +294,7 @@ def test_a_secret_named_argument_never_reaches_the_reading(host):
 def test_live_args_redacts_by_argument_name(host, argv, args):
     e = _service_argv(host, argv)
     assert e["args"] == args
-    assert "abc" not in host.result.stdout
+    assert "zqx" not in host.result.stdout
 
 
 @pytest.mark.parametrize(
@@ -302,44 +302,44 @@ def test_live_args_redacts_by_argument_name(host, argv, args):
     [
         # CR 2765: userinfo ends at the authority's last @, as URL parsers
         # read it, so a password holding an @ is redacted whole.
-        (["d", "redis://:p@abc@host:6379"], "d redis://:<redacted>@host:6379"),
+        (["d", "redis://:p@zqx@host:6379"], "d redis://:<redacted>@host:6379"),
         # CR 2766: a dotted name (-D's system properties, Spring's
         # --spring.*), a camelCase one, Redis's own, and the other words.
         (
             [
                 "d",
-                "-Dspring.datasource.password=abc",
-                "-Dapp.token=abc",
-                "-Dpassword=abc",
-                "--spring.datasource.password=abc",
+                "-Dspring.datasource.password=zqx",
+                "-Dapp.token=zqx",
+                "-Dpassword=zqx",
+                "--spring.datasource.password=zqx",
             ],
             "d -Dspring.datasource.password=<redacted> -Dapp.token=<redacted>"
             " -Dpassword=<redacted> --spring.datasource.password=<redacted>",
         ),
         (
-            ["d", "--authToken", "abc", "--clientSecret=abc", "--apiKey", "abc"],
+            ["d", "--authToken", "zqx", "--clientSecret=zqx", "--apiKey", "zqx"],
             "d --authToken <redacted> --clientSecret=<redacted> --apiKey <redacted>",
         ),
         (
-            ["redis-server", "--requirepass", "abc", "--masterauth", "abc"],
+            ["redis-server", "--requirepass", "zqx", "--masterauth", "zqx"],
             "redis-server --requirepass <redacted> --masterauth <redacted>",
         ),
         (
-            ["d", "--authkey", "abc", "--pass", "abc", "--pwd=abc"],
+            ["d", "--authkey", "zqx", "--pass", "zqx", "--pwd=zqx"],
             "d --authkey <redacted> --pass <redacted> --pwd=<redacted>",
         ),
         (
-            ["d", "--credentials", "abc", "--db-pass", "abc", "--bypass", "x"],
+            ["d", "--credentials", "zqx", "--db-pass", "zqx", "--bypass", "x"],
             "d --credentials <redacted> --db-pass <redacted> --bypass x",
         ),
         # CR 2767: a secret-named query parameter, and a userinfo with no
         # password, which a token used as the user name can't be told from.
         (
-            ["d", "https://h/x?token=abc&api_key=abc&region=us"],
+            ["d", "https://h/x?token=zqx&api_key=zqx&region=us"],
             "d https://h/x?token=<redacted>&api_key=<redacted>&region=us",
         ),
         (
-            ["d", "--remote=https://abc@github.com/o/r.git"],
+            ["d", "--remote=https://zqx@github.com/o/r.git"],
             "d --remote=https://<redacted>@github.com/o/r.git",
         ),
         # CR 2769: a --no- boolean takes no value, so the word after it
@@ -355,7 +355,7 @@ def test_live_args_redacts_by_argument_name(host, argv, args):
 def test_live_args_redacts_the_review_s_forms(host, argv, args):
     e = _service_argv(host, argv)
     assert e["args"] == args
-    assert "abc" not in host.result.stdout
+    assert "zqx" not in host.result.stdout
 
 
 @pytest.mark.parametrize(
@@ -363,16 +363,16 @@ def test_live_args_redacts_the_review_s_forms(host, argv, args):
     [
         # CR 2781: a password holding a ? or # is still userinfo: the
         # authority ends at the first / alone, as libpq reads it.
-        (["d", "postgresql://app:p?abc@db/x"], "d postgresql://app:<redacted>@db/x"),
-        (["d", "redis://:p#abc@r:6379/0"], "d redis://:<redacted>@r:6379/0"),
+        (["d", "postgresql://app:p?zqx@db/x"], "d postgresql://app:<redacted>@db/x"),
+        (["d", "redis://:p#zqx@r:6379/0"], "d redis://:<redacted>@r:6379/0"),
         # CR 2785, CR 2787: any element holding whitespace is read by its
         # words too, a wrapper's script string or a rewritten title with
         # leftovers after it, and the element stays one argument.
         (
-            ["/bin/sh", "-c", "exec /usr/bin/d --token abc"],
+            ["/bin/sh", "-c", "exec /usr/bin/d --token zqx"],
             "/bin/sh -c exec /usr/bin/d --token <redacted>",
         ),
-        (["d --token abc", "leftover"], "d --token <redacted> leftover"),
+        (["d --token zqx", "leftover"], "d --token <redacted> leftover"),
         (
             ["d", "--password", "a b", "--region", "us"],
             "d --password <redacted> --region us",
@@ -381,29 +381,29 @@ def test_live_args_redacts_the_review_s_forms(host, argv, args):
         # signature, a parameter with no value before a secret one, and a
         # fragment after a redacted last parameter.
         (
-            ["d", "https://a/?x=1,https://b/?token=abc"],
+            ["d", "https://a/?x=1,https://b/?token=zqx"],
             "d https://a/?x=1,https://b/?token=<redacted>",
         ),
         (
-            ["d", "https://h/cb#access_token=abc&state=s"],
+            ["d", "https://h/cb#access_token=zqx&state=s"],
             "d https://h/cb#access_token=<redacted>&state=s",
         ),
         (
-            ["d", "https://a.blob.core.windows.net/c?sv=2022-11-02&sig=abc"],
+            ["d", "https://a.blob.core.windows.net/c?sv=2022-11-02&sig=zqx"],
             "d https://a.blob.core.windows.net/c?sv=2022-11-02&sig=<redacted>",
         ),
         (
-            ["d", "https://h/x?flag&token=abc"],
+            ["d", "https://h/x?flag&token=zqx"],
             "d https://h/x?flag&token=<redacted>",
         ),
         (
-            ["d", "https://h/x?a=1;token=abc&b=2"],
+            ["d", "https://h/x?a=1;token=zqx&b=2"],
             "d https://h/x?a=1;token=<redacted>&b=2",
         ),
         # CR 2788: a compound that names a secret whole; a host key's path
         # names where one is, and stays readable.
         (
-            ["d", "--secretkey", "abc", "--accesskey=abc", "--hostkey", "/k"],
+            ["d", "--secretkey", "zqx", "--accesskey=zqx", "--hostkey", "/k"],
             "d --secretkey <redacted> --accesskey=<redacted> --hostkey /k",
         ),
     ],
@@ -411,7 +411,7 @@ def test_live_args_redacts_the_review_s_forms(host, argv, args):
 def test_live_args_redacts_the_verify_pass_s_forms(host, argv, args):
     e = _service_argv(host, argv)
     assert e["args"] == args
-    assert "abc" not in host.result.stdout
+    assert "zqx" not in host.result.stdout
 
 
 @pytest.mark.parametrize(
@@ -420,19 +420,19 @@ def test_live_args_redacts_the_verify_pass_s_forms(host, argv, args):
         # CR 2791: a secret parameter's value runs to the next & or a ,
         # that starts a new URL, so a , ; or # inside it doesn't end it,
         # and a fragment after it is redacted with it (safe beats readable).
-        (["d", "https://h/?token=ab,abc"], "d https://h/?token=<redacted>"),
+        (["d", "https://h/?token=ab,zqx"], "d https://h/?token=<redacted>"),
         (
-            ["d", "https://h/?password=p;abc&x=1"],
+            ["d", "https://h/?password=p;zqx&x=1"],
             "d https://h/?password=<redacted>&x=1",
         ),
-        (["d", "https://h/?token=abc#frag"], "d https://h/?token=<redacted>"),
+        (["d", "https://h/?token=zqx#frag"], "d https://h/?token=<redacted>"),
         (
-            ["d", "https://a/?token=abc,https://b/?x=1"],
+            ["d", "https://a/?token=zqx,https://b/?x=1"],
             "d https://a/?token=<redacted>,https://b/?x=1",
         ),
         # CR 2794: a URL nested in another parameter's value is scanned.
         (
-            ["d", "https://h/login?next=https://app/cb?token=abc"],
+            ["d", "https://h/login?next=https://app/cb?token=zqx"],
             "d https://h/login?next=https://app/cb?token=<redacted>",
         ),
         # CR 2792: a NAME=value word, inside a script string or an argv of
@@ -440,16 +440,16 @@ def test_live_args_redacts_the_verify_pass_s_forms(host, argv, args):
         # with one is redacted whole, as --password=a b is: its value may
         # hold the spaces (env "DB_PASSWORD=a b").
         (
-            ["/bin/sh", "-c", "cd /srv && API_TOKEN=abc exec d"],
+            ["/bin/sh", "-c", "cd /srv && API_TOKEN=zqx exec d"],
             "/bin/sh -c cd /srv && API_TOKEN=<redacted> exec d",
         ),
         (
-            ["/bin/sh", "-c", "API_TOKEN=abc exec d"],
+            ["/bin/sh", "-c", "API_TOKEN=zqx exec d"],
             "/bin/sh -c API_TOKEN=<redacted>",
         ),
-        (["env", "DB_PASSWORD=a abc", "d"], "env DB_PASSWORD=<redacted> d"),
+        (["env", "DB_PASSWORD=a zqx", "d"], "env DB_PASSWORD=<redacted> d"),
         (
-            ["env", "DB_PASSWORD=abc", "d", "sslmode=require"],
+            ["env", "DB_PASSWORD=zqx", "d", "sslmode=require"],
             "env DB_PASSWORD=<redacted> d sslmode=require",
         ),
     ],
@@ -457,7 +457,7 @@ def test_live_args_redacts_the_verify_pass_s_forms(host, argv, args):
 def test_live_args_redacts_the_final_round_s_forms(host, argv, args):
     e = _service_argv(host, argv)
     assert e["args"] == args
-    assert "abc" not in host.result.stdout
+    assert "zqx" not in host.result.stdout
 
 
 @pytest.mark.parametrize(
@@ -467,20 +467,20 @@ def test_live_args_redacts_the_final_round_s_forms(host, argv, args):
         # that spans words, and an environment name with its secret word
         # run on. MONKEY isn't a key, and NO_TOKEN stays a boolean.
         (
-            ["/bin/sh", "-c", "export 'DB_PASSWORD=p@abc!w0rd' && exec d"],
+            ["/bin/sh", "-c", "export 'DB_PASSWORD=p@zqx!w0rd' && exec d"],
             "/bin/sh -c export 'DB_PASSWORD=<redacted>' && exec d",
         ),
         (
-            ["/bin/sh", "-c", "d --password 'a abc c' --region us"],
+            ["/bin/sh", "-c", "d --password 'a zqx c' --region us"],
             "/bin/sh -c d --password <redacted> --region us",
         ),
         (
-            ["/bin/sh", "-c", "cd / && DB_PASSWORD='x abc' exec d"],
+            ["/bin/sh", "-c", "cd / && DB_PASSWORD='x zqx' exec d"],
             "/bin/sh -c cd / && DB_PASSWORD=<redacted> exec d",
         ),
-        (["env", "PGPASSWORD=abc", "psql"], "env PGPASSWORD=<redacted> psql"),
+        (["env", "PGPASSWORD=zqx", "psql"], "env PGPASSWORD=<redacted> psql"),
         (
-            ["env", "MYTOKEN=abc", "MONKEY=banana", "NO_TOKEN=1", "d"],
+            ["env", "MYTOKEN=zqx", "MONKEY=banana", "NO_TOKEN=1", "d"],
             "env MYTOKEN=<redacted> MONKEY=banana NO_TOKEN=1 d",
         ),
     ],
@@ -488,15 +488,15 @@ def test_live_args_redacts_the_final_round_s_forms(host, argv, args):
 def test_live_args_redacts_the_journal_review_s_forms(host, argv, args):
     e = _service_argv(host, argv)
     assert e["args"] == args
-    assert "abc" not in host.result.stdout
+    assert "zqx" not in host.result.stdout
 
 
 def test_an_argv_rewritten_as_one_string_is_read_by_its_words(host):
     # CR 2768: a process that rewrote its argv as one string, padded with
     # NULs, is one element; its words are redacted as arguments.
-    e = _service_argv(host, ["d --token abc --region us", "", ""])
+    e = _service_argv(host, ["d --token zqx --region us", "", ""])
     assert e["args"] == "d --token <redacted> --region us"
-    assert "abc" not in host.result.stdout
+    assert "zqx" not in host.result.stdout
 
 
 def test_an_argument_holding_a_space_keeps_its_boundary(host):
@@ -510,7 +510,7 @@ def test_earlyoom_s_live_args_are_redacted_too(host):
     # Every live_args entry passes the same emit; cmdline_of, which
     # read_exe_init reads PID-level argv through, is left whole.
     host.write("proc/777/comm", "earlyoom\n")
-    host.write("proc/777/cmdline", b"/usr/bin/earlyoom\x00--token\x00abc\x00")
+    host.write("proc/777/cmdline", b"/usr/bin/earlyoom\x00--token\x00zqx\x00")
     out = host.run()
     [e] = [a for a in out["impact"]["live_args"] if a["process"] == "earlyoom"]
     assert e["args"] == "/usr/bin/earlyoom --token <redacted>"
