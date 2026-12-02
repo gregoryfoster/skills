@@ -29,7 +29,7 @@ At a weekly cadence, many scheduled runs find nothing to take. **A run whose rea
 - Every `inflight` command prints `0`. Read it right before the step, not at the window's start (watcher's queue; wslcb's ingest).
 - No dev server or hand-started instance is in use.
 - Each `restarter`'s state is read and recorded.
-- **Before approval 3(a) or 3(b), each `caller` has been told:** the window, the expected outage, and what the caller does while this host is down. A caller whose degraded path is permanent needs to know most (CannObserv/power-map#589 stores addresses unstandardized for good). The notice goes where the knob's `records` says, or to the caller's own repo on approval.
+- **Before approval 3(a) or 3(b), each `caller` has been told:** the window, the expected outage, and what the caller does while this host is down. A caller whose degraded path is permanent needs to know most (CannObserv/power-map#589 stores addresses unstandardized for good). The notice goes where the knob's `records` says, or to the caller's own repo on approval. **Told means posted there, where it lasts:** a channel alone isn't, since one nobody joins loses it (broker's Mayfly broadcast, 2026-12-01, #735). The gate waits for no answer. With none, the run goes ahead on what the host shows, recorded (no caller's job running, each client's connection age), or the owner stops it.
 
 ## 1. The needrestart drop-in
 
