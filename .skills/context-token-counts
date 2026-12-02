@@ -208,7 +208,7 @@
 9117 3416 skills/patching-hosts/references/datastores.md
 22904 9190 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
 4496 1769 skills/patching-hosts/references/environments/exe-dev-tailscale.md
-13300 4737 skills/patching-hosts/references/executor.md
+13384 4768 skills/patching-hosts/references/executor.md
 8667 3104 skills/patching-hosts/references/impact.md
 23902 8567 skills/patching-hosts/references/knob.md
 22518 8134 skills/patching-hosts/references/policy.md
@@ -265,7 +265,7 @@
 12985 4586 skills/patching-hosts/references/pruning.md
 22722 8487 skills/patching-hosts/references/readings.md
 11928 4437 skills/patching-hosts/references/reboot-and-record.md
-8350 3176 skills/patching-hosts/references/report.md
+8482 3212 skills/patching-hosts/references/report.md
 26218 9633 skills/patching-hosts/references/run.md
 14601 5155 skills/reviewing-architecture/SKILL.md
 14138 4667 skills/reviewing-architecture/references/dimensions.md
