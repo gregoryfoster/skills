@@ -23,14 +23,18 @@ Options:
 Output keys: knob, host, sections, class, posture, cadence, bulk_factor,
 phasing, report_only, report_only_reasons, window, quiet, inflight, health,
 recovery, restarter, service, backup, caller, depends, datastore, hold,
-owner, image_owner, origin, exception, standing, records, rebuild, findings.
+owner, image_owner, origin, exception, standing, records, rebuild, report,
+findings.
 A window carries weekday, week (of the month, or null), date (a dated
 line's, or null), start, end, wraps, reason, expired and line. rebuild is
 null where no rebuild-* line applies to the host, or image, install and
 restore (each a value and its line), check, secret (paths: the reader never
 opens one), sync (a value and its line, none as given: #716) and step (host,
 name, run, line, undo, undo_line). A standing approval carries lane,
-no_reboot, no_datastore, no_held, review_by, reason, expired and line. Every
+no_reboot, no_datastore, no_held, review_by, reason, expired and line.
+report is null where no report line applies to the host, or one in a glob
+section does (report-glob), else vm, url, key_file (a path: the reader never
+opens it) and line (#486). Every
 value from the knob carries its line number, but a datastore's databases,
 merged per unit, carry the line that first names the unit; sections are the
 matching headers' globs, with no line. A default carries line null. The
@@ -266,6 +270,13 @@ if [ "$KNOB_REBUILD" -eq 1 ]; then
   printf '  },\n'
 else
   printf '  "rebuild": null,\n'
+fi
+# #486: where the daily report goes, or null. The key file's path, never the key.
+if [ -n "$KNOB_REPORT_LINE" ]; then
+  printf '  "report": {"vm": %s, "url": %s, "key_file": %s, "line": %s},\n' \
+    "$(js "$KNOB_REPORT_VM")" "$(js "$KNOB_REPORT_URL")" "$(js "$KNOB_REPORT_KEY")" "$KNOB_REPORT_LINE"
+else
+  printf '  "report": null,\n'
 fi
 emit_records findings o_finding "" ${KNOB_FINDING[@]+"${KNOB_FINDING[@]}"}
 printf '}\n'

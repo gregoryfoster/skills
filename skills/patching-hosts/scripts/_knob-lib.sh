@@ -105,6 +105,10 @@ esac
 #   KNOB_REBUILD_STEP    host name run line undo undo-line; host is the one
 #                        whose rebuild it steps around, and undo and its
 #                        line are empty where no rebuild-undo pairs it
+#
+# The daily report (#486): KNOB_REPORT_VM, _URL and _KEY (the key file's path:
+# never opened), with KNOB_REPORT_LINE, all empty where the host reports
+# nothing.
 knob_reset() {
   KNOB_PATH="" KNOB_HOST="" KNOB_TODAY="" KNOB_PRESENT=0 KNOB_TEXT=""
   KNOB_CLASS="production" KNOB_CLASS_LINE=""
@@ -130,6 +134,7 @@ knob_reset() {
   KNOB_REBUILD_RESTORE="" KNOB_REBUILD_RESTORE_LINE=""
   KNOB_REBUILD_SYNC="" KNOB_REBUILD_SYNC_LINE=""
   KNOB_REBUILD_CHECK=() KNOB_REBUILD_SECRET=() KNOB_REBUILD_STEP=()
+  KNOB_REPORT_VM="" KNOB_REPORT_URL="" KNOB_REPORT_KEY="" KNOB_REPORT_LINE=""
   KNOB_REPORT_ONLY=0 KNOB_REPORT_ONLY_WHY=()
   # Parsed records: one entry per valid directive line, in file order.
   _KP_LINE=() _KP_SEC=() _KP_DIR=() _KP_KEY=() _KP_VAL=()
@@ -497,6 +502,25 @@ _knob_directive() {  # <line> <sec> <text>
         rcmd=$_KR
         _knob_record "$n" "$sec" "$dir" "${tok[0]} ${tok[1]}" "${tok[0]}$u${tok[1]}$u$rcmd"
       fi ;;
+    # #486: where the host's daily report goes. The key file is a path, as a
+    # rebuild-secret's is: no script here reads it but the report's unit,
+    # through LoadCredential=. No message echoes a value: a URL may be
+    # private.
+    report)
+      local rvre='^[a-z0-9][a-z0-9-]{0,62}$'
+      local rure='^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$'
+      if [ "$nt" -ne 3 ]; then
+        _knob_malformed "$n" "report takes <vm> <url> <key-file>"
+      elif ! [[ ${tok[0]} =~ $rvre ]]; then
+        _knob_malformed "$n" "report's <vm> is the VM's name: lowercase letters, digits and hyphens, at most 63, never a glob"
+      elif ! [[ ${tok[1]} =~ $rure ]]; then
+        _knob_malformed "$n" "report's <url> is http:// or https://, a host, and an optional port and path, with no user, query or fragment"
+      else
+        case ${tok[2]} in
+          /*) _knob_record "$n" "$sec" report "" "${tok[0]}$u${tok[1]}$u${tok[2]}" ;;
+          *) _knob_malformed "$n" "report's <key-file> is an absolute path, from /" ;;
+        esac
+      fi ;;
     records)
       if [ "$nt" -eq 1 ]; then
         _knob_record "$n" "$sec" records "" "${tok[0]}"
@@ -819,6 +843,7 @@ _knob_resolve() {
   done
 
   _knob_resolve_rebuild
+  _knob_resolve_report
 
   # Holds: the defaults, each replaced by a knob line naming its step, plus
   # any step only the knob names. Valkey's packages go in the redis step:
@@ -833,6 +858,31 @@ _knob_resolve() {
     KNOB_HOLD+=("$val$u")
   done
   for i in ${_KSEL[@]+"${_KSEL[@]}"}; do KNOB_HOLD+=("${_KP_VAL[$i]}$u${_KP_LINE[$i]}"); done
+}
+
+# The daily report (#486). A report line in a glob section would give every
+# host it matches one VM's name, and the service would take each host's
+# reading as that VM's, or refuse it with a 403: so it's a finding, and
+# the host reports nothing until the line moves to the global lines or an
+# exact section. Nothing here stops a patch run.
+_knob_resolve_report() {
+  local i u=$KNOB_US
+  for i in ${_KP_DIR[@]+"${!_KP_DIR[@]}"}; do
+    [ "${_KP_DIR[$i]}" = report ] || continue
+    _knob_rank_of "$i"
+    [ "$_KR" -gt 0 ] || continue
+    if [ "${_KP_SEC[$i]}" -ne -1 ] && [ "${_KS_EXACT[${_KP_SEC[$i]}]}" -ne 1 ]; then
+      _knob_finding "${_KP_LINE[$i]}" report-glob \
+        "a report line in a [host <glob>] section would give each host it matches one VM's name: put it in an exact [host <name>] section, or in the global lines of a one-host knob"
+    fi
+  done
+  _knob_select report keyed
+  for i in ${_KSEL[@]+"${_KSEL[@]}"}; do
+    KNOB_REPORT_VM="" KNOB_REPORT_URL="" KNOB_REPORT_KEY="" KNOB_REPORT_LINE=""
+    if [ "${_KP_SEC[$i]}" -ne -1 ] && [ "${_KS_EXACT[${_KP_SEC[$i]}]}" -ne 1 ]; then continue; fi
+    IFS=$u read -r KNOB_REPORT_VM KNOB_REPORT_URL KNOB_REPORT_KEY <<<"${_KP_VAL[$i]}"
+    KNOB_REPORT_LINE=${_KP_LINE[$i]}
+  done
 }
 
 # The rebuild section (#673). Nothing here stops a patch run: a line that

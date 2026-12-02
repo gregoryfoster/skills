@@ -1725,7 +1725,15 @@ def _exe_dev(host: Host) -> Host:
 def test_an_exe_dev_host_reports_its_images_labels(host, indent):
     _exe_dev(host).write("exe.dev/etc/image.conf", json.dumps(OCI, indent=indent))
     c = host.run()["environment"]["image_conf"]
-    assert c == {"path": "/exe.dev/etc/image.conf", "present": True, **LABELS}
+    # source and ref_name for the daily report (#486); this image.conf has
+    # no ref.name label, so it's null.
+    assert c == {
+        "path": "/exe.dev/etc/image.conf",
+        "present": True,
+        **LABELS,
+        "source": "https://github.com/boldsoftware/exe",
+        "ref_name": None,
+    }
 
 
 def test_a_label_image_conf_lacks_is_null_never_a_default(host):
@@ -1760,6 +1768,8 @@ def test_an_exe_dev_host_without_image_conf_says_so(host):
         "created": None,
         "revision": None,
         "version": None,
+        "source": None,
+        "ref_name": None,
     }
 
 

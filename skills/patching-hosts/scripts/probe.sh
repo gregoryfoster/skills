@@ -8,7 +8,7 @@ Usage: bash probe.sh [--config FILE] [--host NAME] [--root DIR] [--repo DIR]
                      [--refresh-into DIR] [--no-language] [--dry-run-into DIR]
                      [--lane security|maintenance|origin:<origin>]
                      [--post-boot] [--run DIR] [--session-pid PID]
-                     [--no-sudo] [--today YYYY-MM-DD]
+                     [--no-sudo] [--today YYYY-MM-DD] [--report-facts FILE]
 
 Reads the host and prints one JSON object on stdout: its environment, what
 updates it, the pending set by class, what an apply would touch, dormant
@@ -125,6 +125,11 @@ Options:
                       no password, and probe.privilege says sudo; with it,
                       those readings are in not_read
   --today YYYY-MM-DD  the date exceptions expire against (default: today, UTC)
+  --report-facts FILE also write, once the reading is done, the facts the
+                      daily report sends (#486), one per line, as
+                      KEY=VALUE: report.sh reads them, and never this
+                      JSON. Its last line is end=1, so a file without it
+                      is a reading that didn't finish. Not with --post-boot
   -h, --help          show this help
 
 --refresh-into and --dry-run-into need a running system: without
@@ -165,12 +170,12 @@ Exit codes:
 USAGE
 }
 
-config="" host="" root=/ repo="" refresh="" dryrun="" postboot=0 session_pid="" today="" lane="" run=""
+config="" host="" root=/ repo="" refresh="" dryrun="" postboot=0 session_pid="" today="" lane="" run="" facts=""
 P_NO_SUDO=0 no_language=0
 repo_set=0
 while [ "$#" -gt 0 ]; do
   case $1 in
-    --config | --host | --root | --repo | --refresh-into | --dry-run-into | --lane | --session-pid | --today | --run)
+    --config | --host | --root | --repo | --refresh-into | --dry-run-into | --lane | --session-pid | --today | --run | --report-facts)
       [ "$#" -ge 2 ] || { echo "ERROR $1 needs a value" >&2; exit 2; }
       # A forgotten DIR would take the next option as a directory. Before,
       # mkdir -p failed on it with a usage error; now the refusal names the
@@ -178,6 +183,9 @@ while [ "$#" -gt 0 ]; do
       case $1:$2 in
         --refresh-into:-* | --dry-run-into:-*)
           echo "ERROR $1 takes a directory, and $2 reads as an option: name the directory (./$2 for one so named)" >&2
+          exit 2 ;;
+        --report-facts:-*)
+          echo "ERROR $1 takes a file, and $2 reads as an option: name the file (./$2 for one so named)" >&2
           exit 2 ;;
       esac
       case $1 in
@@ -191,6 +199,7 @@ while [ "$#" -gt 0 ]; do
         --session-pid) session_pid=$2 ;;
         --today) today=$2 ;;
         --run) run=$2 ;;
+        --report-facts) facts=$2 ;;
       esac
       shift 2 ;;
     --post-boot) postboot=1; shift ;;
@@ -260,6 +269,10 @@ fi
 lane=${lane:-security}
 if [ -n "$refresh$dryrun" ] && [ "$postboot" -eq 1 ]; then
   echo "ERROR --post-boot takes neither --refresh-into nor --dry-run-into" >&2
+  exit 2
+fi
+if [ -n "$facts" ] && [ "$postboot" -eq 1 ]; then
+  echo "ERROR --report-facts is a pre-run reading's: --post-boot reads no pending set" >&2
   exit 2
 fi
 if [ -n "$run" ] && [ "$postboot" -ne 1 ] && [ -z "$refresh" ]; then
@@ -347,6 +360,18 @@ json_list() {  # <var> <space-separated words>: VAR := a JSON array of them
   read -r -a _jl_w <<<"$2" || true
   for _jl in ${_jl_w[@]+"${_jl_w[@]}"}; do jpushs _jl_a "$_jl"; done
   printf -v "$1" '[%s]' "$_jl_a"
+}
+
+# One line of --report-facts (#486): KEY=VALUE, appended to VAR. A control
+# character in the value is '?', as the JSON builder writes it, so one fact
+# is one line, and the report's patterns refuse what it turns into.
+fact_line() {  # <var> <key> <value>
+  local _fl_v=${3//[[:cntrl:]]/?}
+  if [ -n "${!1}" ]; then
+    printf -v "$1" '%s\n%s=%s' "${!1}" "$2" "$_fl_v"
+  else
+    printf -v "$1" '%s=%s' "$2" "$_fl_v"
+  fi
 }
 
 apt_env() {  # an apt command, reading ROOT's configuration and state
@@ -949,7 +974,7 @@ read_tmp() {
 # platform's (/exe.dev/, exe-init as init=) exist only on an exe.dev VM: the
 # image doesn't carry /exe.dev/. The image's are in any tree of it, which is
 # all an offline read sees, and only they can date it.
-PROFILE="" GENERATION=""
+PROFILE="" GENERATION="" MARKER_FACTS=""
 read_profile() {
   local o="" m="" cmdline="" init="" dir=0 account=0 wrapper=0 exeuntu=0 setup out p kimg="" kernel=""
   local platform=0 image=0
@@ -1013,6 +1038,17 @@ read_profile() {
   jadds m exe_setup_unit "$setup"
   jaddn m linux_image_packages "$kimg"
   jaddsn m kernel "$kernel"
+  # The same markers, typed, for the daily report (#486): b a boolean, n an
+  # integer, s a string; an empty value is null.
+  MARKER_FACTS=""
+  fact_line MARKER_FACTS marker "exe_init_cmdline b $init"
+  fact_line MARKER_FACTS marker "exe_dev_dir b $dir"
+  fact_line MARKER_FACTS marker "exedev_account b $account"
+  fact_line MARKER_FACTS marker "init_wrapper b $wrapper"
+  fact_line MARKER_FACTS marker "exeuntu b $exeuntu"
+  fact_line MARKER_FACTS marker "exe_setup_unit s $setup"
+  fact_line MARKER_FACTS marker "linux_image_packages n $kimg"
+  fact_line MARKER_FACTS marker "kernel s $kernel"
   jaddsn o name "$PROFILE"
   if [ -n "$PROFILE" ]; then
     jadds o reference "references/environments/$PROFILE.md"
@@ -1031,11 +1067,13 @@ read_profile() {
 
 # exe.dev's own files, read on an exe.dev host alone (#388). image.conf is
 # the image's OCI config, and its labels the only image identity the guest
-# can read: the build's time, its commit, and its channel (main or
-# nightly). A label the file lacks, or a file that can't be read, is null,
-# never a default.
+# can read: the build's time, its commit, its channel (main or nightly), its
+# source repo and its ref name, the last two for the daily report (#486). A
+# label the file lacks, or a file that can't be read, is null, never a
+# default.
 IMAGE_CONF=/exe.dev/etc/image.conf
 R_IMAGE=null
+IMAGE_FACTS=""  # the report's facts: image_conf=1 and an image= line per label
 image_label() {  # <var> <JSON text> <label>: VAR := its value, or empty
   local _il
   _il=$(printf '%s\n' "$2" | grep -o "\"${3//./\\.}\"[[:space:]]*:[[:space:]]*\"[^\"]*\"" | head -n 1) || _il=""
@@ -1044,7 +1082,7 @@ image_label() {  # <var> <JSON text> <label>: VAR := its value, or empty
 }
 read_image_conf() {
   local o="" t="" l v ok=0
-  R_IMAGE=null
+  R_IMAGE=null IMAGE_FACTS="image_conf=0"
   [ "$PROFILE" = exe-dev-exeuntu ] || return 0
   jadds o path "$IMAGE_CONF"
   if [ ! -e "$P_ROOT$IMAGE_CONF" ]; then
@@ -1058,10 +1096,12 @@ read_image_conf() {
       not_read "the exe.dev image's labels: $IMAGE_CONF couldn't be read, even as root${CAP_ERR:+ ($CAP_ERR)}"
     fi
   fi
-  for l in created revision version; do
+  if [ "$ok" -eq 1 ]; then IMAGE_FACTS="image_conf=1"; fi
+  for l in created revision version source ref.name; do
     v=""
     if [ "$ok" -eq 1 ]; then image_label v "$t" "org.opencontainers.image.$l"; fi
-    jaddsn o "$l" "$v"
+    jaddsn o "${l/./_}" "$v"
+    if [ -n "$v" ]; then fact_line IMAGE_FACTS image "${l/./_} $v"; fi
   done
   R_IMAGE="{$o}"
 }
@@ -2195,7 +2235,7 @@ R_PHASED=null  # {package: percent} for each phased candidate in the set
 R_PHASING=null  # {knob, deferred, in_phase}: the phased split (#686)
 PHASED_READ=0 PHASED_DEFERRED=""  # 1 when read; those apt would defer here
 DRY_SECURITY_ONLY=0  # 1 when that selection is security alone
-PK_NAME=() PK_CLASS=()
+PK_NAME=() PK_CLASS=() PK_VER=()
 R_PASSED_OVER=null  # {by_class key: n} the dry run passes over (#361)
 
 pk_class_key() {  # <var> <package>: by_class's key for it, or empty
@@ -2215,7 +2255,7 @@ pk_class_key() {  # <var> <package>: by_class's key for it, or empty
   printf -v "$1" '%s' "$_pk_k"
 }
 
-# A package's class as the simulation read it (class_of's), or empty.
+# A package's class as the simulation read it (inst_class's), or empty.
 PK_C=""
 pk_class() {  # <package>: PK_C := its class
   local _pc_i
@@ -2339,6 +2379,12 @@ read_simulation() {
         inst_class cls "$line" "$POLICY_OUT"
         PK_NAME+=("$name")
         PK_CLASS+=("$cls")
+        # The candidate, off the same Inst line: "<name> [<old>] (<new> ...".
+        w=${rest#"$name"}
+        w=${w# }
+        case $w in "["*) w=${w#*] } ;; esac
+        case $w in "("*) w=${w#(} w=${w%% *} ;; *) w="" ;; esac
+        PK_VER+=("$w")
         PEND="$PEND $name"
         case $cls in
           security) sec=$((sec + 1)) ns="$ns $name" ;;
@@ -3758,10 +3804,11 @@ unit_of_pid() {  # <var> <pid>: the systemd unit its cgroup names, or empty
 # a restart when its backends map libc6 or libxml2, even with its own
 # package out of the set. MAPS_PAIRS keeps each "<unit>|<package>|<pid>".
 MAPS_PAIRS=""
+MAPS_FACTS=""  # the report's: a map=<unit> <package>... line per unit (#486)
 read_maps() {
   local p f out line pid pkg u e w pairs="" ulist="" pk pids np lp
   local -a maps=()
-  R_MAPS=null
+  R_MAPS=null MAPS_FACTS=""
   # An unsimulated set isn't an empty one: what maps it is unknown.
   if [ "$SIM_OK" -ne 1 ]; then
     not_read "which processes map a library in the set: the pending set couldn't be simulated"
@@ -3848,6 +3895,7 @@ read_maps() {
       if [ -n "$lp" ]; then jaddb e in_lane 1; else jaddb e in_lane 0; fi
     fi
     jpush byunit "{$e}"
+    fact_line MAPS_FACTS map "$u$pk"
   done
   w=""
   jadd w units "[$byunit]"
@@ -6402,6 +6450,38 @@ if [ "$postboot" -eq 1 ]; then post_run_dir _r; fi
 jaddsn _p run "$_r"
 read_skill "$_r"
 jadd _p skill "{$R_SKILL}"
+
+# The daily report's facts (#486), from the readings above, never from the
+# JSON below: report.sh builds its allowlisted object from these lines
+# alone. Classes are inst_class's, as the probe's own (#695). A set the
+# simulation didn't read has no sim=1, and maps no maps=1: absent is null.
+if [ -n "$facts" ]; then
+  _rf=""
+  fact_line _rf version 1
+  fact_line _rf privilege "$P_PRIV"
+  fact_line _rf live "$P_LIVE"
+  fact_line _rf profile "$PROFILE"
+  fact_line _rf generation "$GENERATION"
+  if [ -n "$MARKER_FACTS" ]; then _rf="$_rf"$'\n'"$MARKER_FACTS"; fi
+  _rf="$_rf"$'\n'"${IMAGE_FACTS:-image_conf=0}"
+  fact_line _rf skill_commit "$SKILL_COMMIT"
+  fact_line _rf skill_dirty "$SKILL_DIRTY"
+  fact_line _rf lists_refreshed "$REFRESHED"
+  if [ "$SIM_OK" -eq 1 ]; then
+    fact_line _rf sim 1
+    for _i in ${PK_NAME[@]+"${!PK_NAME[@]}"}; do
+      fact_line _rf pkg "${PK_NAME[$_i]} ${PK_VER[$_i]} ${PK_CLASS[$_i]}"
+    done
+  fi
+  fact_line _rf reboot_required "$REBOOT_REQ"
+  fact_line _rf pid1_deleted_maps "$REBOOT_DEL"
+  if [ "$R_MAPS" != null ]; then
+    fact_line _rf maps 1
+    if [ -n "$MAPS_FACTS" ]; then _rf="$_rf"$'\n'"$MAPS_FACTS"; fi
+  fi
+  fact_line _rf end 1
+  printf '%s\n' "$_rf" >"$facts"
+fi
 
 printf '{\n'
 printf '  "probe": {%s},\n' "$_p"
