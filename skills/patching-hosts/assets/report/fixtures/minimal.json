@@ -1,0 +1,1 @@
+{"schema": 1, "vm": "web-1", "read_at": "2026-12-01T12:00:00+00:00", "hostname": "web-1", "image_conf": null, "tailscale": null, "probe": null, "disk_gc": null, "disk": null, "runtimes": {"php": null, "nginx": null, "openssl": null, "node": null}}
