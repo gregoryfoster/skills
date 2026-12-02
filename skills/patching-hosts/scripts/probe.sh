@@ -5163,37 +5163,81 @@ word_ere() {  # <var> <ere>: VAR := an ERE matching <ere> only where it begins a
 # A quoted line's secrets, masked (CR 2158): the probe names a secret, never
 # its value (SP_RE), and evidence lands in run records and issues. A URL's
 # user and password, a credential assignment's value, and a password flag's
-# argument (redis-cli -a) read as <redacted>, a quoted value whole (#726).
+# argument (redis-cli -a) read as <redacted>, a quoted value whole (#726),
+# and one whose quote doesn't close on its line to the line's end (CR 3364).
 # The floor under the name rule in quote_line: it alone hides -a's and
 # --auth's value, a URL's user, and a name that starts with a secret's word.
-MASK_V="(\"[^\"]*\"|'[^']*'|[^[:space:]<][^[:space:]]*)"
+# A word of its own it hides that the rule reads as a secret's name, with
+# no value of its own (--auth "--password" x, --password= --token "x y"),
+# hides the value after it too (#731): the rule can't read a name the
+# floor hid, and that value is the one or the other's. So a password that
+# starts with a dash (-a "-secret" ping) stays hidden, with the word after.
+MASK_V="(\"[^\"]*\"|'[^']*'|\"[^\"]*\$|'[^']*\$|[^[:space:]<][^[:space:]]*)"
 MASK_RE=(
   '([A-Za-z][A-Za-z0-9+.-]*://)[^/@[:space:]<][^/@[:space:]]*@'
   "((password|passwd|secret|token|api_?key|auth_?key)[A-Za-z_]*[[:space:]]*[=:][[:space:]]*)$MASK_V"
-  "((^|[[:space:]])(-a|--pass|--password|--requirepass|--auth)([[:space:]]*[=:][[:space:]]*|[[:space:]]+))(\"[^\"]*\"|'[^']*'|[^[:space:]<=:-][^[:space:]]*)"
+  "((^|[[:space:]])(-a|--pass|--password|--requirepass|--auth)([[:space:]]*[=:][[:space:]]*|[[:space:]]+))(\"[^\"]*\"|'[^']*'|\"[^\"]*\$|'[^']*\$|[^[:space:]<=:-][^[:space:]]*)"
 )
 MASK_TO=('<redacted>@' '<redacted>' '<redacted>')
+MASK_NEXT="^([[:space:]]+([=:][[:space:]]*)?)$MASK_V"
+mask_name() {  # <word the floor hid> <the value after it>: 0 when the word is a secret's name the rule reads, so the value is a secret's
+  local _mw=$1 _mr=0
+  case $_mw in \"*\" | \'*\') _mw=${_mw:1:$((${#_mw} - 2))} ;; esac
+  case $_mw in *[=:]?*) return 1 ;; esac
+  case $_mw in
+    -?*)
+      _mw=${_mw#"${_mw%%[!-]*}"}
+      secret_arg_name "${_mw%[=:]}" || _mr=$? ;;
+    *) secret_pair_name "$_mw" || _mr=$? ;;
+  esac
+  # An auth name's only when the value is a secret's (#730).
+  if [ "$_mr" -eq 2 ]; then secret_next "$2" || return 1; return 0; fi
+  return "$_mr"
+}
 mask_secrets() {  # <var> <text>
-  local _ms=$2 _mi _nc=0 _mv _mq
+  local _ms=$2 _mi _nc=0 _mv _mq _mo _mr _mp _ma _mm _mg _mh _mn _mx _mz
   if shopt -q nocasematch; then _nc=1; fi
   shopt -s nocasematch
   for _mi in "${!MASK_RE[@]}"; do
-    # The value can't begin with <, so each pass masks one more. A value,
-    # the last group, keeps a quote it closes but didn't open
-    # ("PASSWORD=x" "HOST=y"), so the name rule after it reads the next
-    # word as the line has it (#726).
-    while [[ $_ms =~ ${MASK_RE[$_mi]} ]]; do
+    # Each match is cut from the text by its length, and the scan goes on
+    # after it: a substitution from the line's start made a line of dense
+    # pairs cubic, 35 s at 4 KB (#731). The text before a match is the
+    # text before its first occurrence, which is where a leftmost match is.
+    _mo="" _mr=$_ms
+    while [[ $_mr =~ ${MASK_RE[$_mi]} ]]; do
+      _mm=${BASH_REMATCH[0]} _mg=${BASH_REMATCH[1]}
+      _mv=${BASH_REMATCH[${#BASH_REMATCH[@]} - 1]}
+      _mp=${_mr%%"$_mm"*}
+      _ma=${_mr:$((${#_mp} + ${#_mm}))}
+      # ^ is the line's start, not the scan's: a match there after a value
+      # that ended in a quote (--auth "x"-a y) starts one character on.
+      if [ -z "$_mp" ] && [ -n "$_mo" ] && [ "${MASK_RE[$_mi]:0:3}" = "((^" ] &&
+        [[ ${_mm:0:1} != [[:space:]] ]]; then
+        _mo+=${_mr:0:1} _mr=${_mr:1}
+        continue
+      fi
+      _mh=${MASK_TO[$_mi]}
+      if [ "$_mi" -gt 0 ] && [[ $_mg == *[[:space:]] ]]; then
+        while [[ $_ma =~ $MASK_NEXT ]]; do
+          _mn=${BASH_REMATCH[0]} _mx=${BASH_REMATCH[3]} _mz=${BASH_REMATCH[1]}
+          mask_name "$_mv" "$_mx" || break
+          _mh+="$_mz<redacted>" _mv=$_mx _ma=${_ma:${#_mn}}
+        done
+      fi
+      # A value, the last group, keeps a quote it closes but didn't open
+      # ("PASSWORD=x" "HOST=y"), so the name rule after it reads the next
+      # word as the line has it (#726).
       _mq=""
       if [ "$_mi" -gt 0 ]; then
-        _mv=${BASH_REMATCH[${#BASH_REMATCH[@]} - 1]}
         case $_mv in
           *\") _mq=${_mv//[!\"]/} ;;
           *\') _mq=${_mv//[!\']/} ;;
         esac
         [ "${#_mq}" -eq 1 ] || _mq=""
       fi
-      _ms=${_ms/"${BASH_REMATCH[0]}"/"${BASH_REMATCH[1]}${MASK_TO[$_mi]}$_mq"}
+      _mo+=$_mp$_mg$_mh$_mq _mr=$_ma
     done
+    _ms=$_mo$_mr
   done
   if [ "$_nc" -eq 0 ]; then shopt -u nocasematch; fi
   printf -v "$1" '%s' "$_ms"
@@ -5239,6 +5283,13 @@ quote_line() {  # <var> <line>
   local _ql=$2 _qk="" _qd="" _qr _qj _qo _qi _qn _qp _qc _qs _qx _qf _qa
   local -a _qw=() _qv=()
   _ql=${_ql#"${_ql%%[![:space:]]*}"}
+  # A line past QS_MAX isn't quoted (#731): its time grows faster than its
+  # length, and a cut could leave a value's quote open. What isn't read
+  # isn't shown.
+  if [ "${#_ql}" -gt "$QS_MAX" ]; then
+    printf -v "$1" '<a line of %s bytes, not quoted>' "${#_ql}"
+    return 0
+  fi
   mask_secrets _ql "$_ql"
   if [[ $_ql =~ $QL_KEY_RE ]]; then
     _qk=${BASH_REMATCH[0]}
