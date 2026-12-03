@@ -161,7 +161,7 @@ def test_no_service_starts_python_through_a_target(path):
     for line in directive(path, "ExecStart"):
         assert not through.search(line), (
             f"{path.name} starts python through its target's link: {line}. Start "
-            """/bin/sh -c 'exec "$$(pwd -P)"/.venv/bin/python ...' (#649)"""
+            """/bin/sh -c 'exec "$$(pwd -P)/.venv/bin/$$0" "$$@"' python ... (#649)"""
         )
 
 

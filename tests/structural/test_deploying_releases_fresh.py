@@ -123,7 +123,8 @@ def test_no_placeholder_survives_rendering(repo):
 def test_the_units_render_onto_the_release_not_the_checkout(repo):
     api = (repo / "deploy" / "acme-api.service").read_text()
     assert "WorkingDirectory=/srv/acme/live" in api
-    assert 'ExecStart=/bin/sh -c \'exec "$$(pwd -P)"/.venv/bin/uvicorn ' in api
+    wrapper = """ExecStart=/bin/sh -c 'exec "$$(pwd -P)/.venv/bin/$$0" "$$@"' """
+    assert wrapper + "uvicorn " in api
     assert "SyslogIdentifier=%N" in api
     assert "User=acme" in api
 
@@ -174,14 +175,20 @@ def exec_start_on(template: str, values: dict[str, str], root: Path) -> list[str
 def test_a_unit_execs_python_by_the_release_not_the_link(tmp_path, template, values):
     """#649: the path python is exec'd by is the one it takes sys.prefix from
     on Linux, so it must name the release WorkingDirectory= resolved, never
-    live. A stub interpreter prints it, so this runs on any host."""
+    live. A stub interpreter prints it, so this runs on any host. Its
+    arguments arrive as systemd split them: a quoted one stays whole, never
+    parsed again by the shell (CR 3614)."""
     root = tmp_path.resolve()
     release = root / "releases" / "first"
     (release / ".venv" / "bin").mkdir(parents=True)
     stub = release / ".venv" / "bin" / "python"
-    stub.write_text('#!/bin/sh\necho "$0"\n')
+    stub.write_text('#!/bin/sh\nfor a in "$0" "$@"; do echo "$a"; done\n')
     stub.chmod(0o755)
     (root / "live").symlink_to("releases/first")
+    want = [str(stub), "-m", "probe"]
+    if "EXEC_START" in values:
+        values = {**values, "EXEC_START": f"{values['EXEC_START']} --cfg '/x y.json'"}
+        want += ["--cfg", "/x y.json"]
     result = subprocess.run(
         exec_start_on(template, values, root),
         cwd=root / "live",
@@ -190,9 +197,9 @@ def test_a_unit_execs_python_by_the_release_not_the_link(tmp_path, template, val
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == str(stub), (
-        f"{template}'s ExecStart= runs python as {result.stdout.strip()}: "
-        "through the link, a draining process imports the next release"
+    assert result.stdout.splitlines() == want, (
+        f"{template}'s ExecStart= runs {result.stdout.splitlines()}: through the "
+        "link, a draining process imports the next release"
     )
 
 
