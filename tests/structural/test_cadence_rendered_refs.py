@@ -9,72 +9,52 @@ generated, so the adopter cannot fix it: the next re-render puts it back.
 
 Each ref is written `gregoryfoster/skills#N` and each review number
 `skills CR NNNN`. The refs stay, because they are the only route from a comment
-to its reasoning. The slug is a literal, not read from the checkout: the numbers
+to its reasoning. The slug is a literal, not read from any checkout: the numbers
 belong to this tracker, which a fork inherits the history of but not the issues.
 
 These tests run against the render itself, in both merge modes, so a later fix
-that adds a bare ref to the template fails here rather than in an adopter.
+that adds a bare or misnamed ref to the template fails here rather than in an
+adopter.
 """
 
 from __future__ import annotations
 
-import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.structural.test_cadence_merge_mode import _env, _init, _install
 from tests.utils.skill_loader import SKILLS_DIR
 
-INSTALL_CADENCE = SKILLS_DIR / "curating-context" / "scripts" / "install-cadence.sh"
 UPSTREAM = "gregoryfoster/skills"
 CRON = ("--cron", "0 15 * * 1")
+ADOPTER = "https://github.com/CannObserv/processor.git"
+FORK = "git@github.com:someone/skills-fork.git"
+MODES = ("direct", "pr")
 # A `#N` not prefixed by owner/repo: the issue's own pattern.
 BARE_REF = re.compile(r"(^|[^A-Za-z0-9/_.-])#[0-9]+")
-BARE_CR = re.compile(r"(?<!skills )\bCR [0-9]+")
-MODES = ("direct", "pr")
+# Any prefix a `#N` carries, so a partial or wrong slug (`skills#683`,
+# `someone/fork#683`) is caught as well as a bare one (CR 3814). A runtime
+# `PR #$N` names the adopter's own PR, and has no digit after the `#`.
+ANY_REF = re.compile(r"([A-Za-z0-9/_.-]*)#[0-9]+")
+# A review number in any spelling (`CR 2565`, `CR2565`, `CRs 2564-2575`) not
+# preceded by `skills ` on the same line.
+BARE_CR = re.compile(r"(?<!skills )\bCRs?\W*[0-9]")
 
 
-def _env() -> dict:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env["GIT_CONFIG_GLOBAL"] = os.devnull
-    env["GIT_CONFIG_SYSTEM"] = os.devnull
-    return env
-
-
-def _render(tmp_path: Path, mode: str, origin: str) -> str:
-    repo = tmp_path / mode
-    repo.mkdir(parents=True)
-    for args in (
-        ["init", "-q", "-b", "main"],
-        ["remote", "add", "origin", origin],
-    ):
-        r = subprocess.run(
-            ["git", "-C", str(repo), *args],
-            capture_output=True,
-            text=True,
-            env=_env(),
-        )
-        assert r.returncode == 0, r.stderr
-    r = subprocess.run(
-        ["bash", str(INSTALL_CADENCE), "--print", *CRON, "--merge-mode", mode],
-        cwd=str(repo),
-        capture_output=True,
-        text=True,
-        env=_env(),
-        timeout=60,
-    )
+def _render(tmp_path: Path, mode: str, origin: str = ADOPTER) -> str:
+    repo = _init(tmp_path / mode, origin)
+    r = _install(repo, "--print", *CRON, "--merge-mode", mode)
     assert r.returncode == 0, r.stderr
     return r.stdout
 
 
-ADOPTER = "https://github.com/CannObserv/processor.git"
-
-
 @pytest.mark.parametrize("mode", MODES)
 def test_no_bare_issue_ref_reaches_the_render(tmp_path, mode):
-    out = _render(tmp_path, mode, ADOPTER)
+    out = _render(tmp_path, mode)
     bare = [ln.strip() for ln in out.splitlines() if BARE_REF.search(ln)]
     assert not bare, (
         f"{len(bare)} line(s) of the {mode} render cite an issue as a bare #N, "
@@ -84,8 +64,22 @@ def test_no_bare_issue_ref_reaches_the_render(tmp_path, mode):
 
 
 @pytest.mark.parametrize("mode", MODES)
+def test_every_issue_ref_names_this_repo(tmp_path, mode):
+    out = _render(tmp_path, mode)
+    wrong = [
+        ln.strip()
+        for ln in out.splitlines()
+        if any(m.group(1) != UPSTREAM for m in ANY_REF.finditer(ln))
+    ]
+    assert not wrong, (
+        f"{len(wrong)} line(s) of the {mode} render cite an issue under a "
+        f"prefix other than {UPSTREAM}:\n" + "\n".join(wrong)
+    )
+
+
+@pytest.mark.parametrize("mode", MODES)
 def test_no_bare_review_number_reaches_the_render(tmp_path, mode):
-    out = _render(tmp_path, mode, ADOPTER)
+    out = _render(tmp_path, mode)
     bare = [ln.strip() for ln in out.splitlines() if BARE_CR.search(ln)]
     assert not bare, (
         f"{len(bare)} line(s) of the {mode} render carry a bare CR number; "
@@ -96,15 +90,35 @@ def test_no_bare_review_number_reaches_the_render(tmp_path, mode):
 def test_the_refs_are_kept_not_dropped(tmp_path):
     """The four that collided in processor (#743's table) still lead upstream,
     and the pr render's review numbers are still there, named."""
-    out = _render(tmp_path, "pr", ADOPTER)
+    out = _render(tmp_path, "pr")
     for n in (118, 123, 145, 163):
         assert f"({UPSTREAM}#{n})" in out, f"the render lost its ref to #{n}"
     assert len(re.findall(r"\bskills CR [0-9]+", out)) >= 6
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_the_slug_is_not_read_from_the_checkout(tmp_path, mode):
-    """A fork renders the same refs: the issues live in this tracker."""
-    ours = _render(tmp_path / "a", mode, ADOPTER)
-    fork = _render(tmp_path / "b", mode, "git@github.com:someone/skills-fork.git")
-    assert ours == fork
+def test_the_slug_is_not_read_from_the_adopters_origin(tmp_path, mode):
+    ours = _render(tmp_path / "a", mode)
+    other = _render(tmp_path / "b", mode, FORK)
+    assert ours == other
+
+
+def test_the_slug_is_not_read_from_the_vendored_checkout(tmp_path):
+    """A fork vendored in place of this repo renders the same refs: the skill
+    copied into a checkout whose origin is a fork, run from there (CR 3815)."""
+    vendored = _init(tmp_path / "skills-fork", FORK)
+    shutil.copytree(
+        SKILLS_DIR / "curating-context", vendored / "skills" / "curating-context"
+    )
+    script = vendored / "skills" / "curating-context" / "scripts" / "install-cadence.sh"
+    repo = _init(tmp_path / "adopter", ADOPTER)
+    r = subprocess.run(
+        ["bash", str(script), "--print", *CRON, "--merge-mode", "pr"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=_env(),
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == _render(tmp_path / "ours", "pr")
