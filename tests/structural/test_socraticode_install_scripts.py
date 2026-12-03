@@ -790,6 +790,30 @@ class TestAPathDefinitionsInstallIsRead:
         )
         assert "new version" not in hints, hints
 
+    @pytest.mark.parametrize("seen", ["4242", ""], ids=["observed", "not-observed"])
+    def test_the_label_says_whether_the_launch_was_seen(
+        self, tmp_path: Path, seen: str
+    ) -> None:
+        """#744: a path launch seen on the process table is the session's,
+        and one not seen is labelled so, as #332 labels every other."""
+        root = _path_package(
+            tmp_path / "g" / "lib" / "node_modules" / "socraticode",
+            deps=True,
+            listing=_listing(PENDING),
+        )
+        binv = _fake_npm(tmp_path, "12.2.3")
+        session = {"SC_PLUGIN_FIXED": "1.16.2", "SC_PLUGIN_ROOT": str(root)}
+        if seen:
+            session["SC_SEEN_PATH"] = seen
+        lines, _ = _run(tmp_path, binv, pin_ver="", session=session)
+        (w,) = _warnings(lines)
+        if seen:
+            assert "in the session's install (" in w, w
+            assert "launched by path, observed)" in w, w
+        else:
+            assert "in the definition's install (" in w, w
+            assert "launched by path, not observed)" in w, w
+
     def test_no_node_modules_anywhere_is_said_not_read(self, tmp_path: Path) -> None:
         """Measured: ls there lists 0 — silence that would read as reviewed."""
         root = _path_package(tmp_path / "checkout", deps=False)

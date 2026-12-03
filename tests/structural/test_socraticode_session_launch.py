@@ -41,7 +41,14 @@ from .test_socraticode_graph_yield import (
     _graph_built_by,
     _plugin_config,
 )
-from .test_socraticode_session_pin import _block, _helpers, _npx_key
+from .test_socraticode_session_pin import (
+    PATH_DEF,
+    _block,
+    _helpers,
+    _npx_key,
+    _package,
+    _path_plugin,
+)
 from .test_socraticode_session_pin import _report as _launch_pins
 
 requires_tree = pytest.mark.skipif(
@@ -62,26 +69,34 @@ REPLIES = {
     "codebase_graph_status": _graph_built_by("1.14.0"),
 }
 
-# The stand-in session. `exec -a` gives the child the argv npm gives the
-# plugin's npx launch, so the table reads exactly as it did on the hosts.
-# FAKE_SECOND_SPEC adds a second server beside it, as a standalone entry does.
+# The stand-in session. `exec -a` gives each child the argv the plugin's
+# launch gives it, so the table reads exactly as it did on the hosts: an npx
+# server reads `npm exec <spec>` (FAKE_SERVER_SPEC), and FAKE_SECOND_SPEC adds
+# a second one beside it, as a standalone entry does. FAKE_PATH_ARGS is a
+# path definition's launch, `node <root>/dist/index.js` (#744), and
+# FAKE_OTHER_ARGS one unrelated `node` child. Each child is waited for by its
+# own argv, and FAKE_PIDS, when set, receives `<argv>\t<pid>` per child.
 FAKE_CLAUDE = """#!/bin/bash
-bash -c "exec -a 'npm exec $FAKE_SERVER_SPEC' sleep 60" &
-srv=$!
-second=""
-if [ -n "${FAKE_SECOND_SPEC:-}" ]; then
-  bash -c "exec -a 'npm exec $FAKE_SECOND_SPEC' sleep 60" &
-  second=$!
-fi
-for pid in $srv $second; do
+kids=() want=()
+for argv in "${FAKE_SERVER_SPEC:+npm exec $FAKE_SERVER_SPEC}" \\
+  "${FAKE_SECOND_SPEC:+npm exec $FAKE_SECOND_SPEC}" \\
+  "${FAKE_PATH_ARGS:-}" "${FAKE_OTHER_ARGS:-}"; do
+  [ -n "$argv" ] || continue
+  bash -c 'exec -a "$0" sleep 60' "$argv" &
+  kids+=("$!") want+=("$argv")
+  [ -z "${FAKE_PIDS:-}" ] || printf '%s\\t%s\\n' "$argv" "$!" >> "$FAKE_PIDS"
+done
+i=0
+for pid in ${kids[@]+"${kids[@]}"}; do
   for _ in $(seq 200); do
-    case "$(ps -o args= -p "$pid" 2>/dev/null)" in "npm exec "*) break ;; esac
+    case "$(ps -o args= -p "$pid" 2>/dev/null)" in "${want[$i]}"*) break ;; esac
     sleep 0.05
   done
+  i=$((i + 1))
 done
 "$@"
 rc=$?
-kill $srv $second 2>/dev/null
+[ "${#kids[@]}" -eq 0 ] || kill "${kids[@]}" 2>/dev/null
 exit "$rc"
 """
 
@@ -476,3 +491,158 @@ class TestTheNodeGateJudgesTheObservedBuild:
 
     def test_nothing_fixed_asks_the_registry(self, tmp_path: Path) -> None:
         assert _session_version(tmp_path) == "9.9.9"
+
+
+# ── #744: a path definition's launch is observed too ────────────────────────
+# #742 gave preflight the definition's package root (SC_PLUGIN_ROOT), but the
+# table was read for npx-launched servers only, so launch-pins could never pass
+# a path definition and could not tell an npx server beside one apart.
+
+NODE = shutil.which("node") or "node"
+
+
+def _path_session(
+    tmp_path: Path,
+    *,
+    path: bool = True,
+    npx: str | None = None,
+    other: str | None = None,
+) -> tuple[dict, list[str], dict]:
+    """plugin-launch, then launch-pins, under a stand-in session whose plugin
+    definition runs a package by interpreter and path.
+
+    Its children: the definition's own launch when `path`, an npx server
+    launched as `npx` when given, and one unrelated child whose argv is
+    `other`. Returns plugin-launch's fields, launch-pins' lines, and each
+    child's pid by role.
+    """
+    pkg = _package(tmp_path / "opt" / "socraticode")
+    launch = f"{NODE} {pkg / 'dist' / 'index.js'}"
+    pids_file = tmp_path / "pids.tsv"
+    fields = ("seen", "pids", "why", "path", "root")
+    program = (
+        "set -euo pipefail\n"
+        + _helpers()
+        + '\nresolve() { R_VAL="${!1:-}" R_SRC="the environment"; }\n'
+        + f"ROOT={json.dumps(str(tmp_path))}\n"
+        + f"SC_DRIVER_PATH={json.dumps(str(DRIVER))}\n"
+        + _block("plugin-launch")
+        + 'printf "%s|%s|%s|%s|%s\\n" "$SC_SEEN_SPEC" "$SC_SEEN_PIDS" '
+        + '"$SC_SEEN_WHY" "${SC_SEEN_PATH-<unset>}" "$SC_PLUGIN_ROOT"\n'
+        + 'SC_PIN_VER="" SC_PIN_DIR=/nonexistent MEM_KB=37748736\n'
+        + _block("launch-pins")
+    )
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("SOCRATICODE_SPEC", "CLAUDECODE") and not k.startswith("GIT_")
+    }
+    env.update(
+        CLAUDE_CONFIG_DIR=str(_path_plugin(tmp_path, pkg / "dist" / "index.js")),
+        CLAUDECODE="1",
+        FAKE_PIDS=str(pids_file),
+        npm_config_cache=str(tmp_path / "npm-cache"),
+    )
+    for key in ("FAKE_SERVER_SPEC", "FAKE_SECOND_SPEC"):
+        env.pop(key, None)
+    if path:
+        env["FAKE_PATH_ARGS"] = launch
+    if npx:
+        env["FAKE_SERVER_SPEC"] = npx
+    if other:
+        env["FAKE_OTHER_ARGS"] = other.format(root=pkg, node=NODE, tmp=tmp_path)
+    result = subprocess.run(
+        [str(_claude(tmp_path)), "bash", "-c", program],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    first, *lines = result.stdout.splitlines()
+    got = dict(zip(fields, first.split("|"), strict=True))
+    roles = {}
+    for row in pids_file.read_text().splitlines():
+        argv, pid = row.split("\t")
+        role = "npx" if argv.startswith("npm exec ") else (
+            "path" if argv == launch else "other"
+        )
+        roles[role] = pid
+    assert got["root"] == str(pkg), got
+    return got, lines, roles
+
+
+@requires_tree
+class TestAPathLaunchIsObserved:
+    """#744's red tests, in the fake-claude harness: the table is real."""
+
+    def test_a_path_launched_child_is_observed(self, tmp_path: Path) -> None:
+        got, lines, pids = _path_session(tmp_path)
+        assert got["path"] == pids["path"], got
+        assert got["seen"] == "" and got["pids"] == "", (
+            f"SC_SEEN_SPEC and SC_SEEN_PIDS keep their npx meaning: {got}"
+        )
+        assert got["why"] == "", got
+        assert len(lines) == 1 and "✓" in lines[0], lines
+        assert "observed" in lines[0] and f"pid {pids['path']}" in lines[0], lines
+        assert got["root"] in lines[0], lines
+
+    @pytest.mark.parametrize(
+        "other",
+        [
+            "{node} {tmp}/elsewhere/dist/index.js",
+            "{node} {root}-fork/dist/index.js",
+            "{node} --inspect {tmp}/tool.js {root}/dist/index.js",
+        ],
+        ids=["elsewhere", "prefix-sibling", "root-as-an-argument"],
+    )
+    def test_an_unrelated_node_child_is_not(self, tmp_path: Path, other: str) -> None:
+        got, lines, _ = _path_session(tmp_path, path=False, other=other)
+        assert got["path"] == "" and got["seen"] == "", got
+        assert "npx" in got["why"] and got["root"] in got["why"], (
+            f"the reason names both shapes it looked for: {got}"
+        )
+        assert not any("✓" in ln for ln in lines), lines
+        assert "not observed" in lines[0], lines
+
+    def test_an_npx_child_beside_a_path_child_is_a_second_server(
+        self, tmp_path: Path
+    ) -> None:
+        got, lines, pids = _path_session(tmp_path, npx="socraticode@latest")
+        assert got["seen"] == "socraticode@latest", got
+        assert got["pids"] == pids["npx"] and got["path"] == pids["path"], (
+            f"each shape keeps its own pids: {got} {pids}"
+        )
+        assert "second socraticode server beside the definition's path launch" in (
+            lines[0]
+        ), lines
+        assert "two builds writing one store" in lines[0], lines
+        assert pids["npx"] in lines[0] and pids["path"] in lines[0], lines
+        assert "claude mcp remove socraticode" in lines[1], lines
+        assert not any("✓" in ln for ln in lines), lines
+
+    def test_npx_with_no_path_launch_means_restart(self, tmp_path: Path) -> None:
+        got, lines, pids = _path_session(
+            tmp_path, path=False, npx="socraticode@latest"
+        )
+        assert got["path"] == "" and got["pids"] == pids["npx"], got
+        assert "changed after this session started" in lines[0], lines
+        assert lines[1].lstrip().startswith("→ Restart the session"), lines
+        assert "two builds" not in lines[0], lines
+
+
+class TestLaunchPinsReadsAnObservedPathLaunch:
+    """The launch-pins half, over resolved state alone."""
+
+    def test_a_disagreeing_pin_is_against_the_observed_launch(self) -> None:
+        lines = _launch_pins(
+            SC_PIN_VER="1.15.0", SC_SEEN_PATH="4242", SC_SEEN_WHY="", **PATH_DEF
+        )
+        assert "disagree" in lines[0] and "(observed)" in lines[0], lines
+        assert "not observed" not in lines[0], lines
+
+    def test_an_unset_path_field_is_the_old_reading(self) -> None:
+        """A state built before #744 carries no SC_SEEN_PATH: never a pass."""
+        lines = _launch_pins(**PATH_DEF)
+        assert not any("✓" in ln for ln in lines), lines
+        assert "not observed" in lines[0], lines
