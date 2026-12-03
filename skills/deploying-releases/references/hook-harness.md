@@ -1,0 +1,71 @@
+# The hook harness: a consumer's hooks through its own core
+
+The core is tested once, in this skill's repo. A consumer's own hooks are not: a `verify` that never returns 0, a `migrate` that fails, or a `build_extra` that leaves no artifact all wait for a real deploy to switch back. The harness runs them through the consumer's installed `scripts/deploy.sh`, on a throwaway world built from the consumer's own tree ([#640](https://github.com/gregoryfoster/skills/issues/640)).
+
+## Installing it
+
+`bash "<install.sh>" --harness` (resolved as SKILL.md shows), from the consumer's root:
+
+- `tests/deploy/deploy_harness.py`: the harness. Installed, never edited: line 2 is its version, line 3 the sha256 of the file with that digest zeroed. `--harness --check` reports it as the core's `--check` does.
+- `tests/deploy/test_deploy_hooks.py`: written once, the repo's after. It checks the harness's marker, then runs two starter cases: a deploy of `main` verifies, and a service that dies on the new build switches back with exit 1.
+
+It is a copy, never imported from `skills-vendor/`: a repo's gate checks only its own code, and a submodule bump must not change what it passes. One mode per run: `--harness` with `--co-pypi` exits 2.
+
+## What it builds
+
+`Harness(repo, tmp_path)`:
+
+1. Reads `PROJECT`, `SERVICE_DIR`, `UNITS_DIR`, `CI`, `CI_JOBS` and `UV_WRAPPER` by sourcing `scripts/deploy_hooks.sh`, as `test_deploy_units.py` does.
+2. Commits the repo's working tree (tracked and untracked, nothing ignored, no submodule) to a temporary origin and clones it. `/srv/<PROJECT>` in each file under `UNITS_DIR` becomes the harness's root, so a unit's `WorkingDirectory=` is a target there. `UV_WRAPPER` becomes a pass-through.
+3. Installs every unit as the tree has it, enables each one with `[Install]`, and starts each enabled long-running service: the host after the operator's one-time steps.
+4. Stubs `uv`, `sudo`, `systemctl`, `journalctl`, `stat`, `curl`, `gh`, `getent`, `logger` and the release venv's `python` on `PATH`. Each records its call; root is a ledger of what root owns. `sudo -n -u <user>` runs as the caller.
+
+The CI gate answers one green push run whose jobs are `CI_JOBS`, unless `ci_answers()` says otherwise.
+
+## What a consumer writes
+
+A few lines per hook. Register the fake each verify helper needs in the `harness` fixture:
+
+| The hook calls | Register |
+|---|---|
+| `verify_http_health <url> "$2"` | `h.health(url, "<p>-api.service")`, plus `field="build_id"` when `/health` reports that |
+| `verify_next_tick "$1" "$2" "<message>"` | `h.journal("<p>-probe.service", "<message>")` |
+| `verify_forced_run "$1" "$2" <file> <jq>` | `h.forced_run("<p>-backup.service", file)` |
+| `verify_started_on`, or `return 2` | nothing |
+
+Then, per case, a world and an outcome:
+
+```python
+def test_a_failing_migration_refuses(harness):
+    assert harness.deploy().returncode == 0
+    before = harness.target("live")
+    harness.push()                                   # a new build on origin/main
+    result = harness.deploy(FAKE_START_FAIL="acme-migrate@*")
+    assert result.returncode == 1 and "migrate failed" in result.stderr
+    assert harness.target("live") == before
+```
+
+`push({path: text})` commits files on `main` (`None` deletes one). `deploy(*args, **fake)` returns the run; each keyword also reaches the hooks' environment, such as a state file's path. `build(sha)`, `target(name)`, `installed(unit)`, `enabled()`, `calls()` and `reset_log()` read the world back. `uninstall(unit)` plays a unit the deploy adds.
+
+Each `FAKE_*` keyword plays one failure for one run:
+
+| Keyword | Plays |
+|---|---|
+| `FAKE_SYNC_FAIL`, `FAKE_COMPILE_FAIL`, `FAKE_BROKEN_VENV` | a build that fails |
+| `FAKE_CI_ERROR` | GitHub refusing, with that message |
+| `FAKE_DIES_ON=<build>`, `FAKE_RESTART_FAIL=<units>` | a service dying, or a restart failing |
+| `FAKE_START_FAIL=<globs>` | a `systemctl start` failing (a `migrate@` oneshot) |
+| `FAKE_RUN_FAIL_ON`, `FAKE_TICK_FAIL_ON` | a forced run, or a tick, failing on a build |
+| `FAKE_HEALTH_DOWN`, `FAKE_HEALTH_STALE_ON` | health unreachable, or misreporting a build |
+| `FAKE_INACTIVE=<units>` | a stopped timer |
+
+A command a hook runs that the harness doesn't stub is the host's own. `h.stub(name, script)` replaces it: `npm` for a `build_extra`, or `fake-python` for a `post_build_check` that reads the venv's output.
+
+## Running it
+
+Linux only, as the core is: GNU coreutils, util-linux `flock`, `jq`, `git` and bash 4. Elsewhere each case skips and names what didn't run. Set `GNUBIN_REQUIRED=1` in a Linux CI job, which makes the skip a failure. The core refuses root, so run as a user that isn't root.
+
+## What it is not
+
+- **The core's own test.** The 70 behaviour tests stay in this skill's repo (`tests/structural/test_deploying_releases_core.py`). The harness plays the same stubs against the consumer's units.
+- **A host.** No unit runs. A service "runs" the release its `WorkingDirectory=` resolves to, and the verify helpers read that back.
