@@ -373,12 +373,57 @@ function launchedSpecOf(args) {
   return rest.find((a) => /^socraticode(@\S+)?$/.test(a)) ?? null;
 }
 
+// Does this child run a file under `under` (a package root and its slash)?
+// The file is the first absolute word that is not an option behind `node`,
+// `nodejs` or `bun`. A relative word is an option's value
+// (`-r dotenv/config`) and is skipped. With no interpreter, the file is the
+// first word itself, when that is absolute. Only that word counts, never a
+// later argument, so a tool that merely names the package's entry is not
+// running it. A shell never counts: `bash -c <command>` runs a command
+// string, and the Bash tool's shell is a child of claude too (CR 3868).
+// The comparison is on the raw text from that word on, so a root with a space
+// in it still matches. Failing that, the word's real path is compared with
+// the root's, for a root that reaches the file through a symlink (CR 3870).
+// That is the one filesystem read here, and a path that does not resolve
+// compares as written.
+const SCRIPT_RUNNERS = /^(node|nodejs|bun)$/;
+
+function launchesUnder(args, under) {
+  const raw = String(args).trim();
+  const w = raw.split(/\s+/);
+  let word = null;
+  let at = 0;
+  if (SCRIPT_RUNNERS.test(baseOf(w[0] ?? ''))) {
+    at = w[0].length;
+    for (const x of w.slice(1)) {
+      const i = raw.indexOf(x, at);
+      at = i + x.length;
+      if (x.startsWith('-') || !isAbsolutePath(x)) continue;
+      word = x;
+      at = i;
+      break;
+    }
+  } else if (isAbsolutePath(w[0] ?? '')) {
+    word = w[0];
+  }
+  if (!word) return false;
+  if (raw.slice(at).startsWith(under)) return true;
+  return realOrSelf(word).startsWith(`${realOrSelf(under.slice(0, -1))}/`);
+}
+
 // Pure over `ps -eo pid=,ppid=,args=` text and this process's pid.
-// → { observed: true, claudePid, servers: [{ pid, spec, args }], spec }
+// → { observed: true, claudePid, servers: [{ pid, spec, args }], spec,
+//     paths: [{ pid, root, args }] }
 //   | { observed: false, reason, claudePid? }
 // `spec` is the one spec every server shares, or null when they differ — a
 // standalone server beside the plugin's is the case that makes two.
-function sessionLaunchFromProcesses(psText, selfPid) {
+// `servers` and `spec` are npx launches only, whatever else is seen.
+//
+// `pluginRoot` is a path definition's package root (pluginLaunchRoot(), #742).
+// Given one, a child that runs a file under it is that definition's launch,
+// listed in `paths` with no spec (#744): `observed` is then true when either
+// list has a server. Without one, `paths` is always empty, as before #744.
+function sessionLaunchFromProcesses(psText, selfPid, { pluginRoot = null } = {}) {
   const rows = new Map();
   for (const line of String(psText).split('\n')) {
     const m = line.match(/^\s*(\d+)\s+(\d+)\s*(.*)$/);
@@ -396,31 +441,46 @@ function sessionLaunchFromProcesses(psText, selfPid) {
     pid = row.ppid;
   }
   if (!claude) return { observed: false, reason: 'no Claude Code process among this check\'s ancestors' };
-  const servers = [...rows.values()]
-    .filter((r) => r.ppid === claude.pid)
+  const children = [...rows.values()].filter((r) => r.ppid === claude.pid);
+  const servers = children
     .map((r) => ({ pid: r.pid, spec: launchedSpecOf(r.args), args: r.args }))
     .filter((s) => s.spec);
-  if (!servers.length) {
+  // Under the root, never beside it: `<root>-fork/…` shares its prefix.
+  const under = pluginRoot ? `${pluginRoot.replace(/\/+$/, '')}/` : null;
+  const paths = under
+    ? children
+      .filter((r) => !launchedSpecOf(r.args) && launchesUnder(r.args, under))
+      .map((r) => ({ pid: r.pid, root: pluginRoot, args: r.args }))
+    : [];
+  if (!servers.length && !paths.length) {
     return {
       observed: false,
       claudePid: claude.pid,
-      reason: `the session's claude (pid ${claude.pid}) has no npx-launched socraticode server`,
+      reason: pluginRoot
+        ? `the session's claude (pid ${claude.pid}) has no socraticode server launched by npx or from ${pluginRoot}`
+        : `the session's claude (pid ${claude.pid}) has no npx-launched socraticode server`,
     };
   }
   const specs = [...new Set(servers.map((s) => s.spec))];
-  return { observed: true, claudePid: claude.pid, servers, spec: specs.length === 1 ? specs[0] : null };
+  return {
+    observed: true,
+    claudePid: claude.pid,
+    servers,
+    spec: specs.length === 1 ? specs[0] : null,
+    paths,
+  };
 }
 
 // The impure half: only inside a session — CLAUDECODE is what one sets — and
 // with `-ww`, so neither ps truncates an argv. A host without ps is a stated
 // "not observed", never a guess.
-function observeSessionLaunch({ env = process.env, selfPid = process.pid } = {}) {
+function observeSessionLaunch({ env = process.env, selfPid = process.pid, pluginRoot = null } = {}) {
   if (!env.CLAUDECODE) return { observed: false, reason: 'outside a Claude Code session' };
   const out = spawnSync('ps', ['-ww', '-eo', 'pid=,ppid=,args='], { encoding: 'utf8', timeout: 5000 });
   if (out.status !== 0 || !out.stdout) {
     return { observed: false, reason: `ps did not answer${out.error ? ` (${out.error.code || out.error.message})` : ''}` };
   }
-  return sessionLaunchFromProcesses(out.stdout, selfPid);
+  return sessionLaunchFromProcesses(out.stdout, selfPid, { pluginRoot });
 }
 
 // The variable reached this process, and not the session's launch (#332): the
@@ -608,7 +668,9 @@ function sessionServer({ launch, plugin, checkVersion, observed = null }) {
       launches: npxSpec(plugin) ?? [plugin.command, ...plugin.args].join(' '),
     }
     : null;
-  const seen = observed?.observed ? observed : null;
+  // npx launches only: a path launch (#744) runs the version the definition
+  // fixes, which the branches below already read from its package.
+  const seen = observed?.observed && observed.servers.length ? observed : null;
   const answer = (version, basis, inferred = false) => (
     { version, basis, plugin: described, observed: observed ?? null, inferred }
   );
@@ -3845,7 +3907,7 @@ async function cmdHealthCheck(projectPath, probePath) {
   // launch's.
   if (report.launch?.pinned) {
     const running = report.server?.version || report.launch.pinVersion;
-    const seen = session?.observed?.observed ? session.observed : null;
+    const seen = session?.observed?.observed && session.observed.servers.length ? session.observed : null;
     let sessionSpec = null;
     let unobserved = null;
     if (seen) {

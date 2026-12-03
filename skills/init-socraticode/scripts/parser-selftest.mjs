@@ -995,6 +995,45 @@ console.log('— the session\'s launch, off the process table (#332) —');
     false);
   eq('an unreadable table is not observed', sessionLaunchFromProcesses('', 1).observed, false);
 
+  // A path definition's launch (#744): a child of the session's claude that
+  // runs a file under the definition's package root. These roots do not
+  // exist here, so the real-path fallback compares each path as written.
+  const ROOT = '/opt/sc/socraticode';
+  const KIDS = [
+    '30001 28287 /usr/bin/node /opt/sc/socraticode/dist/index.js',
+    '30002 28287 /bin/bash -c /opt/sc/socraticode/hooks/x.sh',
+    '30003 28287 node --max-old-space-size 4096 /opt/sc/socraticode/dist/index.js',
+    '30004 28287 nodejs -r dotenv/config /opt/sc/socraticode/dist/index.js',
+    '30005 28287 node /opt/sc/socraticode-fork/dist/index.js',
+    '30006 28287 node --inspect /tmp/tool.js /opt/sc/socraticode/dist/index.js',
+    '30007 28287 /opt/sc/socraticode/bin/socraticode-native',
+    '30008 16756 node /opt/sc/socraticode/dist/index.js',
+  ];
+  const pathPids = (root, kids = KIDS) => (
+    sessionLaunchFromProcesses([PS, ...kids].join('\n'), 76700, { pluginRoot: root }).paths ?? []
+  ).map((x) => x.pid);
+  eq('a path launch is the first absolute non-option word behind node, nodejs or bun, '
+    + 'or an absolute first word; never a shell, a sibling root, an argument, or another session',
+    pathPids(ROOT), [30001, 30003, 30004, 30007]);
+  eq('a trailing slash on the root changes nothing', pathPids(`${ROOT}/`), [30001, 30003, 30004, 30007]);
+  eq('a root with a space in it still matches (CR 3869)',
+    pathPids('/Users/u/Application Support/sc/socraticode',
+      ['30009 28287 node /Users/u/Application Support/sc/socraticode/dist/index.js']), [30009]);
+  eq('without a root, nothing is a path launch, as before #744', pathPids(null), []);
+  const pathOnly = sessionLaunchFromProcesses(
+    PS.replace('28592 28287 npm exec socraticode@latest', `30001 28287 node ${ROOT}/dist/index.js`), 76700,
+    { pluginRoot: ROOT });
+  eq('a path launch alone is observed, with no npx server or spec',
+    [pathOnly.observed, pathOnly.servers.length, pathOnly.spec, pathOnly.paths.map((x) => x.pid)],
+    [true, 0, null, [30001]]);
+  eq('sessionServer does not read a path launch alone as several servers',
+    sessionServer({ launch: null, plugin: null, checkVersion: null, observed: pathOnly }).basis,
+    'no Claude Code plugin definition was found');
+  const none = sessionLaunchFromProcesses(PS.replace('28592 28287 npm exec socraticode@latest', ''), 76700,
+    { pluginRoot: ROOT });
+  eq('seeing neither shape names both', [none.observed, none.reason.includes('npx'), none.reason.includes(ROOT)],
+    [false, true, true]);
+
   eq('Claude Code by its first word, or its second behind an interpreter', [
     EXT, 'claude', 'node /usr/local/bin/claude',
     '/home/u/.local/share/claude/versions/2.1.281 --resume',

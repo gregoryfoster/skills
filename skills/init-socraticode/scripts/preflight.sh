@@ -371,9 +371,12 @@ fi
 # script included — whether or not it reached the plugin's launch, and on
 # three hosts it did not. So the launch is also read off the process table,
 # through the driver: SC_SEEN_SPEC is the spec the session's claude launched
-# its server with (several, comma-separated, if it launched several) and
-# SC_SEEN_PIDS their pids, or SC_SEEN_WHY says why nothing was seen.
-# SC_SEEN_FIXED is SC_SEEN_SPEC's exact version, when it is one.
+# its server with by npx (several, comma-separated, if it launched several)
+# and SC_SEEN_PIDS their pids. SC_SEEN_PATH is the pids of the children it
+# launched running a file under SC_PLUGIN_ROOT: a path definition's own
+# launch, which names no spec (#744). With neither, SC_SEEN_WHY says why
+# nothing was seen. SC_SEEN_FIXED is SC_SEEN_SPEC's exact version, when it
+# is one.
 # Parameter expansion, not dirname: the suite runs this script on a PATH
 # holding only its stubs.
 case "${BASH_SOURCE[0]}" in
@@ -382,7 +385,7 @@ case "${BASH_SOURCE[0]}" in
 esac
 # >>> plugin-launch
 SC_PLUGIN_FIXED="" SC_PLUGIN_FLOATS="" SC_SPEC_VAR="" SC_PLUGIN_ROOT=""
-SC_SEEN_SPEC="" SC_SEEN_PIDS="" SC_SEEN_WHY="" SC_SEEN_FIXED=""
+SC_SEEN_SPEC="" SC_SEEN_PIDS="" SC_SEEN_WHY="" SC_SEEN_FIXED="" SC_SEEN_PATH=""
 resolve SOCRATICODE_SPEC; SC_SPEC="$R_VAL" SC_SPEC_SRC="$R_SRC"
 if command -v node >/dev/null 2>&1; then
   # Exported only when non-empty: Claude Code expands a variable set to the
@@ -391,25 +394,32 @@ if command -v node >/dev/null 2>&1; then
   # driver path goes in the environment, not argv: the driver runs its CLI
   # when argv[1] is its own path, which `node -e … <driver>` would make it.
   # (No comments inside the substitution: bash 3.2 misparses a quote there.)
+  # The root goes last, so read keeps it whole when it holds a |; every
+  # other field has its | replaced, the reason included, which names the
+  # root (CR 3867).
   SC_PLUGIN="$(
     env ${SC_SPEC:+"SOCRATICODE_SPEC=$SC_SPEC"} \
       SC_DRIVER="$SC_DRIVER_PATH" node --input-type=module -e '
       const { pathToFileURL } = await import("node:url");
       const d = await import(pathToFileURL(process.env.SC_DRIVER).href);
       const p = d.launchFromPluginConfig({ project: process.argv[1] });
-      const s = p ? d.observeSessionLaunch() : null;
+      const root = p ? d.pluginLaunchRoot(p) : null;
+      const s = p ? d.observeSessionLaunch({ pluginRoot: root }) : null;
       const seen = s && s.observed
         ? [[...new Set(s.servers.map((x) => x.spec))].join(", "), s.servers.map((x) => x.pid).join(" "), ""]
         : ["", "", s ? s.reason : ""];
-      if (p) process.stdout.write([d.pluginLaunchVersion(p) ?? "",
-        d.pluginSpecFloats(p) ?? "", p.specVariable ?? "", ...seen,
-        d.pluginLaunchRoot(p) ?? ""].join("|"));
+      const paths = s && s.observed ? s.paths.map((x) => x.pid).join(" ") : "";
+      if (p) process.stdout.write([...[d.pluginLaunchVersion(p) ?? "",
+        d.pluginSpecFloats(p) ?? "", p.specVariable ?? "", ...seen, paths]
+        .map((x) => String(x).replace(/[|\n]/g, "?")), root ?? ""].join("|"));
     ' "$ROOT" 2>/dev/null || true
   )"
-  IFS='|' read -r SC_PLUGIN_FIXED SC_PLUGIN_FLOATS SC_SPEC_VAR SC_SEEN_SPEC SC_SEEN_PIDS SC_SEEN_WHY SC_PLUGIN_ROOT <<EOF
+  IFS='|' read -r SC_PLUGIN_FIXED SC_PLUGIN_FLOATS SC_SPEC_VAR SC_SEEN_SPEC SC_SEEN_PIDS SC_SEEN_WHY SC_SEEN_PATH SC_PLUGIN_ROOT <<EOF
 $SC_PLUGIN
 EOF
 fi
+# Pids or nothing: a field that is anything else would read as observed.
+case "$SC_SEEN_PATH" in *[!0-9\ ]*) SC_SEEN_PATH="" ;; esac
 case "$SC_SEEN_SPEC" in
   socraticode@*)
     SC_SEEN_FIXED="${SC_SEEN_SPEC#socraticode@}"
@@ -1465,13 +1475,21 @@ if [ -n "$SC_PLUGIN_FIXED" ]; then
     *", socraticode@$SC_PLUGIN_FIXED, "*)
       [ "$SC_SEEN_SPEC" = "socraticode@$SC_PLUGIN_FIXED" ] || SC_SEEN_BESIDE=1 ;;
   esac
-  # A path definition's launch is never among the npx-launched servers the
-  # process table is read for (#742), so a server seen beside one is not its
-  # launch: a second server, or the only one, from a definition this session
-  # started under and that has since changed (CR 3764).
+  # A path definition's launch is read off the table too, as a child running
+  # a file under its root (#744), so an npx server is never it. Seen beside
+  # it, the npx one is a second server. Seen without it, the session most
+  # likely started under a definition that has since changed (#742, CR 3764).
+  # A path launch the table cannot read (a wrapper, an option's value that
+  # is a path) is never seen either, and so is a server that exited, so the
+  # line names that too (CR 3869).
   if [ -n "${SC_PLUGIN_ROOT:-}" ] && [ -n "$SC_SEEN_SPEC" ]; then
-    warn "The session's claude launched socraticode by npx ('$SC_SEEN_SPEC', pids $SC_SEEN_PIDS), not the definition's path launch of socraticode $SC_PLUGIN_FIXED at $SC_PLUGIN_ROOT"
-    hint "If the definition changed after this session started, restart the session; if npx still launches one after that, it is a second server beside the definition's, and a standalone MCP entry is the usual source: claude mcp remove socraticode"
+    if [ -n "${SC_SEEN_PATH:-}" ]; then
+      warn "The session's claude launched a second socraticode server beside the definition's path launch of socraticode $SC_PLUGIN_FIXED (pid $SC_SEEN_PATH, from $SC_PLUGIN_ROOT): '$SC_SEEN_SPEC' (pids $SC_SEEN_PIDS) — two builds writing one store"
+      hint "A standalone MCP entry beside the plugin's is the usual source: claude mcp remove socraticode, then restart the session"
+    else
+      warn "The session's claude launched socraticode by npx ('$SC_SEEN_SPEC', pids $SC_SEEN_PIDS), not the definition's path launch of socraticode $SC_PLUGIN_FIXED at $SC_PLUGIN_ROOT — most likely the definition changed after this session started, or its path server is not running"
+      hint "Restart the session. If this line survives a restart, the npx server is not the plugin's: a standalone MCP entry is the usual source, claude mcp remove socraticode"
+    fi
   elif [ -n "$SC_SEEN_BESIDE" ]; then
     warn "The session's claude launched a second socraticode server beside the pinned socraticode@$SC_PLUGIN_FIXED ('$SC_SEEN_SPEC', pids $SC_SEEN_PIDS) — two builds writing one store"
     hint "A standalone MCP entry beside the plugin's is the usual source: claude mcp remove socraticode, then restart the session"
@@ -1484,7 +1502,7 @@ if [ -n "$SC_PLUGIN_FIXED" ]; then
     hint "Set $SPEC_NAME=socraticode@${SC_PIN_VER:-$SC_PLUGIN_FIXED} $SPEC_WHERE"
     hint "Then restart the session: its server reads the variable only when it launches"
   elif [ -n "$SC_PIN_VER" ] && [ "$SC_PIN_VER" != "$SC_PLUGIN_FIXED" ]; then
-    if [ -n "$SC_SEEN_SPEC" ]; then
+    if [ -n "$SC_SEEN_SPEC" ] || [ -n "${SC_SEEN_PATH:-}" ]; then
       SC_SESSION_SIDE="the plugin session launched $SC_PLUGIN_FIXED (observed)"
     else
       SC_SESSION_SIDE="$SC_PINNED_IN launches $SC_PLUGIN_FIXED (not observed: ${SC_SEEN_WHY:-the process table was not read})"
@@ -1497,6 +1515,12 @@ if [ -n "$SC_PLUGIN_FIXED" ]; then
     fi
   elif [ -n "$SC_SEEN_SPEC" ]; then
     pass "Plugin session launched socraticode $SC_PLUGIN_FIXED — observed: its server (pid $SC_SEEN_PIDS) was launched as socraticode@$SC_PLUGIN_FIXED${SC_PIN_VER:+, matching the driver pin} — no launch installs"
+  elif [ -n "${SC_SEEN_PATH:-}" ] && [ "${SC_SEEN_PATH% *}" != "$SC_SEEN_PATH" ]; then
+    # Two children running one root are two servers, one build (CR 3871).
+    warn "The session's claude launched socraticode $SC_PLUGIN_FIXED from $SC_PLUGIN_ROOT more than once (pids $SC_SEEN_PATH) — two servers writing one store"
+    hint "A standalone MCP entry beside the plugin's is the usual source: claude mcp remove socraticode, then restart the session"
+  elif [ -n "${SC_SEEN_PATH:-}" ]; then
+    pass "Plugin session launched socraticode $SC_PLUGIN_FIXED — observed: its server (pid $SC_SEEN_PATH) runs it from $SC_PLUGIN_ROOT${SC_PIN_VER:+, matching the driver pin} — no launch installs"
   else
     warn "$SC_PINNED_BY launches socraticode $SC_PLUGIN_FIXED — not observed: ${SC_SEEN_WHY:-the process table was not read}"
   fi
@@ -1769,7 +1793,11 @@ EOF
         # npm -g nests a package's dependencies under it.
         if [ -n "${SC_PLUGIN_ROOT:-}" ]; then
           SC_IS_RD="$SC_PLUGIN_ROOT" SC_IS_UP=""
-          SC_IS_W="the definition's install (socraticode $SC_PLUGIN_FIXED at $SC_PLUGIN_ROOT; launched by path)"
+          if [ -n "${SC_SEEN_PATH:-}" ]; then
+            SC_IS_W="the session's install (socraticode $SC_PLUGIN_FIXED at $SC_PLUGIN_ROOT; launched by path, observed)"
+          else
+            SC_IS_W="the definition's install (socraticode $SC_PLUGIN_FIXED at $SC_PLUGIN_ROOT; launched by path, not observed)"
+          fi
           case "$SC_PLUGIN_ROOT" in
             */node_modules/socraticode)
               SC_IS_UP="${SC_PLUGIN_ROOT%/node_modules/socraticode}"
