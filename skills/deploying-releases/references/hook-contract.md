@@ -59,7 +59,7 @@ A hook runs in a subshell with errexit on: a failing command is its failure, and
 
 **Migrating through a oneshot unit** (observo, whose deploy user can't read the DSN): `migrate` runs `sudo -n systemctl start <p>-migrate@<sha12>.service`, a template with the app's `User=` and `EnvironmentFile=` (`assets/units/migrate@.tmpl`; the hooks template shows the call), then reads its outcome with `journalctl --sync` and `--since`, or it reads the previous run's line. The template is in `UNITS_DIR` like any unit, but `migrate` runs before step 7: on the deploy that adds or changes it, the hook installs it from the release itself.
 
-**Running a command as the app's `User=`** (`sudo -n -u <user>`): the hook's cwd is the checkout, which that user may not be able to enter. `cd /` first, as replicator's `migrate` does: its app user can't reach `/home`.
+**Running a command as the app's `User=`** (`sudo -n -u <user>`): the hook's cwd is the checkout, which that user may not be able to enter. Run it from `/` in a subshell, `(cd / && sudo -n -u <user> …)`, as replicator's `migrate` does: its app user can't reach `/home`, and the rest of the hook keeps the checkout.
 
 ### The verify helpers
 
