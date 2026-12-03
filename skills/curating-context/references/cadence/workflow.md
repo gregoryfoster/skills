@@ -27,9 +27,9 @@ drifts from what actually installs is worse than no copy.
 ```yaml
 name: context-cadence
 
-# Weekly measurement of the agent-context surface (#118). Records one `baseline`
-# telemetry row so regrowth, budget adherence and seam accrual accumulate as a
-# per-repo series.
+# Weekly measurement of the agent-context surface (gregoryfoster/skills#118).
+# Records one `baseline` telemetry row so regrowth, budget adherence and seam
+# accrual accumulate as a per-repo series.
 #
 # It does NOT curate. Curation needs judgement — classify each section, verify
 # each claim, decide what relocates where — and that stays agent-triggered,
@@ -74,11 +74,11 @@ jobs:
       # during the measurement, and rebasing on a depth-1 clone lacks the history
       # to replay onto.
       # Never below @v5: v4 targets Node 20, which runners force onto Node 24
-      # with a deprecation warning on every run (#163). A SHA pin, because
-      # this job holds the key and write access, and a tag can be moved
-      # (#675). The template's pin is a floor: a re-render keeps an installed
-      # SHA pin, or a tag above the template's, so a Dependabot bump survives
-      # (#373).
+      # with a deprecation warning on every run (gregoryfoster/skills#163). A
+      # SHA pin, because this job holds the key and write access, and a tag can
+      # be moved (gregoryfoster/skills#675). The template's pin is a floor: a
+      # re-render keeps an installed SHA pin, or a tag above the template's, so
+      # a Dependabot bump survives (gregoryfoster/skills#373).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
@@ -90,8 +90,9 @@ jobs:
       # One path per script, each probed on its own and exported under its own
       # name: measure-context.sh as MEASURE_CONTEXT_SH, and so on. Never one
       # directory for all of them — a project scripts/ holding only
-      # measure-context.sh sent every other script to a directory that lacked
-      # it (#301). A script found nowhere fails this step, by name.
+      # measure-context.sh sent every other script to a directory that lacked it
+      # (gregoryfoster/skills#301). A script found nowhere fails this step, by
+      # name.
       - name: Resolve the skill scripts
         run: |
           N=curating-context
@@ -106,7 +107,7 @@ jobs:
       # FIRST, not last: without a credential every later step does its work and
       # the append is refused at the end. This asks the endpoint whether it
       # accepts the secret, so a key that authenticates but cannot spend reddens
-      # here rather than at the last step (#271).
+      # here rather than at the last step (gregoryfoster/skills#271).
       - name: Preflight the credential
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -117,30 +118,34 @@ jobs:
       #
       # --base-ledger, NOT --base HEAD. On a clean checkout the policy file at
       # HEAD and the one in the working tree are the same content, so the diff
-      # is empty and the one class that needs a base — moved-title — was zero
-      # in every scheduled run, in every repo, forever (#169). The ledger's
-      # newest repo_commit is the previous measurement, so the sweep spans the
-      # interval since it. With no such row the report SAYS the interval is
-      # empty rather than presenting a standing count as a week's accrual.
+      # is empty and the one class that needs a base — moved-title — was zero in
+      # every scheduled run, in every repo, forever (gregoryfoster/skills#169).
+      # The ledger's newest repo_commit is the previous measurement, so the
+      # sweep spans the interval since it. With no such row the report SAYS the
+      # interval is empty rather than presenting a standing count as a week's
+      # accrual.
       - name: Sweep the seams and the counts
         run: |
-          # Files of its own (#526): a fixed /tmp path is shared with every
-          # other run on the machine, which can truncate it between two reads.
+          # Files of its own (gregoryfoster/skills#526): a fixed /tmp path is
+          # shared with every other run on the machine, which can truncate it
+          # between two reads.
           SEAMS_OUT=$(mktemp) COUNTS_OUT=$(mktemp)
           trap 'rm -f "$SEAMS_OUT" "$COUNTS_OUT"' EXIT
           bash "$CHECK_SEAMS_SH" --base-ledger ".skills/context-metrics.jsonl" >"$SEAMS_OUT" 2>&1 || true
           tail -20 "$SEAMS_OUT"
           SEAMS=$(sed -n 's/^seams: \([0-9]*\)$/\1/p' "$SEAMS_OUT" | tail -1)
           SEAMS_ACKED=$(sed -n 's/^seams_acked: \([0-9]*\)$/\1/p' "$SEAMS_OUT" | tail -1)
-          # Same step, same shape (#258): without it the scheduled row carries
-          # a null counts field forever and the class is recorded only by
-          # hand-run curations — #169's shape, one field over.
+          # Same step, same shape (gregoryfoster/skills#258): without it the
+          # scheduled row carries a null counts field forever and the class is
+          # recorded only by hand-run curations — gregoryfoster/skills#169's
+          # shape, one field over.
           bash "$CHECK_COUNTS_SH" >"$COUNTS_OUT" 2>&1 || true
           tail -20 "$COUNTS_OUT"
           COUNTS=$(sed -n 's/^counts: \([0-9]*\)$/\1/p' "$COUNTS_OUT" | tail -1)
           COUNTS_ACKED=$(sed -n 's/^counts_acked: \([0-9]*\)$/\1/p' "$COUNTS_OUT" | tail -1)
-          # An empty count is a lost count, not a zero (#526): fail before
-          # GITHUB_ENV rather than record the row with the field missing.
+          # An empty count is a lost count, not a zero
+          # (gregoryfoster/skills#526): fail before GITHUB_ENV rather than
+          # record the row with the field missing.
           for kv in "SEAMS=$SEAMS" "SEAMS_ACKED=$SEAMS_ACKED" "COUNTS=$COUNTS" "COUNTS_ACKED=$COUNTS_ACKED"; do
             [ -n "${kv#*=}" ] || { echo "::error::no ${kv%%=*} count in the sweep's output"; exit 1; }
           done
@@ -165,11 +170,13 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # Neither merge driver is a git built-in and the runner is a fresh
           # clone, so without these two lines the .gitattributes entries are
-          # inert and the calibration files conflict as if unprotected (#192).
-          # `true` keeps the branch's ratio; the next --exact recomputes (#173).
+          # inert and the calibration files conflict as if unprotected
+          # (gregoryfoster/skills#192). `true` keeps the branch's ratio; the
+          # next --exact recomputes (gregoryfoster/skills#173).
           git config merge.ours.driver true
-          # The counts file merges per row (#237): a collision keeps, per path,
-          # the row whose bytes match the file in the tree.
+          # The counts file merges per row (gregoryfoster/skills#237): a
+          # collision keeps, per path, the row whose bytes match the file in the
+          # tree.
           git config merge.context-counts.driver "bash \"$MERGE_TOKEN_COUNTS_SH\" %O %A %B %P"
           # Staged separately, and the row is NOT tolerant of failure. One
           # `git add` over both paths stages NOTHING when either is missing —
@@ -180,11 +187,11 @@ jobs:
           if [ -f .skills/context-token-ratio ]; then
             git add -- .skills/context-token-ratio
           fi
-          # The per-file calibration the same --exact run refreshes (#145).
-          # Unstaged it would be recomputed and discarded every week, and the
-          # estimators between runs would stay on the repo-wide ratio forever —
-          # a feature that writes a file nobody ever commits is a feature that
-          # does not exist.
+          # The per-file calibration the same --exact run refreshes
+          # (gregoryfoster/skills#145). Unstaged it would be recomputed and
+          # discarded every week, and the estimators between runs would stay on
+          # the repo-wide ratio forever — a feature that writes a file nobody
+          # ever commits is a feature that does not exist.
           if [ -f .skills/context-token-counts ]; then
             git add -- .skills/context-token-counts
           fi
@@ -211,13 +218,14 @@ jobs:
               # Name the file that actually conflicted rather than asserting it
               # was the ledger. Blaming a ledger attribute that is present and
               # correct sent the reader to the one file that was protected,
-              # while the calibration files were the unprotected ones (#173).
+              # while the calibration files were the unprotected ones
+              # (gregoryfoster/skills#173).
               #
               # \\` — escaped for BOTH layers. A single \` renders a live
               # backtick into the workflow, where bash runs the attribute line
               # as a command and the substitution eats the very filename this
-              # message exists to name (#171). The seams ::warning:: below has
-              # always had this right; this line did not.
+              # message exists to name (gregoryfoster/skills#171). The seams
+              # ::warning:: below has always had this right; this line did not.
               git diff --name-only --diff-filter=U | sed 's/^/::error::  conflicted: /'
               echo "::error::Re-run install-cadence.sh, then confirm with --check that"
               echo "::error::every staged path carries a merge attribute:"
@@ -249,7 +257,7 @@ jobs:
 
           d = json.load(open(sys.argv[1]))
           # Every live doc, not the policy file alone. Both tiers, and why the
-          # second is quieter: cadence.md (#273).
+          # second is quieter: cadence.md (gregoryfoster/skills#273).
           rows = [r for r in [d["policy"], *(d.get("docs") or [])]
                   if isinstance(r, dict) and r.get("budget")
                   and isinstance(r.get("tokens"), int)]
@@ -257,7 +265,8 @@ jobs:
 
           def num(r):
               # A precise count is a claim an ESTIMATED row cannot make; the
-              # number is marked, not the row dropped (#123).
+              # number is marked, not the row dropped
+              # (gregoryfoster/skills#123).
               s = r.get("tokens_source")
               if s == "exact":
                   return str(r["tokens"]), ""
@@ -293,12 +302,13 @@ jobs:
 
       # The ledger merges with merge=union, so a curation branch that merged or
       # rebased this branch in while it was open can land a row between two
-      # others — cleanly, with nothing to signal it — and the later row's
-      # deltas then describe a row that is no longer before it (#325). Three
-      # of the first cohort's thirteen ledgers had one. --dry-run only: this
-      # job appends and never rewrites, so the repair is a commit for whoever
-      # reads the warning. Its stdout is empty on a clean ledger. always(),
-      # like the drift report, so a failed push does not hide it.
+      # others — cleanly, with nothing to signal it — and the later row's deltas
+      # then describe a row that is no longer before it
+      # (gregoryfoster/skills#325). Three of the first cohort's thirteen ledgers
+      # had one. --dry-run only: this job appends and never rewrites, so the
+      # repair is a commit for whoever reads the warning. Its stdout is empty on
+      # a clean ledger. always(), like the drift report, so a failed push does
+      # not hide it.
       - name: Check the recorded deltas
         if: always()
         run: |
