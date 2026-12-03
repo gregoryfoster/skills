@@ -55,10 +55,11 @@
 # not observed; a pinned spec no npx cache tree holds is named too, since its
 # first launch installs (#332).
 #
-# On npm >= 11.20, which runs a dependency's install script only once the
-# project's allowScripts approves it, the pin's packages whose scripts were
-# skipped and never reviewed are named (#606): read offline with
-# `npm install-scripts ls --json`, a warning, and never approved here.
+# On npm >= 11.20, packages whose install scripts allowScripts has not
+# reviewed are named — npm 12 blocks those scripts, npx without a word; npm 11
+# runs them — in the pin (#606) and in npx's cache tree the session runs from
+# (#679): read offline with `npm install-scripts ls --json`, a warning, and
+# never approved here.
 #
 # Network reads, all bounded to a few seconds and none a write:
 #   - Node 26+ only, and only while the session's launch floats: `npm view
@@ -1518,22 +1519,32 @@ elif [ -n "$SC_PLUGIN_FLOATS" ]; then
 fi
 # <<< launch-pins
 
-# ── The pin's unreviewed install scripts, which npm >= 11.20 skips (#606) ───
-# npm 11.20 runs a dependency's install script only once the project's
-# allowScripts approves it. In the pin above that is 18 packages at
-# socraticode 1.16.2 — sixteen @ast-grep/lang-*, @parcel/watcher and
-# tree-sitter-gdscript, all transitive — and npm says so once, on stderr, at
-# install, then never again. Each loads a prebuild where the platform has one;
-# a platform without one loses that parser, or the watcher, with no error.
+# ── Unreviewed install scripts: the pin's (#606) and the session's (#679) ───
+# npm 11.20 added allowScripts. A dependency's install script it has not
+# reviewed still RUNS on npm 11 — `npm install` warns once, after, and
+# `npm exec` says nothing — and npm 12 BLOCKS it, npx again without a word
+# (measured on 11.20.0, 11.21.3 and 12.2.3, 2026-12-03). At socraticode
+# 1.16.2 that is 18 packages, all transitive: sixteen @ast-grep/lang-*,
+# @parcel/watcher and tree-sitter-gdscript. Each loads a prebuild where the
+# platform has one; a blocked script on a platform without one loses that
+# parser, or the watcher, with no error (tree-sitter-gdscript on
+# linux/arm64).
+#
+# Two installs run the server, so both are read: the pin, and npx's cache
+# tree for the spec the session launches — which a session always runs from,
+# pinned or not, since SOCRATICODE_SPEC fixes its version, not its path. The
+# spec is the observed launch's, else the definition's (#332); its tree is
+# <cache>/_npx/<the spec's sha512, 16 hex digits>, the key npm 12 keeps too,
+# and a tree npx has not made is not read.
 #
 # So the unreviewed ones are named — a warning, never a failure, since every
 # one loaded on the hosts measured. `ls` reflects the allowScripts policy, not
-# what ran: a pin an older npm built, its scripts run, lists the same way, so
-# the line says "not reviewed", never "skipped". Nothing is approved:
-# approving runs node-gyp builds this skill would then own, against a list
-# that moves with every release. `deny --all` is the review's record, by name
-# — so it covers later versions too, and the load check is re-run after
-# every re-pin — and the listing is empty after it.
+# what ran: a tree whose scripts ran lists the same way, so the line says
+# "not reviewed", never "skipped". Nothing is approved: approving runs
+# node-gyp builds this skill would then own, against a list that moves with
+# every release. `deny --all` is the review's record, by name, in that tree's
+# package.json — an npx tree's survives a reuse launch — so it covers later
+# versions too, and the load check is re-run after every new version.
 #
 # Measured on npm 11.20.0 (2026-11-17): `ls` lists only what allowScripts has
 # not reviewed and exits 0 whether or not it lists anything, so the JSON
@@ -1542,101 +1553,204 @@ fi
 # `ls --all` is a usage error; npm before 11.20 does not know the command. It
 # reads the local tree, and `--offline` holds it there, so no timeout is
 # needed. An npm whose version cannot be read is not guessed at.
+#
+# npm here is the one on this script's PATH, which need not be the one that
+# launched the session on a host with two.
 # >>> pin-install-scripts
 SC_NPM_SCRIPTS_MIN=11.20.0
-if [ -n "$SC_PIN_VER" ] && command -v npm >/dev/null 2>&1; then
+SC_TAB=$'\t'
+# The specs whose npx trees are read: the observed launch's, else the
+# definition's — labelled as not observed, as #332 labels every unobserved
+# launch. Nothing here runs npm: a host with nothing to read calls nothing.
+SC_IS_OBS=""
+if [ -n "${SC_SEEN_SPEC:-}" ]; then
+  SC_IS_SPECS="$SC_SEEN_SPEC" SC_IS_OBS=1
+elif [ -n "${SC_PLUGIN_FIXED:-}" ]; then
+  SC_IS_SPECS="socraticode@$SC_PLUGIN_FIXED"
+else
+  SC_IS_SPECS="${SC_PLUGIN_FLOATS:-}"
+fi
+SC_IS_ANY=""
+[ -z "$SC_PIN_VER" ] || SC_IS_ANY=1
+case "$SC_IS_SPECS" in socraticode* | *", socraticode"*) SC_IS_ANY=1 ;; esac
+
+# Reads one install and says what it found. $1 dir, $2 where, $3 what a
+# deny there records.
+sc_install_scripts() {
+  local dir="$1" where="$2" record="$3" json out kind why rc=0 errf errline rest n word names
+  # One read. stdout is the JSON that decides; stderr goes to a file, so a
+  # failure keeps npm's own words without a second run — and a newer npm on
+  # an older Node ("npm warn cli npm vX does not support Node.js vY") still
+  # answers. Where no temp file can be made, stderr is left on the terminal
+  # rather than discarded.
+  errf="$(mktemp "${TMPDIR:-/tmp}/socraticode-install-scripts.XXXXXX" 2>/dev/null || true)"
+  if [ -n "$errf" ]; then
+    json="$(npm install-scripts ls --json --offline --prefix "$dir" 2>"$errf")" || rc=$?
+  else
+    json="$(npm install-scripts ls --json --offline --prefix "$dir")" || rc=$?
+  fi
+  # → "ok<TAB>count<TAB>packages-word<TAB>list", "ok" alone when nothing is
+  # listed, "error<TAB>code: summary" for npm's --json error, or
+  # "unknown<TAB>why". Exit 2 only when stdout is not JSON at all.
+  # The ${...} below are JavaScript template literals, for node, not bash.
+  # shellcheck disable=SC2016
+  out="$(printf '%s' "$json" | node -e '
+    let d;
+    try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(2); }
+    const say = (...f) => process.stdout.write(f.join("\t"));
+    if (d && d.error && typeof d.error === "object") {
+      const e = d.error;
+      say("error", [e.code, e.summary].filter((x) => typeof x === "string" && x).join(": "));
+      process.exit(0);
+    }
+    const a = d && d.allowScripts;
+    if (!Array.isArray(a)) { say("unknown", "its JSON carries no allowScripts list"); process.exit(0); }
+    if (!a.length) { say("ok"); process.exit(0); }
+    // `ls` lists only what allowScripts has not reviewed, so every
+    // named entry counts, whatever its changes say.
+    const names = [...new Set(a.filter((e) => e && typeof e.name === "string" && e.name)
+      .map((e) => e.name))].sort();
+    if (!names.length) {
+      say("unknown", `its ${a.length} allowScripts entries name no package`);
+      process.exit(0);
+    }
+    // One line: three or more of one scope sharing a prefix are one
+    // entry with its count (@ast-grep/lang-* (16)). Only a scoped
+    // family: node-pty, node-sass and node-expat are not one. Past
+    // eight entries the rest are counted in packages.
+    const groups = new Map();
+    for (const n of names) {
+      const m = /^(@[^/]+\/[^-]+-)/.exec(n);
+      const key = m ? m[1] : n;
+      groups.set(key, [...(groups.get(key) || []), n]);
+    }
+    const entries = [];
+    for (const [key, ns] of groups) {
+      if (ns.length >= 3) entries.push({ text: `${key}* (${ns.length})`, n: ns.length });
+      else for (const n of ns) entries.push({ text: n, n: 1 });
+    }
+    const shown = entries.slice(0, 8).map((e) => e.text).join(", ");
+    const rest = entries.slice(8).reduce((t, e) => t + e.n, 0);
+    say("ok", names.length, names.length === 1 ? "package" : "packages",
+      rest ? `${shown} and ${rest} more` : shown);
+  ')" || out="unknown${SC_TAB}it answered with something other than JSON"
+  kind="${out%%"${SC_TAB}"*}"
+  why=""
+  case "$kind" in
+    error) why="exited $rc: ${out#*"${SC_TAB}"}" ;;
+    unknown) why="${out#*"${SC_TAB}"}" ;;
+    ok) [ "$rc" -eq 0 ] || why="exited $rc" ;;
+    *) why="its answer could not be read" ;;
+  esac
+  # A failure with no --json error: stderr's first `npm error` line, past
+  # any `npm warn` ahead of it.
+  if [ -n "$why" ] && [ "$kind" != error ] && [ "$rc" -ne 0 ] \
+    && [ -n "$errf" ] && [ -s "$errf" ]; then
+    errline="$(grep -m 1 '^npm error' "$errf" || true)"
+    [ -z "$errline" ] || why="exited $rc: $errline"
+  fi
+  [ -z "$errf" ] || rm -f "$errf"
+  if [ -n "$why" ]; then
+    warn "Install scripts in ${where%% (*} not measured — npm $SC_NPM_VER's 'install-scripts ls' $why"
+    hint "Run it by hand: npm install-scripts ls --prefix \"$dir\""
+  elif [ "$out" != ok ]; then
+    rest="${out#*"${SC_TAB}"}"
+    n="${rest%%"${SC_TAB}"*}"
+    rest="${rest#*"${SC_TAB}"}"
+    word="${rest%%"${SC_TAB}"*}"
+    names="${rest#*"${SC_TAB}"}"
+    case "$where" in
+      the\ pin*) warn "$n $word in $where have install scripts allowScripts has not reviewed — npm 12 blocks them; npm 11 runs them: $names" ;;
+      *) warn "$n $word in $where have install scripts allowScripts has not reviewed — npm 12 blocks them, and npx says nothing; npm 11 runs them: $names" ;;
+    esac
+    hint "Every one: npm install-scripts ls --prefix \"$dir\". The parsers and the file watcher load prebuilds where the platform has one; without one, a blocked script loses that parser or the watcher with no error (references/host-memory.md)"
+    hint "Confirm they load (references/host-memory.md has the check), then record the review: npm install-scripts deny --all --prefix \"$dir\". $record Don't approve: that runs node-gyp builds"
+  fi
+}
+
+if [ -n "$SC_IS_ANY" ] && command -v npm >/dev/null 2>&1; then
   SC_NPM_VER="$(npm --version 2>/dev/null || true)"
   SC_NPM_VER="$(printf '%s' "$SC_NPM_VER" | tail -n 1 | tr -d '[:space:]')"
   case "$SC_NPM_VER" in
     [0-9]*.[0-9]*.[0-9]*)
       if version_ge "$SC_NPM_VER" "$SC_NPM_SCRIPTS_MIN"; then
-        # One read. stdout is the JSON that decides; stderr goes to a file, so
-        # a failure keeps npm's own words without a second run — and a newer
-        # npm on an older Node ("npm warn cli npm vX does not support Node.js
-        # vY") still answers. Where no temp file can be made, stderr is left
-        # on the terminal rather than discarded.
-        SC_TAB=$'\t'
-        SC_IS_RC=0
-        SC_IS_ERRF="$(mktemp "${TMPDIR:-/tmp}/socraticode-install-scripts.XXXXXX" 2>/dev/null || true)"
-        if [ -n "$SC_IS_ERRF" ]; then
-          SC_IS_JSON="$(npm install-scripts ls --json --offline --prefix "$SC_PIN_DIR" 2>"$SC_IS_ERRF")" || SC_IS_RC=$?
-        else
-          SC_IS_JSON="$(npm install-scripts ls --json --offline --prefix "$SC_PIN_DIR")" || SC_IS_RC=$?
+        # One target per line: kind<TAB>dir<TAB>where<TAB>record, where
+        # "where" names the install and "record" says what a deny covers.
+        SC_IS_TARGETS=""
+        [ -z "$SC_PIN_VER" ] \
+          || SC_IS_TARGETS="read${SC_TAB}$SC_PIN_DIR${SC_TAB}the pin (socraticode $SC_PIN_VER)${SC_TAB}It records them by name, so it covers later versions too: re-run the load check after every re-pin."
+        if [ -n "$SC_IS_SPECS" ] && command -v node >/dev/null 2>&1; then
+          # npm's own answer, so a cache= in .npmrc is followed; the
+          # environment's, then npm's default, where it gives none.
+          SC_IS_CACHE="$(npm config get cache 2>/dev/null || true)"
+          SC_IS_CACHE="$(printf '%s' "$SC_IS_CACHE" | tail -n 1 | tr -d '\r')"
+          case "$SC_IS_CACHE" in /*) ;; *) SC_IS_CACHE="${npm_config_cache:-$HOME/.npm}" ;; esac
+          # → "dir<TAB>spec<TAB>version<TAB>fixed|floats" per spec, version
+          # "-" where npx has made no tree: never an empty field, which a tab
+          # IFS would collapse into the next.
+          # The ${...} below are JavaScript template literals, for node, not bash.
+          # shellcheck disable=SC2016
+          SC_IS_TREES="$(node -e '
+            const { createHash } = require("crypto");
+            const { readFileSync } = require("fs");
+            const [npx, specs] = process.argv.slice(1);
+            const seen = new Set();
+            for (const raw of specs.split(",")) {
+              const spec = raw.trim();
+              if (!/^socraticode(@\S+)?$/.test(spec) || seen.has(spec)) continue;
+              seen.add(spec);
+              const dir = `${npx}/${createHash("sha512").update(spec).digest("hex").slice(0, 16)}`;
+              let v = "-";
+              try {
+                v = JSON.parse(readFileSync(`${dir}/node_modules/socraticode/package.json`, "utf8")).version;
+                if (typeof v !== "string" || !v) v = "?";
+              } catch { v = "-"; }
+              const kind = /^socraticode@\d+\.\d+\.\d+$/.test(spec) ? "fixed" : "floats";
+              process.stdout.write(`${dir}\t${spec}\t${v}\t${kind}\n`);
+            }
+          ' "$SC_IS_CACHE/_npx" "$SC_IS_SPECS" 2>/dev/null || true)"
+          while IFS="$SC_TAB" read -r SC_IS_D SC_IS_S SC_IS_V SC_IS_K; do
+            [ -n "$SC_IS_D" ] || continue
+            if [ -n "$SC_IS_OBS" ]; then
+              SC_IS_WHOSE="the session's launch"
+            else
+              SC_IS_WHOSE="the definition's spec, not observed"
+            fi
+            if [ "$SC_IS_V" = - ]; then
+              # A definition's tree npx has not made is #332's line, or no
+              # install yet. An observed launch's is somewhere this did not
+              # look, and silence would read as reviewed.
+              [ -n "$SC_IS_OBS" ] || continue
+              SC_IS_LINE="missing${SC_TAB}$SC_IS_D${SC_TAB}npx's cache tree for $SC_IS_S${SC_TAB}"
+            else
+              # npx keys a tree on its spec: a floating spec's tree is
+              # upgraded in place and keeps its record, a fixed one's is
+              # new at every re-pin of the session.
+              if [ "$SC_IS_K" = fixed ]; then
+                SC_IS_REC="Each pinned spec has a tree of its own: re-pin the session and check and record the new one."
+              else
+                SC_IS_REC="It records them by name, so it covers later versions too: re-run the load check after every new version."
+              fi
+              SC_IS_LINE="read${SC_TAB}$SC_IS_D${SC_TAB}npx's cache tree for $SC_IS_S (socraticode $SC_IS_V; $SC_IS_WHOSE)${SC_TAB}$SC_IS_REC"
+            fi
+            SC_IS_TARGETS="${SC_IS_TARGETS:+$SC_IS_TARGETS
+}$SC_IS_LINE"
+          done <<EOF
+$SC_IS_TREES
+EOF
         fi
-        # → "ok<TAB>count<TAB>packages-word<TAB>list", "ok" alone when nothing
-        # is listed, "error<TAB>code: summary" for npm's --json error, or
-        # "unknown<TAB>why". Exit 2 only when stdout is not JSON at all.
-        # The ${...} below are JavaScript template literals, for node, not bash.
-        # shellcheck disable=SC2016
-        SC_IS_OUT="$(printf '%s' "$SC_IS_JSON" | node -e '
-          let d;
-          try { d = JSON.parse(require("fs").readFileSync(0, "utf8")); } catch { process.exit(2); }
-          const say = (...f) => process.stdout.write(f.join("\t"));
-          if (d && d.error && typeof d.error === "object") {
-            const e = d.error;
-            say("error", [e.code, e.summary].filter((x) => typeof x === "string" && x).join(": "));
-            process.exit(0);
-          }
-          const a = d && d.allowScripts;
-          if (!Array.isArray(a)) { say("unknown", "its JSON carries no allowScripts list"); process.exit(0); }
-          if (!a.length) { say("ok"); process.exit(0); }
-          // `ls` lists only what allowScripts has not reviewed, so every
-          // named entry counts, whatever its changes say.
-          const names = [...new Set(a.filter((e) => e && typeof e.name === "string" && e.name)
-            .map((e) => e.name))].sort();
-          if (!names.length) {
-            say("unknown", `its ${a.length} allowScripts entries name no package`);
-            process.exit(0);
-          }
-          // One line: three or more of one scope sharing a prefix are one
-          // entry with its count (@ast-grep/lang-* (16)). Only a scoped
-          // family: node-pty, node-sass and node-expat are not one. Past
-          // eight entries the rest are counted in packages.
-          const groups = new Map();
-          for (const n of names) {
-            const m = /^(@[^/]+\/[^-]+-)/.exec(n);
-            const key = m ? m[1] : n;
-            groups.set(key, [...(groups.get(key) || []), n]);
-          }
-          const entries = [];
-          for (const [key, ns] of groups) {
-            if (ns.length >= 3) entries.push({ text: `${key}* (${ns.length})`, n: ns.length });
-            else for (const n of ns) entries.push({ text: n, n: 1 });
-          }
-          const shown = entries.slice(0, 8).map((e) => e.text).join(", ");
-          const rest = entries.slice(8).reduce((t, e) => t + e.n, 0);
-          say("ok", names.length, names.length === 1 ? "package" : "packages",
-            rest ? `${shown} and ${rest} more` : shown);
-        ')" || SC_IS_OUT="unknown${SC_TAB}it answered with something other than JSON"
-        SC_IS_KIND="${SC_IS_OUT%%"${SC_TAB}"*}"
-        SC_IS_WHY=""
-        case "$SC_IS_KIND" in
-          error) SC_IS_WHY="exited $SC_IS_RC: ${SC_IS_OUT#*"${SC_TAB}"}" ;;
-          unknown) SC_IS_WHY="${SC_IS_OUT#*"${SC_TAB}"}" ;;
-          ok) [ "$SC_IS_RC" -eq 0 ] || SC_IS_WHY="exited $SC_IS_RC" ;;
-          *) SC_IS_WHY="its answer could not be read" ;;
-        esac
-        # A failure with no --json error: stderr's first `npm error` line,
-        # past any `npm warn` ahead of it.
-        if [ -n "$SC_IS_WHY" ] && [ "$SC_IS_KIND" != error ] && [ "$SC_IS_RC" -ne 0 ] \
-          && [ -n "$SC_IS_ERRF" ] && [ -s "$SC_IS_ERRF" ]; then
-          SC_IS_ERRLINE="$(grep -m 1 '^npm error' "$SC_IS_ERRF" || true)"
-          [ -z "$SC_IS_ERRLINE" ] || SC_IS_WHY="exited $SC_IS_RC: $SC_IS_ERRLINE"
-        fi
-        [ -z "$SC_IS_ERRF" ] || rm -f "$SC_IS_ERRF"
-        if [ -n "$SC_IS_WHY" ]; then
-          warn "Install scripts in the pin not measured — npm $SC_NPM_VER's 'install-scripts ls' $SC_IS_WHY"
-          hint "Run it by hand: npm install-scripts ls --prefix \"$SC_PIN_DIR\""
-        elif [ "$SC_IS_OUT" != ok ]; then
-          SC_IS_REST="${SC_IS_OUT#*"${SC_TAB}"}"
-          SC_IS_N="${SC_IS_REST%%"${SC_TAB}"*}"
-          SC_IS_REST="${SC_IS_REST#*"${SC_TAB}"}"
-          SC_IS_WORD="${SC_IS_REST%%"${SC_TAB}"*}"
-          SC_IS_NAMES="${SC_IS_REST#*"${SC_TAB}"}"
-          warn "$SC_IS_N $SC_IS_WORD in the pin (socraticode $SC_PIN_VER) have install scripts allowScripts has not reviewed — npm >= $SC_NPM_SCRIPTS_MIN skips them at install: $SC_IS_NAMES"
-          hint "Every one: npm install-scripts ls --prefix \"$SC_PIN_DIR\". The parsers and the file watcher load prebuilds where the platform has one; without one, that parser or the watcher is lost with no error (references/host-memory.md)"
-          hint "Confirm they load (references/host-memory.md has the check), then record the review: npm install-scripts deny --all --prefix \"$SC_PIN_DIR\". It records them by name, so it covers later versions too: re-run the load check after every re-pin. Don't approve: that runs node-gyp builds"
-        fi
+        # On fd 3: npm is never handed the list on its stdin.
+        while IFS="$SC_TAB" read -r SC_IS_KIND SC_IS_D SC_IS_W SC_IS_R <&3; do
+          case "$SC_IS_KIND" in
+            read) sc_install_scripts "$SC_IS_D" "$SC_IS_W" "$SC_IS_R" ;;
+            missing)
+              warn "Install scripts in $SC_IS_W not measured — the session launched it, but no tree is at $SC_IS_D"
+              hint "npm's cache here is $SC_IS_CACHE ('npm config get cache'); a session started with another npm_config_cache has its tree there: npm install-scripts ls --prefix <that cache>/_npx/<tree>"
+              ;;
+          esac
+        done 3<<EOF
+$SC_IS_TARGETS
+EOF
       fi
       ;;
   esac
