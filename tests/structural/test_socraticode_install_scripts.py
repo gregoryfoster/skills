@@ -820,9 +820,7 @@ class TestAPathDefinitionsInstallIsRead:
         (w,) = _warnings(lines)
         assert "in the pin" in w, w
 
-    def test_an_observed_npx_server_beside_it_is_read_too(
-        self, tmp_path: Path
-    ) -> None:
+    def test_an_observed_npx_server_beside_it_is_read_too(self, tmp_path: Path) -> None:
         """A second server, but a running one: its tree is read as before,
         and the definition's install as well."""
         proj = _project(tmp_path / "srv", listing=_listing(PENDING))

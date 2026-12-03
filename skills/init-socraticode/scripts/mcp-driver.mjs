@@ -534,7 +534,20 @@ function pluginLaunchVersion(p) {
     const tag = spec.includes('@') ? spec.slice(spec.indexOf('@') + 1) : '';
     return /^\d+\.\d+\.\d+$/.test(tag) ? tag : null;
   }
-  if (/(^|[\\/])npx(\.\w+)?$/.test(p.command)) return null;
+  return pathLaunchPackage(p)?.version ?? null;
+}
+
+// The package root an interpreter-and-path definition runs, or null for an
+// npx definition and for a path whose package cannot be read (#742). It says
+// which shape fixed pluginLaunchVersion()'s answer: preflight reads install
+// scripts where this package sits, and never builds an npx spec from it.
+function pluginLaunchRoot(p) {
+  return pathLaunchPackage(p)?.root ?? null;
+}
+
+// → { root, version } for a path definition's socraticode package, else null.
+function pathLaunchPackage(p) {
+  if (!p || /(^|[\\/])npx(\.\w+)?$/.test(p.command)) return null;
   for (const arg of [p.command, ...p.args]) {
     if (typeof arg !== 'string' || !isAbsolutePath(arg)) continue;
     // Bounded: a package's entry sits a few levels below its package.json, and
@@ -548,7 +561,7 @@ function pluginLaunchVersion(p) {
       try {
         const pkg = JSON.parse(readFileSync(joinPath(dir, 'package.json'), 'utf8'));
         if (pkg?.name === 'socraticode' && typeof pkg.version === 'string' && pkg.version.trim()) {
-          return pkg.version.trim();
+          return { root: dir, version: pkg.version.trim() };
         }
       } catch { /* no package.json here — keep walking */ }
     }
@@ -4357,7 +4370,7 @@ export {
   parseImportResolution, parseGraphBuilder, graphVerdict, builderFinding,
   // the builder judged against the server answering the session, and how
   // that server's version is known (#305)
-  graphBuilderFinding, sessionServer, pluginLaunchVersion,
+  graphBuilderFinding, sessionServer, pluginLaunchVersion, pluginLaunchRoot,
   // the ordering behind "older than the running server" — exported so the
   // refuse-to-guess cases can be asserted directly, not only through a
   // builder stamp that happens to exercise them (#297)
