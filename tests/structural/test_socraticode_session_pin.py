@@ -425,10 +425,10 @@ class TestAPathDefinitionIsNotAnNpxSpec:
 
     @pytest.mark.parametrize("seen", ["socraticode@latest", "socraticode@1.16.2"])
     def test_an_observed_npx_server_is_not_the_definitions(self, seen: str) -> None:
-        """The process table lists only npx-launched servers, so beside a path
-        definition none it shows is the definition's launch — whatever
-        version it is. It is a second server, or the only one, from a
-        definition the session started under (CR 3764): restart first."""
+        """An npx server is never a path definition's launch, whatever
+        version it is. With no path launch seen beside it (#744), it is the
+        only one, from a definition the session started under (CR 3764):
+        restart first."""
         lines = _report(SC_SEEN_SPEC=seen, SC_SEEN_PIDS="4242", **PATH_DEF)
         assert f"'{seen}'" in lines[0] and "4242" in lines[0], lines
         assert "not the definition's path launch" in lines[0], lines
@@ -441,7 +441,7 @@ class TestAPathDefinitionIsNotAnNpxSpec:
         assert "two builds" not in lines[0], (
             f"the server seen may be the only one (CR 3764): {lines[0]}"
         )
-        hint = lines[1]
+        hint = lines[1].lower()
         assert hint.index("restart the session") < hint.index(
             "claude mcp remove socraticode"
         ), hint

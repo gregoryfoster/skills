@@ -564,8 +564,10 @@ def _path_session(
     roles = {}
     for row in pids_file.read_text().splitlines():
         argv, pid = row.split("\t")
-        role = "npx" if argv.startswith("npm exec ") else (
-            "path" if argv == launch else "other"
+        role = (
+            "npx"
+            if argv.startswith("npm exec ")
+            else ("path" if argv == launch else "other")
         )
         roles[role] = pid
     assert got["root"] == str(pkg), got
@@ -613,8 +615,9 @@ class TestAPathLaunchIsObserved:
         assert got["pids"] == pids["npx"] and got["path"] == pids["path"], (
             f"each shape keeps its own pids: {got} {pids}"
         )
-        assert "second socraticode server beside the definition's path launch" in (
-            lines[0]
+        assert (
+            "second socraticode server beside the definition's path launch"
+            in (lines[0])
         ), lines
         assert "two builds writing one store" in lines[0], lines
         assert pids["npx"] in lines[0] and pids["path"] in lines[0], lines
@@ -622,9 +625,7 @@ class TestAPathLaunchIsObserved:
         assert not any("✓" in ln for ln in lines), lines
 
     def test_npx_with_no_path_launch_means_restart(self, tmp_path: Path) -> None:
-        got, lines, pids = _path_session(
-            tmp_path, path=False, npx="socraticode@latest"
-        )
+        got, lines, pids = _path_session(tmp_path, path=False, npx="socraticode@latest")
         assert got["path"] == "" and got["pids"] == pids["npx"], got
         assert "changed after this session started" in lines[0], lines
         assert lines[1].lstrip().startswith("→ Restart the session"), lines
