@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# install.sh — install the deploying-releases core, or its co-pypi wrapper, into
-# a consuming repo.
+# install.sh — install the deploying-releases core, its co-pypi wrapper, or its
+# drift check into a consuming repo.
 #
 # The core: this skill's assets/deploy.sh to <repo>/scripts/deploy.sh, and the
 # hooks template to <repo>/scripts/deploy_hooks.sh when the repo has none.
 # --co-pypi: assets/co-pypi/co-pypi.sh and co_pypi_token.py to <repo>/scripts/
 # (#632), and their test to <repo>/tests/test_co_pypi.py when the repo has none.
+# --drift: assets/drift/deploy_drift.py to <repo>/scripts/deploy_drift.py (#641),
+# and its test to <repo>/tests/deploy/test_deploy_drift.py when the repo has none.
+# The drift check runs from the release, so <repo> is the release's root: a repo
+# whose SERVICE_DIR is not . passes --repo <repo>/<SERVICE_DIR>.
 # Each is a copy, never a symlink and never run from skills-vendor/: production
 # runs what the consumer reviewed and committed, so an upgrade shows up as a
 # diff in its own tree, not a submodule bump (#372).
@@ -14,21 +18,24 @@
 # wrapper) unless --replace says that is the point: adopting it in a repo that
 # has its own copy. Never overwrites deploy_hooks.sh or the test.
 #
-# Usage: bash install.sh [--co-pypi] [--check] [--replace] [--repo <dir>] [--help]
+# Usage: bash install.sh [--co-pypi | --drift] [--check] [--replace] [--repo <dir>] [--help]
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: bash <skill>/scripts/install.sh [--co-pypi] [--check] [--replace] [--repo <dir>]
+Usage: bash <skill>/scripts/install.sh [--co-pypi | --drift] [--check] [--replace] [--repo <dir>]
 
 Installs the deploying-releases core as <repo>/scripts/deploy.sh, and the hooks
 template as <repo>/scripts/deploy_hooks.sh when there is none. With --co-pypi,
 installs the co-pypi wrapper instead: scripts/co-pypi.sh and
-scripts/co_pypi_token.py, and tests/test_co_pypi.py when there is none.
+scripts/co_pypi_token.py, and tests/test_co_pypi.py when there is none. With
+--drift, installs the drift check: scripts/deploy_drift.py, and
+tests/deploy/test_deploy_drift.py when there is none. One mode per run.
 
   --co-pypi      the co-pypi wrapper, not the core (run both for a repo with both)
+  --drift        the drift check, not the core; --repo is the release's root
   --check        change nothing; report the installed copy against this skill's
-  --replace      overwrite the repo's own deploy.sh (or co-pypi wrapper)
+  --replace      overwrite the repo's own deploy.sh (or wrapper, or drift check)
   --repo <dir>   the consuming repo (default: the git top level of the cwd)
   --help         this text
 
@@ -49,12 +56,14 @@ EOF
 CHECK=0
 REPLACE=0
 CO_PYPI=0
+DRIFT=0
 REPO=""
 while (($#)); do
   case "$1" in
     --check) CHECK=1 ;;
     --replace) REPLACE=1 ;;
     --co-pypi) CO_PYPI=1 ;;
+    --drift) DRIFT=1 ;;
     --repo)
       (($# > 1)) || {
         echo "install.sh: --repo needs a directory" >&2
@@ -74,6 +83,10 @@ while (($#)); do
   esac
   shift
 done
+if ((CO_PYPI + DRIFT > 1)); then
+  echo "install.sh: --co-pypi and --drift are one mode each; run install.sh once per mode" >&2
+  exit 2
+fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ASSETS="$HERE/../assets"
@@ -88,6 +101,16 @@ if ((CO_PYPI)); then
   ONCE_SRC="$ASSETS/co-pypi/test_co_pypi.py"
   ONCE_DEST=tests/test_co_pypi.py
   ONCE_NOTE="the co-pypi index's invariants"
+  EDIT_ADVICE="raise the change upstream, restore the file, then install"
+elif ((DRIFT)); then
+  NAME="drift check"
+  MARK='deploying-releases-drift'
+  SRCS=("$ASSETS/drift/deploy_drift.py")
+  DESTS=(scripts/deploy_drift.py)
+  MODES=(644)
+  ONCE_SRC="$ASSETS/drift/test_deploy_drift.py"
+  ONCE_DEST=tests/deploy/test_deploy_drift.py
+  ONCE_NOTE="render deploy/<project>-drift.service and .timer from the skill's assets/units/"
   EDIT_ADVICE="raise the change upstream, restore the file, then install"
 else
   NAME="core"
@@ -166,16 +189,41 @@ ensure_once() {
   fi
 }
 
+# Whether pyproject.toml's [tool.ruff] reaches <path>: it has the table and no
+# exclude or extend-exclude in it names <path>, on one line or across an array's
+# lines. Only those keys count: the drift table's runtime_paths names its module
+# too (CR 3717).
+ruff_reaches() { # <path>
+  awk -v want="$1" '
+    /^[[:space:]]*\[/ { sec = $0; sub(/[[:space:]]*(#.*)?$/, "", sec); sub(/^[[:space:]]*/, "", sec); inx = 0 }
+    sec == "[tool.ruff]" { ruff = 1 }
+    sec == "[tool.ruff]" && /^[[:space:]]*(extend-)?exclude[[:space:]]*=/ { inx = 1 }
+    inx && index($0, "\"" want "\"") { found = 1 }
+    inx && /\]/ { inx = 0 }
+    END { exit !(ruff && !found) }
+  ' "$REPO/pyproject.toml" 2>/dev/null
+}
+
 # What the installed wrapper needs from pyproject.toml, named on every path that
 # leaves the pair in place, so a re-run that changes nothing still says it.
 warn_setup() {
+  if ((DRIFT)); then
+    if ! grep -q '^\[tool\.deploying-releases\.drift\]' "$REPO/pyproject.toml" 2>/dev/null; then
+      echo "install.sh: the drift check reads pyproject.toml's [tool.deploying-releases.drift]," \
+        "which is missing: add repo and runtime_paths at least (references/drift.md)" >&2
+    fi
+    if ruff_reaches scripts/deploy_drift.py; then
+      echo "install.sh: a ruff --fix or format pass would edit the installed drift check:" \
+        "add \"scripts/deploy_drift.py\" to [tool.ruff] extend-exclude" >&2
+    fi
+    return 0
+  fi
   ((CO_PYPI)) || return 0
   if ! grep -Eq '^co-pypi *=' "$REPO/pyproject.toml" 2>/dev/null; then
     echo "install.sh: the wrapper runs pyproject.toml's co-pypi dependency group, which is missing:" \
       "add co-pypi = [\"google-auth[requests]>=2,<3\"] under [dependency-groups], then uv lock" >&2
   fi
-  if grep -q '^\[tool\.ruff\]' "$REPO/pyproject.toml" 2>/dev/null &&
-    ! grep -q 'scripts/co_pypi_token\.py' "$REPO/pyproject.toml"; then
+  if ruff_reaches scripts/co_pypi_token.py; then
     echo "install.sh: a ruff --fix or format pass would edit the installed minter:" \
       "add \"scripts/co_pypi_token.py\" to [tool.ruff] extend-exclude" >&2
   fi
