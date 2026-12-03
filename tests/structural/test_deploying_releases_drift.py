@@ -47,6 +47,7 @@ def _load():
     sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location("deploy_drift", DRIFT)
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # a dataclass looks its module up
     spec.loader.exec_module(module)
     return module
 
@@ -60,13 +61,18 @@ except FileNotFoundError:
 @pytest.fixture(autouse=True)
 def _the_module_exists():
     if drift is None:
-        pytest.fail(f"{DRIFT.relative_to(SKILL)} is missing: the drift check isn't built")
+        pytest.fail(
+            f"{DRIFT.relative_to(SKILL)} is missing: the drift check isn't built"
+        )
 
 
 NOW = datetime(2026, 10, 20, 22, 0, tzinfo=UTC)
 LIVE = "7fe8f445cc31"
 REPO = "CannObserv/acme"
-TABLE = {"repo": REPO, "runtime_paths": ["src/*", "deploy/acme-*", "scripts/deploy_drift.py"]}
+TABLE = {
+    "repo": REPO,
+    "runtime_paths": ["src/*", "deploy/acme-*", "scripts/deploy_drift.py"],
+}
 
 
 def config(**overrides):
@@ -94,7 +100,9 @@ def compare(*shas: int, files=("src/acme/api.py",), status="ahead", total=None) 
     return answer
 
 
-def run(n, created, *, event="push", branch="main", status="completed", conclusion="success"):
+def run(
+    n, created, *, event="push", branch="main", status="completed", conclusion="success"
+):
     return {
         "head_sha": sha(n),
         "event": event,
@@ -128,7 +136,9 @@ class TestTheTable:
         assert c.checkin_url == "http://status:9000/api/v1/monitors"
         assert c.runs_path == RUNS_PATH
 
-    @pytest.mark.parametrize(("grace", "want"), [("8h", 8 * 60), ("90m", 90), ("1h", 60)])
+    @pytest.mark.parametrize(
+        ("grace", "want"), [("8h", 8 * 60), ("90m", 90), ("1h", 60)]
+    )
     def test_grace_is_hours_or_minutes(self, grace, want):
         assert config(grace=grace).grace == timedelta(minutes=want)
 
@@ -171,7 +181,9 @@ class TestTheTable:
 
     def test_no_table_is_named(self, tmp_path):
         (tmp_path / "pyproject.toml").write_text('[project]\nname = "acme"\n')
-        with pytest.raises(drift.ConfigError, match=r"no \[tool.deploying-releases.drift\]"):
+        with pytest.raises(
+            drift.ConfigError, match=r"no \[tool.deploying-releases.drift\]"
+        ):
             drift.load_config(tmp_path / "pyproject.toml")
 
     def test_the_table_is_read_from_pyproject(self, tmp_path):
@@ -179,7 +191,9 @@ class TestTheTable:
             '[tool.deploying-releases.drift]\nrepo = "CannObserv/acme"\n'
             'runtime_paths = ["src/*"]\ngrace = "2h"\n'
         )
-        assert drift.load_config(tmp_path / "pyproject.toml").grace == timedelta(hours=2)
+        assert drift.load_config(tmp_path / "pyproject.toml").grace == timedelta(
+            hours=2
+        )
 
     def test_toml_that_does_not_parse_is_named(self, tmp_path):
         (tmp_path / "pyproject.toml").write_text("[tool\n")
@@ -228,15 +242,21 @@ class TestCounts:
 
 class TestDiffCounts:
     def test_docs_alone_do_not_count(self):
-        assert not drift.diff_counts(compare(1, files=["docs/a.md", "tests/a.py"]), config())
+        assert not drift.diff_counts(
+            compare(1, files=["docs/a.md", "tests/a.py"]), config()
+        )
 
     def test_one_path_that_runs_is_enough(self):
-        assert drift.diff_counts(compare(1, files=["docs/a.md", "src/acme/x.py"]), config())
+        assert drift.diff_counts(
+            compare(1, files=["docs/a.md", "src/acme/x.py"]), config()
+        )
 
     def test_a_file_moved_out_of_a_runtime_path_counts(self):
         """Its old path left the release (status#26)."""
         answer = compare(1, files=[])
-        answer["files"] = [{"filename": "docs/old.py", "previous_filename": "src/acme/x.py"}]
+        answer["files"] = [
+            {"filename": "docs/old.py", "previous_filename": "src/acme/x.py"}
+        ]
         assert drift.diff_counts(answer, config())
 
     def test_a_null_previous_filename_is_no_rename(self):
@@ -300,10 +320,14 @@ class TestFirstLook:
         verdict = drift.first_look(revision, compare(), config())
         assert (verdict.kind, verdict.status) == ("unstamped", "alert")
         assert verdict.body == f"live is unstamped ({says})"
-        assert (verdict.live, verdict.main) == ("unknown", "unknown"), "status#51's contract"
+        assert (verdict.live, verdict.main) == ("unknown", "unknown"), (
+            "status#51's contract"
+        )
 
     def test_identical_is_ok(self):
-        verdict = drift.first_look(LIVE, compare(status="identical", files=[]), config())
+        verdict = drift.first_look(
+            LIVE, compare(status="identical", files=[]), config()
+        )
         assert verdict == drift.Verdict("ok", f"live {LIVE} is main", LIVE, LIVE)
 
     @pytest.mark.parametrize("status", ["diverged", "behind"])
@@ -314,7 +338,9 @@ class TestFirstLook:
         assert verdict.main == sha(1)[:12]
 
     def test_ahead_in_docs_alone_is_ok(self):
-        verdict = drift.first_look(LIVE, compare(1, 2, files=["docs/plans/x.md"]), config())
+        verdict = drift.first_look(
+            LIVE, compare(1, 2, files=["docs/plans/x.md"]), config()
+        )
         assert verdict.kind == "ok"
         assert "2 commits ahead, none that runs" in verdict.body
         assert verdict.main == sha(2)[:12]
@@ -335,7 +361,9 @@ class TestPushes:
         ]
 
     def test_runs_of_deployed_commits_are_not_pushes_since(self):
-        found = drift.pushes(compare(2), runs(run(1, NOW - timedelta(days=2)), run(2, NOW)))
+        found = drift.pushes(
+            compare(2), runs(run(1, NOW - timedelta(days=2)), run(2, NOW))
+        )
         assert found == [drift.Push(sha(2), NOW)]
 
     def test_only_push_runs_on_main(self):
@@ -350,7 +378,9 @@ class TestPushes:
         assert found == [drift.Push(sha(2), NOW)]
 
     def test_a_commit_with_two_push_runs_was_pushed_at_the_first(self):
-        found = drift.pushes(compare(1), runs(run(1, NOW), run(1, NOW - timedelta(hours=2))))
+        found = drift.pushes(
+            compare(1), runs(run(1, NOW), run(1, NOW - timedelta(hours=2)))
+        )
         assert found == [drift.Push(sha(1), NOW - timedelta(hours=2))]
 
     def test_a_tip_with_no_run_falls_back_to_its_commit_date(self):
@@ -365,14 +395,18 @@ class TestPushes:
     def test_no_runs_at_all_is_the_tips_commit_date(self):
         answer = compare(1)
         answer["commits"][0] = commit(1, NOW - timedelta(hours=3))
-        assert drift.pushes(answer, runs()) == [drift.Push(sha(1), NOW - timedelta(hours=3))]
+        assert drift.pushes(answer, runs()) == [
+            drift.Push(sha(1), NOW - timedelta(hours=3))
+        ]
 
     def test_a_tip_with_no_run_landed_no_earlier_than_the_pushes_under_it(self):
         """An old commit pushed on top with no run: never before main's pushes (CR 10)."""
         answer = compare(1, 2)
         answer["commits"][1] = commit(2, NOW - timedelta(days=3))
         found = drift.pushes(answer, runs(run(1, NOW - timedelta(hours=2))))
-        assert found[-1] == drift.Push(sha(2), NOW - timedelta(hours=2)), "the walk relies on it"
+        assert found[-1] == drift.Push(sha(2), NOW - timedelta(hours=2)), (
+            "the walk relies on it"
+        )
 
 
 class TestTipCi:
@@ -385,7 +419,10 @@ class TestTipCi:
         assert drift.tip_ci(answer, sha(2)) == "success"
 
     def test_unfinished_is_its_status(self):
-        assert drift.tip_ci(runs(run(2, NOW, status="in_progress")), sha(2)) == "in_progress"
+        assert (
+            drift.tip_ci(runs(run(2, NOW, status="in_progress")), sha(2))
+            == "in_progress"
+        )
 
     def test_no_run(self):
         assert drift.tip_ci(runs(run(1, NOW)), sha(2)) == "no run"
@@ -407,7 +444,9 @@ class TestLagging:
         )
 
     def test_past_grace_is_a_lag_naming_mains_ci(self):
-        verdict = self.lag(drift.Push(sha(1), NOW - timedelta(hours=8, minutes=30)), "failure")
+        verdict = self.lag(
+            drift.Push(sha(1), NOW - timedelta(hours=8, minutes=30)), "failure"
+        )
         assert (verdict.kind, verdict.status) == ("lag", "alert")
         assert verdict.body.endswith(
             "(8.5 h ago; grace 8 h). main's CI: failure - deploy.sh refuses it until CI passes"
@@ -523,7 +562,8 @@ class TestAssess:
     def test_old_docs_then_new_code_starts_the_clock_at_the_code(self, github):
         _route_compare(github, "main", compare(1, 2))
         github.route(
-            RUNS_PATH, runs(run(1, NOW - timedelta(days=2)), run(2, NOW - timedelta(hours=1)))
+            RUNS_PATH,
+            runs(run(1, NOW - timedelta(days=2)), run(2, NOW - timedelta(hours=1))),
         )
         _route_compare(github, sha(1), compare(1, files=["docs/a.md"]))
         verdict = assess(github)
@@ -533,7 +573,8 @@ class TestAssess:
     def test_old_code_then_new_docs_is_late(self, github):
         _route_compare(github, "main", compare(1, 2))
         github.route(
-            RUNS_PATH, runs(run(1, NOW - timedelta(days=2)), run(2, NOW - timedelta(hours=1)))
+            RUNS_PATH,
+            runs(run(1, NOW - timedelta(days=2)), run(2, NOW - timedelta(hours=1))),
         )
         _route_compare(github, sha(1), compare(1))
         verdict = assess(github)
@@ -604,7 +645,8 @@ class TestAssess:
         assert drift.WALK_LIMIT == 8
         _route_compare(github, "main", compare(*range(1, 12)))
         github.route(
-            RUNS_PATH, runs(*(run(n, NOW - timedelta(days=12 - n)) for n in range(1, 12)))
+            RUNS_PATH,
+            runs(*(run(n, NOW - timedelta(days=12 - n)) for n in range(1, 12))),
         )
         for n in range(1, 11):
             _route_compare(github, sha(n), compare(n, files=["docs/a.md"]))
@@ -616,7 +658,9 @@ class TestAssessWhenGitHubCannotSay:
     """Silent: no check-in at all, so a long outage ends in co-status's ``missing``."""
 
     def test_a_refusal_is_silent_with_githubs_message(self, github):
-        _route_compare(github, "main", drift.GitHubSilent("403 API rate limit exceeded."))
+        _route_compare(
+            github, "main", drift.GitHubSilent("403 API rate limit exceeded.")
+        )
         verdict = assess(github)
         assert verdict == drift.Verdict(
             "silent", "GitHub did not answer: 403 API rate limit exceeded.", LIVE
@@ -629,7 +673,9 @@ class TestAssessWhenGitHubCannotSay:
         github.route("", {"full_name": REPO})
         verdict = assess(github)
         assert verdict.kind == "off_main"
-        assert verdict.body.startswith(f"GitHub does not know live {LIVE} (404 Not Found)")
+        assert verdict.body.startswith(
+            f"GitHub does not know live {LIVE} (404 Not Found)"
+        )
 
     def test_a_repo_github_does_not_show_is_silent_never_off_main(self, github):
         """A private repo read anonymously, or by a token without access, is a 404
@@ -645,9 +691,13 @@ class TestAssessWhenGitHubCannotSay:
         _route_compare(github, "main", compare(1))
         github.route(RUNS_PATH, drift.GitHubNotFound("404 Not Found"))
         verdict = assess(github)
-        assert verdict == drift.Verdict("silent", "GitHub did not answer: 404 Not Found", LIVE)
+        assert verdict == drift.Verdict(
+            "silent", "GitHub did not answer: 404 Not Found", LIVE
+        )
 
-    @pytest.mark.parametrize("answer", [{"status": "ahead"}, {"status": "ahead", "commits": 3}])
+    @pytest.mark.parametrize(
+        "answer", [{"status": "ahead"}, {"status": "ahead", "commits": 3}]
+    )
     def test_unexpected_json_is_silent(self, github, answer, capsys):
         _route_compare(github, "main", answer)
         verdict = assess(github)
@@ -692,7 +742,9 @@ class HttpStub:
                 )
                 if delay:
                     time.sleep(delay)
-                raw = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+                raw = (
+                    answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+                )
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
@@ -780,8 +832,12 @@ class TestTheGetter:
         assert drift.GITHUB_API == "https://api.github.com"
 
     def test_a_refusal_names_githubs_message(self, http_stub):
-        http_stub.route("GET", f"{BASE}/x", 403, {"message": "API rate limit exceeded."})
-        with pytest.raises(drift.GitHubSilent, match=r"^403 API rate limit exceeded\.$"):
+        http_stub.route(
+            "GET", f"{BASE}/x", 403, {"message": "API rate limit exceeded."}
+        )
+        with pytest.raises(
+            drift.GitHubSilent, match=r"^403 API rate limit exceeded\.$"
+        ):
             drift.github(config(), api=http_stub.url)("x")
 
     def test_a_404_is_its_own_kind(self, http_stub):
@@ -818,12 +874,16 @@ class TestTheGetter:
         get = drift.github(config(), api=http_stub.url)
         get("x")
         now[0] = 9.875  # this call gets the 0.125 s left, not 10 s
-        with pytest.raises(drift.GitHubSilent, match=r"^TimeoutError: .*\(timeout 0\.125 s\)$"):
+        with pytest.raises(
+            drift.GitHubSilent, match=r"^TimeoutError: .*\(timeout 0\.125 s\)$"
+        ):
             get("y")
 
     def test_past_the_deadline_no_call_starts(self, http_stub, monkeypatch):
         monkeypatch.setattr(drift, "CHECK_TIMEOUT_SECONDS", 0)
-        with pytest.raises(drift.GitHubSilent, match="^Timeout: no GitHub call starts past 0 s$"):
+        with pytest.raises(
+            drift.GitHubSilent, match="^Timeout: no GitHub call starts past 0 s$"
+        ):
             drift.github(config(), api=http_stub.url)("x")
         assert http_stub.requests == []
 
@@ -862,12 +922,15 @@ class World:
         status.route("POST", CHECKIN, 202, {"monitor_id": MONITOR, "state": "ok"})
 
     def table(self, **table) -> None:
-        text = pyproject(f"{self.status.url}/api/v1/monitors", **table)
+        base = table.pop("checkin_url", f"{self.status.url}/api/v1/monitors")
+        text = pyproject(base, **table)
         (self.release / "pyproject.toml").write_text(text)
 
     def lag(self, *, hours: float, files=("src/acme/api.py",)) -> None:
         """main one push ahead of live, *hours* ago, touching *files*."""
-        self.github.route("GET", f"{BASE}/compare/{LIVE}...main", body=compare(1, files=files))
+        self.github.route(
+            "GET", f"{BASE}/compare/{LIVE}...main", body=compare(1, files=files)
+        )
         at = datetime.now(UTC) - timedelta(hours=hours)
         self.github.route("GET", f"{BASE}/{RUNS_PATH}", body=runs(run(1, at)))
 
@@ -892,17 +955,28 @@ def outcome(capsys) -> dict:
 class TestTheCommand:
     def test_in_sync_is_an_ok_with_every_variable_and_no_metadata(self, world, capsys):
         world.github.route(
-            "GET", f"{BASE}/compare/{LIVE}...main", body=compare(status="identical", files=[])
+            "GET",
+            f"{BASE}/compare/{LIVE}...main",
+            body=compare(status="identical", files=[]),
         )
         assert drift.main([]) == 0
         (checkin_body,) = world.checkins()
         assert checkin_body == {
             "status": "ok",
-            "variables": {"kind": "ok", "live": LIVE, "main": LIVE, "body": f"live {LIVE} is main"},
+            "variables": {
+                "kind": "ok",
+                "live": LIVE,
+                "main": LIVE,
+                "body": f"live {LIVE} is main",
+            },
         }
         logged = outcome(capsys)
         assert logged["level"] == "INFO"
-        assert (logged["revision"], logged["kind"], logged["checkin"]) == (LIVE, "ok", 202)
+        assert (logged["revision"], logged["kind"], logged["checkin"]) == (
+            LIVE,
+            "ok",
+            202,
+        )
         assert logged["message"] == "drift check", "verify_next_tick's message"
 
     def test_a_runtime_lag_past_the_grace_alerts_with_its_fault(self, world, capsys):
@@ -912,9 +986,16 @@ class TestTheCommand:
         assert checkin_body["status"] == "alert"
         assert checkin_body["metadata"] == {"fault": "lag"}
         assert checkin_body["variables"]["main"] == sha(1)[:12]
-        assert "main's CI: success - scripts/deploy.sh" in checkin_body["variables"]["body"]
+        assert (
+            "main's CI: success - scripts/deploy.sh"
+            in checkin_body["variables"]["body"]
+        )
         logged = outcome(capsys)
-        assert (logged["level"], logged["kind"], logged["checkin"]) == ("WARNING", "lag", 202)
+        assert (logged["level"], logged["kind"], logged["checkin"]) == (
+            "WARNING",
+            "lag",
+            202,
+        )
 
     def test_a_docs_only_lag_is_ok_however_old(self, world):
         world.lag(hours=72, files=["docs/x.md", "deploy/sysctl.d/60-acme.conf"])
@@ -929,7 +1010,9 @@ class TestTheCommand:
         assert world.checkins()[0]["status"] == "ok"
 
     @pytest.mark.parametrize(("content", "which"), [(None, "dev"), ("", "unknown")])
-    def test_an_unstamped_release_alerts_asking_github_nothing(self, world, content, which):
+    def test_an_unstamped_release_alerts_asking_github_nothing(
+        self, world, content, which
+    ):
         if content is None:
             world.revision.unlink()
         else:
@@ -941,7 +1024,9 @@ class TestTheCommand:
         assert checkin_body["variables"]["live"] == "unknown"
         assert f"({which}" in checkin_body["variables"]["body"]
 
-    def test_the_check_in_is_one_post_with_the_key_in_its_header_only(self, world, capsys):
+    def test_the_check_in_is_one_post_with_the_key_in_its_header_only(
+        self, world, capsys
+    ):
         world.lag(hours=1)
         drift.main([])
         (request,) = world.status.requests
@@ -958,11 +1043,17 @@ class TestTheCommand:
 
     def test_github_silent_sends_nothing_and_fails(self, world, capsys):
         """Never a false ok: silence, which co-status's grace turns into missing."""
-        world.github.route("GET", f"{BASE}/compare/{LIVE}...main", 403, {"message": "limited"})
+        world.github.route(
+            "GET", f"{BASE}/compare/{LIVE}...main", 403, {"message": "limited"}
+        )
         assert drift.main([]) == 1
         assert world.status.requests == []
         logged = outcome(capsys)
-        assert (logged["level"], logged["kind"], logged["checkin"]) == ("WARNING", "silent", None)
+        assert (logged["level"], logged["kind"], logged["checkin"]) == (
+            "WARNING",
+            "silent",
+            None,
+        )
         assert "limited" in logged["body"]
 
     @pytest.mark.parametrize(
@@ -974,7 +1065,9 @@ class TestTheCommand:
             (200, {}, "200"),
         ],
     )
-    def test_status_refusing_fails_once_with_no_retry(self, world, capsys, code, body, reason):
+    def test_status_refusing_fails_once_with_no_retry(
+        self, world, capsys, code, body, reason
+    ):
         world.lag(hours=9)
         world.status.route("POST", CHECKIN, code, body)
         assert drift.main([]) == 1
@@ -990,7 +1083,9 @@ class TestTheCommand:
         assert outcome(capsys)["checkin"].startswith("failed: URLError")
 
     def test_no_key_fails_without_asking_status(self, world, capsys):
-        (world.credentials / "status-checkin-key").write_text("\n")  # SetCredential's fallback
+        (world.credentials / "status-checkin-key").write_text(
+            "\n"
+        )  # SetCredential's fallback
         world.lag(hours=1)
         assert drift.main([]) == 1
         assert world.status.requests == []
@@ -1024,7 +1119,9 @@ class TestTheCommand:
             "not sent: missing monitor, the status-checkin-key credential"
         )
 
-    @pytest.mark.parametrize("bad", [{"monitor": "../../admin"}, {"grace": "soon"}, {"x": 1}])
+    @pytest.mark.parametrize(
+        "bad", [{"monitor": "../../admin"}, {"grace": "soon"}, {"x": 1}]
+    )
     def test_a_wrong_table_is_refused_unasked(self, world, capsys, bad):
         world.table(**bad)
         assert drift.main([]) == 2
@@ -1089,7 +1186,9 @@ class TestAPrivateRepo:
 
     def test_anonymous_on_a_repo_github_does_not_show_is_silent(self, world, capsys):
         """The hazard C3 named: every copy read this 404 as off main, an alert an hour."""
-        world.github.route("GET", f"{BASE}/compare/{LIVE}...main", 404, {"message": "Not Found"})
+        world.github.route(
+            "GET", f"{BASE}/compare/{LIVE}...main", 404, {"message": "Not Found"}
+        )
         world.github.route("GET", BASE, 404, {"message": "Not Found"})
         assert drift.main([]) == 1
         assert world.status.requests == []
@@ -1102,7 +1201,9 @@ def test_run_as_the_unit_runs_it_from_a_release(tmp_path, status_stub):
     release = tmp_path / "releases" / "0123456789ab"
     (release / "scripts").mkdir(parents=True)
     shutil.copy(DRIFT, release / "scripts" / "deploy_drift.py")
-    (release / "pyproject.toml").write_text(pyproject(f"{status_stub.url}/api/v1/monitors"))
+    (release / "pyproject.toml").write_text(
+        pyproject(f"{status_stub.url}/api/v1/monitors")
+    )
     (tmp_path / "credentials").mkdir()
     (tmp_path / "credentials" / "status-checkin-key").write_text(f"{KEY}\n")
     status_stub.route("POST", CHECKIN, 202, {})
@@ -1119,7 +1220,9 @@ def test_run_as_the_unit_runs_it_from_a_release(tmp_path, status_stub):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     (checkin_body,) = [json.loads(r["body"]) for r in status_stub.requests]
-    assert checkin_body["metadata"] == {"fault": "unstamped"}, "the release's REVISION: none"
+    assert checkin_body["metadata"] == {"fault": "unstamped"}, (
+        "the release's REVISION: none"
+    )
 
 
 def test_a_private_repo_with_no_token_refuses_as_the_unit_runs_it(tmp_path):
@@ -1127,7 +1230,9 @@ def test_a_private_repo_with_no_token_refuses_as_the_unit_runs_it(tmp_path):
     (release / "scripts").mkdir(parents=True)
     shutil.copy(DRIFT, release / "scripts" / "deploy_drift.py")
     (release / "REVISION").write_text(f"{LIVE}\n")
-    (release / "pyproject.toml").write_text(pyproject("http://127.0.0.1:9", auth="token"))
+    (release / "pyproject.toml").write_text(
+        pyproject("http://127.0.0.1:9", auth="token")
+    )
     result = subprocess.run(
         [sys.executable, "-B", str(release / "scripts" / "deploy_drift.py")],
         capture_output=True,
@@ -1155,14 +1260,20 @@ def test_the_module_imports_only_the_stdlib():
 
 class TestTheMarker:
     def test_line_two_names_the_version(self):
-        assert DRIFT.read_text().splitlines()[1] == "# deploying-releases-drift: version 1"
+        assert (
+            DRIFT.read_text().splitlines()[1] == "# deploying-releases-drift: version 1"
+        )
 
     def test_the_recorded_sha256_is_the_files_own(self):
         import hashlib
 
         text = DRIFT.read_text()
-        recorded = re.search(rf"^{re.escape(MARK_SHA)}(\S+)$", text, flags=re.M).group(1)
-        zeroed = re.sub(rf"^{re.escape(MARK_SHA)}.*$", MARK_SHA + "0" * 64, text, flags=re.M)
+        recorded = re.search(rf"^{re.escape(MARK_SHA)}(\S+)$", text, flags=re.M).group(
+            1
+        )
+        zeroed = re.sub(
+            rf"^{re.escape(MARK_SHA)}.*$", MARK_SHA + "0" * 64, text, flags=re.M
+        )
         body = hashlib.sha256(zeroed.encode()).hexdigest()
         assert recorded == body, f"re-stamp line 3: {MARK_SHA}{body}"
 
@@ -1201,11 +1312,16 @@ class TestInstall:
         assert not (repo / "scripts" / "deploy.sh").exists(), "the core is its own mode"
 
     def test_a_missing_table_and_a_ruff_that_reaches_it_are_named(self, repo):
-        (repo / "pyproject.toml").write_text('[project]\nname = "acme"\n\n[tool.ruff]\n')
+        (repo / "pyproject.toml").write_text(
+            '[project]\nname = "acme"\n\n[tool.ruff]\n'
+        )
         result = install(repo, "--drift")
         assert result.returncode == 0
         assert "[tool.deploying-releases.drift]" in result.stderr
-        assert "scripts/deploy_drift.py" in result.stderr and "extend-exclude" in result.stderr
+        assert (
+            "scripts/deploy_drift.py" in result.stderr
+            and "extend-exclude" in result.stderr
+        )
 
     def test_a_rerun_that_changes_nothing_still_names_the_setup(self, repo):
         install(repo, "--drift")
@@ -1219,7 +1335,9 @@ class TestInstall:
             'extend-exclude = ["scripts/deploy_drift.py"]\n'
         )
         result = install(repo, "--drift")
-        assert result.returncode == 0 and result.stderr.count("install.sh:") == 1, result.stderr
+        assert result.returncode == 0 and result.stderr.count("install.sh:") == 1, (
+            result.stderr
+        )
 
     def test_the_repos_own_test_is_kept(self, repo):
         install(repo, "--drift")
@@ -1229,7 +1347,9 @@ class TestInstall:
 
     def test_an_older_module_is_updated(self, repo):
         older = DRIFT.read_text().replace("version 1", "version 0", 1)
-        older = re.sub(rf"^{re.escape(MARK_SHA)}.*$", MARK_SHA + "0" * 64, older, flags=re.M)
+        older = re.sub(
+            rf"^{re.escape(MARK_SHA)}.*$", MARK_SHA + "0" * 64, older, flags=re.M
+        )
         import hashlib
 
         digest = hashlib.sha256(older.encode()).hexdigest()
@@ -1273,7 +1393,12 @@ class TestInstall:
 class TestCheck:
     @pytest.mark.parametrize(
         ("setup", "state"),
-        [("none", "missing"), ("own", "foreign"), ("edited", "edited"), ("current", "current")],
+        [
+            ("none", "missing"),
+            ("own", "foreign"),
+            ("edited", "edited"),
+            ("current", "current"),
+        ],
     )
     def test_each_state_and_nothing_written(self, repo, setup, state):
         if setup == "own":
@@ -1283,7 +1408,9 @@ class TestCheck:
             install(repo, "--drift")
             (repo / TEST_DEST).unlink()
             if setup == "edited":
-                (repo / MODULE_DEST).write_text((repo / MODULE_DEST).read_text() + "#\n")
+                (repo / MODULE_DEST).write_text(
+                    (repo / MODULE_DEST).read_text() + "#\n"
+                )
         result = install(repo, "--drift", "--check")
         assert result.returncode == (0 if state == "current" else 1)
         assert result.stdout.split("\t")[0] == state
@@ -1317,7 +1444,9 @@ def consumer(tmp: Path) -> Path:
         assert result.returncode == 0, result.stderr
     hooks = repo / "scripts" / "deploy_hooks.sh"
     text = hooks.read_text().replace('PROJECT="<PROJECT>"', "PROJECT=acme")
-    hooks.write_text(text.replace('GITHUB_REPO="<OWNER>/<REPO>"', "GITHUB_REPO=CannObserv/acme"))
+    hooks.write_text(
+        text.replace('GITHUB_REPO="<OWNER>/<REPO>"', "GITHUB_REPO=CannObserv/acme")
+    )
     (repo / "pyproject.toml").write_text('[project]\nname = "acme"\n' + CONSUMER_TABLE)
     deploy = repo / "deploy"
     deploy.mkdir()
@@ -1332,14 +1461,27 @@ def consumer(tmp: Path) -> Path:
     (deploy / "acme-sweep.service").write_text(
         render(UNITS / "oneshot.tmpl", PROJECT="acme", NAME="sweep", MODULE="src.sweep")
     )
-    (deploy / "acme-drift.service").write_text(render(UNITS / "drift.service.tmpl", PROJECT="acme"))
-    (deploy / "acme-drift.timer").write_text(render(UNITS / "drift.timer.tmpl", PROJECT="acme"))
+    (deploy / "acme-drift.service").write_text(
+        render(UNITS / "drift.service.tmpl", PROJECT="acme")
+    )
+    (deploy / "acme-drift.timer").write_text(
+        render(UNITS / "drift.timer.tmpl", PROJECT="acme")
+    )
     return repo
 
 
 def run_tests(repo: Path) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider", str(TEST_DEST)],
+        [
+            sys.executable,
+            "-B",
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            str(TEST_DEST),
+        ],
         cwd=repo,
         capture_output=True,
         text=True,
@@ -1405,7 +1547,9 @@ BREAKS = {
     ),
     "a path a unit execs from live that does not count": (
         "deploy/acme-sweep.service",
-        lambda t: t.replace("[Service]\n", "[Service]\nExecStartPre=/srv/acme/live/bin/warm\n"),
+        lambda t: t.replace(
+            "[Service]\n", "[Service]\nExecStartPre=/srv/acme/live/bin/warm\n"
+        ),
         "test_every_path_a_unit_runs_from_the_release_counts",
     ),
     "a unit that does not count": (
@@ -1425,7 +1569,9 @@ BREAKS = {
     ),
     "a drift check that reads an env file": (
         "deploy/acme-drift.service",
-        lambda t: t.replace("[Service]\n", "[Service]\nEnvironmentFile=/etc/acme/acme.env\n"),
+        lambda t: t.replace(
+            "[Service]\n", "[Service]\nEnvironmentFile=/etc/acme/acme.env\n"
+        ),
         "test_the_service_reads_only_its_credentials",
     ),
     "a key with no fallback": (

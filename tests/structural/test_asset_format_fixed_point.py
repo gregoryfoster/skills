@@ -54,6 +54,10 @@ EXEMPT = {
         "the minter: test_co_pypi.py checks its sha256 marker, and has the "
         "consumer's [tool.ruff] exclude it"
     ),
+    "skills/deploying-releases/assets/drift/deploy_drift.py": (
+        "the drift check: test_deploy_drift.py checks its sha256 marker, and "
+        "install.sh --drift has the consumer's [tool.ruff] exclude it"
+    ),
 }
 
 # A marker line as deploying-releases writes them, e.g.

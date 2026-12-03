@@ -1,0 +1,16 @@
+# deploy/<PROJECT>-drift.timer — the drift check, hourly (deploying-releases).
+# The monitor expects a check-in every hour: one missed run is absorbed, two
+# alarm. Installed by the deploy; enabled through ENABLE_NEW only once the
+# monitor exists. `systemctl disable --now` is how a lag kept on purpose is
+# silenced, and the monitor then reads missing.
+[Unit]
+Description=<PROJECT> drift check, hourly
+
+[Timer]
+Unit=<PROJECT>-drift.service
+OnBootSec=5min
+OnUnitActiveSec=1h
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

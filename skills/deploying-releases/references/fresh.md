@@ -11,6 +11,7 @@ What `init-project-fastapi` delegates when `DEPLOY_TARGET=releases`, and what a 
 | The units | one API service | Each long-running unit: its name and `ExecStart` (the venv's entry point). Each oneshot: its name, module and interval |
 | `DEV_TARGET` | none | A dev unit for each that should have one, named `<unit>-dev`, on `/srv/<PROJECT>/dev`; "none" means no dev unit at all |
 | `DB` | none | Alembic: the `migrate` hook (as the deploy user, or through `<PROJECT>-migrate@.service` from `migrate@.tmpl` when it can't read the DSN) and a single-head `post_build_check` |
+| `DRIFT` | no | The drift check: `install.sh --drift`, its table and units ([drift.md](drift.md)) |
 | `PRIVATE_INDEX` | no | co-pypi: `install.sh --co-pypi`, then `UV_WRAPPER=scripts/co-pypi.sh` ([#632](https://github.com/gregoryfoster/skills/issues/632)) |
 
 ## Steps
@@ -33,4 +34,4 @@ What `init-project-fastapi` delegates when `DEPLOY_TARGET=releases`, and what a 
 
 - Run a deploy. The first deploy, and enabling each unit, is the operator's, after `DEPLOYMENT.md`'s one-time steps.
 - Write a sudoers file, a user or anything under `/srv` or `/etc`.
-- Add a drift check (a separate follow-up to #372).
+- Create the drift check's co-status monitor or key: those are the operator's ([drift.md](drift.md)).
