@@ -1,6 +1,6 @@
 # scripts/deploy_drift.py — the release deploy's drift check (deploying-releases).
 # deploying-releases-drift: version 1
-# deploying-releases-drift-sha256: b3d85c026e49bc8e174726f44f100a1c64dfb4a3a87d934b0135a574f24887c2
+# deploying-releases-drift-sha256: 2ef71919cd23c62f4162eb38010ad4e860d49ebed94e1553f82a1c251a6a8694
 """Does live lag origin/main in code that runs? The drift check (gregoryfoster/skills#641).
 
 Once a repo deploys from releases, a merge changes nothing a unit runs until
@@ -27,12 +27,16 @@ CI run's ``created_at`` is when its push landed.
 read beside this file, so in the release itself (decision C1):
 
 - ``repo``: ``<owner>/<name>``;
-- ``runtime_paths``: patterns of what a release runs, matched with
-  ``fnmatchcase`` (``*`` crosses ``/``). ``pyproject.toml`` and ``uv.lock``
-  always count: the release's venv is built from them;
+- ``runtime_paths``: patterns of what a release runs, relative to the release
+  root, matched with ``fnmatchcase`` (``*`` crosses ``/``). ``pyproject.toml``
+  and ``uv.lock`` always count: the release's venv is built from them;
+- ``service_dir``: where the release root is in the repo, the core's
+  ``SERVICE_DIR`` (``.``). GitHub names files from the repo's root, so a file
+  outside it never runs;
 - ``grace`` (``"8h"``, or minutes, ``"90m"``), ``monitor`` (the co-status
   monitor's ULID), ``checkin_url`` (co-status's monitors base), ``auth``
-  (``anonymous`` or ``token``), ``workflow`` (``ci.yml``).
+  (``anonymous`` or ``token``), ``workflow`` (``ci.yml``; ``""`` for a repo with
+  no CI, whose pushes are then dated by their commits).
 
 **GitHub's budget** (decision C3). A public repo is read anonymously: 60
 requests an hour per address, shared with the deploy's CI gate. A run costs 1
@@ -45,8 +49,10 @@ checked against the repo itself first, and a repo GitHub won't show is silence.
 
 Exit 0 when co-status took the check-in, ok or alert; 1 when there was none
 to send (GitHub silent, no monitor, no key) or co-status refused it; 2 when it
-refused to start (the table, the interpreter, a missing token). One record per
-run on stdout, a JSON line: ``message`` ``drift check`` and ``revision``, live's.
+refused to start (the table, the interpreter, a missing token). One ``drift
+check`` record per run on stdout, a JSON line with ``revision``, live's; an
+answer of an unexpected shape adds an ``unexpected answer`` record before it,
+with its traceback.
 """
 
 from __future__ import annotations
@@ -137,14 +143,22 @@ class Config:
     checkin_url: str = DEFAULT_CHECKIN_URL
     auth: Literal["anonymous", "token"] = "anonymous"
     workflow: str = "ci.yml"
+    service_dir: str = ""
 
     def counts(self, path: str) -> bool:
-        """Whether a change to *path* changes what a release runs."""
+        """Whether a change to *path*, relative to the release root, changes what runs."""
         if not path:
             return False
         if path in VENV_INPUTS:
             return True
         return any(fnmatch.fnmatchcase(path, p) for p in self.runtime_paths)
+
+    def counts_in_repo(self, path: str) -> bool:
+        """Whether a change to *path*, as GitHub names it from the repo's root, counts."""
+        if not self.service_dir:
+            return self.counts(path)
+        prefix = f"{self.service_dir}/"
+        return path.startswith(prefix) and self.counts(path.removeprefix(prefix))
 
     @property
     def runs_path(self) -> str:
@@ -162,6 +176,7 @@ def parse_config(table: Mapping) -> Config:
         "checkin_url",
         "auth",
         "workflow",
+        "service_dir",
     }
     errors = [f"unknown key {k!r}" for k in sorted(set(table) - known)]
     repo = table.get("repo")
@@ -190,8 +205,16 @@ def parse_config(table: Mapping) -> Config:
     if auth not in ("anonymous", "token"):
         errors.append('auth must be "anonymous" or "token"')
     workflow = table.get("workflow", "ci.yml")
-    if not (isinstance(workflow, str) and _WORKFLOW.fullmatch(workflow)):
-        errors.append("workflow must be a workflow file name, as ci.yml")
+    if not (
+        isinstance(workflow, str) and (workflow == "" or _WORKFLOW.fullmatch(workflow))
+    ):
+        errors.append(
+            'workflow must be a workflow file name, as ci.yml, or "" for no CI'
+        )
+    service_dir = table.get("service_dir", ".")
+    parts = service_dir.strip("/").split("/") if isinstance(service_dir, str) else [""]
+    if not (service_dir == "." or all(p and p not in (".", "..") for p in parts)):
+        errors.append("service_dir must be . or a relative path inside the repo")
     if errors:
         raise ConfigError("; ".join(errors))
     number, unit = int(found.group(1)), found.group(2)
@@ -203,6 +226,7 @@ def parse_config(table: Mapping) -> Config:
         checkin_url=url.rstrip("/"),
         auth=auth,
         workflow=workflow,
+        service_dir="" if service_dir == "." else "/".join(parts),
     )
 
 
@@ -275,7 +299,8 @@ def diff_counts(compare: Mapping, config: Config) -> bool:
     if len(compare["commits"]) < compare["total_commits"]:
         return True
     return any(
-        config.counts(f["filename"]) or config.counts(f.get("previous_filename") or "")
+        config.counts_in_repo(f["filename"])
+        or config.counts_in_repo(f.get("previous_filename") or "")
         for f in files
     )
 
@@ -313,8 +338,11 @@ def first_look(live: str, compare: Mapping, config: Config) -> Verdict | None:
     return None
 
 
-def pushes(compare: Mapping, runs: Mapping) -> list[Push]:
+def pushes(compare: Mapping, runs: Mapping | None) -> list[Push]:
     """The pushes to ``main`` since live, oldest first, from CI's push runs.
+
+    With no CI (*runs* ``None``), every commit is dated by its own commit date,
+    which is no later than its push: an alert sooner, never later.
 
     GitHub runs CI once per push, on its newest commit. A ``main`` with no run
     (a workflow's ``GITHUB_TOKEN`` push, or ``[skip ci]``) falls back to its
@@ -323,6 +351,13 @@ def pushes(compare: Mapping, runs: Mapping) -> list[Push]:
     """
     undeployed = {c["sha"] for c in compare["commits"]}
     landed: dict[str, datetime] = {}
+    if runs is None:
+        latest = None
+        for c in compare["commits"]:
+            at = _parse(c["commit"]["committer"]["date"])
+            latest = at if latest is None else max(latest, at)
+            landed[c["sha"]] = latest
+        return sorted((Push(s, at) for s, at in landed.items()), key=lambda p: p.at)
     for run in runs["workflow_runs"]:
         if run["event"] != "push" or run["head_branch"] != "main":
             continue
@@ -337,8 +372,10 @@ def pushes(compare: Mapping, runs: Mapping) -> list[Push]:
     return sorted((Push(s, at) for s, at in landed.items()), key=lambda p: p.at)
 
 
-def tip_ci(runs: Mapping, tip: str) -> str:
+def tip_ci(runs: Mapping | None, tip: str) -> str:
     """``main``'s CI result: its newest push run's conclusion, else its status."""
+    if runs is None:
+        return "no CI"
     mine = [
         r
         for r in runs["workflow_runs"]
@@ -381,7 +418,7 @@ def lagging(
 
 
 def _remedy(ci: str) -> str:
-    if ci == "success":
+    if ci in ("success", "no CI"):
         return "scripts/deploy.sh"
     if ci == "no run":
         # A workflow's push never gets one, and deploy.sh refuses it at once.
@@ -437,7 +474,7 @@ def _assess(get: Get, live: str, now: datetime, config: Config) -> Verdict:
     verdict = first_look(live, compare, config)
     if verdict is not None:
         return verdict
-    runs = get(config.runs_path)
+    runs = get(config.runs_path) if config.workflow else None
     found = pushes(compare, runs)
     since = found[0]
     if now - since.at > config.grace:
@@ -670,7 +707,8 @@ def main(argv: list[str] | None = None) -> int:
         record("ERROR", "drift check refused", revision=live, errors=str(exc))
         return 2
     token = read_credential(GITHUB_TOKEN) if config.auth == "token" else ""
-    if config.auth == "token" and not _SECRET.fullmatch(token):
+    asks_github = not args.test_alert
+    if asks_github and config.auth == "token" and not _SECRET.fullmatch(token):
         # Never anonymous instead: a private repo is a 404 to it, an alert an hour.
         why = (
             f'auth = "token" and no usable {GITHUB_TOKEN} credential (LoadCredential=)'

@@ -147,6 +147,20 @@ class TestTheTable:
             "actions/workflows/test.yaml/runs?"
         )
 
+    @pytest.mark.parametrize(
+        ("value", "want"), [(".", ""), ("service", "service"), ("a/b/", "a/b")]
+    )
+    def test_service_dir_is_normalized(self, value, want):
+        assert config(service_dir=value).service_dir == want
+
+    @pytest.mark.parametrize("value", ["../x", "a/../b", "", "./a", 3])
+    def test_a_service_dir_outside_the_repo_is_refused(self, value):
+        with pytest.raises(drift.ConfigError, match="service_dir"):
+            config(service_dir=value)
+
+    def test_no_ci_is_an_empty_workflow(self):
+        assert config(workflow="").workflow == ""
+
     def test_a_trailing_slash_on_the_base_is_dropped(self):
         assert config(checkin_url="https://status.example/api/").checkin_url == (
             "https://status.example/api"
@@ -238,6 +252,42 @@ class TestCounts:
     )
     def test_what_never_runs_does_not(self, path):
         assert not config().counts(path)
+
+
+class TestARepoWhoseReleaseIsASubtree:
+    """CR 3714: GitHub names files from the repo's root; with SERVICE_DIR=service
+    (provisioner) the release is ``service/``, and nothing outside it runs."""
+
+    @pytest.mark.parametrize(
+        ("path", "counts"),
+        [
+            ("service/src/acme/api.py", True),
+            ("service/uv.lock", True),
+            ("service/pyproject.toml", True),
+            ("service/deploy/acme-api.service", True),
+            ("src/acme/api.py", False),
+            ("uv.lock", False),
+            ("service/docs/a.md", False),
+            ("servicex/src/a.py", False),
+        ],
+    )
+    def test_a_path_counts_only_under_the_release(self, path, counts):
+        assert config(service_dir="service").counts_in_repo(path) is counts
+
+    def test_code_under_the_release_is_drift(self):
+        answer = compare(1, files=["service/src/acme/api.py"])
+        assert drift.diff_counts(answer, config(service_dir="service"))
+
+    def test_code_outside_it_is_not(self):
+        answer = compare(1, files=["src/acme/api.py", "docs/a.md"])
+        assert not drift.diff_counts(answer, config(service_dir="service"))
+
+    def test_a_file_moved_out_of_the_release_counts(self):
+        answer = compare(1, files=[])
+        answer["files"] = [
+            {"filename": "old/x.py", "previous_filename": "service/src/x.py"}
+        ]
+        assert drift.diff_counts(answer, config(service_dir="service"))
 
 
 class TestDiffCounts:
@@ -407,6 +457,53 @@ class TestPushes:
         assert found[-1] == drift.Push(sha(2), NOW - timedelta(hours=2)), (
             "the walk relies on it"
         )
+
+
+class TestNoCi:
+    """CR 3716: a repo with no CI (``workflow = ""``) has no runs to ask for, so
+    each commit is dated by its own commit date: an alert sooner, never later."""
+
+    def test_each_commit_is_a_push_at_its_commit_date(self):
+        answer = compare(1, 2)
+        answer["commits"][0] = commit(1, NOW - timedelta(hours=5))
+        answer["commits"][1] = commit(2, NOW - timedelta(hours=1))
+        assert drift.pushes(answer, None) == [
+            drift.Push(sha(1), NOW - timedelta(hours=5)),
+            drift.Push(sha(2), NOW - timedelta(hours=1)),
+        ]
+
+    def test_an_older_commit_on_top_is_never_sorted_first(self):
+        answer = compare(1, 2)
+        answer["commits"][0] = commit(1, NOW - timedelta(hours=5))
+        answer["commits"][1] = commit(2, NOW - timedelta(days=3))
+        assert drift.pushes(answer, None)[-1] == drift.Push(
+            sha(2), NOW - timedelta(hours=5)
+        )
+
+    def test_no_runs_are_asked_for(self, github):
+        answer = compare(1)
+        answer["commits"][0] = commit(1, NOW - timedelta(hours=1))
+        _route_compare(github, "main", answer)
+        assert assess(github, workflow="").kind == "ok"
+        assert github.calls == [f"compare/{LIVE}...main"]
+
+    def test_past_the_grace_it_says_deploy(self, github):
+        answer = compare(1)
+        answer["commits"][0] = commit(1, NOW - timedelta(hours=9))
+        _route_compare(github, "main", answer)
+        verdict = assess(github, workflow="")
+        assert verdict.kind == "lag"
+        assert verdict.body.endswith("main's CI: no CI - scripts/deploy.sh")
+
+    def test_the_walk_dates_by_commit_too(self, github):
+        answer = compare(1, 2)
+        answer["commits"][0] = commit(1, NOW - timedelta(days=2))
+        answer["commits"][1] = commit(2, NOW - timedelta(hours=1))
+        _route_compare(github, "main", answer)
+        _route_compare(github, sha(1), compare(1, files=["docs/a.md"]))
+        verdict = assess(github, workflow="")
+        assert verdict.kind == "ok"
+        assert "1.0 h ago" in verdict.body
 
 
 class TestTipCi:
@@ -1165,6 +1262,13 @@ class TestAPrivateRepo:
         assert "github-token" in logged["errors"]
         assert TOKEN not in json.dumps(logged)
 
+    def test_a_test_alert_needs_no_token(self, world):
+        """CR 3718: it asks GitHub nothing, so proving the channel never waits on one."""
+        world.table(auth="token")
+        assert drift.main(["--test-alert"]) == 0
+        assert world.github.requests == []
+        assert world.checkins()[0]["metadata"] == {"fault": "test"}
+
     def test_the_token_reaches_github_and_nothing_else(self, world, capsys):
         world.table(auth="token")
         (world.credentials / "github-token").write_text(f"{TOKEN}\n")
@@ -1322,6 +1426,22 @@ class TestInstall:
             "scripts/deploy_drift.py" in result.stderr
             and "extend-exclude" in result.stderr
         )
+
+    def test_the_tables_own_mention_of_the_module_is_no_exclusion(self, repo):
+        """CR 3717: runtime_paths names the module too; only ruff's excludes count."""
+        (repo / "pyproject.toml").write_text(
+            CONSUMER_TABLE + "\n[tool.ruff]\nline-length = 100\n"
+        )
+        result = install(repo, "--drift")
+        assert "extend-exclude" in result.stderr
+
+    def test_an_exclusion_across_an_arrays_lines_is_seen(self, repo):
+        (repo / "pyproject.toml").write_text(
+            CONSUMER_TABLE + '\n[tool.ruff]\nextend-exclude = [\n  "x.py",\n'
+            '  "scripts/deploy_drift.py",\n]\n'
+        )
+        result = install(repo, "--drift")
+        assert "extend-exclude" not in result.stderr, result.stderr
 
     def test_a_rerun_that_changes_nothing_still_names_the_setup(self, repo):
         install(repo, "--drift")
@@ -1609,6 +1729,11 @@ BREAKS = {
         lambda t: t.replace('repo = "CannObserv/acme"', 'repo = "CannObserv/other"'),
         "test_the_table_agrees_with_the_hooks",
     ),
+    "a service_dir that is not where the release root is": (
+        "pyproject.toml",
+        lambda t: t + 'service_dir = "service"\n',
+        "test_the_service_dir_is_where_the_release_root_is",
+    ),
     "a workflow other than the core's": (
         "pyproject.toml",
         lambda t: t + 'workflow = "test.yml"\n',
@@ -1646,6 +1771,24 @@ def test_a_release_root_under_the_repo_finds_the_hooks_above_it(tmp_path):
         shutil.move(repo / rel, service / rel)
     hooks = repo / "scripts" / "deploy_hooks.sh"
     hooks.write_text(hooks.read_text().replace("SERVICE_DIR=.", "SERVICE_DIR=service"))
+    pyproject = service / "pyproject.toml"
+    result = run_tests(service)
+    assert result.returncode == 1, "no service_dir: GitHub's paths would count nothing"
+    assert "test_the_service_dir_is_where_the_release_root_is" in result.stdout
+    pyproject.write_text(pyproject.read_text() + 'service_dir = "service"\n')
     result = run_tests(service)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "skipped" not in result.stdout, "the hooks above the release root were found"
+
+
+def test_a_repo_with_no_ci_has_no_workflow(acme):
+    """CR 3716: under CI=none there are no push runs to date anything by."""
+    hooks = acme / "scripts" / "deploy_hooks.sh"
+    hooks.write_text(hooks.read_text().replace("CI=github", "CI=none"))
+    result = run_tests(acme)
+    assert result.returncode == 1
+    assert "test_the_table_agrees_with_the_hooks" in result.stdout
+    pyproject = acme / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text() + 'workflow = ""\n')
+    result = run_tests(acme)
+    assert result.returncode == 0, result.stdout + result.stderr

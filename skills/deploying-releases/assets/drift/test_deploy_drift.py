@@ -16,8 +16,11 @@ the repo deploys through the core. Without one, the units are under
 - ``<project>-drift.service`` runs the module from live as no one, reads only
   its credentials (``github-token`` too under ``auth = "token"``), is bounded,
   never retries and is sandboxed; its timer is hourly.
-- With the core, ``repo`` and ``workflow`` are the hooks' GITHUB_REPO and
-  CI_WORKFLOW.
+- ``service_dir`` is where this release root is in the repo: GitHub names
+  files from the repo's root, and a wrong prefix would count nothing, an ok
+  forever.
+- With the core, ``repo``, ``service_dir`` and ``workflow`` are the hooks'
+  GITHUB_REPO, SERVICE_DIR and CI_WORKFLOW (``workflow = ""`` under CI=none).
 """
 
 from __future__ import annotations
@@ -46,6 +49,11 @@ def _load():
     sys.modules[spec.name] = module  # a dataclass looks its module up
     spec.loader.exec_module(module)
     return module
+
+
+def _repo_top() -> Path | None:
+    """The checkout's root: the release root or the nearest parent with .git."""
+    return next((d for d in (ROOT, *ROOT.parents) if (d / ".git").exists()), None)
 
 
 def _hooks_file() -> Path | None:
@@ -229,6 +237,17 @@ def test_the_timer_is_hourly():
     assert directive(TIMER, "WantedBy") == ["timers.target"]
 
 
+def test_the_service_dir_is_where_the_release_root_is():
+    top = _repo_top()
+    if top is None:
+        pytest.skip("not in a git checkout: no repo root to place the release in")
+    where = ROOT.relative_to(top).as_posix()
+    assert (config().service_dir or ".") == where, (
+        f'service_dir = "{where}": GitHub names files from the repo root, and '
+        "a wrong prefix counts nothing"
+    )
+
+
 def test_the_table_agrees_with_the_hooks():
     if HOOKS is None:
         pytest.skip("no scripts/deploy_hooks.sh: this repo deploys without the core")
@@ -237,4 +256,7 @@ def test_the_table_agrees_with_the_hooks():
     )
     if HOOKS["github_repo"]:
         assert config().repo == HOOKS["github_repo"], "repo and GITHUB_REPO differ"
-    assert config().workflow == HOOKS["workflow"], "workflow and CI_WORKFLOW differ"
+    want = "" if HOOKS["ci"] == "none" else HOOKS["workflow"]
+    assert config().workflow == want, (
+        'workflow and CI_WORKFLOW differ (workflow = "" under CI=none)'
+    )

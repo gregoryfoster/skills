@@ -13,7 +13,7 @@ Hourly, from `<p>-drift.timer`, it asks GitHub how far the live release's `REVIS
 | nothing | GitHub can't say: a refusal, a timeout, an unexpected answer, or a repo GitHub won't show | none, so the monitor's grace reads `missing` | 1 |
 | refused | the table is missing or wrong, Python is older than 3.11, or `auth = "token"` has no `github-token` credential | none, and nothing asked | 2 |
 
-No monitor, no key, or co-status refusing the check-in is also exit 1. One JSON line per run on stdout, `"message": "drift check"`, with `revision`, `kind`, `body` and `checkin`.
+No monitor, no key, or co-status refusing the check-in is also exit 1. One `drift check` record per run on stdout, a JSON line with `revision`, `kind`, `body` and `checkin`. An answer of an unexpected shape adds an `unexpected answer` record before it, with the traceback.
 
 **A 404 is checked against the repo.** Every earlier copy read a 404 on live's commit as `off_main`, an alert. But GitHub answers 404 everywhere for a private repo read anonymously, or by a token without access, which would alert every hour. The module asks for the repo itself first: a repo GitHub won't show is silence.
 
@@ -32,12 +32,13 @@ No monitor, no key, or co-status refusing the check-in is also exit 1. One JSON 
    | Key | Default | Meaning |
    |---|---|---|
    | `repo` | — | `<owner>/<name>`; with the core, its `GITHUB_REPO` |
-   | `runtime_paths` | — | What a release runs, as `fnmatchcase` patterns (`*` crosses `/`). `pyproject.toml` and `uv.lock` always count |
+   | `runtime_paths` | — | What a release runs, relative to the release root, as `fnmatchcase` patterns (`*` crosses `/`). `pyproject.toml` and `uv.lock` always count |
+   | `service_dir` | `"."` | Where the release root is in the repo; with the core, its `SERVICE_DIR`. GitHub names files from the repo's root, so a wrong one counts nothing: an ok forever |
    | `grace` | `"8h"` | How long code may wait undeployed; hours or minutes (`"90m"`) |
    | `monitor` | none | The co-status monitor's id. Without it, the check runs and sends nothing, so the unit can ship first |
    | `checkin_url` | `http://status:9000/api/v1/monitors` | co-status's monitors base. A wrong one inverts the monitor (healthy reads dead), so it lives in the committed table, never on a host |
    | `auth` | `"anonymous"` | `"token"` for a private repo |
-   | `workflow` | `"ci.yml"` | The CI workflow whose push runs date each push; with the core, its `CI_WORKFLOW` |
+   | `workflow` | `"ci.yml"` | The CI workflow whose push runs date each push; with the core, its `CI_WORKFLOW`. `""` under `CI=none`: each commit is dated by its own commit date, an alert sooner, never later |
 
    An unknown key is refused, so a typo can't go unnoticed.
 3. **Render the units** from `assets/units/drift.service.tmpl` and `drift.timer.tmpl`, substituting `<PROJECT>`. Under `auth = "token"`, uncomment the `github-token` pair.
@@ -48,6 +49,7 @@ No monitor, no key, or co-status refusing the check-in is also exit 1. One JSON 
    - every path and module a unit runs counting;
    - every unit the deploy installs counting;
    - the drift unit's shape;
+   - `service_dir` being where the release root is in the checkout;
    - with the core, `repo` and `workflow` agreeing with the hooks.
 
    A new runtime directory that's missing from `runtime_paths` fails here, not silently on the host.

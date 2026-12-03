@@ -189,6 +189,21 @@ ensure_once() {
   fi
 }
 
+# Whether pyproject.toml's [tool.ruff] reaches <path>: it has the table and no
+# exclude or extend-exclude in it names <path>, on one line or across an array's
+# lines. Only those keys count: the drift table's runtime_paths names its module
+# too (CR 3717).
+ruff_reaches() { # <path>
+  awk -v want="$1" '
+    /^[[:space:]]*\[/ { sec = $0; sub(/[[:space:]]*(#.*)?$/, "", sec); sub(/^[[:space:]]*/, "", sec); inx = 0 }
+    sec == "[tool.ruff]" { ruff = 1 }
+    sec == "[tool.ruff]" && /^[[:space:]]*(extend-)?exclude[[:space:]]*=/ { inx = 1 }
+    inx && index($0, "\"" want "\"") { found = 1 }
+    inx && /\]/ { inx = 0 }
+    END { exit !(ruff && !found) }
+  ' "$REPO/pyproject.toml" 2>/dev/null
+}
+
 # What the installed wrapper needs from pyproject.toml, named on every path that
 # leaves the pair in place, so a re-run that changes nothing still says it.
 warn_setup() {
@@ -197,8 +212,7 @@ warn_setup() {
       echo "install.sh: the drift check reads pyproject.toml's [tool.deploying-releases.drift]," \
         "which is missing: add repo and runtime_paths at least (references/drift.md)" >&2
     fi
-    if grep -q '^\[tool\.ruff\]' "$REPO/pyproject.toml" 2>/dev/null &&
-      ! grep -q 'scripts/deploy_drift\.py' "$REPO/pyproject.toml"; then
+    if ruff_reaches scripts/deploy_drift.py; then
       echo "install.sh: a ruff --fix or format pass would edit the installed drift check:" \
         "add \"scripts/deploy_drift.py\" to [tool.ruff] extend-exclude" >&2
     fi
@@ -209,8 +223,7 @@ warn_setup() {
     echo "install.sh: the wrapper runs pyproject.toml's co-pypi dependency group, which is missing:" \
       "add co-pypi = [\"google-auth[requests]>=2,<3\"] under [dependency-groups], then uv lock" >&2
   fi
-  if grep -q '^\[tool\.ruff\]' "$REPO/pyproject.toml" 2>/dev/null &&
-    ! grep -q 'scripts/co_pypi_token\.py' "$REPO/pyproject.toml"; then
+  if ruff_reaches scripts/co_pypi_token.py; then
     echo "install.sh: a ruff --fix or format pass would edit the installed minter:" \
       "add \"scripts/co_pypi_token.py\" to [tool.ruff] extend-exclude" >&2
   fi
