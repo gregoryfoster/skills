@@ -622,6 +622,32 @@ class TestTheInlineReadersHoldMergeModeShsGrammar:
         assert r.returncode == 0, r.stderr
         assert READ_STEP in r.stdout, "read as direct"
 
+    def test_an_inherited_index_does_not_answer(self, tmp_path):
+        """#740: a hook exports GIT_INDEX_FILE, which outranks `git -C`.
+        knob_tracked read the knob's committed state from that index, so a
+        knob committed as it reads was reported as not committed."""
+        repo = _init(tmp_path / "r")
+        _knob(repo, "pr\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "knob")
+        other = _init(tmp_path / "other")
+        (other / "x").write_text("x\n")
+        _git(other, "add", "x")
+        index = _git(
+            other, "rev-parse", "--path-format=absolute", "--git-path", "index"
+        )
+        assert _install(repo).returncode == 0
+        r = subprocess.run(
+            ["bash", str(INSTALL_CADENCE), "--check"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=_env(GIT_INDEX_FILE=index),
+        )
+        assert "merge mode:         pr" in r.stdout, r.stdout + r.stderr
+        assert "not committed" not in r.stdout, r.stdout
+
     @pytest.mark.parametrize("layout", sorted(layouts.LAYOUTS))
     def test_an_inherited_git_work_tree_does_not_answer(self, tmp_path, layout):
         """CR 1903: an inherited GIT_WORK_TREE beats the submodule's
