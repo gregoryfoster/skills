@@ -123,8 +123,8 @@ PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
 cd "$PROJECT_ROOT"
 
 # here_git <args>: git for asking about another checkout, the primary above
-# all, without an inherited GIT_DIR or GIT_WORK_TREE (#605, set R's CR 1895,
-# 1903). Git exports GIT_DIR to every hook, and it beats -C: asked about a
+# all, without an inherited GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE (#605,
+# set R's CR 1895, 1903, #740: its ls-files and check-ignore read an index). Git exports GIT_DIR to every hook, and it beats -C: asked about a
 # submodule's primary, git answered for this checkout or for the entry
 # itself, so the primary's ignore check was skipped. merge-mode.sh holds the
 # same rule. Each call answers for the checkout it names (docs/STYLE.md, #189).

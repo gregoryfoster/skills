@@ -204,7 +204,7 @@ def project_root(cwd: str | None = None) -> Path | None:
 
     Set U's rule, as `resolve-worktree-root.sh` resolves its project root
     (#585, #605, #613). Every git call drops an inherited `GIT_DIR`,
-    `GIT_WORK_TREE` and `GIT_COMMON_DIR` (#612 gap 3).
+    `GIT_WORK_TREE`, `GIT_COMMON_DIR` and `GIT_INDEX_FILE` (#612 gap 3, #740).
 
     1. From the primary itself, where the git dir is the common dir, the
        answer is its own top level. Asked first: a `--separate-git-dir` store

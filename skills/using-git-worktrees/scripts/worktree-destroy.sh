@@ -206,7 +206,7 @@ PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || {
 cd "$PROJECT_ROOT"
 
 # here_git <args>: git for resolving the primary, without an inherited
-# GIT_DIR or GIT_WORK_TREE (#605, set R's CR 1895, 1903). Git exports GIT_DIR
+# GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE (#605, set R's CR 1895, 1903, #740). Git exports GIT_DIR
 # to every hook, and it beats -C: asked for a submodule's work tree, git
 # named the entry itself, and the primary's knob read as absent. merge-mode.sh
 # holds the same rule. Each call answers for the checkout this runs in

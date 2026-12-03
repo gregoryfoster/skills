@@ -328,7 +328,11 @@ class TestNoScriptKeepsTheIndex:
     def test_typesafe_git_answers_from_the_checkout_it_names(
         self, path, tmp_path, monkeypatch
     ):
-        """`_git` asks the primary checkout; an inherited index is not its."""
+        """`_git` asks the primary checkout; an inherited index is not its.
+
+        `_typesafe` sends only `rev-parse`, `worktree list` and `config`, which
+        read no index, so this pins the scrub with `ls-files` rather than a
+        failure anyone saw (CR 3575)."""
         repo = tmp_path / "repo"
         repo.mkdir()
         _ok(repo, "init", "-q")

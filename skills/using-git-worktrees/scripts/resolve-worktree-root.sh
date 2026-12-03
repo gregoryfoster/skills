@@ -64,8 +64,8 @@ if [[ -n "$UNKNOWN" ]]; then
   exit 2
 fi
 
-# here_git <args> — git without an inherited GIT_DIR or GIT_WORK_TREE (#605,
-# set R's CR 1895). Git exports GIT_DIR to every hook, and it beats both cwd
+# here_git <args> — git without an inherited GIT_DIR, GIT_WORK_TREE or
+# GIT_INDEX_FILE (#605, set R's CR 1895, #740). Git exports GIT_DIR to every hook, and it beats both cwd
 # and -C: `git -C "$CANDIDATE"` below answered for this checkout instead, and
 # in a submodule that put the root inside .git. Every call here answers for
 # the checkout this runs in (docs/STYLE.md, #189).
