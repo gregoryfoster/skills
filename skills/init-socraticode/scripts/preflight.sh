@@ -1714,7 +1714,7 @@ if [ -n "$SC_IS_ANY" ] && command -v npm >/dev/null 2>&1; then
             if [ -n "$SC_IS_OBS" ]; then
               SC_IS_WHOSE="the session's launch"
             else
-              SC_IS_WHOSE="the definition's spec, the launch not observed"
+              SC_IS_WHOSE="the definition's spec, not observed"
             fi
             if [ "$SC_IS_V" = - ]; then
               # A definition's tree npx has not made is #332's line, or no
@@ -1731,7 +1731,7 @@ if [ -n "$SC_IS_ANY" ] && command -v npm >/dev/null 2>&1; then
               else
                 SC_IS_REC="It records them by name, so it covers later versions too: re-run the load check after every new version."
               fi
-              SC_IS_LINE="read${SC_TAB}$SC_IS_D${SC_TAB}npx's cache tree for $SC_IS_S (socraticode $SC_IS_V), $SC_IS_WHOSE${SC_TAB}$SC_IS_REC"
+              SC_IS_LINE="read${SC_TAB}$SC_IS_D${SC_TAB}npx's cache tree for $SC_IS_S (socraticode $SC_IS_V; $SC_IS_WHOSE)${SC_TAB}$SC_IS_REC"
             fi
             SC_IS_TARGETS="${SC_IS_TARGETS:+$SC_IS_TARGETS
 }$SC_IS_LINE"
