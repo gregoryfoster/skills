@@ -131,13 +131,12 @@ pip install "git+https://github.com/agentskills/agentskills#subdirectory=skills-
 These carry a full template and a rationale in
 [docs/STYLE.md](docs/STYLE.md), and each is enforced:
 
-- **A repo-creating git command must scrub `GIT_DIR`** — it overrides `git -C`
-  and cwd, and git exports it to every hook, so a fixture's throwaway repo
-  writes to the real one ([#189](https://github.com/gregoryfoster/skills/issues/189)).
-  `extensions.worktreeConfig` was measured and **refused**.
+- **A repo-creating git command must scrub repo-local `GIT_*`** — a commit
+  hook exports `GIT_INDEX_FILE` (and `GIT_DIR`), which outrank `git -C` and
+  cwd, so a fixture's throwaway repo writes to the real one (#189, #725).
+  `TestNoFixtureScrubsByName`. `extensions.worktreeConfig` was **refused**.
 - **Per-script resolution.** Never write `bash scripts/X.sh` in a
-  SKILL.md: the agent's cwd is the *project* root
-  ([#63](https://github.com/gregoryfoster/skills/issues/63)), and resolve
+  SKILL.md: the agent's cwd is the *project* root (#63), and resolve
   each script on its own (#301). `TestNoBareScriptPaths`.
 - **Gate-script discipline.** A script whose output drives a ship/skip decision
   must never silently swallow the stderr of the tool producing that output.
@@ -285,7 +284,7 @@ When an agent-specific or stack-specific divergence is needed (see "Variant stra
 
 ## Detail Docs
 
-- [docs/STYLE.md](docs/STYLE.md) — the per-script resolution template, the gate-script rules and the scripts they bind, the `GIT_DIR` scrub, and the refused `extensions.worktreeConfig`
+- [docs/STYLE.md](docs/STYLE.md) — the per-script resolution template, the gate-script rules and the scripts they bind, the `GIT_*` scrub, and the refused `extensions.worktreeConfig`
 - [docs/CONVENTIONS.md](docs/CONVENTIONS.md) — authoring a project override, the `references/` conditional-block delimiters, the env-var knobs' resolver helpers, and claims about another repo
 - [docs/BUDGETS.md](docs/BUDGETS.md) — a budget's two readings, anchoring, and the weekly exact gate
 - [docs/KNOBS.md](docs/KNOBS.md) — every `.skills/` file a project may commit: grammar, reader, replaces-or-extends, and what absence means

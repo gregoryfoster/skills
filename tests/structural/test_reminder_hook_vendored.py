@@ -269,7 +269,7 @@ class TestItNeverBlocksASession:
 
 
 def _git(repo: Path, *args: str) -> None:
-    """`env -u GIT_DIR -u GIT_WORK_TREE` by construction (docs/STYLE.md).
+    """Every `GIT_*` dropped, by construction (docs/STYLE.md).
 
     A linked worktree shares `.git/config` with its main checkout, so a
     repo-creating git command that inherits the orchestrator's GIT_* vars
