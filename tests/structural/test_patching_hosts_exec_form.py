@@ -124,6 +124,15 @@ ACCEPTED = [
     # The rule takes the lone colon as the option's value.
     ('app "--masterauth : zq9p7"', 'app "--masterauth <redacted> zq9p7"'),
     ("app --masterauth : zq9p8", "app --masterauth <redacted> zq9p8"),
+    # A quoted option's spaced = joins only a one-word value that closes its
+    # quote (CR 3515): more words, a quote left open, or a quoted option on
+    # its own read as at the base.
+    (
+        'app "--requirepass = zq9p13 zq9p14"',
+        'app "--requirepass <redacted> zq9p13 zq9p14"',
+    ),
+    ('app "--requirepass = zq9p15', 'app "--requirepass <redacted> zq9p15'),
+    ('app "--requirepass" = zq9p16', 'app "--requirepass" <redacted> zq9p16'),
     # A list with a space before its commas, the same way; and an unquoted
     # list value holding a space.
     (

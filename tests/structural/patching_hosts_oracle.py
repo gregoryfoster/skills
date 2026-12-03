@@ -569,6 +569,13 @@ def corpus_739() -> list[Record]:
         "ls -a /tmp",
     ]:
         add(b)
+    # A quoted option's spaced = with a value of more than one word, one
+    # left open, or quoted on its own (CR 3515): appended, so the records
+    # above keep their numbers.
+    for q in ['"', "'"]:
+        add(f"app {q}--requirepass = {v()} {v()}{q}")
+        add(f"app {q}--requirepass = {v()}")
+        add(f"app {q}--requirepass{q} = {v()}")
     return recs
 
 
@@ -622,7 +629,7 @@ def _script(tree: Path, cut: bool) -> str:
     s = _scripts(tree)
     return (
         "set -u; export LC_ALL=C\n"
-        f'. "{s / "_probe-lib.sh"}" >/dev/null 2>&1 || true\n'
+        f'. "{s / "_probe-lib.sh"}"\n'
         f"{quote_block((s / 'probe.sh').read_text(), cut)}\n"
         "set +e\n"
         'while IFS= read -r l; do quote_line q "$l"; printf "%s\\n" "$q"; done\n'
@@ -662,9 +669,13 @@ def run_lines(
         for i, (p, dst, err, c) in enumerate(procs):
             p.wait()
             got = dst.read_bytes().decode("utf-8", "surrogateescape").split("\n")[:-1]
-            if len(got) != len(c):
+            # A tree that fails (a function missing, an unbound variable) must
+            # not read as a redaction result (CR 3514): any exit or stderr is.
+            why = err.read_bytes().decode("utf-8", "replace")
+            if p.returncode or why or len(got) != len(c):
                 raise RuntimeError(
-                    f"{len(got)} of {len(c)} lines quoted: {err.read_text()[:400]}"
+                    f"{tree}: exit {p.returncode}, {len(got)} of {len(c)} lines"
+                    f" quoted: {why[:400]}"
                 )
             out[i::jobs] = got
     return out
@@ -701,7 +712,12 @@ def compare(
     benign word less often with no secret gained (benign)."""
     res = collections.Counter()
     ex: dict[str, list] = collections.defaultdict(list)
-    for i, ((kind, text), b, n) in enumerate(zip(recs, base, new)):
+    # Runs of another corpus, or cut short, don't line up (CR 3517).
+    if not len(recs) == len(base) == len(new) == len(base_nc or base):
+        raise ValueError(
+            f"{len(recs)} records, runs of {len(base)} and {len(new)} lines"
+        )
+    for i, ((kind, text), b, n) in enumerate(zip(recs, base, new, strict=True)):
         if b != n:
             res["changed"] += 1
         sb, sn = _shown(kind, b), _shown(kind, n)
@@ -728,6 +744,32 @@ def compare(
             res["benign newly hidden"] += 1
             ex["benign newly hidden"].append((i, text, b, n))
     return {"records": len(recs), **res, "examples": ex}
+
+
+# --- the suite's pin ----------------------------------------------------------------
+# The records of 726 and 739 whose secret shows, as test_patching_hosts_oracle
+# accepts them; ``pin TREE`` rewrites the file, once for both (CR 3518).
+PINNED = ("726", "739")
+ACCEPTED = Path(__file__).with_name("patching_hosts_oracle_accepted.json")
+
+
+def ranges(ids: list[int]) -> str:
+    """1,2,3,5 -> "1-3,5"."""
+    runs: list[list[int]] = []
+    for i in sorted(ids):
+        if runs and i == runs[-1][1] + 1:
+            runs[-1][1] = i
+        else:
+            runs.append([i, i])
+    return ",".join(f"{a}-{b}" if a != b else str(a) for a, b in runs)
+
+
+def ids(text: str) -> set[int]:
+    out: set[int] = set()
+    for r in filter(None, text.split(",")):
+        a, _, b = r.partition("-")
+        out.update(range(int(a), int(b or a) + 1))
+    return out
 
 
 # --- the command line -------------------------------------------------------------------
@@ -762,10 +804,22 @@ def main(argv: list[str] | None = None) -> int:
     g = sub.add_parser("write", help="write a corpus's bytes to stdout")
     g.add_argument("corpus", choices=CORPORA)
     sub.add_parser("digests", help="each corpus's sha256")
+    pn = sub.add_parser("pin", help="pin TREE's shown records of 726 and 739")
+    pn.add_argument("tree", type=Path)
     a = ap.parse_args(argv)
 
     if a.cmd == "write":
         sys.stdout.buffer.write(corpus_bytes(a.corpus))
+    elif a.cmd == "pin":
+        pinned = {}
+        for name in PINNED:
+            recs = corpus(name)
+            out = run_lines(a.tree, [t for _, t in recs])
+            pinned[name] = ranges(
+                [i for i, ((k, _), q) in enumerate(zip(recs, out)) if +_shown(k, q)]
+            )
+        ACCEPTED.write_text(json.dumps(pinned, indent=1, sort_keys=True) + "\n")
+        print(f"{ACCEPTED.name}: {pinned}", file=sys.stderr)
     elif a.cmd == "digests":
         print(json.dumps({n: digest(n) for n in CORPORA}, indent=1))
     elif a.cmd == "run":
@@ -778,6 +832,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{name}: {len(lines)} lines", file=sys.stderr)
     elif a.cmd == "compare":
         report = {}
+        runs = {f.name for d in (a.base, a.new) for f in d.iterdir()}
+        for one in sorted(runs):
+            if not ((a.base / one).exists() and (a.new / one).exists()):
+                print(f"{one}: in one run only, not compared", file=sys.stderr)
         for f in sorted(a.new.iterdir()):
             name = f.name.split(".")[0]
             if name not in CORPORA or not (a.base / f.name).exists():
@@ -804,7 +862,7 @@ def main(argv: list[str] | None = None) -> int:
         s = _scripts(a.tree)
         body = (
             "set -u; export LC_ALL=C\n"
-            f'. "{s / "_probe-lib.sh"}" >/dev/null 2>&1 || true\n'
+            f'. "{s / "_probe-lib.sh"}"\n'
             f"{quote_block((s / 'probe.sh').read_text())}\n"
             "set +e\n"
             f'l="ExecStart=/app"; for ((i=0;i<{a.pairs};i++)); do l+=" --auth on"; done\n'
