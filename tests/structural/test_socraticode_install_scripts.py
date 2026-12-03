@@ -820,6 +820,52 @@ class TestAPathDefinitionsInstallIsRead:
         (w,) = _warnings(lines)
         assert "in the pin" in w, w
 
+    @pytest.mark.parametrize("spelling", ["slash", "symlink"])
+    def test_the_pin_spelled_another_way_is_still_one_read(
+        self, tmp_path: Path, spelling: str
+    ) -> None:
+        """CR 3766: SOCRATICODE_PIN_DIR is as the user wrote it, the root as
+        node found it; one directory is one read."""
+        pin = _project(tmp_path / "pin")
+        root = pin / "node_modules" / "socraticode"
+        session = {"SC_PLUGIN_FIXED": "1.16.2", "SC_PLUGIN_ROOT": str(root)}
+        if spelling == "slash":
+            session["SC_PIN_DIR"] = f"{pin}/"
+        else:
+            (tmp_path / "link").symlink_to(pin)
+            session["SC_PLUGIN_ROOT"] = str(
+                tmp_path / "link" / "node_modules" / "socraticode"
+            )
+        binv = _fake_npm(tmp_path, "11.21.3", _listing(PENDING))
+        lines, log = _run(tmp_path, binv, session=session)
+        assert len(_reads(log)) == 1, log
+        (w,) = _warnings(lines)
+        assert "in the pin" in w, w
+
+    def test_a_node_modules_with_no_project_is_said_with_its_command(
+        self, tmp_path: Path
+    ) -> None:
+        """CR 3767: dependencies hoisted into a node_modules no project owns
+        (a global's lib/) are not read — that would list every package
+        there — and the line says so, with the command to read it by hand."""
+        lib = tmp_path / "g" / "lib"
+        root = _path_package(lib / "node_modules" / "socraticode", deps=False)
+        binv = _fake_npm(tmp_path, "11.21.3", _listing(PENDING))
+        lines, log = _run(
+            tmp_path,
+            binv,
+            pin_ver="",
+            session={"SC_PLUGIN_FIXED": "1.16.2", "SC_PLUGIN_ROOT": str(root)},
+        )
+        assert _reads(log) == [], log
+        (w,) = _warnings(lines)
+        assert "not measured" in w and "no package.json" in w, w
+        assert f"{lib}/node_modules" in w, w
+        assert any(
+            "→" in ln and f'npm install-scripts ls --prefix "{lib}"' in ln
+            for ln in lines
+        ), lines
+
     def test_an_observed_npx_server_beside_it_is_read_too(self, tmp_path: Path) -> None:
         """A second server, but a running one: its tree is read as before,
         and the definition's install as well."""

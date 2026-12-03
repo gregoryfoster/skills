@@ -1466,15 +1466,14 @@ if [ -n "$SC_PLUGIN_FIXED" ]; then
       [ "$SC_SEEN_SPEC" = "socraticode@$SC_PLUGIN_FIXED" ] || SC_SEEN_BESIDE=1 ;;
   esac
   # A path definition's launch is never among the npx-launched servers the
-  # process table is read for, so beside one every server seen is a second
-  # (#742).
-  SC_DEF_RUNS="the pinned socraticode@$SC_PLUGIN_FIXED"
-  if [ -n "${SC_PLUGIN_ROOT:-}" ]; then
-    SC_DEF_RUNS="the definition's socraticode $SC_PLUGIN_FIXED at $SC_PLUGIN_ROOT"
-    [ -z "$SC_SEEN_SPEC" ] || SC_SEEN_BESIDE=1
-  fi
-  if [ -n "$SC_SEEN_BESIDE" ]; then
-    warn "The session's claude launched a second socraticode server beside $SC_DEF_RUNS ('$SC_SEEN_SPEC', pids $SC_SEEN_PIDS) — two builds writing one store"
+  # process table is read for (#742), so a server seen beside one is not its
+  # launch: a second server, or the only one, from a definition this session
+  # started under and that has since changed (CR 3764).
+  if [ -n "${SC_PLUGIN_ROOT:-}" ] && [ -n "$SC_SEEN_SPEC" ]; then
+    warn "The session's claude launched socraticode by npx ('$SC_SEEN_SPEC', pids $SC_SEEN_PIDS), not the definition's path launch of socraticode $SC_PLUGIN_FIXED at $SC_PLUGIN_ROOT"
+    hint "If the definition changed after this session started, restart the session; if npx still launches one after that, it is a second server beside the definition's, and a standalone MCP entry is the usual source: claude mcp remove socraticode"
+  elif [ -n "$SC_SEEN_BESIDE" ]; then
+    warn "The session's claude launched a second socraticode server beside the pinned socraticode@$SC_PLUGIN_FIXED ('$SC_SEEN_SPEC', pids $SC_SEEN_PIDS) — two builds writing one store"
     hint "A standalone MCP entry beside the plugin's is the usual source: claude mcp remove socraticode, then restart the session"
   elif [ -n "$SC_SEEN_SPEC" ] && [ "$SC_SEEN_SPEC" != "socraticode@$SC_PLUGIN_FIXED" ]; then
     if [ -n "${SOCRATICODE_SPEC:-}" ]; then
@@ -1550,7 +1549,8 @@ fi
 #
 # Two installs run the server, so both are read: the pin, and npx's cache
 # tree for the spec the session launches — which a session always runs from,
-# pinned or not, since SOCRATICODE_SPEC fixes its version, not its path. The
+# pinned or not, since SOCRATICODE_SPEC fixes its version, not its path — or,
+# for a path definition, the install its path sits in (#742). The
 # spec is the observed launch's, else the definition's (#332); its tree is
 # <cache>/_npx/<the spec's sha512, 16 hex digits>, the key npm 12 keeps too,
 # and a tree npx has not made is not read.
@@ -1768,16 +1768,33 @@ EOF
         # install then. A global's lib/ is no project (no package.json), and
         # npm -g nests a package's dependencies under it.
         if [ -n "${SC_PLUGIN_ROOT:-}" ]; then
-          SC_IS_RD="$SC_PLUGIN_ROOT"
+          SC_IS_RD="$SC_PLUGIN_ROOT" SC_IS_UP=""
           SC_IS_W="the definition's install (socraticode $SC_PLUGIN_FIXED at $SC_PLUGIN_ROOT; launched by path)"
           case "$SC_PLUGIN_ROOT" in
             */node_modules/socraticode)
-              [ ! -f "${SC_PLUGIN_ROOT%/node_modules/socraticode}/package.json" ] \
-                || SC_IS_RD="${SC_PLUGIN_ROOT%/node_modules/socraticode}"
+              SC_IS_UP="${SC_PLUGIN_ROOT%/node_modules/socraticode}"
+              [ ! -f "$SC_IS_UP/package.json" ] || SC_IS_RD="$SC_IS_UP"
               ;;
           esac
-          if [ -n "$SC_PIN_VER" ] && [ "$SC_IS_RD" = "$SC_PIN_DIR" ]; then
+          # Already queued — the pin, or the observed launch's npx tree — under
+          # any spelling (a trailing slash, a symlink) is one read (CR 3766).
+          SC_IS_RDP="$(cd "$SC_IS_RD" 2>/dev/null && pwd -P || printf '%s' "$SC_IS_RD")"
+          SC_IS_DUP=""
+          while IFS="$SC_TAB" read -r _ SC_IS_TD _; do
+            [ -n "$SC_IS_TD" ] || continue
+            [ "$(cd "$SC_IS_TD" 2>/dev/null && pwd -P || printf '%s' "$SC_IS_TD")" != "$SC_IS_RDP" ] \
+              || SC_IS_DUP=1
+          done <<EOF
+$SC_IS_TARGETS
+EOF
+          if [ -n "$SC_IS_DUP" ]; then
             :
+          elif [ ! -d "$SC_IS_RD/node_modules" ] && [ -n "$SC_IS_UP" ] \
+            && [ -d "$SC_IS_UP/node_modules" ]; then
+            # Deliberately not read: a node_modules with no project around it
+            # is a global's lib/, every package installed there (CR 3767).
+            SC_IS_TARGETS="${SC_IS_TARGETS:+$SC_IS_TARGETS
+}noproject${SC_TAB}$SC_IS_UP${SC_TAB}$SC_IS_W${SC_TAB}"
           elif [ ! -d "$SC_IS_RD/node_modules" ]; then
             SC_IS_TARGETS="${SC_IS_TARGETS:+$SC_IS_TARGETS
 }noinstall${SC_TAB}$SC_PLUGIN_ROOT${SC_TAB}$SC_IS_W${SC_TAB}"
@@ -1800,6 +1817,10 @@ EOF
             missing)
               warn "Install scripts in $SC_IS_W not measured — the session launched it, but no tree is at $SC_IS_D"
               hint "npm's cache here is $SC_IS_CACHE ('npm config get cache'); a session started with another npm_config_cache has its tree there: npm install-scripts ls --prefix <that cache>/_npx/<tree>"
+              ;;
+            noproject)
+              warn "Install scripts in ${SC_IS_W%% (*} not measured — its dependencies sit in $SC_IS_D/node_modules, and $SC_IS_D has no package.json, so it was not read"
+              hint "Run it by hand: npm install-scripts ls --prefix \"$SC_IS_D\" — it lists every package installed there, not only socraticode's"
               ;;
             noinstall)
               warn "Install scripts in ${SC_IS_W%% (*} not measured — no node_modules at $SC_IS_D, or in a project around it, for npm to read"

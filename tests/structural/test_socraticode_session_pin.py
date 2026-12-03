@@ -424,13 +424,27 @@ class TestAPathDefinitionIsNotAnNpxSpec:
         assert not any("npm exec" in ln for ln in lines), lines
 
     @pytest.mark.parametrize("seen", ["socraticode@latest", "socraticode@1.16.2"])
-    def test_an_observed_npx_server_is_a_second_one(self, seen: str) -> None:
+    def test_an_observed_npx_server_is_not_the_definitions(self, seen: str) -> None:
         """The process table lists only npx-launched servers, so beside a path
-        definition every one it shows is a second server, never the
-        definition's launch — whatever version it is."""
+        definition none it shows is the definition's launch — whatever
+        version it is. It is a second server, or the only one, from a
+        definition the session started under (CR 3764): restart first."""
         lines = _report(SC_SEEN_SPEC=seen, SC_SEEN_PIDS="4242", **PATH_DEF)
-        assert "second socraticode server" in lines[0], lines
-        assert "claude mcp remove socraticode" in lines[1], lines
+        assert f"'{seen}'" in lines[0] and "4242" in lines[0], lines
+        assert "not the definition's path launch" in lines[0], lines
+        assert "/opt/sc/socraticode" in lines[0], (
+            f"the definition is named by where it runs (CR 3765): {lines[0]}"
+        )
+        assert "the pinned socraticode@" not in lines[0], (
+            f"a path package's version is no npx spec (#742): {lines[0]}"
+        )
+        assert "two builds" not in lines[0], (
+            f"the server seen may be the only one (CR 3764): {lines[0]}"
+        )
+        hint = lines[1]
+        assert hint.index("restart the session") < hint.index(
+            "claude mcp remove socraticode"
+        ), hint
         assert not any("✓" in ln for ln in lines), lines
         assert not any("SOCRATICODE_SPEC=" in ln for ln in lines), (
             f"no spec variable reaches a path launch: {lines}"
