@@ -225,6 +225,7 @@ def test_the_harness_skips_loudly_off_linux_and_fails_when_required(
 
 def harnessed(tmp_path: Path) -> Path:
     """A fresh-mode consumer, as fresh.md renders it, with the harness installed."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
     repo = consumer(tmp_path)
     result = install(repo, "--harness")
     assert result.returncode == 0, result.stderr
@@ -295,7 +296,7 @@ class TestTheMigrateExample:
             if c.startswith("sudo install -m 644 ") and c.endswith("/acme-migrate@.service")
         )  # fmt: skip
         started = calls.index(f"sudo systemctl start acme-migrate@{build}.service")
-        switched = next(i for i, c in enumerate(calls) if c.startswith("sudo mv -T "))
+        switched = next(i for i, c in enumerate(calls) if c.startswith("sudo mv -T"))
         assert installed < started < switched, (
             "installed from the release, then run, then switched"
         )
@@ -310,6 +311,9 @@ class TestTheMigrateExample:
         harness.reset_log()
         result = harness.deploy(FAKE_START_FAIL="acme-migrate@*")
         assert result.returncode == 1, result.stdout + result.stderr
+        assert "migrate failed for dev" in result.stderr, (
+            "dev goes first, and stops there"
+        )
         assert (harness.target("live"), harness.target("dev")) == before
         assert not [
             c for c in harness.calls() if c.startswith("sudo systemctl restart ")

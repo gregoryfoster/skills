@@ -1,32 +1,37 @@
 #!/usr/bin/env bash
-# install.sh — install the deploying-releases core, or its co-pypi wrapper, into
-# a consuming repo.
+# install.sh — install the deploying-releases core, its co-pypi wrapper, or its
+# hook harness into a consuming repo.
 #
 # The core: this skill's assets/deploy.sh to <repo>/scripts/deploy.sh, and the
 # hooks template to <repo>/scripts/deploy_hooks.sh when the repo has none.
 # --co-pypi: assets/co-pypi/co-pypi.sh and co_pypi_token.py to <repo>/scripts/
 # (#632), and their test to <repo>/tests/test_co_pypi.py when the repo has none.
+# --harness: assets/harness/deploy_harness.py to <repo>/tests/deploy/ (#640), and
+# the starter test_deploy_hooks.py beside it when the repo has none.
 # Each is a copy, never a symlink and never run from skills-vendor/: production
 # runs what the consumer reviewed and committed, so an upgrade shows up as a
 # diff in its own tree, not a submodule bump (#372).
 #
 # Refuses to overwrite a file that is not ours (the repo's own deploy or
 # wrapper) unless --replace says that is the point: adopting it in a repo that
-# has its own copy. Never overwrites deploy_hooks.sh or the test.
+# has its own copy. Never overwrites deploy_hooks.sh or a test.
 #
-# Usage: bash install.sh [--co-pypi] [--check] [--replace] [--repo <dir>] [--help]
+# Usage: bash install.sh [--co-pypi | --harness] [--check] [--replace] [--repo <dir>] [--help]
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: bash <skill>/scripts/install.sh [--co-pypi] [--check] [--replace] [--repo <dir>]
+Usage: bash <skill>/scripts/install.sh [--co-pypi | --harness] [--check] [--replace] [--repo <dir>]
 
 Installs the deploying-releases core as <repo>/scripts/deploy.sh, and the hooks
 template as <repo>/scripts/deploy_hooks.sh when there is none. With --co-pypi,
 installs the co-pypi wrapper instead: scripts/co-pypi.sh and
-scripts/co_pypi_token.py, and tests/test_co_pypi.py when there is none.
+scripts/co_pypi_token.py, and tests/test_co_pypi.py when there is none. With
+--harness, installs the hook harness: tests/deploy/deploy_harness.py, and
+tests/deploy/test_deploy_hooks.py when there is none.
 
   --co-pypi      the co-pypi wrapper, not the core (run both for a repo with both)
+  --harness      the hook harness, not the core; one mode per run
   --check        change nothing; report the installed copy against this skill's
   --replace      overwrite the repo's own deploy.sh (or co-pypi wrapper)
   --repo <dir>   the consuming repo (default: the git top level of the cwd)
@@ -49,12 +54,14 @@ EOF
 CHECK=0
 REPLACE=0
 CO_PYPI=0
+HARNESS=0
 REPO=""
 while (($#)); do
   case "$1" in
     --check) CHECK=1 ;;
     --replace) REPLACE=1 ;;
     --co-pypi) CO_PYPI=1 ;;
+    --harness) HARNESS=1 ;;
     --repo)
       (($# > 1)) || {
         echo "install.sh: --repo needs a directory" >&2
@@ -74,6 +81,10 @@ while (($#)); do
   esac
   shift
 done
+if ((CO_PYPI + HARNESS > 1)); then
+  echo "install.sh: --co-pypi and --harness are one mode each; run install.sh once per mode" >&2
+  exit 2
+fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ASSETS="$HERE/../assets"
@@ -88,6 +99,16 @@ if ((CO_PYPI)); then
   ONCE_SRC="$ASSETS/co-pypi/test_co_pypi.py"
   ONCE_DEST=tests/test_co_pypi.py
   ONCE_NOTE="the co-pypi index's invariants"
+  EDIT_ADVICE="raise the change upstream, restore the file, then install"
+elif ((HARNESS)); then
+  NAME="hook harness"
+  MARK='deploying-releases-harness'
+  SRCS=("$ASSETS/harness/deploy_harness.py")
+  DESTS=(tests/deploy/deploy_harness.py)
+  MODES=(644)
+  ONCE_SRC="$ASSETS/harness/test_deploy_hooks.py"
+  ONCE_DEST=tests/deploy/test_deploy_hooks.py
+  ONCE_NOTE="register a fake per verify helper, then add a case per hook"
   EDIT_ADVICE="raise the change upstream, restore the file, then install"
 else
   NAME="core"
@@ -237,7 +258,7 @@ if ((CHECK)); then
     edited) echo "install.sh: $(named edited) in $REPO was edited by hand; $EDIT_ADVICE" >&2 ;;
     foreign) echo "install.sh: $(named foreign) in $REPO is this repo's own, not the $NAME" >&2 ;;
     missing) echo "install.sh: no $NAME at $DEST" >&2 ;;
-    drift) echo "install.sh: the $NAME in $REPO/scripts is version ${installed:-?} or partial; this skill ships $vendored" >&2 ;;
+    drift) echo "install.sh: the $NAME in $REPO is version ${installed:-?} or partial; this skill ships $vendored" >&2 ;;
   esac
   exit 1
 fi
@@ -265,15 +286,17 @@ case "$state" in
     ;;
 esac
 
-mkdir -p "$REPO/scripts" || {
-  echo "install.sh: cannot make $REPO/scripts" >&2
-  exit 2
-}
 for i in "${!SRCS[@]}"; do
   dest="$REPO/${DESTS[$i]}"
-  # Through a temp file and a rename, so an interrupted copy never leaves half a file.
-  tmp="$(mktemp "$REPO/scripts/.install.XXXXXX")" || {
-    echo "install.sh: cannot make a temp file in $REPO/scripts" >&2
+  dir="$(dirname "$dest")"
+  mkdir -p "$dir" || {
+    echo "install.sh: cannot make $dir" >&2
+    exit 2
+  }
+  # Through a temp file in the destination's own directory and a rename, so an
+  # interrupted copy never leaves half a file.
+  tmp="$(mktemp "$dir/.install.XXXXXX")" || {
+    echo "install.sh: cannot make a temp file in $dir" >&2
     exit 2
   }
   if ! { cp "${SRCS[$i]}" "$tmp" && chmod "${MODES[$i]}" "$tmp" && mv -f "$tmp" "$dest"; }; then
