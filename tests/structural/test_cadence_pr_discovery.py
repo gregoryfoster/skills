@@ -21,7 +21,7 @@ from tests.structural.test_cadence_merge_mode import (
     _steps,
 )
 
-BEGIN = "# >>> which measurement PR (#683)"
+BEGIN = "# >>> which measurement PR (gregoryfoster/skills#683)"
 END = "# <<< which measurement PR"
 
 
