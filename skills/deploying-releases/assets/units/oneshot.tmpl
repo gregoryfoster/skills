@@ -11,10 +11,14 @@ User=<PROJECT>
 Group=<PROJECT>
 WorkingDirectory=/srv/<PROJECT>/live
 EnvironmentFile=/etc/<PROJECT>/<PROJECT>.env
-ExecStart=/srv/<PROJECT>/live/.venv/bin/python -m <MODULE>
+# The release WorkingDirectory= resolved, never python through live, which
+# would import the next release's packages once live moves (#649). The command
+# follows the script as its $0 and $@, so systemd still parses it.
+ExecStart=/bin/sh -c 'exec "$$(pwd -P)/.venv/bin/$$0" "$$@"' python -m <MODULE>
 Environment=PYTHONDONTWRITEBYTECODE=1
 TimeoutStartSec=300
-SyslogIdentifier=<PROJECT>-<NAME>
+# The unit's own name, not "sh"; a -dev copy's lines say so.
+SyslogIdentifier=%N
 
 NoNewPrivileges=yes
 ProtectSystem=strict

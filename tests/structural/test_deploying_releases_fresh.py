@@ -123,7 +123,9 @@ def test_no_placeholder_survives_rendering(repo):
 def test_the_units_render_onto_the_release_not_the_checkout(repo):
     api = (repo / "deploy" / "acme-api.service").read_text()
     assert "WorkingDirectory=/srv/acme/live" in api
-    assert "ExecStart=/srv/acme/live/.venv/bin/uvicorn" in api
+    wrapper = """ExecStart=/bin/sh -c 'exec "$$(pwd -P)/.venv/bin/$$0" "$$@"' """
+    assert wrapper + "uvicorn " in api
+    assert "SyslogIdentifier=%N" in api
     assert "User=acme" in api
 
 
@@ -137,6 +139,108 @@ def systemd_argv(line: str, instance: str) -> list[str]:
         re.sub(r"%([i%])", lambda m: specifier[m.group(1)], word).replace("$$", "$")
         for word in shlex.split(line)
     ]
+
+
+PROBE = """\
+import os, sys
+os.symlink("releases/next", "{root}/live.new")
+os.replace("{root}/live.new", "{root}/live")
+import lazy_dep
+print(sys.prefix, lazy_dep.RELEASE)
+"""
+
+
+PYTHON_UNITS = pytest.mark.parametrize(
+    "template, values",
+    [
+        ("service.tmpl", {"NAME": "api", "EXEC_START": "python -m probe"}),
+        ("oneshot.tmpl", {"NAME": "sweep", "MODULE": "probe"}),
+    ],
+    ids=["service", "oneshot"],
+)
+
+
+def exec_start_on(template: str, values: dict[str, str], root: Path) -> list[str]:
+    """The unit's ExecStart= as systemd execs it, /srv/acme moved to root."""
+    unit = render(UNITS / template, PROJECT="acme", **values)
+    (exec_start,) = re.findall(r"^ExecStart=(.*)$", unit, flags=re.M)
+    (workdir,) = re.findall(r"^WorkingDirectory=(.*)$", unit, flags=re.M)
+    assert workdir == "/srv/acme/live"
+    return [
+        w.replace("/srv/acme", str(root)) for w in systemd_argv(exec_start, "unused")
+    ]
+
+
+@PYTHON_UNITS
+def test_a_unit_execs_python_by_the_release_not_the_link(tmp_path, template, values):
+    """#649: the path python is exec'd by is the one it takes sys.prefix from
+    on Linux, so it must name the release WorkingDirectory= resolved, never
+    live. A stub interpreter prints it, so this runs on any host. Its
+    arguments arrive as systemd split them: a quoted one stays whole, never
+    parsed again by the shell (CR 3614)."""
+    root = tmp_path.resolve()
+    release = root / "releases" / "first"
+    (release / ".venv" / "bin").mkdir(parents=True)
+    stub = release / ".venv" / "bin" / "python"
+    stub.write_text('#!/bin/sh\nfor a in "$0" "$@"; do echo "$a"; done\n')
+    stub.chmod(0o755)
+    (root / "live").symlink_to("releases/first")
+    want = [str(stub), "-m", "probe"]
+    if "EXEC_START" in values:
+        values = {**values, "EXEC_START": f"{values['EXEC_START']} --cfg '/x y.json'"}
+        want += ["--cfg", "/x y.json"]
+    result = subprocess.run(
+        exec_start_on(template, values, root),
+        cwd=root / "live",
+        env={"PATH": os.defpath},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == want, (
+        f"{template}'s ExecStart= runs {result.stdout.splitlines()}: through the "
+        "link, a draining process imports the next release"
+    )
+
+
+@PYTHON_UNITS
+def test_a_unit_runs_the_release_it_started_on_after_live_moves(
+    tmp_path, template, values
+):
+    """#649's consequence, on a real venv: python started through the live link
+    takes sys.prefix, and so site-packages, from the link, and a process still
+    draining after the switch imports the next release's packages. The probe
+    moves live as the core's swap does, then imports."""
+    if sys.platform != "linux":
+        pytest.skip(
+            "macOS's Python resolves the path it was exec'd by, so the link "
+            "can't mislead it; #649 is Linux's, where the hosts run"
+        )
+    root = tmp_path.resolve()
+    first = root / "releases" / "first"
+    subprocess.run(
+        [sys.executable, "-m", "venv", "--without-pip", str(first / ".venv")],
+        check=True,
+    )
+    shutil.copytree(first, root / "releases" / "next", symlinks=True)
+    for name in ("first", "next"):
+        release = root / "releases" / name
+        (site,) = (release / ".venv").glob("lib/python3*/site-packages")
+        (site / "lazy_dep.py").write_text(f"RELEASE = {name!r}\n")
+        (release / "probe.py").write_text(PROBE.format(root=root))
+    (root / "live").symlink_to("releases/first")
+    result = subprocess.run(
+        exec_start_on(template, values, root),
+        cwd=root / "live",
+        env={"PATH": os.defpath},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    prefix, imported = result.stdout.split()
+    assert (prefix, imported) == (str(first / ".venv"), "first"), (
+        f"{template}'s ExecStart= ran {prefix} and imported the {imported} release"
+    )
 
 
 MIGRATE_RUNS = {
@@ -254,6 +358,26 @@ BREAKS = {
         "deploy/acme-api.service",
         lambda t: t.replace("Type=simple", "Type=simple\nStandardOutput=null"),
         "test_stdout_is_the_journal_and_its_prefix_is_stripped",
+    ),
+    "a service that starts python through the link": (
+        "deploy/acme-sweep.service",
+        lambda t: re.sub(
+            r"^ExecStart=.*$",
+            "ExecStart=/srv/acme/live/.venv/bin/python -m src.sweep",
+            t,
+            flags=re.M,
+        ),
+        "test_no_service_starts_python_through_a_target",
+    ),
+    "a dev service that starts python through its link": (
+        "deploy/acme-api-dev.service",
+        lambda t: re.sub(
+            r"^ExecStart=.*$",
+            "ExecStart=/srv/acme/dev/.venv/bin/python3 -m uvicorn src.api.main:app",
+            t,
+            flags=re.M,
+        ),
+        "test_no_service_starts_python_through_a_target",
     ),
     "a migration from another release": (
         "deploy/acme-migrate@.service",
