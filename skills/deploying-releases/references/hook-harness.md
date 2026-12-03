@@ -28,7 +28,7 @@ A few lines per hook. Register the fake each verify helper needs in the `harness
 
 | The hook calls | Register |
 |---|---|
-| `verify_http_health <url> "$2"` | `h.health(url, "<p>-api.service")`, plus `field="build_id"` when `/health` reports that |
+| `verify_http_health <url> "$2"` | `h.health(url, "<p>-api.service")`, plus `field="build_id"` when `/health` reports that. It answers only while that unit is active |
 | `verify_next_tick "$1" "$2" "<message>"` | `h.journal("<p>-probe.service", "<message>")` |
 | `verify_forced_run "$1" "$2" <file> <jq>` | `h.forced_run("<p>-backup.service", file)` |
 | `verify_started_on`, or `return 2` | nothing |

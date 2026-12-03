@@ -340,3 +340,30 @@ def test_the_core_the_harness_drives_is_the_consumers(tmp_path):
         assert (repo / "scripts" / "deploy.sh").read_bytes() == CORE.read_bytes()
     finally:
         h.cleanup()
+
+
+def test_a_service_that_dies_fails_its_health_check_and_switches_back(tmp_path):
+    """CR 3715: a dead unit's /health refuses to connect, as curl finds it, so a
+    consumer verifying by verify_http_health switches back rather than verifying
+    a dead build."""
+    require_linux_tools()
+    repo = harnessed(tmp_path / "c")
+    hooks = repo / "scripts" / "deploy_hooks.sh"
+    url = "http://127.0.0.1:8000/health"
+    by_health = (
+        f'    acme-api.service) verify_http_health {url} "$2" ;;\n    *) return 2 ;;'
+    )
+    hooks.write_text(hooks.read_text().replace("    *) return 2 ;;", by_health, 1))
+    h = load(repo / DEST).Harness(repo, tmp_path / "h")
+    try:
+        h.health(url, "acme-api.service")
+        assert h.deploy().returncode == 0
+        before = h.target("live")
+        sha = h.push()
+        result = h.deploy("--target", "live", FAKE_DIES_ON=h.build(sha))
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"{url} did not answer" in result.stderr, result.stderr
+        assert h.target("live") == before
+        assert h.active("acme-api.service"), "switched back onto the build that answers"
+    finally:
+        h.cleanup()

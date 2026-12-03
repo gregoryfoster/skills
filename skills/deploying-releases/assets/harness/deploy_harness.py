@@ -1,6 +1,6 @@
 # tests/deploy/deploy_harness.py — the deploy core's hook harness (deploying-releases).
 # deploying-releases-harness: version 1
-# deploying-releases-harness-sha256: 67bd5f0da73b6bdcb7f7add9d8db6d0fcec78b633fab199e8a96f0545dfd57e3
+# deploying-releases-harness-sha256: 91fe5b295c4692a92782e0166c1da9eccbe509f7be114fff35a6df9ad00f638e
 """Run this repo's own deploy hooks through its installed core, on a throwaway world.
 
 Installed by deploying-releases' ``install.sh --harness`` (gregoryfoster/skills#640)
@@ -26,7 +26,8 @@ It is the stub layer of the skill's own rig for the core, made generic. A
 One fake per verify helper, registered before :meth:`Harness.deploy`:
 
 - ``verify_http_health``: :meth:`Harness.health` maps a URL to the unit whose
-  release it reports, under a field (``revision`` by default);
+  release it reports, under a field (``revision`` by default), while that unit
+  is active; a unit that died refuses the connection, as curl finds it;
 - ``verify_next_tick``: every installed service ticks on its own, every
   ``FAKE_TICK_EVERY`` polls (2); :meth:`Harness.journal` gives it the JSON line
   it logs, with the build it serves as ``revision``;
@@ -280,7 +281,7 @@ done
 exit 0
 """
 
-# Health endpoints from Harness.health(); GitHub's Actions API from <tmp>/ci
+# Health endpoints from Harness.health(), answering while their unit runs; GitHub's Actions API from <tmp>/ci
 # (runs-<n>.json in turn, the last repeating; jobs-<id>.json), else one green
 # push run whose jobs are CI_JOBS; anything else refuses to connect.
 STUB_CURL = r"""#!/usr/bin/env bash
@@ -290,6 +291,8 @@ ci="$FAKE_DIR/ci"
 while IFS=$'\t' read -r endpoint unit field; do
   [[ "$endpoint" == "$url" ]] || continue
   [[ -z "${FAKE_HEALTH_DOWN:-}" ]] || exit 7
+  # A unit that is not running answers nothing: curl's connection refused.
+  [[ "$(cat "$FAKE_STATE/$unit.active" 2>/dev/null)" == active ]] || exit 7
   wd="$(sed -n 's/^WorkingDirectory=-\{0,1\}//p' "$FAKE_UNIT_DIR/$unit" | tail -n 1)"
   rev="$(cd -P "$wd" 2>/dev/null && cat REVISION 2>/dev/null)" || rev=""
   rev="${rev:-dev}"
