@@ -460,7 +460,11 @@ class TestWhatEachNpmDoes:
         assert "11.20 skips" not in w, w
 
     def test_preflight_no_longer_says_11_20_skips(self) -> None:
-        body = " ".join(PREFLIGHT.read_text().split())
+        # Comment markers stripped, so a claim wrapped across lines is seen.
+        body = " ".join(
+            re.sub(r"^\s*#+ ?", "", ln) for ln in PREFLIGHT.read_text().splitlines()
+        )
+        body = " ".join(body.split())
         for claim in (
             "which npm >= 11.20 skips",
             "npm >= 11.20 skips them",

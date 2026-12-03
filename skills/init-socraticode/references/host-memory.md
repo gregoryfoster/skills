@@ -9,9 +9,9 @@ whether a unit's `MemoryLow=` can take effect here.
 ## Don't install at launch: the pinned pre-install
 
 The plugin launches `npx -y --prefer-online socraticode@latest` unless
-`SOCRATICODE_SPEC` says otherwise (below), and `mcp-driver.mjs` reused that
-command verbatim — so the health hook, `index`,
-`status` and `verify` each installed a server before talking to one.
+`SOCRATICODE_SPEC` says otherwise (below), and `mcp-driver.mjs` reused it
+verbatim, so the health hook, `index`, `status` and `verify` each installed a
+server first.
 `--prefer-online` revalidates against the registry on *every* launch, so a warm
 cache is not a warm path on any day the package moved.
 
@@ -43,17 +43,20 @@ driver launch installs anything. Absent, the pin changes nothing.
 `SOCRATICODE_PIN_DIR` moves it; `node "<SKILL_DIR>/scripts/mcp-driver.mjs"
 resolve` says which path won, without launching a server.
 
-**npm ≥ 11.20 skips dependencies' install scripts** unless the pin's
-`allowScripts` approves them, warning only at install
-([#606](https://github.com/gregoryfoster/skills/issues/606)). Parsers and the
-file watcher load prebuilds where the platform has one (`tree-sitter-gdscript`
-6.1.0: darwin, linux-x64, win32-x64); elsewhere that parser or the watcher is
-lost silently. `preflight.sh` names unreviewed packages
-(`npm install-scripts ls --prefix <pin>`). Once each loads (`require("<name>")`
-in the pin; an `@ast-grep/lang-*`'s `libraryPath` must exist),
-`npm install-scripts deny --all --prefix <pin>` records the review by name,
-covering later versions, so re-run the load check after every re-pin. Never
-approve: that runs `node-gyp` builds.
+**Unreviewed install scripts** ([#606](https://github.com/gregoryfoster/skills/issues/606),
+[#679](https://github.com/gregoryfoster/skills/issues/679)). npm 11.20 added
+`allowScripts`, but npm 11 still runs a dependency's script it has not
+reviewed, and npm 12 blocks it — `npm install` warns, `npx` says nothing.
+Parsers and the file watcher load prebuilds where the platform has one
+(`tree-sitter-gdscript` 6.1.0: darwin, linux-x64, win32-x64); elsewhere a
+blocked script loses that parser or the watcher silently, as linux/arm64 loses
+GDScript on npm 12, or on npm 11 with no compiler. `preflight.sh` names them in
+the pin and in the session's npx tree (`~/.npm/_npx/<key>`, which a pinned
+session runs from too): `npm install-scripts ls --prefix <dir>`. Once each
+loads (`require("<name>")` there; an `@ast-grep/lang-*`'s `libraryPath` must
+exist), `npm install-scripts deny --all --prefix <dir>` records the review
+by name, covering later versions, so re-run the load check after every re-pin
+or new version. Never approve: that runs `node-gyp` builds.
 
 **Pin the session too: `SOCRATICODE_SPEC`.** The pin above covers the
 driver's launches — the health hook, `index`, `status`, `verify`. The session's
@@ -110,9 +113,7 @@ manifests, and only the one `.claude-plugin/plugin.json` names is live:
 | `.claude-plugin/mcp.json` | `${SOCRATICODE_SPEC:-socraticode@latest}` | **yes** — `plugin.json`'s `mcpServers` names it |
 | `.mcp.json`, `mcp.json` (plugin root) | hardcoded `socraticode@latest` | no — since `0c33776`; before it, `plugin.json` named `./.mcp.json` |
 
-Reading a root one is how #295 came to say the session cannot be pinned. The
-variable also landed after the 1.14.0 release with no
-version bump, so a cache directory labelled `1.14.0` can predate it: its
+The variable landed after the 1.14.0 release with no version bump, so a cache directory labelled `1.14.0` can predate it: its
 `plugin.json` names `./.mcp.json`, and the variable does nothing there.
 `claude plugin update` can report success and keep reusing that directory;
 move it aside and update again.
@@ -132,9 +133,7 @@ environment, which the block reaches either way. `preflight.sh` and
 `health-check` read the process table themselves, and report a pin they could
 not observe as not observed ([#332](https://github.com/gregoryfoster/skills/issues/332)).
 
-**A pinned driver beside a floating session is a new divergence.** Before the
-pin both floated and agreed by coincidence of timing; pinning only the driver
-leaves the session floating.
+**A pinned driver beside a floating session is a new divergence.**
 `health-check` measures it, and splits on how wide the gap is, because a pin is
 *meant* to lag:
 
@@ -182,12 +181,10 @@ It is defence in depth, not the fix. Pinned, the hook's launch installs nothing
 and peaks near 75 MB; the cap is for a host that never pinned, a pin that broke
 (the pin directory removed, a re-pin mid-install), and an index that grew.
 
-**A hand-rolled wrapper can go.** CannObserv/replicator wrapped the hook's
-command in `.claude/settings.json` (`fb73b74..fba4cd9`). The installer rebuilds
-that command from its constants on every run
+**A hand-rolled wrapper can go** (CannObserv/replicator `fb73b74..fba4cd9`):
+the installer rebuilds the hook's command from its constants on every run
 ([#259](https://github.com/gregoryfoster/skills/issues/259)), so the next Step C
-re-run removes the wrapper silently, which is why the cap lives in the script.
-Kept, it is redundant: the hook's own scope takes the payload.
+re-run removes it silently, which is why the cap lives in the script.
 
 ## A production service on the same host
 
@@ -239,11 +236,10 @@ sit at -1000 nothing on the service's side can: add the `choom` launch above.
 **Pin the reading, since nothing pins its cause.** A host can change class
 under you, and the earlyoom configuration in §4 then silently means something
 else. notifier did, across one reboot, and its pinned test was what caught
-it. CannObserv/replicator holds its reading with a test, which asserted
--1000 (`bcf3e5a`, `TestTheEarlyoomDecline`) until its `exe-init` was replaced.
-It now asserts 0, fails naming `exe-init --version` against the fixed build,
-and skips in CI and outside a session (`297c339`,
-`tests/test_deploy.py::TestTheSessionPremise`).
+it. CannObserv/replicator holds its reading with a test
+(`tests/test_deploy.py::TestTheSessionPremise`, `297c339`): it asserts 0, fails
+naming `exe-init --version` against the fixed build, and skips in CI and
+outside a session.
 
 ### 2. Pin
 
