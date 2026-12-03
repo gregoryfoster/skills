@@ -1558,52 +1558,26 @@ fi
 # launched the session on a host with two.
 # >>> pin-install-scripts
 SC_NPM_SCRIPTS_MIN=11.20.0
-# One target per line: dir<TAB>where<TAB>after, where "where" names the
-# install in the warning and "after" is what the load check is re-run after.
 SC_TAB=$'\t'
-SC_IS_TARGETS=""
-[ -z "$SC_PIN_VER" ] \
-  || SC_IS_TARGETS="$SC_PIN_DIR${SC_TAB}the pin (socraticode $SC_PIN_VER)${SC_TAB}every re-pin"
+# The specs whose npx trees are read: the observed launch's, else the
+# definition's — labelled as not observed, as #332 labels every unobserved
+# launch. Nothing here runs npm: a host with nothing to read calls nothing.
+SC_IS_OBS=""
 if [ -n "${SC_SEEN_SPEC:-}" ]; then
-  SC_IS_SPECS="$SC_SEEN_SPEC"
+  SC_IS_SPECS="$SC_SEEN_SPEC" SC_IS_OBS=1
 elif [ -n "${SC_PLUGIN_FIXED:-}" ]; then
   SC_IS_SPECS="socraticode@$SC_PLUGIN_FIXED"
 else
   SC_IS_SPECS="${SC_PLUGIN_FLOATS:-}"
 fi
-if [ -n "$SC_IS_SPECS" ] && command -v node >/dev/null 2>&1; then
-  SC_IS_NPX="${npm_config_cache:-$HOME/.npm}/_npx"
-  # → "dir<TAB>spec<TAB>version" per spec whose tree npx has made.
-  # The ${...} below are JavaScript template literals, for node, not bash.
-  # shellcheck disable=SC2016
-  SC_IS_TREES="$(node -e '
-    const { createHash } = require("crypto");
-    const { readFileSync } = require("fs");
-    const [npx, specs] = process.argv.slice(1);
-    const seen = new Set();
-    for (const raw of specs.split(",")) {
-      const spec = raw.trim();
-      if (!/^socraticode(@\S+)?$/.test(spec) || seen.has(spec)) continue;
-      seen.add(spec);
-      const dir = `${npx}/${createHash("sha512").update(spec).digest("hex").slice(0, 16)}`;
-      let v;
-      try { v = JSON.parse(readFileSync(`${dir}/node_modules/socraticode/package.json`, "utf8")).version; } catch { continue; }
-      process.stdout.write(`${dir}\t${spec}\t${typeof v === "string" ? v : "?"}\n`);
-    }
-  ' "$SC_IS_NPX" "$SC_IS_SPECS" 2>/dev/null || true)"
-  while IFS="$SC_TAB" read -r SC_IS_D SC_IS_S SC_IS_V; do
-    [ -n "$SC_IS_D" ] || continue
-    SC_IS_LINE="$SC_IS_D${SC_TAB}npx's cache tree for the session's $SC_IS_S (socraticode $SC_IS_V)${SC_TAB}every new version"
-    SC_IS_TARGETS="${SC_IS_TARGETS:+$SC_IS_TARGETS
-}$SC_IS_LINE"
-  done <<EOF
-$SC_IS_TREES
-EOF
-fi
+SC_IS_ANY=""
+[ -z "$SC_PIN_VER" ] || SC_IS_ANY=1
+case "$SC_IS_SPECS" in socraticode* | *", socraticode"*) SC_IS_ANY=1 ;; esac
 
-# Reads one install and says what it found. $1 dir, $2 where, $3 after.
+# Reads one install and says what it found. $1 dir, $2 where, $3 what a
+# deny there records.
 sc_install_scripts() {
-  local dir="$1" where="$2" after="$3" json out kind why rc=0 errf errline rest n word names
+  local dir="$1" where="$2" record="$3" json out kind why rc=0 errf errline rest n word names
   # One read. stdout is the JSON that decides; stderr goes to a file, so a
   # failure keeps npm's own words without a second run — and a newer npm on
   # an older Node ("npm warn cli npm vX does not support Node.js vY") still
@@ -1690,19 +1664,90 @@ sc_install_scripts() {
       *) warn "$n $word in $where have install scripts allowScripts has not reviewed — npm 12 blocks them, and npx says nothing; npm 11 runs them: $names" ;;
     esac
     hint "Every one: npm install-scripts ls --prefix \"$dir\". The parsers and the file watcher load prebuilds where the platform has one; without one, a blocked script loses that parser or the watcher with no error (references/host-memory.md)"
-    hint "Confirm they load (references/host-memory.md has the check), then record the review: npm install-scripts deny --all --prefix \"$dir\". It records them by name, so it covers later versions too: re-run the load check after $after. Don't approve: that runs node-gyp builds"
+    hint "Confirm they load (references/host-memory.md has the check), then record the review: npm install-scripts deny --all --prefix \"$dir\". $record Don't approve: that runs node-gyp builds"
   fi
 }
 
-if [ -n "$SC_IS_TARGETS" ] && command -v npm >/dev/null 2>&1; then
+if [ -n "$SC_IS_ANY" ] && command -v npm >/dev/null 2>&1; then
   SC_NPM_VER="$(npm --version 2>/dev/null || true)"
   SC_NPM_VER="$(printf '%s' "$SC_NPM_VER" | tail -n 1 | tr -d '[:space:]')"
   case "$SC_NPM_VER" in
     [0-9]*.[0-9]*.[0-9]*)
       if version_ge "$SC_NPM_VER" "$SC_NPM_SCRIPTS_MIN"; then
+        # One target per line: kind<TAB>dir<TAB>where<TAB>record, where
+        # "where" names the install and "record" says what a deny covers.
+        SC_IS_TARGETS=""
+        [ -z "$SC_PIN_VER" ] \
+          || SC_IS_TARGETS="read${SC_TAB}$SC_PIN_DIR${SC_TAB}the pin (socraticode $SC_PIN_VER)${SC_TAB}It records them by name, so it covers later versions too: re-run the load check after every re-pin."
+        if [ -n "$SC_IS_SPECS" ] && command -v node >/dev/null 2>&1; then
+          # npm's own answer, so a cache= in .npmrc is followed; the
+          # environment's, then npm's default, where it gives none.
+          SC_IS_CACHE="$(npm config get cache 2>/dev/null || true)"
+          SC_IS_CACHE="$(printf '%s' "$SC_IS_CACHE" | tail -n 1 | tr -d '\r')"
+          case "$SC_IS_CACHE" in /*) ;; *) SC_IS_CACHE="${npm_config_cache:-$HOME/.npm}" ;; esac
+          # → "dir<TAB>spec<TAB>version<TAB>fixed|floats" per spec, version
+          # "-" where npx has made no tree: never an empty field, which a tab
+          # IFS would collapse into the next.
+          # The ${...} below are JavaScript template literals, for node, not bash.
+          # shellcheck disable=SC2016
+          SC_IS_TREES="$(node -e '
+            const { createHash } = require("crypto");
+            const { readFileSync } = require("fs");
+            const [npx, specs] = process.argv.slice(1);
+            const seen = new Set();
+            for (const raw of specs.split(",")) {
+              const spec = raw.trim();
+              if (!/^socraticode(@\S+)?$/.test(spec) || seen.has(spec)) continue;
+              seen.add(spec);
+              const dir = `${npx}/${createHash("sha512").update(spec).digest("hex").slice(0, 16)}`;
+              let v = "-";
+              try {
+                v = JSON.parse(readFileSync(`${dir}/node_modules/socraticode/package.json`, "utf8")).version;
+                if (typeof v !== "string" || !v) v = "?";
+              } catch { v = "-"; }
+              const kind = /^socraticode@\d+\.\d+\.\d+$/.test(spec) ? "fixed" : "floats";
+              process.stdout.write(`${dir}\t${spec}\t${v}\t${kind}\n`);
+            }
+          ' "$SC_IS_CACHE/_npx" "$SC_IS_SPECS" 2>/dev/null || true)"
+          while IFS="$SC_TAB" read -r SC_IS_D SC_IS_S SC_IS_V SC_IS_K; do
+            [ -n "$SC_IS_D" ] || continue
+            if [ -n "$SC_IS_OBS" ]; then
+              SC_IS_WHOSE="the session's launch"
+            else
+              SC_IS_WHOSE="the definition's spec, the launch not observed"
+            fi
+            if [ "$SC_IS_V" = - ]; then
+              # A definition's tree npx has not made is #332's line, or no
+              # install yet. An observed launch's is somewhere this did not
+              # look, and silence would read as reviewed.
+              [ -n "$SC_IS_OBS" ] || continue
+              SC_IS_LINE="missing${SC_TAB}$SC_IS_D${SC_TAB}npx's cache tree for $SC_IS_S${SC_TAB}"
+            else
+              # npx keys a tree on its spec: a floating spec's tree is
+              # upgraded in place and keeps its record, a fixed one's is
+              # new at every re-pin of the session.
+              if [ "$SC_IS_K" = fixed ]; then
+                SC_IS_REC="Each pinned spec has a tree of its own: re-pin the session and check and record the new one."
+              else
+                SC_IS_REC="It records them by name, so it covers later versions too: re-run the load check after every new version."
+              fi
+              SC_IS_LINE="read${SC_TAB}$SC_IS_D${SC_TAB}npx's cache tree for $SC_IS_S (socraticode $SC_IS_V), $SC_IS_WHOSE${SC_TAB}$SC_IS_REC"
+            fi
+            SC_IS_TARGETS="${SC_IS_TARGETS:+$SC_IS_TARGETS
+}$SC_IS_LINE"
+          done <<EOF
+$SC_IS_TREES
+EOF
+        fi
         # On fd 3: npm is never handed the list on its stdin.
-        while IFS="$SC_TAB" read -r SC_IS_D SC_IS_W SC_IS_A <&3; do
-          [ -z "$SC_IS_D" ] || sc_install_scripts "$SC_IS_D" "$SC_IS_W" "$SC_IS_A"
+        while IFS="$SC_TAB" read -r SC_IS_KIND SC_IS_D SC_IS_W SC_IS_R <&3; do
+          case "$SC_IS_KIND" in
+            read) sc_install_scripts "$SC_IS_D" "$SC_IS_W" "$SC_IS_R" ;;
+            missing)
+              warn "Install scripts in $SC_IS_W not measured — the session launched it, but no tree is at $SC_IS_D"
+              hint "npm's cache here is $SC_IS_CACHE ('npm config get cache'); a session started with another npm_config_cache has its tree there: npm install-scripts ls --prefix <that cache>/_npx/<tree>"
+              ;;
+          esac
         done 3<<EOF
 $SC_IS_TARGETS
 EOF

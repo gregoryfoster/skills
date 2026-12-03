@@ -1,17 +1,19 @@
-"""Preflight names the pin's install scripts npm >= 11.20 skipped (#606).
+"""Preflight names the install scripts allowScripts has not reviewed (#606,
+#679), in the pin and in npx's cache tree the session's server runs from.
 
-npm 11.20 runs a dependency's install script only once the project's
-`allowScripts` approves it. In the pin `init-socraticode` prescribes
-(`npm install --save-exact --prefix ~/.socraticode/pin socraticode@<version>`)
-that is 18 packages at socraticode 1.16.2 — sixteen `@ast-grep/lang-*`,
-`@parcel/watcher` and `tree-sitter-gdscript` — every one transitive. npm warns
-once, on stderr, at install, and nothing reports it after. The parsers and the
-watcher load prebuilds where the platform has one; a platform without one
-loses that parser or the watcher with no error anywhere.
+npm 11.20 added allowScripts. npm 11 still RUNS a dependency's install script
+it has not reviewed — `npm install` warns after, `npm exec` says nothing — and
+npm 12 BLOCKS it, npx again without a word (measured on 11.20.0, 11.21.3 and
+12.2.3, 2026-12-03). At socraticode 1.16.2 that is 18 packages, every one
+transitive: sixteen `@ast-grep/lang-*`, `@parcel/watcher` and
+`tree-sitter-gdscript`. The parsers and the watcher load prebuilds where the
+platform has one; a blocked script on a platform without one loses that
+parser or the watcher with no error anywhere.
 
-So preflight reads `npm install-scripts ls --json` in the pin and names what is
-pending, as a warning: nothing is approved, and no host that passes today
-fails. Measured on npm 11.20.0 (2026-11-17), the shapes these fakes copy:
+So preflight reads `npm install-scripts ls --json` in the pin and in the
+session's npx tree, and names what is pending, as a warning: nothing is
+approved, and no host that passes today fails. Measured on npm 11.20.0
+(2026-11-17), the shapes these fakes copy:
 
 - `ls` exits 0 whether or not anything is pending, so the JSON decides;
 - `{"allowScripts": [{"name", "changes": [{"key", "change": "pending"}]}]}`,
@@ -104,7 +106,11 @@ def _fake_npm(
     script = f"""#!/bin/sh
 printf '%s\\n' "$*" >> "{tmp_path}/npm.log"
 if [ "$1" = "--version" ]; then echo "{version}"; exit 0; fi
+if [ "$1" = "config" ]; then
+  [ ! -f "{tmp_path}/cache.txt" ] || cat "{tmp_path}/cache.txt"; exit 0
+fi
 if [ "$1" = "install-scripts" ]; then
+  cat >/dev/null
   if [ {"1" if older else "0"} = 1 ]; then
     echo 'Unknown command: "install-scripts"' >&2; exit 1
   fi
@@ -153,6 +159,7 @@ def _run(
         text=True,
         timeout=60,
         env=env,
+        stdin=subprocess.DEVNULL,
     )
     assert result.returncode == 0, result.stderr
     lines = result.stdout.splitlines()
@@ -597,7 +604,7 @@ class TestTheSessionsNpxTreeIsReadToo:
             pin_ver="",
             session={"SC_PLUGIN_FLOATS": "socraticode@latest"},
         )
-        assert lines == [] and log == [], (lines, log)
+        assert lines == [] and _reads(log) == [], (lines, log)
 
     def test_an_npm_without_the_command_reads_no_tree(self, tmp_path: Path) -> None:
         _npx_tree(tmp_path, "socraticode@latest", listing=_listing(PENDING))
@@ -619,6 +626,70 @@ class TestTheSessionsNpxTreeIsReadToo:
             tmp_path, binv, pin_ver="", session={"SC_SEEN_SPEC": "evil@1"}
         )
         assert lines == [] and log == [], (lines, log)
+
+    def test_an_observed_launch_with_no_tree_is_said_not_silent(
+        self, tmp_path: Path
+    ) -> None:
+        """CR 3665: a server is running from a tree somewhere; not finding it
+        is not a reviewed tree."""
+        binv = _fake_npm(tmp_path, "11.21.3", _listing(PENDING))
+        lines, log = _run(
+            tmp_path, binv, pin_ver="", session={"SC_SEEN_SPEC": "socraticode@latest"}
+        )
+        assert _reads(log) == [], log
+        (w,) = _warnings(lines)
+        assert "not measured" in w and "no tree is at" in w, w
+        assert "socraticode@latest" in w, w
+
+    def test_npms_own_cache_setting_is_followed(self, tmp_path: Path) -> None:
+        """CR 3665: a cache= in .npmrc moves npx's trees; npm config get
+        cache answers it."""
+        cache = tmp_path / "npmrc cache"
+        tree = _npx_tree(
+            tmp_path, "socraticode@latest", listing=_listing(PENDING), cache=cache
+        )
+        binv = _fake_npm(tmp_path, "11.21.3")
+        (tmp_path / "cache.txt").write_text(f"{cache}\n")
+        _, log = _run(
+            tmp_path,
+            binv,
+            pin_ver="",
+            session={"SC_PLUGIN_FLOATS": "socraticode@latest"},
+        )
+        assert _reads(log) == [str(tree)], log
+        assert "config get cache" in log, log
+
+    def test_a_fixed_specs_record_does_not_cover_a_re_pin(self, tmp_path: Path) -> None:
+        """CR 3664: npx keys a tree on its spec, so socraticode@1.17.0 is a
+        new tree with no record; only a floating spec's tree keeps one."""
+        _npx_tree(tmp_path, "socraticode@1.16.2", listing=_listing(PENDING))
+        binv = _fake_npm(tmp_path, "11.21.3")
+        lines, _ = _run(
+            tmp_path, binv, pin_ver="", session={"SC_SEEN_SPEC": "socraticode@1.16.2"}
+        )
+        hints = "\n".join(ln for ln in lines if "→" in ln)
+        assert "tree of its own" in hints, hints
+        assert "covers later versions" not in hints, hints
+
+    def test_a_tree_read_off_the_definition_says_not_observed(
+        self, tmp_path: Path
+    ) -> None:
+        """CR 3669: an unobserved launch is labelled so (#332)."""
+        _npx_tree(tmp_path, "socraticode@latest", listing=_listing(PENDING))
+        binv = _fake_npm(tmp_path, "11.21.3")
+        lines, _ = _run(
+            tmp_path,
+            binv,
+            pin_ver="",
+            session={"SC_PLUGIN_FLOATS": "socraticode@latest"},
+        )
+        (w,) = _warnings(lines)
+        assert "not observed" in w and "session's launch" not in w, w
+        lines, _ = _run(
+            tmp_path, binv, pin_ver="", session={"SC_SEEN_SPEC": "socraticode@latest"}
+        )
+        (w,) = _warnings(lines)
+        assert "session's launch" in w and "not observed" not in w, w
 
     def test_a_failed_read_names_the_tree(self, tmp_path: Path) -> None:
         tree = _npx_tree(tmp_path, "socraticode@latest")
@@ -656,6 +727,13 @@ class TestTheDocSaysIt:
             "every re-pin",
         ):
             assert needle in doc, f"host-memory.md does not say {needle!r}"
+
+    def test_host_memory_does_not_say_npm_11_skips(self) -> None:
+        """#679: npm 11 runs unreviewed scripts; only npm 12 blocks them."""
+        text = " ".join(HOST_MEMORY.read_text().split())
+        for sentence in re.split(r"(?<=[.!?])\s", text):
+            if "11.20" in sentence or "allowScripts" in sentence:
+                assert "skip" not in sentence.lower(), sentence
 
     def test_the_swap_reading_keeps_its_date(self) -> None:
         """CR 2475: replicator's 4 G of swap was a reading at #331, and the

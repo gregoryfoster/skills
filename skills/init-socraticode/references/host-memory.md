@@ -55,8 +55,9 @@ the pin and in the session's npx tree (`~/.npm/_npx/<key>`, which a pinned
 session runs from too): `npm install-scripts ls --prefix <dir>`. Once each
 loads (`require("<name>")` there; an `@ast-grep/lang-*`'s `libraryPath` must
 exist), `npm install-scripts deny --all --prefix <dir>` records the review
-by name, covering later versions, so re-run the load check after every re-pin
-or new version. Never approve: that runs `node-gyp` builds.
+by name, covering later versions in that directory, so re-run the load check
+after every re-pin or new version. A pinned session spec's tree is new at each
+re-pin: review it there again. Never approve: that runs `node-gyp` builds.
 
 **Pin the session too: `SOCRATICODE_SPEC`.** The pin above covers the
 driver's launches — the health hook, `index`, `status`, `verify`. The session's
@@ -113,8 +114,8 @@ manifests, and only the one `.claude-plugin/plugin.json` names is live:
 | `.claude-plugin/mcp.json` | `${SOCRATICODE_SPEC:-socraticode@latest}` | **yes** — `plugin.json`'s `mcpServers` names it |
 | `.mcp.json`, `mcp.json` (plugin root) | hardcoded `socraticode@latest` | no — since `0c33776`; before it, `plugin.json` named `./.mcp.json` |
 
-The variable landed after the 1.14.0 release with no version bump, so a cache directory labelled `1.14.0` can predate it: its
-`plugin.json` names `./.mcp.json`, and the variable does nothing there.
+The variable landed after the 1.14.0 release with no version bump, so a
+cache directory labelled `1.14.0` can predate it: its `plugin.json` names `./.mcp.json`, and the variable does nothing there.
 `claude plugin update` can report success and keep reusing that directory;
 move it aside and update again.
 
@@ -133,7 +134,7 @@ environment, which the block reaches either way. `preflight.sh` and
 `health-check` read the process table themselves, and report a pin they could
 not observe as not observed ([#332](https://github.com/gregoryfoster/skills/issues/332)).
 
-**A pinned driver beside a floating session is a new divergence.**
+**A pinned driver beside a floating session is a divergence.**
 `health-check` measures it, and splits on how wide the gap is, because a pin is
 *meant* to lag:
 
