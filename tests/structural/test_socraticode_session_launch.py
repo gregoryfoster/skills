@@ -507,6 +507,7 @@ def _path_session(
     path: bool = True,
     npx: str | None = None,
     other: str | None = None,
+    at: str = "opt",
 ) -> tuple[dict, list[str], dict]:
     """plugin-launch, then launch-pins, under a stand-in session whose plugin
     definition runs a package by interpreter and path.
@@ -514,9 +515,9 @@ def _path_session(
     Its children: the definition's own launch when `path`, an npx server
     launched as `npx` when given, and one unrelated child whose argv is
     `other`. Returns plugin-launch's fields, launch-pins' lines, and each
-    child's pid by role.
+    child's pid by role. `at` is the directory the package sits in.
     """
-    pkg = _package(tmp_path / "opt" / "socraticode")
+    pkg = _package(tmp_path / at / "socraticode")
     launch = f"{NODE} {pkg / 'dist' / 'index.js'}"
     pids_file = tmp_path / "pids.tsv"
     fields = ("seen", "pids", "why", "path", "root")
@@ -527,7 +528,7 @@ def _path_session(
         + f"ROOT={json.dumps(str(tmp_path))}\n"
         + f"SC_DRIVER_PATH={json.dumps(str(DRIVER))}\n"
         + _block("plugin-launch")
-        + 'printf "%s|%s|%s|%s|%s\\n" "$SC_SEEN_SPEC" "$SC_SEEN_PIDS" '
+        + 'printf "%s\\t%s\\t%s\\t%s\\t%s\\n" "$SC_SEEN_SPEC" "$SC_SEEN_PIDS" '
         + '"$SC_SEEN_WHY" "${SC_SEEN_PATH-<unset>}" "$SC_PLUGIN_ROOT"\n'
         + 'SC_PIN_VER="" SC_PIN_DIR=/nonexistent MEM_KB=37748736\n'
         + _block("launch-pins")
@@ -560,9 +561,10 @@ def _path_session(
     )
     assert result.returncode == 0, result.stderr
     first, *lines = result.stdout.splitlines()
-    got = dict(zip(fields, first.split("|"), strict=True))
+    got = dict(zip(fields, first.split("\t"), strict=True))
     roles = {}
-    for row in pids_file.read_text().splitlines():
+    rows = pids_file.read_text().splitlines() if pids_file.exists() else []
+    for row in rows:
         argv, pid = row.split("\t")
         role = (
             "npx"
@@ -624,6 +626,23 @@ class TestAPathLaunchIsObserved:
         assert "claude mcp remove socraticode" in lines[1], lines
         assert not any("✓" in ln for ln in lines), lines
 
+    @pytest.mark.parametrize("path", [False, True], ids=["unseen", "seen"])
+    def test_a_bar_in_the_root_is_never_a_false_pass(
+        self, tmp_path: Path, path: bool
+    ) -> None:
+        """CR 3867: the reason names the root, and the fields are |-split.
+
+        With the path pids last, a root holding a | spilled into them and
+        read as observed: a pass naming a pid that was a path.
+        """
+        got, lines, pids = _path_session(tmp_path, path=path, at="a|b")
+        assert got["path"] == (pids["path"] if path else ""), got
+        if path:
+            assert len(lines) == 1 and "✓" in lines[0], lines
+        else:
+            assert not any("✓" in ln for ln in lines), lines
+            assert "not observed" in lines[0], lines
+
     def test_npx_with_no_path_launch_means_restart(self, tmp_path: Path) -> None:
         got, lines, pids = _path_session(tmp_path, path=False, npx="socraticode@latest")
         assert got["path"] == "" and got["pids"] == pids["npx"], got
@@ -641,6 +660,14 @@ class TestLaunchPinsReadsAnObservedPathLaunch:
         )
         assert "disagree" in lines[0] and "(observed)" in lines[0], lines
         assert "not observed" not in lines[0], lines
+
+    def test_two_path_launches_are_two_servers(self) -> None:
+        """CR 3871: one root, two children, two servers writing one store."""
+        lines = _launch_pins(SC_SEEN_PATH="4242 4243", SC_SEEN_WHY="", **PATH_DEF)
+        assert not any("✓" in ln for ln in lines), lines
+        assert "more than once (pids 4242 4243)" in lines[0], lines
+        assert "two servers writing one store" in lines[0], lines
+        assert "claude mcp remove socraticode" in lines[1], lines
 
     def test_an_unset_path_field_is_the_old_reading(self) -> None:
         """A state built before #744 carries no SC_SEEN_PATH: never a pass."""

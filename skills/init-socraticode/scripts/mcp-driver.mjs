@@ -373,18 +373,42 @@ function launchedSpecOf(args) {
   return rest.find((a) => /^socraticode(@\S+)?$/.test(a)) ?? null;
 }
 
-// The file a child runs, when it runs one by path: the first non-option word
-// behind an interpreter (`/usr/bin/node <root>/dist/index.js`), else its
-// first word when that is absolute. Only that word, never any argument: a
-// tool that merely names the package's entry on its command line is not
-// running it (#744).
-function launchedScriptOf(args) {
-  const w = String(args).trim().split(/\s+/);
-  if (INTERPRETERS.test(baseOf(w[0] ?? ''))) {
-    const script = w.slice(1).find((a) => !a.startsWith('-'));
-    return script && isAbsolutePath(script) ? script : null;
+// Does this child run a file under `under` (a package root and its slash)?
+// The file is the first absolute word that is not an option behind `node`,
+// `nodejs` or `bun`. A relative word is an option's value
+// (`-r dotenv/config`) and is skipped. With no interpreter, the file is the
+// first word itself, when that is absolute. Only that word counts, never a
+// later argument, so a tool that merely names the package's entry is not
+// running it. A shell never counts: `bash -c <command>` runs a command
+// string, and the Bash tool's shell is a child of claude too (CR 3868).
+// The comparison is on the raw text from that word on, so a root with a space
+// in it still matches. Failing that, the word's real path is compared with
+// the root's, for a root that reaches the file through a symlink (CR 3870).
+// That is the one filesystem read here, and a path that does not resolve
+// compares as written.
+const SCRIPT_RUNNERS = /^(node|nodejs|bun)$/;
+
+function launchesUnder(args, under) {
+  const raw = String(args).trim();
+  const w = raw.split(/\s+/);
+  let word = null;
+  let at = 0;
+  if (SCRIPT_RUNNERS.test(baseOf(w[0] ?? ''))) {
+    at = w[0].length;
+    for (const x of w.slice(1)) {
+      const i = raw.indexOf(x, at);
+      at = i + x.length;
+      if (x.startsWith('-') || !isAbsolutePath(x)) continue;
+      word = x;
+      at = i;
+      break;
+    }
+  } else if (isAbsolutePath(w[0] ?? '')) {
+    word = w[0];
   }
-  return isAbsolutePath(w[0] ?? '') ? w[0] : null;
+  if (!word) return false;
+  if (raw.slice(at).startsWith(under)) return true;
+  return realOrSelf(word).startsWith(`${realOrSelf(under.slice(0, -1))}/`);
 }
 
 // Pure over `ps -eo pid=,ppid=,args=` text and this process's pid.
@@ -425,7 +449,7 @@ function sessionLaunchFromProcesses(psText, selfPid, { pluginRoot = null } = {})
   const under = pluginRoot ? `${pluginRoot.replace(/\/+$/, '')}/` : null;
   const paths = under
     ? children
-      .filter((r) => !launchedSpecOf(r.args) && launchedScriptOf(r.args)?.startsWith(under))
+      .filter((r) => !launchedSpecOf(r.args) && launchesUnder(r.args, under))
       .map((r) => ({ pid: r.pid, root: pluginRoot, args: r.args }))
     : [];
   if (!servers.length && !paths.length) {
