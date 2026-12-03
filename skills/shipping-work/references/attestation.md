@@ -64,9 +64,27 @@ exists to rule out.
   clean tree. When Step 1 ran on uncommitted work, or a merge made a new
   tree, the commit has none, so `push.sh` runs the whole gate: give that
   Bash call the gate's time.
-- **A repo whose own `scripts/pre-ship.sh` is the gate** is asked through that
-  script. If it records no pass, it runs a second time at the push; have it
-  record one (`gate-stamp.sh`) or accept the second run.
+- **A project `scripts/pre-ship.sh` is asked through that script**, whether
+  it is the whole gate or a wrapper that runs more before it `exec`s the
+  stock one. The stock gate's stamp covers only its own checks, so whatever
+  the script runs itself runs again at the push unless it records its own
+  pass with `gate-stamp.sh`, as the stock gate does:
+  1. `key --extra <text naming its checks>`, plus `--index` when
+     `PRE_COMMIT=1` (a commit hook tests the index). Exit 3 means the files
+     on disk aren't the tree, and any other failure means no key: run, and
+     record nothing.
+  2. `check` the key. Exit 0 is a hit: skip the script's own checks, and
+     still `exec` the stock gate, which has its own stamp.
+  3. Run them.
+  4. If they passed, key again, and `write` only if the key is unchanged.
+
+  The key holds the tree, the OS, the `--env` variables, the `--extra` texts
+  and the untracked inputs: the work tree's `.env` by default, so a wrapper
+  that loads an env file from elsewhere (the primary checkout's, `/etc`'s)
+  names it in `GATE_STAMP_INPUTS`, or what it loaded isn't keyed. Editing
+  the tracked script changes the key; a tool upgrade doesn't, so pass what
+  the checks depend on: a tool's version line as an `--extra`, a variable as
+  an `--env`. `write --label` only annotates the record.
 - **The gate is asked before the push,** so a tree it fails is never pushed,
   and the write follows the push by seconds. A runner that push starts
   usually finds the status; one that doesn't runs the full tier.
@@ -159,11 +177,26 @@ jobs:
 
 Keep a scheduled run of that workflow. It always runs the heavy tier, as a
 tag's release run does, and it is the only clean-runner run a directly
-shipped commit gets.
+shipped commit gets. Where CI has no `push` run on the default branch (it
+runs on `pull_request` only), it is also the only one an attested PR's code
+gets: there it is required, and its interval is how long a failure only a
+runner shows can hide.
+- **Give it its own concurrency group.** A group keeps one pending run, and
+  a newer one cancels it whatever `cancel-in-progress` says, so a schedule
+  that shares a group with pushes can lose its waiting run.
+- **Decide who sees it fail.** GitHub tells only the user who last edited
+  the `cron:` line, and nothing else reports it. For example, `gh run list
+  --workflow <file> --event schedule --limit 1` in a regular check-in, or a
+  failure step that files an issue, which needs `issues: write` and so
+  widens the token.
 
 To check the `if:`s over every trigger, attested and not, copy rather than
 reason: CannObserv/processor's `tests/test_ci.py` evaluates them with a small
-evaluator for GitHub's expression syntax (search `_evaluate`).
+evaluator for GitHub's expression syntax (search `_evaluate`). If the
+`attest` step runs on `pull_request` only, also evaluate the heavy tier's
+`if:` alone, with `attested` forced to `yes`, over every trigger. The read
+never runs on a push or a tag, so a test that simulates whole runs never
+exercises the `push` and tag clauses, and dropping either survives it.
 
 ### What to skip
 
@@ -180,6 +213,11 @@ holds any of these has two choices:
 A test the gate's environment skips is one the attestation skips too, so the
 environments must match first ([Adopting it](#adopting-it), step 2).
 
+A wrapper that runs a heavy tier itself judges each run by its exit code
+**and** by the runner's own pass line (PHPUnit's `OK (`, Pest's or Vitest's
+`N passed`). Some runners exit 0 when a filter or path matched no tests:
+PHPUnit prints `No tests executed!`.
+
 ### A skipped step leaves the job `success`
 
 Anything that reads the job's conclusion as "tests passed", such as a deploy
@@ -189,7 +227,7 @@ commits reach it:
 
 | Commits reach the default branch by | Its push run, under the `if:` above | Do |
 |---|---|---|
-| a merge made on GitHub (merge or squash) | runs everything: the new commit carries no status | nothing |
+| a merge made on GitHub (merge or squash) | runs everything: the new commit carries no status | nothing, if CI has a push run there. Without one, the scheduled run is required ([The CI side](#the-ci-side)) |
 | a fast-forward from a PR, or a rebase that keeps the SHA | **skips**: the PR's head is the commit, status and all | read the status on `pull_request` only: `if: github.event_name == 'pull_request'` on the `attest` step. An unset output reads as not attested. `\|\| github.ref == 'refs/heads/<default>'` on the heavy tier's `if:` does the same from the other side |
 | a direct ship | **skips**: that run is the one the attestation saves | have the reader check `attested` instead of the job's conclusion, or make the heavy tier [its own job](#the-heavy-tier-as-its-own-job) |
 
@@ -240,6 +278,22 @@ In order. The first adopters' reports are on
    install the workspace extras CI may sync, so commit
    `.skills/pre-ship-uv-args` with CI's flags (for example
    `--all-packages --all-extras`). Then settle [What to skip](#what-to-skip).
+
+   **The environment must also see the tree.** A gate whose tests run
+   somewhere else (a VM, a container on a bind mount, a remote host) can
+   test a copy that lags the host by seconds, pass, and stamp the new tree.
+   The `gate/local` that follows is a false pass the trust model can't
+   catch, since the gate did run. Before running, check that the two sides
+   agree:
+   - the tracked files changed in the last few minutes hash the same on
+     both;
+   - the paths deleted in that window are gone on the other side: work-tree
+     deletions, and paths a move of `HEAD` deleted (its reflog names each
+     commit, checkout, reset or merge). A stale file still loaded can mask
+     a failure.
+
+   Refuse (exit 2) if they don't agree within a short wait, and name a
+   failure of the remote shell as that, not as a lag.
 3. **Check the token** ([The token](#the-token)).
 4. **Add the CI step** ([The CI side](#the-ci-side)), and check the
    default branch's readers against

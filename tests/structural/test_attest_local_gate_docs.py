@@ -191,7 +191,7 @@ class TestTheReferenceSaysWhatTheStepIs:
             "A reused pass attests",
             "A refused write doesn't fail the ship",
             "`gate/local` is fixed",
-            "whose own `scripts/pre-ship.sh` is the gate",
+            "A project `scripts/pre-ship.sh` is asked through that script",
             "Never post the status by hand",
         ):
             assert claim in text, claim
