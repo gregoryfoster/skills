@@ -37,12 +37,13 @@ if [[ "${1:-}" == "--help" ]]; then
   exit 0
 fi
 
-# here_git <args> — git without an inherited GIT_DIR or GIT_WORK_TREE (#605).
+# here_git <args> — git without an inherited GIT_DIR, GIT_WORK_TREE or
+# GIT_INDEX_FILE (#605, #740).
 # Git exports GIT_DIR to every hook, and it beats both cwd and -C: in a
 # submodule `git -C "$CANDIDATE"` answered for this checkout and put the plans
 # directory inside .git. Why, beside the twin in resolve-worktree-root.sh.
 here_git() {
-  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git "$@"
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git "$@"
 }
 
 PROJECT_ROOT=$(here_git rev-parse --show-toplevel) || {

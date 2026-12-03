@@ -165,9 +165,10 @@ class RequestTooLarge(TypeSafeError):
 # --- opt-in ------------------------------------------------------------------
 
 
-# Git exports GIT_DIR to every hook, and it beats cwd: an inherited one answers
-# for the repository it names (#613, #612 gap 3). Every ask below drops these.
-_HOOK_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")
+# Git exports GIT_DIR and GIT_INDEX_FILE to a hook, and they beat cwd: an
+# inherited one answers for the repository or index it names (#613, #612 gap 3,
+# #740). Every ask below drops these.
+_HOOK_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")
 # Git found no repository at all: for the candidate below that says only that
 # it is no checkout, which is the layout, not a failure (set U's CR 1996).
 _NO_REPO = "fatal: not a git repository (or any of the parent directories)"
@@ -203,7 +204,7 @@ def project_root(cwd: str | None = None) -> Path | None:
 
     Set U's rule, as `resolve-worktree-root.sh` resolves its project root
     (#585, #605, #613). Every git call drops an inherited `GIT_DIR`,
-    `GIT_WORK_TREE` and `GIT_COMMON_DIR` (#612 gap 3).
+    `GIT_WORK_TREE`, `GIT_COMMON_DIR` and `GIT_INDEX_FILE` (#612 gap 3, #740).
 
     1. From the primary itself, where the git dir is the common dir, the
        answer is its own top level. Asked first: a `--separate-git-dir` store

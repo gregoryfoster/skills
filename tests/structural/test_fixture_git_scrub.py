@@ -19,6 +19,7 @@ intact. `TestNoFixtureScrubsByName` refuses a fixture in tests/ that drops
 `GIT_DIR` by name and leaves `GIT_INDEX_FILE` in place.
 """
 
+import importlib.util
 import os
 import re
 import shutil
@@ -285,3 +286,63 @@ class TestNoFixtureScrubsByName:
 
     def test_the_template_drops_the_index(self):
         assert "GIT_INDEX_FILE" in _scrubbed_names()
+
+
+# --- Scripts that read another checkout (#740) -------------------------------
+#
+# Under a hook, a script asking git about another checkout (the primary, a
+# candidate root) must not answer from the hook's index. Each scrub that drops
+# GIT_DIR by name drops GIT_INDEX_FILE with it.
+
+SCRIPT_DIRS = ["skills/*/scripts", "scripts", ".claude/hooks"]
+TYPESAFE = [
+    REPO_ROOT / "scripts" / "_typesafe.py",
+    REPO_ROOT / "skills" / "coordinating-epics" / "scripts" / "_typesafe.py",
+    REPO_ROOT / "skills" / "curating-context" / "scripts" / "_typesafe.py",
+]
+
+
+class TestNoScriptKeepsTheIndex:
+    def test_scripts_drop_the_index_with_git_dir(self):
+        offenders = []
+        for pattern in SCRIPT_DIRS:
+            for top in sorted(REPO_ROOT.glob(pattern)):
+                for path in sorted(top.rglob("*")):
+                    if not path.is_file() or path.suffix not in ("", ".py", ".sh"):
+                        continue
+                    try:
+                        text = path.read_text()
+                    except UnicodeDecodeError:
+                        continue
+                    for n in _offending_lines(text, python=path.suffix == ".py"):
+                        offenders.append(f"{path.relative_to(REPO_ROOT)}:{n}")
+        assert not offenders, (
+            "these drop GIT_DIR by name and keep GIT_INDEX_FILE, so under a "
+            "hook a read of another checkout consults the hook's index (#740):"
+            "\n  " + "\n  ".join(offenders)
+        )
+
+    @pytest.mark.parametrize(
+        "path", TYPESAFE, ids=lambda p: str(p.relative_to(REPO_ROOT))
+    )
+    def test_typesafe_git_answers_from_the_checkout_it_names(
+        self, path, tmp_path, monkeypatch
+    ):
+        """`_git` asks the primary checkout; an inherited index is not its.
+
+        `_typesafe` sends only `rev-parse`, `worktree list` and `config`, which
+        read no index, so this pins the scrub with `ls-files` rather than a
+        failure anyone saw (CR 3575)."""
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _ok(repo, "init", "-q")
+        (repo / "a.txt").write_text("a\n")
+        _ok(repo, "add", "a.txt")
+        foreign = tmp_path / "foreign-index"
+        foreign.write_bytes(b"not an index")
+        spec = importlib.util.spec_from_file_location(f"_ts_{id(path)}", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        monkeypatch.setenv("GIT_INDEX_FILE", str(foreign))
+        r = module._git(["ls-files", "--error-unmatch", "a.txt"], str(repo))
+        assert r is not None and r[0] == 0, r
