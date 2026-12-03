@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # install.sh — install the deploying-releases core, its co-pypi wrapper, or its
-# drift check into a consuming repo.
+# drift check or hook harness into a consuming repo.
 #
 # The core: this skill's assets/deploy.sh to <repo>/scripts/deploy.sh, and the
 # hooks template to <repo>/scripts/deploy_hooks.sh when the repo has none.
@@ -10,32 +10,37 @@
 # and its test to <repo>/tests/deploy/test_deploy_drift.py when the repo has none.
 # The drift check runs from the release, so <repo> is the release's root: a repo
 # whose SERVICE_DIR is not . passes --repo <repo>/<SERVICE_DIR>.
+# --harness: assets/harness/deploy_harness.py to <repo>/tests/deploy/ (#640), and
+# the starter test_deploy_hooks.py beside it when the repo has none.
 # Each is a copy, never a symlink and never run from skills-vendor/: production
 # runs what the consumer reviewed and committed, so an upgrade shows up as a
 # diff in its own tree, not a submodule bump (#372).
 #
 # Refuses to overwrite a file that is not ours (the repo's own deploy or
 # wrapper) unless --replace says that is the point: adopting it in a repo that
-# has its own copy. Never overwrites deploy_hooks.sh or the test.
+# has its own copy. Never overwrites deploy_hooks.sh or a test.
 #
-# Usage: bash install.sh [--co-pypi | --drift] [--check] [--replace] [--repo <dir>] [--help]
+# Usage: bash install.sh [--co-pypi | --drift | --harness] [--check] [--replace] [--repo <dir>] [--help]
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: bash <skill>/scripts/install.sh [--co-pypi | --drift] [--check] [--replace] [--repo <dir>]
+Usage: bash <skill>/scripts/install.sh [--co-pypi | --drift | --harness] [--check] [--replace] [--repo <dir>]
 
 Installs the deploying-releases core as <repo>/scripts/deploy.sh, and the hooks
 template as <repo>/scripts/deploy_hooks.sh when there is none. With --co-pypi,
 installs the co-pypi wrapper instead: scripts/co-pypi.sh and
 scripts/co_pypi_token.py, and tests/test_co_pypi.py when there is none. With
 --drift, installs the drift check: scripts/deploy_drift.py, and
-tests/deploy/test_deploy_drift.py when there is none. One mode per run.
+tests/deploy/test_deploy_drift.py when there is none. With --harness, installs
+the hook harness: tests/deploy/deploy_harness.py, and
+tests/deploy/test_deploy_hooks.py when there is none. One mode per run.
 
   --co-pypi      the co-pypi wrapper, not the core (run both for a repo with both)
   --drift        the drift check, not the core; --repo is the release's root
+  --harness      the hook harness, not the core
   --check        change nothing; report the installed copy against this skill's
-  --replace      overwrite the repo's own deploy.sh (or wrapper, or drift check)
+  --replace      overwrite the repo's own deploy.sh (or wrapper, drift check or harness)
   --repo <dir>   the consuming repo (default: the git top level of the cwd)
   --help         this text
 
@@ -57,6 +62,7 @@ CHECK=0
 REPLACE=0
 CO_PYPI=0
 DRIFT=0
+HARNESS=0
 REPO=""
 while (($#)); do
   case "$1" in
@@ -64,6 +70,7 @@ while (($#)); do
     --replace) REPLACE=1 ;;
     --co-pypi) CO_PYPI=1 ;;
     --drift) DRIFT=1 ;;
+    --harness) HARNESS=1 ;;
     --repo)
       (($# > 1)) || {
         echo "install.sh: --repo needs a directory" >&2
@@ -83,8 +90,8 @@ while (($#)); do
   esac
   shift
 done
-if ((CO_PYPI + DRIFT > 1)); then
-  echo "install.sh: --co-pypi and --drift are one mode each; run install.sh once per mode" >&2
+if ((CO_PYPI + DRIFT + HARNESS > 1)); then
+  echo "install.sh: --co-pypi, --drift and --harness are one mode each; run install.sh once per mode" >&2
   exit 2
 fi
 
@@ -111,6 +118,16 @@ elif ((DRIFT)); then
   ONCE_SRC="$ASSETS/drift/test_deploy_drift.py"
   ONCE_DEST=tests/deploy/test_deploy_drift.py
   ONCE_NOTE="render deploy/<project>-drift.service and .timer from the skill's assets/units/"
+  EDIT_ADVICE="raise the change upstream, restore the file, then install"
+elif ((HARNESS)); then
+  NAME="hook harness"
+  MARK='deploying-releases-harness'
+  SRCS=("$ASSETS/harness/deploy_harness.py")
+  DESTS=(tests/deploy/deploy_harness.py)
+  MODES=(644)
+  ONCE_SRC="$ASSETS/harness/test_deploy_hooks.py"
+  ONCE_DEST=tests/deploy/test_deploy_hooks.py
+  ONCE_NOTE="register a fake per verify helper, then add a case per hook"
   EDIT_ADVICE="raise the change upstream, restore the file, then install"
 else
   NAME="core"
@@ -190,23 +207,31 @@ ensure_once() {
 }
 
 # Whether pyproject.toml's [tool.ruff] reaches <path>: it has the table and no
-# exclude or extend-exclude in it names <path>, on one line or across an array's
-# lines. Only those keys count: the drift table's runtime_paths names its module
-# too (CR 3717).
+# exclude or extend-exclude in it names <path> (quoted either way, ./ or not),
+# on one line or across an array's lines. Only those keys count: the drift
+# table's runtime_paths names its module, a coverage omit another (CR 3717).
 ruff_reaches() { # <path>
-  awk -v want="$1" '
+  awk -v want="$1" -v q="'" '
+    function named(line, w) { return index(line, "\"" w "\"") || index(line, q w q) }
     /^[[:space:]]*\[/ { sec = $0; sub(/[[:space:]]*(#.*)?$/, "", sec); sub(/^[[:space:]]*/, "", sec); inx = 0 }
     sec == "[tool.ruff]" { ruff = 1 }
     sec == "[tool.ruff]" && /^[[:space:]]*(extend-)?exclude[[:space:]]*=/ { inx = 1 }
-    inx && index($0, "\"" want "\"") { found = 1 }
+    inx && (named($0, want) || named($0, "./" want)) { found = 1 }
     inx && /\]/ { inx = 0 }
     END { exit !(ruff && !found) }
   ' "$REPO/pyproject.toml" 2>/dev/null
 }
 
-# What the installed wrapper needs from pyproject.toml, named on every path that
-# leaves the pair in place, so a re-run that changes nothing still says it.
+# What the installed copy needs from pyproject.toml, named on every path that
+# leaves it in place, so a re-run that changes nothing still says it.
 warn_setup() {
+  if ((HARNESS)); then
+    if ruff_reaches tests/deploy/deploy_harness.py; then
+      echo "install.sh: a ruff --fix or format pass would edit the installed harness:" \
+        "add \"tests/deploy/deploy_harness.py\" to [tool.ruff] extend-exclude" >&2
+    fi
+    return 0
+  fi
   if ((DRIFT)); then
     if ! grep -q '^\[tool\.deploying-releases\.drift\]' "$REPO/pyproject.toml" 2>/dev/null; then
       echo "install.sh: the drift check reads pyproject.toml's [tool.deploying-releases.drift]," \
@@ -285,7 +310,7 @@ if ((CHECK)); then
     edited) echo "install.sh: $(named edited) in $REPO was edited by hand; $EDIT_ADVICE" >&2 ;;
     foreign) echo "install.sh: $(named foreign) in $REPO is this repo's own, not the $NAME" >&2 ;;
     missing) echo "install.sh: no $NAME at $DEST" >&2 ;;
-    drift) echo "install.sh: the $NAME in $REPO/scripts is version ${installed:-?} or partial; this skill ships $vendored" >&2 ;;
+    drift) echo "install.sh: the $NAME in $REPO is version ${installed:-?} or partial; this skill ships $vendored" >&2 ;;
   esac
   exit 1
 fi
@@ -313,15 +338,17 @@ case "$state" in
     ;;
 esac
 
-mkdir -p "$REPO/scripts" || {
-  echo "install.sh: cannot make $REPO/scripts" >&2
-  exit 2
-}
 for i in "${!SRCS[@]}"; do
   dest="$REPO/${DESTS[$i]}"
-  # Through a temp file and a rename, so an interrupted copy never leaves half a file.
-  tmp="$(mktemp "$REPO/scripts/.install.XXXXXX")" || {
-    echo "install.sh: cannot make a temp file in $REPO/scripts" >&2
+  dir="$(dirname "$dest")"
+  mkdir -p "$dir" || {
+    echo "install.sh: cannot make $dir" >&2
+    exit 2
+  }
+  # Through a temp file in the destination's own directory and a rename, so an
+  # interrupted copy never leaves half a file.
+  tmp="$(mktemp "$dir/.install.XXXXXX")" || {
+    echo "install.sh: cannot make a temp file in $dir" >&2
     exit 2
   }
   if ! { cp "${SRCS[$i]}" "$tmp" && chmod "${MODES[$i]}" "$tmp" && mv -f "$tmp" "$dest"; }; then

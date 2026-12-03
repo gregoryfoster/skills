@@ -37,7 +37,7 @@ From [assets/design-note.md.tmpl](../assets/design-note.md.tmpl), at `docs/plans
 
 ## 5. The cutover runbook
 
-In the host's own session, with the operator. Each step is checked before the next.
+In the host's own session, with the operator. Each step is checked before the next. Before it, in the repo, the hooks run under the harness ([hook-harness.md](hook-harness.md)): each `verify` and `migrate`, and each handler unit, passing and failing as the host will.
 
 1. **The operator's one-time steps** from the repo's `DEPLOYMENT.md`: the root, `/etc/<repo>/` and the credentials, and the service user when it is a dedicated one. A retrofit starts on `exedev` (D2), with the dedicated user as a named follow-up issue.
 2. **Credential paths first.** Anything a unit reads from the old tree (a key under `~/<repo>`, a profile pointing at a checkout file) moves *before* the restart, or the first verify fails and switches back (observo#699).

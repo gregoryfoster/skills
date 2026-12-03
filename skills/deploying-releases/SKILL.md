@@ -62,6 +62,7 @@ done
 | `.skills/deploy_command` | the repo's | `scripts/deploy.sh`, so `shipping-work` deploys through it (#345). |
 | `scripts/co-pypi.sh`, `scripts/co_pypi_token.py` | installed, under a private index | Never edited; markers as the core's, `install.sh --co-pypi`. |
 | `scripts/deploy_drift.py` | installed, with a drift monitor | Never edited; markers as the core's, `install.sh --drift`. Reads `pyproject.toml`'s `[tool.deploying-releases.drift]`. |
+| `tests/deploy/deploy_harness.py` | installed, optional | Never edited; runs the repo's hooks through its core on a throwaway world, `install.sh --harness` ([references/hook-harness.md](references/hook-harness.md)). |
 
 The core's steps, its variables and env knobs, each hook's arguments and exit codes, the verify helpers, and every pilot's hooks filled in: [references/hook-contract.md](references/hook-contract.md).
 
@@ -78,6 +79,7 @@ The core's steps, its variables and env knobs, each hook's arguments and exit co
 1. `bash "<install.sh>" --check` from the consumer's root. It prints `<state> <installed> <vendored>`: `missing`, `foreign` (the repo's own deploy), `edited`, `drift`, or `current`.
 2. `bash "<install.sh>"` installs or updates. It refuses `edited` (move the change into the hooks, or raise it here) and `foreign` without `--replace`. Replace a repo's own deploy only once its behaviour is in the hooks, row by row against [the contract](references/hook-contract.md).
 3. Review the diff of `scripts/deploy.sh` as a production change, then commit it with the hooks.
+4. Under `--harness` (and `--co-pypi`), the same three steps, one mode per run.
 
 ### Configure
 

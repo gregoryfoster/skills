@@ -1503,8 +1503,17 @@ class TestInstall:
         assert install(repo, "--check").stdout == "current\t1\t1\n"
         assert install(repo, "--drift", "--check").stdout == "current\t1\t1\n"
 
-    def test_two_modes_at_once_are_refused(self, repo):
-        result = install(repo, "--drift", "--co-pypi")
+    @pytest.mark.parametrize(
+        "modes",
+        [
+            ("--drift", "--co-pypi"),
+            ("--drift", "--harness"),
+            ("--co-pypi", "--harness"),
+        ],
+    )
+    def test_two_modes_at_once_are_refused(self, repo, modes):
+        """CR 3719: every pair, or the elif chain installs one and drops the other."""
+        result = install(repo, *modes)
         assert result.returncode == 2
         assert "one mode" in result.stderr
         assert not (repo / "scripts").exists()
