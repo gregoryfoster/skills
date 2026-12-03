@@ -361,7 +361,10 @@ fi
 # SC_PLUGIN_FIXED is the exact version the plugin's definition launches, or
 # SC_PLUGIN_FLOATS the spec it resolves at launch — both empty when no
 # definition applies here; SC_SPEC_VAR names the variable the spec is read
-# from, empty when the installed build hardcodes it.
+# from, empty when the installed build hardcodes it. SC_PLUGIN_ROOT is the
+# package root an interpreter-and-path definition runs, whose own version
+# SC_PLUGIN_FIXED then is — empty for an npx definition, the only shape
+# SC_PLUGIN_FIXED is a spec's version in (#742).
 #
 # Those say what a launch carrying the variable runs, not what this session's
 # did (#332): a settings env block reaches every child of a session — this
@@ -378,7 +381,7 @@ case "${BASH_SOURCE[0]}" in
   *) SC_DRIVER_PATH="./mcp-driver.mjs" ;;
 esac
 # >>> plugin-launch
-SC_PLUGIN_FIXED="" SC_PLUGIN_FLOATS="" SC_SPEC_VAR=""
+SC_PLUGIN_FIXED="" SC_PLUGIN_FLOATS="" SC_SPEC_VAR="" SC_PLUGIN_ROOT=""
 SC_SEEN_SPEC="" SC_SEEN_PIDS="" SC_SEEN_WHY="" SC_SEEN_FIXED=""
 resolve SOCRATICODE_SPEC; SC_SPEC="$R_VAL" SC_SPEC_SRC="$R_SRC"
 if command -v node >/dev/null 2>&1; then
@@ -399,10 +402,11 @@ if command -v node >/dev/null 2>&1; then
         ? [[...new Set(s.servers.map((x) => x.spec))].join(", "), s.servers.map((x) => x.pid).join(" "), ""]
         : ["", "", s ? s.reason : ""];
       if (p) process.stdout.write([d.pluginLaunchVersion(p) ?? "",
-        d.pluginSpecFloats(p) ?? "", p.specVariable ?? "", ...seen].join("|"));
+        d.pluginSpecFloats(p) ?? "", p.specVariable ?? "", ...seen,
+        d.pluginLaunchRoot(p) ?? ""].join("|"));
     ' "$ROOT" 2>/dev/null || true
   )"
-  IFS='|' read -r SC_PLUGIN_FIXED SC_PLUGIN_FLOATS SC_SPEC_VAR SC_SEEN_SPEC SC_SEEN_PIDS SC_SEEN_WHY <<EOF
+  IFS='|' read -r SC_PLUGIN_FIXED SC_PLUGIN_FLOATS SC_SPEC_VAR SC_SEEN_SPEC SC_SEEN_PIDS SC_SEEN_WHY SC_PLUGIN_ROOT <<EOF
 $SC_PLUGIN
 EOF
 fi
@@ -1461,7 +1465,14 @@ if [ -n "$SC_PLUGIN_FIXED" ]; then
     *", socraticode@$SC_PLUGIN_FIXED, "*)
       [ "$SC_SEEN_SPEC" = "socraticode@$SC_PLUGIN_FIXED" ] || SC_SEEN_BESIDE=1 ;;
   esac
-  if [ -n "$SC_SEEN_BESIDE" ]; then
+  # A path definition's launch is never among the npx-launched servers the
+  # process table is read for (#742), so a server seen beside one is not its
+  # launch: a second server, or the only one, from a definition this session
+  # started under and that has since changed (CR 3764).
+  if [ -n "${SC_PLUGIN_ROOT:-}" ] && [ -n "$SC_SEEN_SPEC" ]; then
+    warn "The session's claude launched socraticode by npx ('$SC_SEEN_SPEC', pids $SC_SEEN_PIDS), not the definition's path launch of socraticode $SC_PLUGIN_FIXED at $SC_PLUGIN_ROOT"
+    hint "If the definition changed after this session started, restart the session; if npx still launches one after that, it is a second server beside the definition's, and a standalone MCP entry is the usual source: claude mcp remove socraticode"
+  elif [ -n "$SC_SEEN_BESIDE" ]; then
     warn "The session's claude launched a second socraticode server beside the pinned socraticode@$SC_PLUGIN_FIXED ('$SC_SEEN_SPEC', pids $SC_SEEN_PIDS) — two builds writing one store"
     hint "A standalone MCP entry beside the plugin's is the usual source: claude mcp remove socraticode, then restart the session"
   elif [ -n "$SC_SEEN_SPEC" ] && [ "$SC_SEEN_SPEC" != "socraticode@$SC_PLUGIN_FIXED" ]; then
@@ -1479,7 +1490,11 @@ if [ -n "$SC_PLUGIN_FIXED" ]; then
       SC_SESSION_SIDE="$SC_PINNED_IN launches $SC_PLUGIN_FIXED (not observed: ${SC_SEEN_WHY:-the process table was not read})"
     fi
     warn "Launch pins disagree: the driver's pin is socraticode $SC_PIN_VER, $SC_SESSION_SIDE — two builds writing one store"
-    hint "Pin both to one version: $SPEC_NAME=socraticode@$SC_PIN_VER, or re-pin the driver with 'npm install --save-exact --prefix \"$SC_PIN_DIR\" socraticode@$SC_PLUGIN_FIXED'"
+    if [ -n "${SC_PLUGIN_ROOT:-}" ]; then
+      hint "Pin both to one version: re-pin the driver with 'npm install --save-exact --prefix \"$SC_PIN_DIR\" socraticode@$SC_PLUGIN_FIXED', or point the plugin's definition at a socraticode $SC_PIN_VER install"
+    else
+      hint "Pin both to one version: $SPEC_NAME=socraticode@$SC_PIN_VER, or re-pin the driver with 'npm install --save-exact --prefix \"$SC_PIN_DIR\" socraticode@$SC_PLUGIN_FIXED'"
+    fi
   elif [ -n "$SC_SEEN_SPEC" ]; then
     pass "Plugin session launched socraticode $SC_PLUGIN_FIXED — observed: its server (pid $SC_SEEN_PIDS) was launched as socraticode@$SC_PLUGIN_FIXED${SC_PIN_VER:+, matching the driver pin} — no launch installs"
   else
@@ -1493,10 +1508,12 @@ if [ -n "$SC_PLUGIN_FIXED" ]; then
   # 7.0.0 (npm 10) through 10.1 (npm 11). Its package.json is no witness: only
   # libnpmexec 10.1+ (npm 11.3+) records the spec there, and an npm 10 tree for
   # `@1.14.0` reads `"socraticode": "^1.14.0"`, as an `@latest` tree that
-  # resolved to it does (CR 10).
-  SC_NPX_DIR="${npm_config_cache:-$HOME/.npm}/_npx"
-  SC_NPX_KEY="$(node -e 'process.stdout.write(require("crypto").createHash("sha512").update(process.argv[1]).digest("hex").slice(0, 16))' \
-    "socraticode@$SC_PLUGIN_FIXED" 2>/dev/null || true)"
+  # resolved to it does (CR 10). A path definition runs its package where it
+  # sits, and no launch of it installs (#742).
+  SC_NPX_DIR="${npm_config_cache:-$HOME/.npm}/_npx" SC_NPX_KEY=""
+  [ -n "${SC_PLUGIN_ROOT:-}" ] \
+    || SC_NPX_KEY="$(node -e 'process.stdout.write(require("crypto").createHash("sha512").update(process.argv[1]).digest("hex").slice(0, 16))' \
+      "socraticode@$SC_PLUGIN_FIXED" 2>/dev/null || true)"
   if [ -n "$SC_NPX_KEY" ] && [ ! -f "$SC_NPX_DIR/$SC_NPX_KEY/node_modules/socraticode/package.json" ]; then
     warn "No npx cache tree under $SC_NPX_DIR holds socraticode@$SC_PLUGIN_FIXED, so the first session to launch it installs it — the install peak, once, at an unattended start"
     hint "Warm it now, capped where user systemd allows: systemd-run --user --scope -p MemoryHigh=1200M -p MemoryMax=1536M -p MemorySwapMax=0 choom -n 500 -- npm exec --yes --prefer-online --package=socraticode@$SC_PLUGIN_FIXED -- true (elsewhere, the npm exec alone)"
@@ -1532,7 +1549,8 @@ fi
 #
 # Two installs run the server, so both are read: the pin, and npx's cache
 # tree for the spec the session launches — which a session always runs from,
-# pinned or not, since SOCRATICODE_SPEC fixes its version, not its path. The
+# pinned or not, since SOCRATICODE_SPEC fixes its version, not its path — or,
+# for a path definition, the install its path sits in (#742). The
 # spec is the observed launch's, else the definition's (#332); its tree is
 # <cache>/_npx/<the spec's sha512, 16 hex digits>, the key npm 12 keeps too,
 # and a tree npx has not made is not read.
@@ -1561,10 +1579,13 @@ SC_NPM_SCRIPTS_MIN=11.20.0
 SC_TAB=$'\t'
 # The specs whose npx trees are read: the observed launch's, else the
 # definition's — labelled as not observed, as #332 labels every unobserved
-# launch. Nothing here runs npm: a host with nothing to read calls nothing.
+# launch. A path definition names no spec: its own install is read instead
+# (#742). Nothing here runs npm: a host with nothing to read calls nothing.
 SC_IS_OBS=""
 if [ -n "${SC_SEEN_SPEC:-}" ]; then
   SC_IS_SPECS="$SC_SEEN_SPEC" SC_IS_OBS=1
+elif [ -n "${SC_PLUGIN_ROOT:-}" ]; then
+  SC_IS_SPECS=""
 elif [ -n "${SC_PLUGIN_FIXED:-}" ]; then
   SC_IS_SPECS="socraticode@$SC_PLUGIN_FIXED"
 else
@@ -1572,6 +1593,7 @@ else
 fi
 SC_IS_ANY=""
 [ -z "$SC_PIN_VER" ] || SC_IS_ANY=1
+[ -z "${SC_PLUGIN_ROOT:-}" ] || SC_IS_ANY=1
 case "$SC_IS_SPECS" in socraticode* | *", socraticode"*) SC_IS_ANY=1 ;; esac
 
 # Reads one install and says what it found. $1 dir, $2 where, $3 what a
@@ -1660,8 +1682,8 @@ sc_install_scripts() {
     word="${rest%%"${SC_TAB}"*}"
     names="${rest#*"${SC_TAB}"}"
     case "$where" in
-      the\ pin*) warn "$n $word in $where have install scripts allowScripts has not reviewed — npm 12 blocks them; npm 11 runs them: $names" ;;
-      *) warn "$n $word in $where have install scripts allowScripts has not reviewed — npm 12 blocks them, and npx says nothing; npm 11 runs them: $names" ;;
+      npx*) warn "$n $word in $where have install scripts allowScripts has not reviewed — npm 12 blocks them, and npx says nothing; npm 11 runs them: $names" ;;
+      *) warn "$n $word in $where have install scripts allowScripts has not reviewed — npm 12 blocks them; npm 11 runs them: $names" ;;
     esac
     hint "Every one: npm install-scripts ls --prefix \"$dir\". The parsers and the file watcher load prebuilds where the platform has one; without one, a blocked script loses that parser or the watcher with no error (references/host-memory.md)"
     hint "Confirm they load (references/host-memory.md has the check), then record the review: npm install-scripts deny --all --prefix \"$dir\". $record Don't approve: that runs node-gyp builds"
@@ -1739,6 +1761,55 @@ if [ -n "$SC_IS_ANY" ] && command -v npm >/dev/null 2>&1; then
 $SC_IS_TREES
 EOF
         fi
+        # A path definition's install (#742). Measured on npm 11.21.3 and
+        # 12.2.3, ls reads what is under node_modules, lockfile or not — but a
+        # package inside a project's node_modules has its dependencies hoisted
+        # beside it, and ls at its own root lists none: the project is the
+        # install then. A global's lib/ is no project (no package.json), and
+        # npm -g nests a package's dependencies under it.
+        if [ -n "${SC_PLUGIN_ROOT:-}" ]; then
+          SC_IS_RD="$SC_PLUGIN_ROOT" SC_IS_UP=""
+          SC_IS_W="the definition's install (socraticode $SC_PLUGIN_FIXED at $SC_PLUGIN_ROOT; launched by path)"
+          case "$SC_PLUGIN_ROOT" in
+            */node_modules/socraticode)
+              SC_IS_UP="${SC_PLUGIN_ROOT%/node_modules/socraticode}"
+              [ ! -f "$SC_IS_UP/package.json" ] || SC_IS_RD="$SC_IS_UP"
+              ;;
+          esac
+          # Already queued — the pin, or the observed launch's npx tree — under
+          # any spelling (a trailing slash, a symlink) is one read (CR 3766).
+          SC_IS_RDP="$(cd "$SC_IS_RD" 2>/dev/null && pwd -P || printf '%s' "$SC_IS_RD")"
+          SC_IS_DUP=""
+          while IFS="$SC_TAB" read -r _ SC_IS_TD _; do
+            [ -n "$SC_IS_TD" ] || continue
+            [ "$(cd "$SC_IS_TD" 2>/dev/null && pwd -P || printf '%s' "$SC_IS_TD")" != "$SC_IS_RDP" ] \
+              || SC_IS_DUP=1
+          done <<EOF
+$SC_IS_TARGETS
+EOF
+          if [ -n "$SC_IS_DUP" ]; then
+            :
+          elif [ ! -d "$SC_IS_RD/node_modules" ] && [ -n "$SC_IS_UP" ] \
+            && [ -d "$SC_IS_UP/node_modules" ]; then
+            # Deliberately not read: a node_modules with no project around it
+            # is a global's lib/, every package installed there (CR 3767).
+            SC_IS_TARGETS="${SC_IS_TARGETS:+$SC_IS_TARGETS
+}noproject${SC_TAB}$SC_IS_UP${SC_TAB}$SC_IS_W${SC_TAB}"
+          elif [ ! -d "$SC_IS_RD/node_modules" ]; then
+            SC_IS_TARGETS="${SC_IS_TARGETS:+$SC_IS_TARGETS
+}noinstall${SC_TAB}$SC_PLUGIN_ROOT${SC_TAB}$SC_IS_W${SC_TAB}"
+          else
+            # Measured: deny at a package's own root writes into its own
+            # package.json, which the package's next update replaces.
+            if [ "$SC_IS_RD" = "$SC_PLUGIN_ROOT" ]; then
+              SC_IS_REC="It writes them into the package's own package.json, which its next update replaces: check and record again after each update."
+            else
+              SC_IS_REC="It records them by name in that project's package.json, so it covers later versions too: re-run the load check after every update."
+            fi
+            SC_IS_TARGETS="${SC_IS_TARGETS:+$SC_IS_TARGETS
+}read${SC_TAB}$SC_IS_RD${SC_TAB}$SC_IS_W${SC_TAB}$SC_IS_REC"
+          fi
+        fi
         # On fd 3: npm is never handed the list on its stdin.
         while IFS="$SC_TAB" read -r SC_IS_KIND SC_IS_D SC_IS_W SC_IS_R <&3; do
           case "$SC_IS_KIND" in
@@ -1746,6 +1817,14 @@ EOF
             missing)
               warn "Install scripts in $SC_IS_W not measured — the session launched it, but no tree is at $SC_IS_D"
               hint "npm's cache here is $SC_IS_CACHE ('npm config get cache'); a session started with another npm_config_cache has its tree there: npm install-scripts ls --prefix <that cache>/_npx/<tree>"
+              ;;
+            noproject)
+              warn "Install scripts in ${SC_IS_W%% (*} not measured — its dependencies sit in $SC_IS_D/node_modules, and $SC_IS_D has no package.json, so it was not read"
+              hint "Run it by hand: npm install-scripts ls --prefix \"$SC_IS_D\" — it lists every package installed there, not only socraticode's"
+              ;;
+            noinstall)
+              warn "Install scripts in ${SC_IS_W%% (*} not measured — no node_modules at $SC_IS_D, or in a project around it, for npm to read"
+              hint "Confirm the parsers and the file watcher load where it runs (references/host-memory.md has the check)"
               ;;
           esac
         done 3<<EOF

@@ -215,6 +215,7 @@ def _report(
         "SC_SEEN_SPEC": "",
         "SC_SEEN_PIDS": "",
         "SC_SEEN_WHY": "outside a Claude Code session",
+        "SC_PLUGIN_ROOT": "",
     }
     state = {**defaults, **variables}
     if warmed is None:
@@ -323,6 +324,140 @@ class TestPreflightReportsBothPins:
         )
         assert "does not carry it" in lines[0], lines
         assert "Restart" in lines[1], lines
+
+
+FIELDS = (
+    "SC_PLUGIN_FIXED",
+    "SC_PLUGIN_FLOATS",
+    "SC_SPEC_VAR",
+    "SC_SEEN_SPEC",
+    "SC_SEEN_PIDS",
+    "SC_SEEN_WHY",
+    "SC_PLUGIN_ROOT",
+)
+
+
+def _path_plugin(tmp_path: Path, entry: Path) -> Path:
+    """A config dir whose live manifest launches `entry` by interpreter and
+    path, as a hand-edited or vendored definition can (#305, #742)."""
+    config = tmp_path / "claude"
+    version = config / "plugins" / "cache" / "socraticode" / "socraticode" / "1.14.0"
+    (version / ".claude-plugin").mkdir(parents=True)
+    (version / ".claude-plugin" / "plugin.json").write_text(
+        json.dumps({"version": "1.14.0", "mcpServers": "./.claude-plugin/mcp.json"})
+    )
+    (version / ".claude-plugin" / "mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "socraticode": {
+                        "command": shutil.which("node") or "node",
+                        "args": [str(entry)],
+                    }
+                }
+            }
+        )
+    )
+    return config
+
+
+def _package(at: Path, version: str = "1.16.2") -> Path:
+    """A socraticode package root at `at`, with its entry file."""
+    (at / "dist").mkdir(parents=True)
+    (at / "dist" / "index.js").write_text("")
+    (at / "package.json").write_text(
+        json.dumps({"name": "socraticode", "version": version})
+    )
+    return at
+
+
+def _launch(tmp_path: Path, config: Path, spec: str | None = None) -> dict:
+    """Every field plugin-launch sets, outside a session, one per line."""
+    program = (
+        "set -euo pipefail\n"
+        + _helpers()
+        + '\nresolve() { R_VAL="${!1:-}" R_SRC="the environment"; }\n'
+        + f"ROOT={json.dumps(str(tmp_path))}\n"
+        + f"SC_DRIVER_PATH={json.dumps(str(DRIVER))}\n"
+        + _block("plugin-launch")
+        + "".join(f'printf "%s\\n" "${k}"\n' for k in FIELDS)
+    )
+    env = {"CLAUDE_CONFIG_DIR": str(config)}
+    if spec is not None:
+        env["SOCRATICODE_SPEC"] = spec
+    lines = _run(program, env).stdout.split("\n")
+    assert len(lines) == len(FIELDS) + 1 and lines[-1] == "", lines
+    return dict(zip(FIELDS, lines, strict=False))
+
+
+PATH_DEF = {"SC_PLUGIN_FIXED": "1.16.2", "SC_PLUGIN_ROOT": "/opt/sc/socraticode"}
+
+
+@requires_node
+class TestAPathDefinitionIsNotAnNpxSpec:
+    """#742: SC_PLUGIN_FIXED is set for an interpreter-and-path definition
+    too, whose version is its package's own. plugin-launch says which shape
+    it is, in a last field, and launch-pins stops reading it as npx's."""
+
+    def test_plugin_launch_names_a_path_definitions_root_last(
+        self, tmp_path: Path
+    ) -> None:
+        pkg = _package(tmp_path / "opt" / "socraticode")
+        got = _launch(tmp_path, _path_plugin(tmp_path, pkg / "dist" / "index.js"))
+        assert got["SC_PLUGIN_ROOT"] == str(pkg), got
+        assert got["SC_PLUGIN_FIXED"] == "1.16.2" and got["SC_PLUGIN_FLOATS"] == "", got
+        assert got["SC_SEEN_WHY"] == "outside a Claude Code session", (
+            f"the new field goes last: every earlier read keeps its place\n{got}"
+        )
+
+    def test_an_npx_definitions_empty_root_still_splits(self, tmp_path: Path) -> None:
+        got = _launch(tmp_path, _plugin_tree(tmp_path, LIVE), "socraticode@1.14.0")
+        assert got["SC_PLUGIN_ROOT"] == "", got
+        assert got["SC_PLUGIN_FIXED"] == "1.14.0", got
+        assert got["SC_SEEN_WHY"] == "outside a Claude Code session", got
+
+    def test_no_npx_tree_is_not_a_cold_start(self) -> None:
+        """#332's warning is about npx installing at launch; a path launch
+        installs nothing, so its absent tree says nothing."""
+        lines = _report(warmed=(), **PATH_DEF)
+        assert not any("npx cache tree" in ln for ln in lines), lines
+        assert not any("npm exec" in ln for ln in lines), lines
+
+    @pytest.mark.parametrize("seen", ["socraticode@latest", "socraticode@1.16.2"])
+    def test_an_observed_npx_server_is_not_the_definitions(self, seen: str) -> None:
+        """The process table lists only npx-launched servers, so beside a path
+        definition none it shows is the definition's launch — whatever
+        version it is. It is a second server, or the only one, from a
+        definition the session started under (CR 3764): restart first."""
+        lines = _report(SC_SEEN_SPEC=seen, SC_SEEN_PIDS="4242", **PATH_DEF)
+        assert f"'{seen}'" in lines[0] and "4242" in lines[0], lines
+        assert "not the definition's path launch" in lines[0], lines
+        assert "/opt/sc/socraticode" in lines[0], (
+            f"the definition is named by where it runs (CR 3765): {lines[0]}"
+        )
+        assert "the pinned socraticode@" not in lines[0], (
+            f"a path package's version is no npx spec (#742): {lines[0]}"
+        )
+        assert "two builds" not in lines[0], (
+            f"the server seen may be the only one (CR 3764): {lines[0]}"
+        )
+        hint = lines[1]
+        assert hint.index("restart the session") < hint.index(
+            "claude mcp remove socraticode"
+        ), hint
+        assert not any("✓" in ln for ln in lines), lines
+        assert not any("SOCRATICODE_SPEC=" in ln for ln in lines), (
+            f"no spec variable reaches a path launch: {lines}"
+        )
+
+    def test_a_disagreeing_driver_pin_is_not_told_to_set_the_spec(self) -> None:
+        lines = _report(SC_PIN_VER="1.15.0", **PATH_DEF)
+        assert "disagree" in lines[0], lines
+        assert "SOCRATICODE_SPEC=" not in lines[1], lines
+        assert "socraticode@1.16.2" in lines[1], (
+            f"re-pinning the driver to the definition's version is the one "
+            f"remedy here: {lines}"
+        )
 
 
 class TestTheDocsNoLongerSayItCannotBeDone:

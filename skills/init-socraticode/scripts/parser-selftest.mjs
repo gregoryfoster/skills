@@ -40,7 +40,7 @@ import {
   compareVersions,
   versionGap, pluginSpecFloats, pinDriftFinding, SEVERITY,
   pinVersion, launchFromPin, resolveServerLaunch,
-  pluginServerFromVersionDir, expandVars, launchFromPluginConfig, specVariableOf, pluginLaunchVersion,
+  pluginServerFromVersionDir, expandVars, launchFromPluginConfig, specVariableOf, pluginLaunchVersion, pluginLaunchRoot,
   GRAPH_YIELD_MIN_EDGES_PER_NODE, GRAPH_YIELD_MIN_NODES,
   GRAPH_UNRESOLVED_WARN_PCT,
   parseContextArtifacts, parseIndexedAt,
@@ -750,6 +750,24 @@ try {
   eq('a range floats', floatsWith(['-y', 'socraticode@^1.13.0']), 'socraticode@^1.13.0');
   eq('an exact version does not', floatsWith(['-y', 'socraticode@1.14.0']), null);
   eq('a recorded path does not', floatsWith(['/opt/socraticode/dist/index.js'], '/usr/bin/node'), null);
+
+  // #742: a path definition's root is what preflight reads its install
+  // scripts at; an npx definition has none, so its version is a spec's.
+  {
+    const d = mkdtempSync(join(tmpdir(), 'sc-root-'));
+    const pkg = join(d, 'node_modules', 'socraticode');
+    mkdirSync(join(pkg, 'dist'), { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: 'socraticode', version: '1.16.2' }));
+    const byPath = { command: '/usr/bin/node', args: [join(pkg, 'dist', 'index.js')] };
+    try {
+      eq('a path definition names its package root', pluginLaunchRoot(byPath), pkg);
+      eq('…and fixes the version beside it', pluginLaunchVersion(byPath), '1.16.2');
+      eq('an npx definition has no root', pluginLaunchRoot({ command: 'npx', args: ['-y', 'socraticode@1.16.2'] }), null);
+      eq('…nor does a path with no socraticode above it', pluginLaunchRoot({ command: '/usr/bin/node', args: [join(d, 'x.js')] }), null);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  }
 
   // #327: the session CAN be pinned. Upstream 0c33776 made Claude Code's
   // manifest `.claude-plugin/mcp.json`, whose spec is a variable, and left both

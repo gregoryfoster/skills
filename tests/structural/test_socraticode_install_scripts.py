@@ -710,6 +710,181 @@ class TestTheSessionsNpxTreeIsReadToo:
         ), lines
 
 
+def _path_package(at: Path, *, deps: bool, listing: str | None = None) -> Path:
+    """A socraticode package root a path definition launches (#742).
+    `deps` gives it a node_modules of its own, as a global install's root
+    has; `listing` is what the fake npm answers for a read at the root."""
+    at.mkdir(parents=True)
+    (at / "package.json").write_text(
+        json.dumps({"name": "socraticode", "version": "1.16.2"})
+    )
+    if deps:
+        (at / "node_modules").mkdir()
+    if listing is not None:
+        (at / ".fake-ls.json").write_text(listing)
+    return at
+
+
+def _project(at: Path, listing: str | None = None) -> Path:
+    """A project with socraticode installed in it, deps hoisted beside it:
+    measured, `ls` at the package's own root lists none of them (#742)."""
+    at.mkdir(parents=True, exist_ok=True)
+    (at / "package.json").write_text(
+        json.dumps({"dependencies": {"socraticode": "1.16.2"}})
+    )
+    _path_package(at / "node_modules" / "socraticode", deps=False)
+    if listing is not None:
+        (at / ".fake-ls.json").write_text(listing)
+    return at
+
+
+@requires_node
+class TestAPathDefinitionsInstallIsRead:
+    """#742: a path definition's SC_PLUGIN_FIXED is its package's version,
+    not an npx spec. The install it runs is read where it sits — the
+    project around it when it sits in one, else its own root — and an
+    unrelated npx tree for the same version is not."""
+
+    def test_the_project_around_it_is_read_not_an_npx_tree(
+        self, tmp_path: Path
+    ) -> None:
+        proj = _project(tmp_path / "srv", listing=_listing(PENDING))
+        _npx_tree(tmp_path, "socraticode@1.16.2", listing=_listing(PENDING))
+        binv = _fake_npm(tmp_path, "11.21.3")
+        lines, log = _run(
+            tmp_path,
+            binv,
+            pin_ver="",
+            session={
+                "SC_PLUGIN_FIXED": "1.16.2",
+                "SC_PLUGIN_ROOT": str(proj / "node_modules" / "socraticode"),
+            },
+        )
+        assert _reads(log) == [str(proj)], log
+        (w,) = _warnings(lines)
+        assert "18 packages in the definition's install" in w, w
+        assert "npx" not in w, f"nobody installed this through npx: {w}"
+        assert "npm 12 blocks them; npm 11 runs them" in w, w
+
+    def test_a_global_installs_root_is_read(self, tmp_path: Path) -> None:
+        """npm -g nests a package's dependencies under it, and the global
+        lib/ has no package.json: the root is the install."""
+        root = _path_package(
+            tmp_path / "g" / "lib" / "node_modules" / "socraticode",
+            deps=True,
+            listing=_listing(PENDING),
+        )
+        binv = _fake_npm(tmp_path, "12.2.3")
+        lines, log = _run(
+            tmp_path,
+            binv,
+            pin_ver="",
+            session={"SC_PLUGIN_FIXED": "1.16.2", "SC_PLUGIN_ROOT": str(root)},
+        )
+        assert _reads(log) == [str(root)], log
+        hints = "\n".join(ln for ln in lines if "→" in ln)
+        assert f'npm install-scripts deny --all --prefix "{root}"' in hints, hints
+        assert "own package.json" in hints and "update" in hints, (
+            f"measured: deny writes into the package's own package.json, which "
+            f"its next update replaces — {hints}"
+        )
+        assert "new version" not in hints, hints
+
+    def test_no_node_modules_anywhere_is_said_not_read(self, tmp_path: Path) -> None:
+        """Measured: ls there lists 0 — silence that would read as reviewed."""
+        root = _path_package(tmp_path / "checkout", deps=False)
+        binv = _fake_npm(tmp_path, "11.21.3", _listing([]))
+        lines, log = _run(
+            tmp_path,
+            binv,
+            pin_ver="",
+            session={"SC_PLUGIN_FIXED": "1.16.2", "SC_PLUGIN_ROOT": str(root)},
+        )
+        assert _reads(log) == [], log
+        (w,) = _warnings(lines)
+        assert "not measured" in w and str(root) in w, w
+        assert any("→" in ln and "load" in ln for ln in lines), lines
+
+    def test_a_definition_inside_the_pin_is_one_read(self, tmp_path: Path) -> None:
+        pin = _project(tmp_path / "pin")
+        binv = _fake_npm(tmp_path, "11.21.3", _listing(PENDING))
+        lines, log = _run(
+            tmp_path,
+            binv,
+            session={
+                "SC_PLUGIN_FIXED": "1.16.2",
+                "SC_PLUGIN_ROOT": str(pin / "node_modules" / "socraticode"),
+            },
+        )
+        assert _reads(log) == [str(pin)], log
+        (w,) = _warnings(lines)
+        assert "in the pin" in w, w
+
+    @pytest.mark.parametrize("spelling", ["slash", "symlink"])
+    def test_the_pin_spelled_another_way_is_still_one_read(
+        self, tmp_path: Path, spelling: str
+    ) -> None:
+        """CR 3766: SOCRATICODE_PIN_DIR is as the user wrote it, the root as
+        node found it; one directory is one read."""
+        pin = _project(tmp_path / "pin")
+        root = pin / "node_modules" / "socraticode"
+        session = {"SC_PLUGIN_FIXED": "1.16.2", "SC_PLUGIN_ROOT": str(root)}
+        if spelling == "slash":
+            session["SC_PIN_DIR"] = f"{pin}/"
+        else:
+            (tmp_path / "link").symlink_to(pin)
+            session["SC_PLUGIN_ROOT"] = str(
+                tmp_path / "link" / "node_modules" / "socraticode"
+            )
+        binv = _fake_npm(tmp_path, "11.21.3", _listing(PENDING))
+        lines, log = _run(tmp_path, binv, session=session)
+        assert len(_reads(log)) == 1, log
+        (w,) = _warnings(lines)
+        assert "in the pin" in w, w
+
+    def test_a_node_modules_with_no_project_is_said_with_its_command(
+        self, tmp_path: Path
+    ) -> None:
+        """CR 3767: dependencies hoisted into a node_modules no project owns
+        (a global's lib/) are not read — that would list every package
+        there — and the line says so, with the command to read it by hand."""
+        lib = tmp_path / "g" / "lib"
+        root = _path_package(lib / "node_modules" / "socraticode", deps=False)
+        binv = _fake_npm(tmp_path, "11.21.3", _listing(PENDING))
+        lines, log = _run(
+            tmp_path,
+            binv,
+            pin_ver="",
+            session={"SC_PLUGIN_FIXED": "1.16.2", "SC_PLUGIN_ROOT": str(root)},
+        )
+        assert _reads(log) == [], log
+        (w,) = _warnings(lines)
+        assert "not measured" in w and "no package.json" in w, w
+        assert f"{lib}/node_modules" in w, w
+        assert any(
+            "→" in ln and f'npm install-scripts ls --prefix "{lib}"' in ln
+            for ln in lines
+        ), lines
+
+    def test_an_observed_npx_server_beside_it_is_read_too(self, tmp_path: Path) -> None:
+        """A second server, but a running one: its tree is read as before,
+        and the definition's install as well."""
+        proj = _project(tmp_path / "srv", listing=_listing(PENDING))
+        seen = _npx_tree(tmp_path, "socraticode@latest", listing=_listing(PENDING))
+        binv = _fake_npm(tmp_path, "11.21.3")
+        _, log = _run(
+            tmp_path,
+            binv,
+            pin_ver="",
+            session={
+                "SC_SEEN_SPEC": "socraticode@latest",
+                "SC_PLUGIN_FIXED": "1.16.2",
+                "SC_PLUGIN_ROOT": str(proj / "node_modules" / "socraticode"),
+            },
+        )
+        assert _reads(log) == [str(seen), str(proj)], log
+
+
 class TestTheDocSaysIt:
     def test_host_memory_names_the_default_and_the_review(self) -> None:
         doc = HOST_MEMORY.read_text()
