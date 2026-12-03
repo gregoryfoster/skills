@@ -28,6 +28,7 @@ Record each in the design note; every one changes what the hooks or the units sa
 - No schema check, where `/ready` can't be added unauthenticated.
 - The old main-checkout guard, which is **deleted, not ported**.
 - **No start limit** on a long-running unit: `StartLimitIntervalSec=300` and `StartLimitBurst=10` in `[Unit]` (systemd ignores them in `[Service]`), or a crash loop restarts forever ([#644](https://github.com/gregoryfoster/skills/issues/644)).
+- **`python` started through the link** (`/srv/<repo>/live/.venv/bin/python -m …`). Python takes `sys.prefix` from that path, so a process still draining after the switch imports the next release's packages. Start it as `assets/units/` do, `/bin/sh -c 'exec "$$(pwd -P)"/.venv/bin/python -m …'` with a `SyslogIdentifier=`, or through a venv entry point, whose shebang names the release ([#649](https://github.com/gregoryfoster/skills/issues/649)).
 - **The oldest deployable commit.** A commit from before the move has no release shape and can never be a rollback target. Name it in the design note (observo's rollback drill went forward, back, forward on its first two releases).
 
 ## 4. The design note

@@ -19,8 +19,15 @@ Group=<PROJECT>
 WorkingDirectory=/srv/<PROJECT>/live
 # Settings only; secrets come through LoadCredential= (/etc/<PROJECT>/credentials/).
 EnvironmentFile=/etc/<PROJECT>/<PROJECT>.env
-# The release's own venv: no unit runs uv, so no start syncs anything.
-ExecStart=/srv/<PROJECT>/live/.venv/bin/<EXEC_START>
+# The release's own venv: no unit runs uv, so no start syncs anything. Exec'd
+# by the path WorkingDirectory= resolved, never through live: Python takes
+# sys.prefix from the path it was started by, so a process draining after the
+# switch would import the next release's packages (#649). exec keeps it the
+# main PID; systemd hands the shell $$ as $.
+ExecStart=/bin/sh -c 'exec "$$(pwd -P)"/.venv/bin/<EXEC_START>'
+# Through sh, systemd would name its journal lines "sh"; %N is the unit's own
+# name, so a -dev copy's lines say so.
+SyslogIdentifier=%N
 # The build id where an OnFailure= handler can read it.
 RuntimeDirectory=<PROJECT>
 RuntimeDirectoryPreserve=yes

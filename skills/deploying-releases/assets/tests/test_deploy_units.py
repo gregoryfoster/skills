@@ -9,6 +9,10 @@ PROJECT, UNITS_DIR, SERVICE_DIR and HOST_CONFIGS from scripts/deploy_hooks.sh.
   target, and a -dev name says dev.
 - An @ template runs on a target, or on releases/%i, the release its instance
   names (<project>-migrate@<sha12>), and then nothing from another tree.
+- No service starts python through live or dev: Python takes sys.prefix from
+  that path, so a process draining after the switch imports the next
+  release's packages (#649). A venv entry point is safe: its shebang names
+  the release.
 - Every file under UNITS_DIR is a unit or a listed host config.
 - Every long-running service caps its restarts in [Unit], the only section
   systemd reads the cap from: a crash loop ends failed, not flapping (#644).
@@ -148,6 +152,17 @@ def test_a_template_runs_a_target_or_the_release_its_instance_names(path):
             assert used.startswith(f"{release}/"), (
                 f"{path.name} runs {used}, not the release its instance names"
             )
+
+
+@pytest.mark.parametrize("path", services(), ids=lambda p: p.name)
+def test_no_service_starts_python_through_a_target(path):
+    target = rf"{re.escape(ROOT)}/(live|dev)"
+    through = re.compile(rf"{target}/\.venv/bin/python[\d.]*(?![\w-])")
+    for line in directive(path, "ExecStart"):
+        assert not through.search(line), (
+            f"{path.name} starts python through its target's link: {line}. Start "
+            """/bin/sh -c 'exec "$$(pwd -P)"/.venv/bin/python ...' (#649)"""
+        )
 
 
 def test_every_file_under_units_dir_is_a_unit_or_a_host_config():

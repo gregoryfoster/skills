@@ -123,7 +123,8 @@ def test_no_placeholder_survives_rendering(repo):
 def test_the_units_render_onto_the_release_not_the_checkout(repo):
     api = (repo / "deploy" / "acme-api.service").read_text()
     assert "WorkingDirectory=/srv/acme/live" in api
-    assert "ExecStart=/srv/acme/live/.venv/bin/uvicorn" in api
+    assert 'ExecStart=/bin/sh -c \'exec "$$(pwd -P)"/.venv/bin/uvicorn ' in api
+    assert "SyslogIdentifier=%N" in api
     assert "User=acme" in api
 
 
