@@ -85,9 +85,11 @@ pre_switch_check() { # <target>
   :
 }
 
-# Before the switch, per target: idempotent, expand-only, and skipping a
-# database that is ahead (a rollback). When the deploy user can't read the DSN,
-# through $PROJECT-migrate@.service (deploying-releases' units/migrate@.tmpl),
+# Before the switch, per target, on every deploy: idempotent, expand-only. A
+# schema migration skips a database that is ahead (a rollback); host state the
+# release needs before it starts, such as a pinned runtime, goes here too. A
+# migration whose DSN the deploy user can't read runs through
+# $PROJECT-migrate@.service (deploying-releases' units/migrate@.tmpl),
 # installed from the release first, as units install after this hook.
 # `systemctl start` waits for the oneshot, and fails when it fails.
 #   u="$PROJECT-migrate@.service"
