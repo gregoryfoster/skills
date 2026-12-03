@@ -438,7 +438,7 @@ KNOB_PRIMARY=""
 # exit 0, where later git refuses.
 resolve_primary() {
   local dir=$1 dirs wt block entry gd ver
-  local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$dir")
+  local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$dir")
   RP_TREE="" RP_BARE=0 RP_ERR="" RP_REASON=""
   dirs=$("${g[@]}" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null) || dirs=""
   if [ -n "$dirs" ] && [ "${dirs%%$'\n'*}" = "${dirs#*$'\n'}" ] &&
@@ -597,9 +597,9 @@ fi
 # and runs direct too. ls-files catches the untracked file, which diff
 # against HEAD does not show; the diff catches the rest.
 knob_tracked() {
-  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$KNOB_PRIMARY" ls-files --error-unmatch \
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$KNOB_PRIMARY" ls-files --error-unmatch \
     -- .skills/merge_mode >/dev/null 2>&1 \
-    && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$KNOB_PRIMARY" diff --quiet HEAD \
+    && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$KNOB_PRIMARY" diff --quiet HEAD \
       -- .skills/merge_mode >/dev/null 2>&1
 }
 
@@ -766,8 +766,9 @@ has_attr() {
   ' "$ATTR_FILE"
 }
 
-# `env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR` is load-bearing, and it is
-# the only reason this is a function rather than two inline `git config` calls.
+# `env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE` is
+# load-bearing, and it is the only reason this is a function rather than two
+# inline `git config` calls.
 #
 # This is the first thing in this script that WRITES anything outside the
 # working tree, so it is the first that can escape the repo it was pointed at.
@@ -780,9 +781,10 @@ has_attr() {
 # set merge.ours.driver in this repo's real config from a temp-directory
 # fixture. Stripping them makes -C authoritative, and a directory that is not
 # a repo then fails loudly instead of writing somewhere else (#189, #192). An
-# inherited GIT_COMMON_DIR moves the shared config the same way (#612).
+# inherited GIT_COMMON_DIR moves the shared config the same way (#612), and a
+# hook's GIT_INDEX_FILE answers knob_tracked from the wrong index (#740).
 git_config() {
-  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$ROOT" config "$@"
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$ROOT" config "$@"
 }
 
 # Whatever the named driver currently resolves to in this repo, empty if

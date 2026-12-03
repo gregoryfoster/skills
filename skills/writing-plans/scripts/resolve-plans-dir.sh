@@ -42,7 +42,7 @@ fi
 # submodule `git -C "$CANDIDATE"` answered for this checkout and put the plans
 # directory inside .git. Why, beside the twin in resolve-worktree-root.sh.
 here_git() {
-  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git "$@"
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git "$@"
 }
 
 PROJECT_ROOT=$(here_git rev-parse --show-toplevel) || {

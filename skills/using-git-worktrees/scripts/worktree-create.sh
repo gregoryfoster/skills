@@ -129,7 +129,7 @@ cd "$PROJECT_ROOT"
 # itself, so the primary's ignore check was skipped. merge-mode.sh holds the
 # same rule. Each call answers for the checkout it names (docs/STYLE.md, #189).
 here_git() {
-  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git "$@"
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git "$@"
 }
 
 # >>> resolve_primary: one body in nine readers (#612), held byte-identical
@@ -157,7 +157,7 @@ here_git() {
 # exit 0, where later git refuses.
 resolve_primary() {
   local dir=$1 dirs wt block entry gd ver
-  local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR git -C "$dir")
+  local -a g=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$dir")
   RP_TREE="" RP_BARE=0 RP_ERR="" RP_REASON=""
   dirs=$("${g[@]}" rev-parse --path-format=absolute --git-dir --git-common-dir 2>/dev/null) || dirs=""
   if [ -n "$dirs" ] && [ "${dirs%%$'\n'*}" = "${dirs#*$'\n'}" ] &&
