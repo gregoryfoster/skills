@@ -187,9 +187,46 @@ ensure_once() {
   fi
 }
 
-# What the installed wrapper needs from pyproject.toml, named on every path that
-# leaves the pair in place, so a re-run that changes nothing still says it.
+# Whether pyproject.toml's ruff excludes <path>, from an exclude or
+# extend-exclude list and nowhere else: another table naming the path (a
+# coverage omit) excludes nothing. Read with tomllib where python3 has it;
+# otherwise a line scan of each exclude array, single- or multi-line, which
+# does not check the array is under [tool.ruff].
+ruff_excludes() { # <path>
+  local rc=0
+  python3 - "$REPO/pyproject.toml" "$1" 2>/dev/null <<'PY' || rc=$?
+import sys
+
+try:  # 2, the line scan's turn: no tomllib (before 3.11), or no TOML it can read
+    import tomllib
+
+    with open(sys.argv[1], "rb") as f:
+        ruff = tomllib.load(f).get("tool", {}).get("ruff", {})
+    listed = [*ruff.get("exclude", []), *ruff.get("extend-exclude", [])]
+    found = any(str(p).removeprefix("./") == sys.argv[2] for p in listed)
+except Exception:
+    sys.exit(2)
+sys.exit(0 if found else 1)
+PY
+  ((rc != 0 && rc != 1)) || return "$rc"
+  awk -v p="$1" -v q="'" '
+    /^[[:space:]]*(extend-)?exclude[[:space:]]*=/ { inside = 1 }
+    inside && (index($0, "\"" p "\"") || index($0, q p q)) { found = 1 }
+    inside && /\]/ { inside = 0 }
+    END { exit !found }' "$REPO/pyproject.toml" 2>/dev/null
+}
+
+# What the installed copy needs from pyproject.toml, named on every path that
+# leaves it in place, so a re-run that changes nothing still says it.
 warn_setup() {
+  if ((HARNESS)); then
+    if grep -q '^\[tool\.ruff\]' "$REPO/pyproject.toml" 2>/dev/null &&
+      ! ruff_excludes tests/deploy/deploy_harness.py; then
+      echo "install.sh: a ruff --fix or format pass would edit the installed harness:" \
+        "add \"tests/deploy/deploy_harness.py\" to [tool.ruff] extend-exclude" >&2
+    fi
+    return 0
+  fi
   ((CO_PYPI)) || return 0
   if ! grep -Eq '^co-pypi *=' "$REPO/pyproject.toml" 2>/dev/null; then
     echo "install.sh: the wrapper runs pyproject.toml's co-pypi dependency group, which is missing:" \

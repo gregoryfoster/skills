@@ -206,6 +206,80 @@ class TestCheck:
         assert after == before, "--check writes nothing"
 
 
+RUFF_WARNING = 'add "tests/deploy/deploy_harness.py" to [tool.ruff] extend-exclude'
+
+
+class TestTheRuffWarning:
+    """CR 3720: a consumer's ruff would rewrite the installed harness unless excluded.
+    Only an exclude or extend-exclude list counts (CR 3717): another table naming
+    the path excludes nothing. Each case runs both ways: tomllib, and the line
+    scan install.sh falls back to with no python3 that has it."""
+
+    @pytest.fixture(params=["tomllib", "line-scan"])
+    def run(self, request, repo, tmp_path):
+        env = clean_env()
+        if request.param == "line-scan":
+            shadow = tmp_path / "no-python"
+            shadow.mkdir()
+            (shadow / "python3").write_text("#!/bin/sh\nexit 127\n")
+            (shadow / "python3").chmod(0o755)
+            env["PATH"] = f"{shadow}:{env['PATH']}"
+
+        def run(pyproject: str | None) -> subprocess.CompletedProcess:
+            if pyproject is not None:
+                (repo / "pyproject.toml").write_text(pyproject)
+            return subprocess.run(
+                ["bash", str(INSTALL), "--repo", str(repo), "--harness"],
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=60,
+            )
+
+        return run
+
+    @pytest.mark.parametrize(
+        ("pyproject", "warned"),
+        [
+            pytest.param(None, False, id="no-pyproject"),
+            pytest.param('[project]\nname = "a"\n', False, id="no-ruff"),
+            pytest.param("[tool.ruff]\nline-length = 100\n", True, id="not-excluded"),
+            pytest.param(
+                '[tool.ruff]\nextend-exclude = ["tests/deploy/deploy_harness.py"]\n',
+                False,
+                id="extend-exclude",
+            ),
+            pytest.param(
+                "[tool.ruff]\nexclude = ['tests/deploy/deploy_harness.py']\n",
+                False,
+                id="exclude-single-quoted",
+            ),
+            pytest.param(
+                '[tool.ruff]\nextend-exclude = [\n  "scripts/co_pypi_token.py",\n'
+                '  "tests/deploy/deploy_harness.py",\n]\n',
+                False,
+                id="multi-line-array",
+            ),
+            pytest.param(
+                "[tool.ruff]\nline-length = 100\n\n[tool.coverage.run]\n"
+                'omit = ["tests/deploy/deploy_harness.py"]\n',
+                True,
+                id="named-by-another-table",
+            ),
+        ],
+    )
+    def test_named_until_ruff_excludes_it(self, run, pyproject, warned):
+        result = run(pyproject)
+        assert result.returncode == 0, result.stderr
+        assert (RUFF_WARNING in result.stderr) == warned, result.stderr
+
+    def test_a_rerun_that_changes_nothing_still_names_it(self, run):
+        run("[tool.ruff]\n")
+        result = run(None)
+        assert result.stdout.startswith("current\t")
+        assert RUFF_WARNING in result.stderr
+
+
 def test_the_harness_skips_loudly_off_linux_and_fails_when_required(
     monkeypatch, tmp_path
 ):
