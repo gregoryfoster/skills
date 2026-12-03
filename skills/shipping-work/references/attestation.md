@@ -76,13 +76,15 @@ exists to rule out.
   2. `check` the key. Exit 0 is a hit: skip the script's own checks, and
      still `exec` the stock gate, which has its own stamp.
   3. Run them.
-  4. Key again, and `write` only if the key is unchanged.
+  4. If they passed, key again, and `write` only if the key is unchanged.
 
   The key holds the tree, the OS, the `--env` variables, the `--extra` texts
-  and the untracked inputs (`.env` by default). Editing the tracked script
-  changes it; a tool upgrade doesn't, so pass what the checks depend on: a
-  tool's version line as an `--extra`, a variable as an `--env`. `write
-  --label` only annotates the record.
+  and the untracked inputs: the work tree's `.env` by default, so a wrapper
+  that loads an env file from elsewhere (the primary checkout's, `/etc`'s)
+  names it in `GATE_STAMP_INPUTS`, or what it loaded isn't keyed. Editing
+  the tracked script changes the key; a tool upgrade doesn't, so pass what
+  the checks depend on: a tool's version line as an `--extra`, a variable as
+  an `--env`. `write --label` only annotates the record.
 - **The gate is asked before the push,** so a tree it fails is never pushed,
   and the write follows the push by seconds. A runner that push starts
   usually finds the status; one that doesn't runs the full tier.

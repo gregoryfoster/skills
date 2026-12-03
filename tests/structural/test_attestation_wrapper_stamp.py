@@ -176,6 +176,28 @@ class TestTheRecipeRunsAgainstGateStamp:
         (repo / ".env").write_text("TOKEN=x\n")
         assert _key(repo).stdout != before
 
+    def test_an_env_file_outside_the_tree_is_keyed_only_when_named(self, tmp_path):
+        """A linked worktree loads the primary's `.env`; the default input
+        is the work tree's, so the wrapper names the file it loaded (CR 3565)."""
+        repo, outside = _repo(tmp_path), tmp_path / "primary.env"
+        named = {**_env(), "GATE_STAMP_INPUTS": str(outside)}
+
+        def key(env: dict) -> str:
+            return subprocess.run(
+                ["bash", str(STAMP), "key"],
+                cwd=repo,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=True,
+            ).stdout
+
+        before_default, before_named = key(_env()), key(named)
+        outside.write_text("TOKEN=x\n")
+        assert key(_env()) == before_default
+        assert key(named) != before_named
+
 
 class TestTheDocNamesWhatTheScriptDoes:
     def _text(self) -> str:
@@ -196,7 +218,9 @@ class TestTheDocNamesWhatTheScriptDoes:
         assert "`key --extra <text naming its checks>`" in text
         assert "`--index` when `PRE_COMMIT=1`" in text
         assert "Exit 3 means the files on disk aren't the tree" in text
+        assert "If they passed, key again" in text
         assert "`write` only if the key is unchanged" in text
+        assert "names it in `GATE_STAMP_INPUTS`" in text
         assert "still `exec` the stock gate" in text
         assert "`write --label` only annotates the record" in text
 
