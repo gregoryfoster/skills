@@ -122,8 +122,9 @@ def test_a_unit_mapping_a_pending_library_is_its_name_and_packages(host):
     lines = _facts(host)
     assert _values(lines, "maps") == ["1"]
     assert _values(lines, "map") == ["postgresql@16-main.service libc6 libxml2"]
-    # No PID, and no path, anywhere in the file.
-    text = "\n".join(lines)
+    # No PID, and no path, anywhere in the file. skill_commit is the
+    # checkout's HEAD, a hash that can hold "555" by chance (0729982d's did).
+    text = "\n".join(ln for ln in lines if not ln.startswith("skill_commit="))
     assert "555" not in text
     assert "/usr/lib" not in text
 
