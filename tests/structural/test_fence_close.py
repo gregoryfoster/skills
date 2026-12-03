@@ -47,7 +47,7 @@ TILDE_BLOCK = "```text\nseams: 0\n~~~ not a fence, just output ~~~\n```\n"
 
 
 def _clean_env() -> dict:
-    """STYLE.md § 'A repo-creating git command must scrub GIT_DIR'."""
+    """STYLE.md § 'A repo-creating git command must scrub GIT_*'."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     for k in ("CONTEXT_BUDGET", "CONTEXT_DOC_BUDGET", "CONTEXT_DOCS_DIR"):
         env.pop(k, None)

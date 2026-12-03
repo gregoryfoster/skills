@@ -50,7 +50,7 @@ def _clean_env() -> dict:
     `GIT_DIR` outranks both `git -C` and the process cwd, and git exports it to
     every hook process — so under pre-commit a fixture that did not scrub it
     would address the real repository (docs/STYLE.md, "A repo-creating git
-    command must scrub `GIT_DIR`"). An identity is supplied because the hook
+    command must scrub `GIT_*`"). An identity is supplied because the hook
     commits and must not depend on a developer's global gitconfig.
     """
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}

@@ -49,7 +49,7 @@ esac
 
 
 def _clean_env() -> dict:
-    """STYLE.md § 'A repo-creating git command must scrub GIT_DIR'."""
+    """STYLE.md § 'A repo-creating git command must scrub GIT_*'."""
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 

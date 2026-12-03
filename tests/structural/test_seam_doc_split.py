@@ -34,7 +34,7 @@ SKILL = ROOT / "skills" / "curating-context" / "SKILL.md"
 
 
 def _clean_env() -> dict:
-    """STYLE.md § 'A repo-creating git command must scrub GIT_DIR': an inherited
+    """STYLE.md § 'A repo-creating git command must scrub GIT_*': an inherited
     GIT_DIR outranks both `git -C` and the cwd, so a fixture repo would silently
     address the real checkout."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}

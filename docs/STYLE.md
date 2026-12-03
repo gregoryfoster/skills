@@ -99,27 +99,27 @@ Every `shipping-work*/scripts/pre-ship.sh` carries this as a commented `# --- Pr
 
 `shipping-work`'s own `pre-ship.sh` was the documented exception until [#537](https://github.com/gregoryfoster/skills/issues/537): a stub that exited 1, with nothing to delegate to. It is now the one gate, detecting the repo's toolchains, and carries the same wrapper recipe. What survives of the stub is its refusal: a repo with no toolchain it can detect is told to write a repo-root `scripts/pre-ship.sh`, which there *is* the gate rather than a wrapper. The refusal names it and a test asserts that positively by running the gate in a bare repo, the old guard having matched nothing in any variant ([#320](https://github.com/gregoryfoster/skills/issues/320)). [tests/structural/test_pre_ship_env_override.py](../tests/structural/test_pre_ship_env_override.py) holds the block across all four variants, so a fifth cannot ship without one.
 
-## A repo-creating git command must scrub `GIT_DIR`
+## A repo-creating git command must scrub `GIT_*`
 
-**An inherited `GIT_DIR` overrides both `git -C <path>` and the process cwd.** Git resolves the config file and the repository from `GIT_DIR` and ignores the directory entirely — so `git -C "$tmpdir" config …` writes to whatever `GIT_DIR` names, not to `$tmpdir`.
+**An inherited `GIT_DIR` or `GIT_INDEX_FILE` outranks `git -C <path>` and the cwd:** git takes the repository and config from one, the index from the other.
 
-This is not hypothetical here. **Git exports `GIT_DIR` to every hook process**, and from a linked worktree it is absolute, pointing at the shared git dir. So under a pre-commit hook, a test's throwaway-repo fixture addresses the *main checkout*. During [#199](https://github.com/gregoryfoster/skills/issues/199)'s Batch A this put `merge.ours.driver` into the real repo's config from a temp-directory fixture, and it is the mechanism behind the `core.bare = true` corruption of [#189](https://github.com/gregoryfoster/skills/issues/189) — twice in one four-agent batch, neither attributed, because every reviewer was checking for a missing `-C`.
+**A commit hook exports them:** `GIT_INDEX_FILE` always, absolute under `commit -a` or in a linked worktree, and there also an absolute `GIT_DIR` (git 2.54; none from a main checkout). So a throwaway-repo fixture under a hook addresses the *real* repository. [#199](https://github.com/gregoryfoster/skills/issues/199)'s Batch A put `merge.ours.driver` into the real config, [#189](https://github.com/gregoryfoster/skills/issues/189)'s `core.bare = true` came the same way, and an adopter's fixture that scrubbed only `GIT_DIR` sent `git add` into the commit's own index: `Error building trees`, and `git read-tree HEAD` recovers ([#725](https://github.com/gregoryfoster/skills/issues/725)).
 
-The rule, for any script or test that creates or configures a repository:
+The rule, for any script or test that creates or configures a repository: drop every variable git calls repo-local.
 
 ```sh
-env -u GIT_DIR -u GIT_WORK_TREE git -C "$tmpdir" init
-env -u GIT_DIR -u GIT_WORK_TREE git -C "$tmpdir" config user.email a@b
+( unset $(git rev-parse --local-env-vars)   # GIT_DIR, GIT_INDEX_FILE, ...
+  git -C "$tmpdir" init -q && git -C "$tmpdir" config user.email a@b )
 ```
 
-In Python fixtures, strip `GIT_*` from the environment you pass to `subprocess` rather than relying on `cwd=`. [tests/structural/test_doctor_uninit_submodules.py](../tests/structural/test_doctor_uninit_submodules.py)'s `_clean_env` is the reference shape, including the one variable it deliberately puts back (`protocol.file.allow`, which local-path submodules need since CVE-2022-39253 and which cannot travel via `git -c`).
+In Python, strip `GIT_*` from the environment you pass to `subprocess`; `cwd=` is not enough. [tests/structural/test_doctor_uninit_submodules.py](../tests/structural/test_doctor_uninit_submodules.py)'s `_clean_env` is the reference, with the one variable it puts back (`protocol.file.allow`, for local-path submodules since CVE-2022-39253). `test_fixture_git_scrub.py` runs the scrub in a real hook, and refuses one by name that keeps the index.
 
 Two properties make this worth a rule rather than a habit:
 
-- **`-C` is not a fix.** It is authoritative about which *directory*, and `GIT_DIR` outranks it. Briefing agents to "always pass `-C`" was tried across four concurrent workers and the corruption still appeared.
-- **Files are addressed by path; config is addressed by environment.** A script that writes `.gitattributes` under `$ROOT` was never exposed; the same script's first `git config` call was. When auditing, look at what a command *writes through*, not where it appears to point.
+- **`-C` is not a fix.** It names a *directory*, and the environment outranks it. Four agents briefed to "always pass `-C`" still corrupted the repo.
+- **Files are addressed by path; config and the index by environment.** A script that writes `.gitattributes` under `$ROOT` was never exposed; its first `git config` call was. Audit what a command *writes through*, not where it points.
 
-Separately, `git config --local` from a **linked worktree** writes the *shared* config of the main checkout. Scrubbing the environment does not change that — it is what `--local` means — and neither does `extensions.worktreeConfig` (below). A script that sets repo-wide config should detect a linked worktree (`.git` is a file rather than a directory) and refuse, naming the command for the operator to run in the main checkout; [skills/curating-context/scripts/install-cadence.sh](../skills/curating-context/scripts/install-cadence.sh)'s `ensure_driver` is the reference.
+Separately, `git config --local` from a **linked worktree** writes the main checkout's *shared* config: that is what `--local` means, and neither a scrub nor `extensions.worktreeConfig` (below) changes it. A script that sets repo-wide config detects a linked worktree (`.git` is a file) and refuses, naming the command to run in the main checkout; [skills/curating-context/scripts/install-cadence.sh](../skills/curating-context/scripts/install-cadence.sh)'s `ensure_driver` is the reference.
 
 ## A nested pytest uses `nested_pytest_env`
 

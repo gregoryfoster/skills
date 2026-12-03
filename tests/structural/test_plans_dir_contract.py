@@ -65,7 +65,7 @@ def _clean_env() -> dict:
     hook process — so a fixture that ran under pre-commit would otherwise
     initialise and commit into the *real* repo. Dropping every GIT_* var is
     the only reliable scrub; see docs/STYLE.md, "A repo-creating git command
-    must scrub `GIT_DIR`".
+    must scrub `GIT_*`".
     """
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["LC_ALL"] = "C"

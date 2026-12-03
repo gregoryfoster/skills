@@ -40,11 +40,11 @@ exit "${%s:-0}"
 def _project(tmp_path: Path) -> Path:
     """A throwaway repo holding the real gate and fake delegates.
 
-    GIT_DIR is scrubbed: git exports it to every hook process, and from a
-    linked worktree it is absolute, so `git -C <tmp> init` under a pre-commit
-    hook would otherwise address the real repository (docs/STYLE.md).
+    Every GIT_* is scrubbed: a commit hook exports GIT_INDEX_FILE, and from a
+    linked worktree GIT_DIR, both absolute, so a git command in <tmp> under a
+    pre-commit hook would otherwise address the real repository (docs/STYLE.md).
     """
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True, env=env)
 
     scripts = tmp_path / "scripts"
@@ -61,7 +61,7 @@ def _project(tmp_path: Path) -> Path:
 
 
 def _run(project: Path, **fakes: str) -> subprocess.CompletedProcess:
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(fakes)
     return subprocess.run(
         ["bash", "scripts/pre-ship.sh"],

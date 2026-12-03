@@ -36,7 +36,7 @@ growing back.
 
 No API calls. Every repo is built under `tmp_path`, and every git invocation
 scrubs `GIT_*` from the environment first (docs/STYLE.md, "A repo-creating git
-command must scrub `GIT_DIR`") — without that, running under this repo's own
+command must scrub `GIT_*`") — without that, running under this repo's own
 pre-commit hook would point these fixtures at the real repository, which is the
 very defect under study.
 """
