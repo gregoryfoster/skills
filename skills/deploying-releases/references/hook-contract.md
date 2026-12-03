@@ -53,11 +53,13 @@ A hook runs in a subshell with errexit on: a failing command is its failure, and
 | `build_extra` | in the release, as the deploy user, before it is made read-only | non-zero refuses |
 | `post_build_check` | in the release, after `REVISION` is read back | non-zero refuses, and takes `REVISION` back off |
 | `pre_switch_check <target>` | from the checkout, before migrate | non-zero refuses, journaled |
-| `migrate <target>` | from the checkout, before the switch | non-zero refuses. Idempotent, expand-only, skipping a database that is ahead (a rollback) |
+| `migrate <target>` | from the checkout, before the switch, on every deploy (the same build's again included) | non-zero refuses. Idempotent and expand-only: a schema migration skipping a database that is ahead (a rollback), or any host state the release needs before it starts, such as a pinned runtime it launches. `$release` is the release being deployed, a rollback's too; a switch-back never runs it |
 | `verify <unit> <want>` | after the restart, per changed service | 0 verified, 1 failed (switch back), 2 no check for this unit |
 | `post_verify <target>` | after a verified deploy | non-zero is a note, never a rollback. A smoke run here must refuse a target that isn't `_dev`/`_test` (provisioner) |
 
 **Migrating through a oneshot unit** (observo, whose deploy user can't read the DSN): `migrate` runs `sudo -n systemctl start <p>-migrate@<sha12>.service`, a template with the app's `User=` and `EnvironmentFile=` (`assets/units/migrate@.tmpl`; the hooks template shows the call), then reads its outcome with `journalctl --sync` and `--since`, or it reads the previous run's line. The template is in `UNITS_DIR` like any unit, but `migrate` runs before step 7: on the deploy that adds or changes it, the hook installs it from the release itself.
+
+**Running a command as the app's `User=`** (`sudo -n -u <user>`): the hook's cwd is the checkout, which that user may not be able to enter. `cd /` first, as replicator's `migrate` does: its app user can't reach `/home`.
 
 ### The verify helpers
 
@@ -85,7 +87,7 @@ Read from each script's function list and #372's thread; each repo's adoption is
 | observo | live | `.`, `infra` | github gh, co-pypi | npm build + bundle required, one head | `observo-migrate@<sha12>` oneshot | `/health` ok and `revision == sha12` | — |
 | provisioner | dev (API only), live | `service`, `deploy` | none, own minter | —, one head | as the deploy user, skipped when ahead | `/health` names the build for the API and the consumer heartbeat | — |
 | archiver | live (dev a rehearsal) | `.`, `deploy` | github, wheelhouse → co-pypi first | —, one head + every unit's entry module | migrate, `grant_readers` | `/health` `build_id`, a forced bus-health pass, `schema_serves` | — |
-| replicator | live | from its inventory | from its inventory | —, imports | — | the drained worker restarted on the new `REVISION`; handler units included | — |
+| replicator | live | from its inventory | from its inventory | —, imports | its pinned Playwright shell, as the app's `User=` (replicator#228) | the drained worker restarted on the new `REVISION`; handler units included | — |
 
 init's `/health` reports `revision`, which `verify_http_health` reads by default. A repo reporting `build_id`, as archiver does, passes its own expression: `verify_http_health <url> "$2" '.build_id == $want'`.
 
