@@ -5185,12 +5185,25 @@ MASK_RE=(
 # follows a hidden word (PASSWORD "--" : -x). In the first pass they hide a
 # word the rule reads as a name (-a : "--auth" = "x y), and the line after
 # it showed. Past MASK_LAST, they run only when mask_secrets is told late.
+# The last is a list's element or a quoted word (#739): compose's exec form
+# (["redis-cli","-a","x"], [redis-server, --requirepass, x]) and a quoted
+# whole option ("-a" x), any option mask_flag reads as a secret's, its
+# value after a comma, a space, or = or :. MASK_FLAG names it.
 MASK_LAST=3
 MASK_RE+=(
   "(([\"'])(-a|--pass|--password|--requirepass|--auth)([[:space:]]*[=:][[:space:]]*|[[:space:]]+))(\"[^\"]*\"|'[^']*'|\"[^\"]*\$|'[^']*\$|[^[:space:]<=:-][^[:space:]]*)"
   "(<redacted>[[:space:]]+[=:][[:space:]]*)$MASK_V"
+  "(([[,][[:space:]]*|[\"'])([\"']?)(--?[A-Za-z0-9][A-Za-z0-9_.-]*)([\"']?)([[:space:]]*[=:,][[:space:]]*|[[:space:]]+))(\"[^\"]*\"|'[^']*'|\"[^\"]*\$|'[^']*\$|[^[:space:]<=:-][^[:space:]]*)"
 )
-MASK_TO=('<redacted>@' '<redacted>' '<redacted>' '<redacted>' '<redacted>')
+MASK_TO=('<redacted>@' '<redacted>' '<redacted>' '<redacted>' '<redacted>' '<redacted>')
+MASK_FLAG=5
+mask_flag() {  # <option, its dashes on> <its value>: 0 when the option names a secret, and the value is its
+  local _mf=$1
+  _mf=${_mf#"${_mf%%[!-]*}"}
+  # -a is the floor's: the rule never reads a one-letter option.
+  case $_mf in a) return 0 ;; esac
+  secret_named "$_mf" "$2"
+}
 MASK_NEXT="^([[:space:]]+([=:][[:space:]]*)?)$MASK_V"
 mask_name() {  # <word the floor hid> <the value after it>: 0 when the word is a secret's name the rule reads, so the value is a secret's
   local _mw=$1 _mr=0
@@ -5222,7 +5235,7 @@ mask_plain() {  # <word>: 0 when it's a value no reading takes for a name, and h
   [ "$_mp_r" -eq 1 ]
 }
 mask_secrets() {  # <var> <text> [late]: the first MASK_LAST patterns, or with late the rest
-  local _ms=$2 _m0=0 _mk=$MASK_LAST _mi _nc=0 _mv _mq _mo _mr _mp _ma _mm _mg _mh _mn _mx _mz
+  local _ms=$2 _m0=0 _mk=$MASK_LAST _mi _nc=0 _mf _mv _mq _mo _mr _mp _ma _mm _mg _mh _mn _mx _mz
   if shopt -q nocasematch; then _nc=1; fi
   shopt -s nocasematch
   if [ -n "${3-}" ]; then _m0=$MASK_LAST _mk=${#MASK_RE[@]}; fi
@@ -5233,10 +5246,15 @@ mask_secrets() {  # <var> <text> [late]: the first MASK_LAST patterns, or with l
     # text before its first occurrence, which is where a leftmost match is.
     _mo="" _mr=$_ms
     while [[ $_mr =~ ${MASK_RE[$_mi]} ]]; do
-      _mm=${BASH_REMATCH[0]} _mg=${BASH_REMATCH[1]}
+      _mm=${BASH_REMATCH[0]} _mg=${BASH_REMATCH[1]} _mf=${BASH_REMATCH[4]-}
       _mv=${BASH_REMATCH[${#BASH_REMATCH[@]} - 1]}
       _mp=${_mr%%"$_mm"*}
       _ma=${_mr:$((${#_mp} + ${#_mm}))}
+      # An option that names no secret is passed over, one character on.
+      if [ "$_mi" -eq "$MASK_FLAG" ] && ! mask_flag "$_mf" "$_mv"; then
+        _mo+=$_mp${_mm:0:1} _mr=${_mr:$((${#_mp} + 1))}
+        continue
+      fi
       # ^ is the line's start, not the scan's: a match there after a value
       # that ended in a quote (--auth "x"-a y) starts one character on.
       if [ -z "$_mp" ] && [ -n "$_mo" ] && [ "${MASK_RE[$_mi]:0:3}" = "((^" ] &&
@@ -5299,6 +5317,7 @@ mask_secrets() {  # <var> <text> [late]: the first MASK_LAST patterns, or with l
 # the mask left it.
 QL_KEY_RE='^[[:alpha:]][[:alnum:]]*='
 QL_NAME_RE='^[[:alpha:]][[:alnum:]_.-]*$'
+QL_CLOSE_RE="^[^\"'=:]+[\"']\$"
 QL_DIRECTIVE_WORDS="password passwd passphrase token secret apikey"
 ql_directive() {  # <name>: 0 when a config file's directive by that name holds a secret
   rp_listed "$1" "$SECRET_ARG_NAMES" || rp_listed "${1##*[._-]}" "$QL_DIRECTIVE_WORDS"
@@ -5319,7 +5338,7 @@ ql_secret_word() {  # <word>: 0 when it's an option or a header's or pair's name
   esac
 }
 quote_line() {  # <var> <line>
-  local _ql=$2 _qk="" _qd="" _qr _qj _qo _qi _qn _qp _qc _qs _qx _qf _qa _qe=""
+  local _ql=$2 _qk="" _qd="" _qy _qr _qj _qo _qi _qn _qp _qc _qs _qx _qf _qa _qe=""
   local -a _qw=() _qv=()
   _ql=${_ql#"${_ql%%[![:space:]]*}"}
   # A line past QS_MAX isn't quoted (#731): its time grows faster than its
@@ -5346,8 +5365,19 @@ quote_line() {  # <var> <line>
     _qc=${_qw[$_qi]}
     if [ "$_qi" -gt 0 ]; then
       _qp=${_qv[${#_qv[@]} - 1]}
-      _qs=0
-      ql_secret_name "${_qp%=}" || _qs=$?
+      _qs=0 _qy=$_qp
+      # A quoted option, a spaced =, and a plain word that closes its quote
+      # ("--requirepass = x") join as the unquoted one does (#739). Only
+      # that word: a quote the join moved paired the line's quotes after it
+      # otherwise, and showed what they had hidden.
+      case $_qy in
+        [\"\']-*)
+          if [ "$_qc" = "=" ] && [[ ${_qw[$((_qi + 1))]-} =~ $QL_CLOSE_RE ]] &&
+            [ "${_qw[$((_qi + 1))]: -1}" = "${_qy:0:1}" ]; then
+            _qy=${_qy:1}
+          fi ;;
+      esac
+      ql_secret_name "${_qy%=}" || _qs=$?
       if [ "$_qs" -ne 1 ]; then
         _qj="" _qx="" _qf=1 _qa=0
         if [ "$_qp" != "${_qp%=}" ]; then

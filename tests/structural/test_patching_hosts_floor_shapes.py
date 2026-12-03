@@ -56,10 +56,8 @@ def test_a_value_after_a_spaced_separator_after_a_hidden_word_is_hidden(line, qu
 
 AS_BEFORE = [
     # A quoted option alone, with its value as a word of its own: the
-    # shell reads it as -a ok, but neither the floor nor the rule takes a
-    # quoted whole option. Shown at the base too, and accepted here; the
-    # follow-up's (CR 3416).
-    ('echo "-a" ok', 'echo "-a" ok'),
+    # shell reads it as -a ok, and the last pass hides it since #739.
+    ('echo "-a" ok', 'echo "-a" <redacted>'),
     # CR 2158's password= takes the quoted option already.
     ('"--password= x"', '"--password=<redacted>"'),
     # The accepted limitation stays as pinned (#731).
