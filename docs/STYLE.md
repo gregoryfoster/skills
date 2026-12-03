@@ -103,16 +103,18 @@ Every `shipping-work*/scripts/pre-ship.sh` carries this as a commented `# --- Pr
 
 **An inherited `GIT_DIR` or `GIT_INDEX_FILE` outranks `git -C <path>` and the cwd:** git takes the repository and config from one, the index from the other.
 
-**A commit hook exports them:** `GIT_INDEX_FILE` always, absolute under `commit -a` or in a linked worktree, and there also an absolute `GIT_DIR` (git 2.54; none from a main checkout). So a throwaway-repo fixture under a hook addresses the *real* repository. [#199](https://github.com/gregoryfoster/skills/issues/199)'s Batch A put `merge.ours.driver` into the real config, [#189](https://github.com/gregoryfoster/skills/issues/189)'s `core.bare = true` came the same way, and an adopter's fixture that scrubbed only `GIT_DIR` sent `git add` into the commit's own index: `Error building trees`, and `git read-tree HEAD` recovers ([#725](https://github.com/gregoryfoster/skills/issues/725)).
+**A commit hook exports them:** `GIT_INDEX_FILE` always, absolute except for a plain `commit` from a main checkout, and an absolute `GIT_DIR` from a linked worktree only (git 2.43, 2.54). So a throwaway-repo fixture under a hook addresses the *real* repository. [#199](https://github.com/gregoryfoster/skills/issues/199)'s Batch A put `merge.ours.driver` into the real config, [#189](https://github.com/gregoryfoster/skills/issues/189)'s `core.bare = true` came the same way, and an adopter's fixture that scrubbed only `GIT_DIR` sent `git add` into the commit's own index: `Error building trees`, and `git read-tree HEAD` recovers ([#725](https://github.com/gregoryfoster/skills/issues/725)).
 
 The rule, for any script or test that creates or configures a repository: drop every variable git calls repo-local.
 
 ```sh
-( unset $(git rev-parse --local-env-vars)   # GIT_DIR, GIT_INDEX_FILE, ...
+( # Split on purpose: one name per word.
+  # shellcheck disable=SC2046
+  unset $(git rev-parse --local-env-vars)
   git -C "$tmpdir" init -q && git -C "$tmpdir" config user.email a@b )
 ```
 
-In Python, strip `GIT_*` from the environment you pass to `subprocess`; `cwd=` is not enough. [tests/structural/test_doctor_uninit_submodules.py](../tests/structural/test_doctor_uninit_submodules.py)'s `_clean_env` is the reference, with the one variable it puts back (`protocol.file.allow`, for local-path submodules since CVE-2022-39253). `test_fixture_git_scrub.py` runs the scrub in a real hook, and refuses one by name that keeps the index.
+In Python, strip `GIT_*` from the environment you pass to `subprocess`; `cwd=` is not enough. [tests/structural/test_doctor_uninit_submodules.py](../tests/structural/test_doctor_uninit_submodules.py)'s `_clean_env` is the reference, with the one variable it puts back (`protocol.file.allow`, for local-path submodules since CVE-2022-39253). `test_fixture_git_scrub.py` runs the template in a real hook, and its scan of tests/ trips on a by-name scrub.
 
 Two properties make this worth a rule rather than a habit:
 

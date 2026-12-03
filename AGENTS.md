@@ -131,9 +131,9 @@ pip install "git+https://github.com/agentskills/agentskills#subdirectory=skills-
 These carry a full template and a rationale in
 [docs/STYLE.md](docs/STYLE.md), and each is enforced:
 
-- **A repo-creating git command must scrub every `GIT_*`** — a commit hook
-  exports `GIT_INDEX_FILE` and `GIT_DIR`, which outrank `git -C` and cwd, so
-  a fixture's throwaway repo writes to the real one (#189, #725).
+- **A repo-creating git command must scrub repo-local `GIT_*`** — a commit
+  hook exports `GIT_INDEX_FILE` (and `GIT_DIR`), which outrank `git -C` and
+  cwd, so a fixture's throwaway repo writes to the real one (#189, #725).
   `TestNoFixtureScrubsByName`. `extensions.worktreeConfig` was **refused**.
 - **Per-script resolution.** Never write `bash scripts/X.sh` in a
   SKILL.md: the agent's cwd is the *project* root (#63), and resolve

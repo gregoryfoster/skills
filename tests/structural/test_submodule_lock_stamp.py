@@ -47,8 +47,8 @@ VENDOR_REL = "skills-vendor/acme-skills/skills/managing-skills/scripts"
 def _clean_env() -> dict:
     """Env without inherited GIT_* vars.
 
-    `GIT_DIR` outranks both `git -C` and the process cwd, and git exports it to
-    every hook process — so under pre-commit a fixture that did not scrub it
+    `GIT_DIR` and `GIT_INDEX_FILE` outrank both `git -C` and the process cwd,
+    and a commit hook exports them — so under pre-commit a fixture that did not scrub them
     would address the real repository (docs/STYLE.md, "A repo-creating git
     command must scrub `GIT_*`"). An identity is supplied because the hook
     commits and must not depend on a developer's global gitconfig.

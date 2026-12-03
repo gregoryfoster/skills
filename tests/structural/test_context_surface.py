@@ -4693,11 +4693,11 @@ class TestCadenceShellActuallyRuns:
         assert "nothing to commit" not in r.stdout, (
             "the row was silently dropped: " + r.stdout
         )
-        # env=_clean_env() is not optional here. Git exports GIT_DIR to hook
-        # processes, so when the suite runs under the pre-commit hook this call
-        # inherits it. From the main checkout GIT_DIR is the relative ".git",
-        # which -C re-resolves against the temp repo by accident and the test
-        # passes; from a linked worktree it is absolute, so the log read comes
+        # env=_clean_env() is not optional here. A commit hook exports GIT_DIR
+        # from a linked worktree (and GIT_INDEX_FILE always), so when the suite
+        # runs under the pre-commit hook this call inherits it. From the main
+        # checkout git exports no GIT_DIR and the test passes; from a linked
+        # worktree it is absolute, so the log read comes
         # from the SHARED repo and the assertion fails on a diff that never
         # touched this code. The only call in this file that was missing it.
         log = subprocess.run(

@@ -21,6 +21,7 @@ intact. `TestNoFixtureScrubsByName` refuses a fixture in tests/ that drops
 
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -155,8 +156,9 @@ class TestTheRulesScrubHoldsUnderAHook:
             'echo fixture >"$fx/f.txt"\n'
             f'env {unset} git -C "$fx" init -q\n'
             f'env {unset} git -C "$fx" add f.txt\n'
+            # --no-verify: a global core.hooksPath hook must not fail it (CR 3571).
             f'env {unset} git -C "$fx" -c user.email=f@f -c user.name=f '
-            "-c commit.gpgsign=false commit -qm fixture\n"
+            "commit -q --no-verify -m fixture\n"
         )
 
     @pytest.mark.parametrize("checkout", CHECKOUTS)
@@ -174,42 +176,97 @@ class TestTheRulesScrubHoldsUnderAHook:
         assert _git(repo, "fsck", "--no-progress").returncode == 0
         assert _ok(where, "status", "--porcelain") == ""
 
-    def test_the_template_itself_runs_in_the_hook(self, tmp_path):
-        """The block as written, with `$tmpdir` set, under `commit -a`."""
+    @pytest.mark.parametrize("checkout", CHECKOUTS)
+    def test_the_template_itself_runs_in_the_hook(self, tmp_path, checkout):
+        """The block as written, with `$tmpdir` set, under `commit -a`. The
+        linked worktree is the case a scrub-less template fails (CR 3564)."""
         body = f'tmpdir="{tmp_path / "tmpl"}"; mkdir -p "$tmpdir"\n' + _template()
-        _outer(tmp_path, body)
-        r = _commit_a(tmp_path / "outer")
+        repo = _outer(tmp_path, body)
+        r = _commit_a(tmp_path / checkout)
         assert r.returncode == 0, r.stderr
         assert (tmp_path / "tmpl" / ".git").is_dir()
+        email = _git(repo, "config", "--local", "user.email").stdout.strip()
+        assert email == "t@example.com", "the template configured the outer repo"
+
+    def test_the_template_passes_shellcheck(self, tmp_path):
+        """Copied into skills/*/scripts/, it must pass TestShellcheck (CR 3566)."""
+        if shutil.which("shellcheck") is None:
+            pytest.skip("shellcheck not installed")
+        script = "#!/usr/bin/env bash\ntmpdir=$1\n" + _template()
+        r = subprocess.run(
+            ["shellcheck", "--severity=style", "-"],
+            input=script,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert r.returncode == 0, r.stdout
 
 
-# A scrub that drops GIT_DIR by name: a Python tuple or list, a `.pop` or a
-# shell `-u`. Each must also drop GIT_INDEX_FILE; the prefix form
-# (`not k.startswith("GIT_")`) is the reference and never matches.
+# A scrub that drops GIT_DIR by name, in the shapes a fixture writes it. It
+# is a tripwire for tests/, not a proof: a git call that scrubs nothing at
+# all never matches. The prefix form (`not k.startswith("GIT_")`) is the
+# reference and never matches.
+_Q = r"""["']GIT_DIR["']"""
 NAMED = re.compile(
-    r"""not\ in\ [(\[][^)\]]*["']GIT_DIR["']   # k not in ("GIT_DIR", ...)
-      | \.pop\(\s*["']GIT_DIR["']                # env.pop("GIT_DIR")
-      | -u\ GIT_DIR\b[^\n]*                      # env -u GIT_DIR ...
+    rf"""\bin\s*[(\[{{][^)\]}}]*{_Q}      # (not) in ("GIT_DIR", ...), [..], {{..}}
+      | !=\s*{_Q}                             # k != "GIT_DIR"
+      | \.pop\(\s*{_Q}                         # env.pop("GIT_DIR")
+      | \bdel\s+\w+\[\s*{_Q}                   # del env["GIT_DIR"]
+      | -u\s+GIT_DIR\b                         # env -u GIT_DIR
+      | ["']-u["']\s*,\s*{_Q}                  # ["env", "-u", "GIT_DIR"]
+      | \bunset\b[^\n]*\bGIT_DIR\b              # unset GIT_DIR
     """,
     re.X,
 )
+NEAR = 3  # lines either side that may drop GIT_INDEX_FILE with it
 
 
-def _statement(text: str, start: int) -> str:
-    """From the match to the end of its logical line (a `\\` continues it)."""
-    end = start
-    while True:
-        nl = text.find("\n", end)
-        if nl == -1:
-            return text[start:]
-        if text[nl - 1] != "\\" and text.count("(", start, nl) <= text.count(
-            ")", start, nl
-        ):
-            return text[start:nl]
-        end = nl + 1
+def _offending_lines(text: str, python: bool) -> list[int]:
+    """1-based lines that drop GIT_DIR by name with no GIT_INDEX_FILE near."""
+    lines = text.splitlines()
+    out, quote = [], None
+    for i, line in enumerate(lines):
+        code = line.strip()
+        in_doc = quote is not None
+        if python:
+            for q in ('"""', "'''"):
+                if quote in (None, q) and code.count(q) % 2 == 1:
+                    quote = None if quote == q else q
+            if in_doc or code.startswith(('"""', "'''")):
+                continue
+        if code.startswith("#") or not NAMED.search(line):
+            continue
+        window = lines[max(0, i - NEAR) : i + NEAR + 1]
+        if not any("GIT_INDEX_FILE" in w for w in window):
+            out.append(i + 1)
+    return out
+
+
+SHAPES = [
+    ('env = {k: v for k, v in e.items() if k not in ("GIT_DIR", "X")}', True),
+    ('env = {k: v for k, v in e.items() if k not in {"GIT_DIR", "X"}}', True),
+    ('run(["env", "-u", "GIT_DIR", "git", "init"])', True),
+    ('del env["GIT_DIR"]', True),
+    ('env.pop("GIT_DIR", None)', True),
+    ('env = {k: v for k, v in e.items() if k != "GIT_DIR"}', True),
+    ('for k in ("GIT_DIR", "GIT_WORK_TREE"):\n    env.pop(k)', True),
+    ("unset GIT_DIR GIT_WORK_TREE", True),
+    ("env -u GIT_INDEX_FILE -u GIT_DIR git init", False),
+    ('env.pop("GIT_DIR", None)\nenv.pop("GIT_INDEX_FILE", None)', False),
+    ("# env -u GIT_DIR is not enough", False),
+    ('"""\nenv -u GIT_DIR, the old rule\n"""', False),
+    ("'''\nenv -u GIT_DIR, the old rule\n'''", False),
+    ('env = {k: v for k, v in e.items() if not k.startswith("GIT_")}', False),
+    ('env["GIT_DIR"] = gitdir', False),
+]
 
 
 class TestNoFixtureScrubsByName:
+    @pytest.mark.parametrize("snippet,flagged", SHAPES)
+    def test_the_scan_reads_each_shape(self, snippet, flagged):
+        assert bool(_offending_lines(snippet, python=True)) is flagged, snippet
+
     def test_tests_drop_the_index_with_git_dir(self):
         offenders = []
         for path in sorted((REPO_ROOT / "tests").rglob("*")):
@@ -218,12 +275,8 @@ class TestNoFixtureScrubsByName:
             if path == Path(__file__) or "fixtures" in path.parts:
                 continue
             text = path.read_text(errors="replace")
-            for m in NAMED.finditer(text):
-                line = text.count("\n", 0, m.start()) + 1
-                if _in_docstring(text, m.start()):
-                    continue
-                if "GIT_INDEX_FILE" not in _statement(text, m.start()):
-                    offenders.append(f"{path.relative_to(REPO_ROOT)}:{line}")
+            for n in _offending_lines(text, python=path.suffix == ".py"):
+                offenders.append(f"{path.relative_to(REPO_ROOT)}:{n}")
         assert not offenders, (
             "these scrub GIT_DIR by name and leave GIT_INDEX_FILE, which a "
             "commit hook exports (docs/STYLE.md, #725). Drop every GIT_*:\n  "
@@ -232,8 +285,3 @@ class TestNoFixtureScrubsByName:
 
     def test_the_template_drops_the_index(self):
         assert "GIT_INDEX_FILE" in _scrubbed_names()
-
-
-def _in_docstring(text: str, pos: int) -> bool:
-    """Inside a triple-quoted string: an odd count of quotes before it."""
-    return text.count('"""', 0, pos) % 2 == 1
