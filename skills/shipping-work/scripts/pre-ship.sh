@@ -190,6 +190,9 @@ cd "$PROJECT_ROOT"
 #     the list is empty, so a run that loaded no env cannot bless the tree
 #     for the run that does (#497). A wrapper that does not export it keeps
 #     a key without env names.
+#   - Checks the wrapper runs before the `exec` are outside this script's
+#     stamp. Record their pass with gate-stamp.sh, or they run again at
+#     every ask (attestation.md, "A project `scripts/pre-ship.sh`").
 
 # Pre-flight: warn (do not fail) if zombie processes from previously-destroyed
 # worktrees are still around. Helps surface drift the destroy script can't see
