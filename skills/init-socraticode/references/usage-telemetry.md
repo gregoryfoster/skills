@@ -11,10 +11,9 @@ posted to [#574](https://github.com/gregoryfoster/skills/issues/574)).
 
 ## The block
 
-It goes in `~/.claude/settings.json`, as that file's `env`. It never goes in a
-repo's `.claude/settings.json` or `settings.local.json`, because Claude Code
-ignores `OTEL_*` exporter variables in repo settings. If the file already has
-an `env`, add these keys to it.
+It goes in `~/.claude/settings.json`, as that file's `env`. It never goes in
+repo settings, because Claude Code ignores `OTEL_*` exporter variables there.
+If the file already has an `env`, add these keys to it.
 
 ```json
 {
@@ -41,14 +40,13 @@ this host's name, so records can be split by host.
 
 - **The content gates stay unset:** `OTEL_LOG_USER_PROMPTS`,
   `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_CONTENT` and
-  `OTEL_LOG_RAW_API_BODIES`. Each one exports what a session reads and writes,
-  not how it worked. Counting usage needs none of them.
+  `OTEL_LOG_RAW_API_BODIES`.
 - **Account IDs stay on the client:** `OTEL_METRICS_INCLUDE_ACCOUNT_UUID` is
   `false`. `user.email`, `organization.id`, `user.id` and `terminal.type` have
   no client switch, so the collector must drop them.
 - **SocratiCode calls are told apart by `mcp_server_name`, never by
-  `tool_name`.** Every MCP call reports `tool_name` as `mcp_tool`, with or
-  without `OTEL_LOG_TOOL_DETAILS=1`. The flag adds `tool_parameters`
+  `tool_name`.** In the pilot, every MCP call reported `tool_name` as
+  `mcp_tool`, with or without `OTEL_LOG_TOOL_DETAILS=1` (CannObserv/index#54). The flag adds `tool_parameters`
   (`{"mcp_server_name":…,"mcp_tool_name":…}`) and `tool_input`. The server is
   `plugin_socraticode_socraticode`, or `socraticode` for a standalone entry.
 - **The client cuts some Bash `tool_input` short,** by no documented rule. In
@@ -60,8 +58,7 @@ this host's name, so records can be split by host.
 - **Keep the protocol explicit.** `http/protobuf` became the default for an
   `http://` endpoint only in 2.1.323. The pilot confirmed its exports were
   `application/x-protobuf` on the wire.
-- **Only sessions started after the change export.** Reload the editor window,
-  or restart a CLI session.
+- **Only sessions started after the change export.** Reload the editor window.
 - **2.1.310 or later is needed for `agent_id`.** Subagents share their parent's
   `session.id` and `prompt.id`, and `agent_id` is what tells them apart. No
   pilot record carried `parent_agent_id`.

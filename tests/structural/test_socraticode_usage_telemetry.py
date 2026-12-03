@@ -61,8 +61,8 @@ class TestTheScope:
     def test_the_doc_names_the_user_settings_env(self) -> None:
         flat = _flat(DOC)
         assert "`~/.claude/settings.json`, as that file's `env`" in flat, flat
-        assert "never goes in a repo's `.claude/settings.json`" in flat, flat
-        assert "ignores `OTEL_*` exporter variables in repo settings" in flat, flat
+        assert "never goes in repo settings" in flat, flat
+        assert "ignores `OTEL_*` exporter variables there" in flat, flat
 
     def test_skill_md_links_it_from_phase_2_only(self) -> None:
         flat = _flat(SKILL_MD)
