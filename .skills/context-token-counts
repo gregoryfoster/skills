@@ -100,7 +100,7 @@
 15755 6044 skills/init-project-fastapi/references/source-skeleton.md
 22364 8713 skills/init-project-fastapi/references/tests-scaffolding.md
 2696 1040 skills/init-project-fastapi/references/workspace-layout.md
-22600 8835 skills/init-socraticode/SKILL.md
+22738 8894 skills/init-socraticode/SKILL.md
 4585 1684 skills/init-socraticode/references/audit-rerun.md
 21717 8110 skills/init-socraticode/references/code-exploration-policy.md
 24080 9074 skills/init-socraticode/references/context-artifacts.md
@@ -113,6 +113,7 @@
 9493 3835 skills/init-socraticode/references/loopback-containers.md
 11188 4182 skills/init-socraticode/references/socraticode-doc.md
 26773 9946 skills/init-socraticode/references/troubleshooting.md
+3308 1562 skills/init-socraticode/references/usage-telemetry.md
 13334 5084 skills/maintaining-host-disk/SKILL.md
 5740 2182 skills/maintaining-host-disk/references/editor-builds.md
 2449 931 skills/maintaining-host-disk/references/repo-knobs.md

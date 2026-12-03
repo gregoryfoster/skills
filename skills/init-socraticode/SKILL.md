@@ -129,6 +129,9 @@ launch, 1.2 G against 75 MB pinned — and on a shared one
 reserve the production service's memory:
 [`host-memory.md`](references/host-memory.md).
 
+Usage telemetry is a cohort's opt-in, a user-scope block, never in repo
+settings: [`usage-telemetry.md`](references/usage-telemetry.md).
+
 ### Phase 3 — Author the project's exploration policy (idempotent)
 
 Follow [`references/code-exploration-policy.md`](references/code-exploration-policy.md):
