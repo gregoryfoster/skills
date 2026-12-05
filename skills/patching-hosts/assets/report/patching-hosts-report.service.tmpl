@@ -19,3 +19,6 @@ TimeoutStartSec=15min
 ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes
+# The quiet reading's marker (#749), the one path past PrivateTmp the report
+# writes: /var/lib/patching-hosts-report, never /var/backups's recovery points.
+StateDirectory=patching-hosts-report

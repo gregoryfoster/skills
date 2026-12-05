@@ -197,6 +197,43 @@ rp_fact_has() {  # <key>
   return 1
 }
 
+# The quiet reading's marker (#749): the facts say the probe's reading is
+# quiet (probe.sh's read_quiet: scheduled, refreshed, nothing pending a
+# lane takes, no reboot due), so the host's last run is dated by it, as
+# run.md's record step dates a run with nothing pending by its own marker.
+# The probe reads both. STAMP is from before the probe started, so the
+# marker never post-dates what was read. One line, through a temp file in
+# its own directory and mv, mode 0644 as the run marker's. The directory is
+# the unit's StateDirectory=, which ProtectSystem=strict leaves writable:
+# no unit of the report's writes /var/backups. Journalled either way, and
+# never the report's exit: its job is the push.
+RP_QUIET_MARKER=/var/lib/patching-hosts-report/quiet-reading
+rp_quiet_marker() {  # <root, or empty> <stamp>
+  local _v _f="$1$RP_QUIET_MARKER" _d _t
+  _d=${_f%/*}
+  rp_fact _v quiet_reading
+  if [ "$_v" != 1 ]; then
+    rp_fact _v quiet_reading_why
+    [ -n "$_v" ] || _v="the facts carry no quiet_reading=1"
+    echo "quiet reading: not written: $_v" >&2
+    return 0
+  fi
+  if [ ! -d "$_d" ]; then
+    echo "quiet reading: not written: $_d isn't there; re-install the units (install-report.sh), whose StateDirectory= makes it" >&2
+    return 0
+  fi
+  if ! _t=$(mktemp "$_d/.quiet-reading.XXXXXX" 2>/dev/null); then
+    echo "quiet reading: not written: no temp file could be made in $_d" >&2
+    return 0
+  fi
+  if printf '%s\n' "$2" >"$_t" && chmod 0644 "$_t" && mv -f "$_t" "$_f"; then
+    echo "quiet reading: written $_f $2" >&2
+  else
+    rm -f "$_t"
+    echo "quiet reading: not written: $_f couldn't be replaced" >&2
+  fi
+}
+
 # --- the report's objects -----------------------------------------------------
 
 # image_conf: the five labels, or null where image.conf wasn't read.
