@@ -672,14 +672,19 @@ rp_newest_php() {  # <var> <fpm|cli>
   printf -v "$1" '%s' "$_best"
 }
 
-# The o= label of the apt index that lists PACKAGE's installed version:
-# the first index line under apt-cache policy's *** version, past dpkg's
-# status, then the same line in plain apt-cache policy and its release
-# line. dpkg where no index lists it, unlabeled where the release line has
-# no o=. Never the index's URI: it can carry a token. Fails where the
-# policy can't be read.
+# The origin of the apt index that lists PACKAGE's installed version: the
+# first index line under apt-cache policy's *** version, past dpkg's
+# status, then the same line in plain apt-cache policy and the lines under
+# it. Its release line's o= where the contract's pattern takes it; else the
+# site its origin line names, as the knob's origin lines name a repo by it
+# (#344): NodeSource's o= is aptly's ". nodistro" (#747). dpkg where no
+# index lists it; unlabeled where the index has neither. An o= that fails
+# with no site that passes goes on as read, so the caller nulls runtimes.
+# Never the index's URI: it can carry a token. The origin line is the URI's
+# host alone, no port or credential (apt 2.8.4, #747's measurement). Fails
+# where the policy can't be read.
 rp_origin() {  # <var> <package>
-  local _p _l _t _idx="" _in=0 _next=0 _o=""
+  local _p _l _t _idx="" _in=0 _next=0 _o="" _hado=0 _site=""
   printf -v "$1" '%s' ""
   _p=$(apt-cache ${RP_APT_OPTS[@]+"${RP_APT_OPTS[@]}"} policy "$2" 2>/dev/null) || return 1
   while IFS= read -r _l; do
@@ -705,28 +710,41 @@ rp_origin() {  # <var> <package>
     _t=${_l#"${_l%%[![:space:]]*}"}
     if [ "$_next" -eq 1 ]; then
       case $_t in
-        # The next index line: this one printed no release line, as a flat
-        # repo without a Release file doesn't (CR 3316).
-        [0-9]*" "*)
-          printf -v "$1" unlabeled
-          return 0 ;;
+        # The next index line: this one's lines end. A flat repo without a
+        # Release file may print no release line (CR 3316).
+        [0-9]*" "*) break ;;
         "release "*)
           case ",${_t#release }," in
             *",o="*)
+              _hado=1
               _o=${_t#release }
               _o=",$_o"
               _o=${_o#*,o=}
               _o=${_o%%,*} ;;
-          esac
-          printf -v "$1" '%s' "${_o:-unlabeled}"
-          return 0 ;;
+          esac ;;
+        "origin "*) _site=${_t#origin } ;;
       esac
       continue
     fi
     [ "$_t" != "$_idx" ] || _next=1
   done <<<"$RP_POLICY_ALL"
-  [ "$_next" -eq 0 ] || { printf -v "$1" unlabeled; return 0; }
-  return 1
+  [ "$_next" -eq 1 ] || return 1
+  # An empty o= is none.
+  [ -n "$_o" ] || _hado=0
+  if [ "$_hado" -eq 1 ] && rp_origin_ok "$_o"; then
+    printf -v "$1" '%s' "$_o"
+  elif [ -n "$_site" ] && rp_origin_ok "$_site"; then
+    printf -v "$1" '%s' "$_site"
+  elif [ "$_hado" -eq 1 ]; then
+    printf -v "$1" '%s' "$_o"
+  else
+    printf -v "$1" unlabeled
+  fi
+}
+
+# Whether the contract's runtime origin takes VALUE: its pattern, at most 64.
+rp_origin_ok() {  # <value>
+  [[ $1 =~ $RP_RE_ORIGIN ]] && [ "${#1}" -le 64 ]
 }
 
 # A runtime's binary's own version, by its known first line: php --version
@@ -790,7 +808,7 @@ rp_runtime() {  # <var> <runtime> <candidate packages...>
       RP_RT_FAIL=1
     fi
   fi
-  if ! [[ $_o =~ $RP_RE_ORIGIN ]] || [ "${#_o}" -gt 64 ]; then
+  if ! rp_origin_ok "$_o"; then
     [ "$RP_RT_FAIL" -eq 1 ] || rp_note "runtimes is null: $_rt's origin fails the origin pattern"
     RP_RT_FAIL=1
   fi
