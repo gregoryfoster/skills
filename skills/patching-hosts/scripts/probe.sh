@@ -126,7 +126,7 @@ Options:
                       those readings are in not_read
   --today YYYY-MM-DD  the date exceptions expire against (default: today, UTC)
   --report-facts FILE also write, once the reading is done, the facts the
-                      daily report sends (#486), one per line, as
+                      daily report reads (#486), one per line, as
                       KEY=VALUE: report.sh reads them, and never this
                       JSON. Its last line is end=1, so a file without it
                       is a reading that didn't finish. Not with --post-boot
@@ -1987,6 +1987,7 @@ CADENCE_WEEK_S=$((6 * 86400)) CADENCE_MONTH_WEEK_S=$((21 * 86400)) CADENCE_MONTH
 R_CADENCE=""
 read_cadence() {
   local t e last="" from="" m="" r d os oe missed="" first="" why="" recurring=0 iso floor
+  local real="" quiet="" lo
   local periods="" prev pfloor unit wl="" b1="" b2="" by1="" by2=""
   local -a f=() opens=() attempts=()
   for t in "$P_ROOT"/var/backups/patching-hosts-2*; do
@@ -2002,6 +2003,7 @@ read_cadence() {
     [ "$RUN_AT" -le "$P_NOW" ] || RUN_AT=$P_NOW
     attempts+=("$RUN_AT $RUN_BY")
     if [ -z "$last" ] || [ "$RUN_AT" -gt "$last" ]; then last=$RUN_AT from=${t#"$P_ROOT"}; fi
+    if [ -z "$real" ] || [ "$RUN_AT" -gt "$real" ]; then real=$RUN_AT; fi
   done
   for t in "$RUN_MARKER" "$QUIET_MARKER"; do
     [ -e "$P_ROOT$t" ] || continue
@@ -2017,6 +2019,11 @@ read_cadence() {
     else
       [ "$e" -le "$P_NOW" ] || e=$P_NOW
       if [ -z "$last" ] || [ "$e" -gt "$last" ]; then last=$e from=$t; fi
+      if [ "$t" = "$QUIET_MARKER" ]; then
+        quiet=$e
+      elif [ -z "$real" ] || [ "$e" -gt "$real" ]; then
+        real=$e
+      fi
     fi
   done
   for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
@@ -2040,14 +2047,20 @@ read_cadence() {
         floor=$CADENCE_MONTH_S
         [ -z "$WF_WEEK" ] || floor=$CADENCE_MONTH_WEEK_S
       fi
-      # The first such weekday on or after the floor's day: 1970-01-01 was
-      # a Thursday, so (day + 3) % 7 is 0 on a Monday.
-      d=$(((last + floor) / 86400))
+      # A window counts once it opens a floor past the last run, and past
+      # the last quiet reading, which shows nothing was owed until then but
+      # is no run: daily, it would push every miss a period out (CR 4014).
+      lo=""
+      [ -z "$real" ] || lo=$((real + floor))
+      if [ -n "$quiet" ] && { [ -z "$lo" ] || [ "$quiet" -gt "$lo" ]; }; then lo=$quiet; fi
+      # The first such weekday on or after that day: 1970-01-01 was a
+      # Thursday, so (day + 3) % 7 is 0 on a Monday.
+      d=$((lo / 86400))
       d=$((d + (WF_WD - (d + 3) % 7 + 7) % 7))
       while os=$((d * 86400 + WF_WS)) && [ "$os" -le "$P_NOW" ]; do
         oe=$((os + WF_LEN))
         d=$((d + 7))
-        if [ "$os" -le $((last + floor)) ] || [ "$oe" -gt "$P_NOW" ]; then continue; fi
+        if [ "$os" -le "$lo" ] || [ "$oe" -gt "$P_NOW" ]; then continue; fi
         in_window_week "$((os / 86400))" || continue
         missed=$((missed + 1))
         opens+=("$os")
@@ -2242,6 +2255,7 @@ R_PHASING=null  # {knob, deferred, in_phase}: the phased split (#686)
 PHASED_READ=0 PHASED_DEFERRED=""  # 1 when read; those apt would defer here
 DRY_SECURITY_ONLY=0  # 1 when that selection is security alone
 PK_NAME=() PK_CLASS=() PK_VER=()
+SIM_AMBIG=" "  # each pending package whose release text two repos print alike
 R_PASSED_OVER=null  # {by_class key: n} the dry run passes over (#361)
 
 pk_class_key() {  # <var> <package>: by_class's key for it, or empty
@@ -2383,6 +2397,7 @@ read_simulation() {
         name=${rest%% *}
         # Keyed on the repo's o=, as a knob's origin lines name it (#695).
         inst_class cls "$line" "$POLICY_OUT"
+        [ -z "$INST_AMBIG" ] || SIM_AMBIG="$SIM_AMBIG$name "
         PK_NAME+=("$name")
         PK_CLASS+=("$cls")
         # The candidate, off the same Inst line: "<name> [<old>] (<new> ...".
@@ -6636,17 +6651,21 @@ jadd _p skill "{$R_SKILL}"
 
 # Whether this reading is quiet (#749): under scheduled, a refreshed
 # reading with nothing pending that a lane takes and no reboot due, which
-# the daily report records as a run with nothing pending (QUIET_MARKER).
-# Pending: security, -updates and ESM, and a third-party origin the knob
-# follows by its key or site; a phased -updates package apt defers here
-# only under phasing respect, as the lanes do (#686). ubuntu-other and an
-# origin pinned, held or unnamed: no lane takes them. A reboot is due on
-# /run/reboot-required, PID 1 mapping a deleted file, or a service
-# needrestart names, any of them unread included (run.md). QUIET_WHY
-# says why not, for the report's journal.
+# the daily report records (QUIET_MARKER). Pending: security, -updates and
+# ESM, and a third-party origin the knob follows, by the lanes' own rule
+# (apply.sh's followed_class: origin_names over the policy); a phased
+# -updates package apt defers here only under phasing respect, as the
+# lanes do (#686). ubuntu-other and an origin pinned, held or unnamed: no
+# lane takes them. A third-party package counts when the policy wasn't
+# read or its release text is two repos' (CR 4016): which origin it is
+# can't be told. A reboot is due on /run/reboot-required, PID 1 mapping a
+# deleted file, a service needrestart names, any of those unread, or a
+# pending kernel, KSTA 2 or 3, off exe.dev (reboot-and-record.md, CR
+# 4015). No KSTA line is no kernel check, as in a container: the file
+# still speaks. QUIET_WHY says why not, for the report's journal.
 QUIET=0 QUIET_WHY=""
 read_quiet() {
-  local i c n=0 w="" e follow
+  local i c n=0 w="" e names x follow
   local -a f=()
   QUIET=0 QUIET_WHY=""
   if [ "$KNOB_POSTURE" != scheduled ]; then
@@ -6668,13 +6687,21 @@ read_quiet() {
       updates)
         if [ "$KNOB_PHASING" = respect ] && [ "$PHASED_READ" -eq 1 ] && in_words "${PK_NAME[$i]}" "$PHASED_DEFERRED"; then continue; fi ;;
       third-party:?*)
-        c=${c#third-party:} follow=0
-        for e in ${KNOB_ORIGIN[@]+"${KNOB_ORIGIN[@]}"}; do
-          IFS=$KNOB_US read -r -a f <<<"$e"
-          [ "${f[1]}" = follow ] || continue
-          if [ "${f[0]}" = "$c" ] || in_words "$c|${f[0]}" "${THIRD_PARTY[*]-}"; then follow=1; fi
-        done
-        [ "$follow" -eq 1 ] || continue ;;
+        if [ -z "$POLICY_WHY" ] && ! in_words "${PK_NAME[$i]}" "$SIM_AMBIG"; then
+          follow=0
+          for e in ${KNOB_ORIGIN[@]+"${KNOB_ORIGIN[@]}"}; do
+            IFS=$KNOB_US read -r -a f <<<"$e"
+            [ "${f[1]}" = follow ] || continue
+            origin_names names "${f[0]}" "$POLICY_OUT"
+            names=${names#|}
+            while [ -n "$names" ]; do
+              x=${names%%|*}
+              names=${names#*|}
+              if [ -n "$x" ] && [ "${c#third-party:}" = "${x// /_}" ]; then follow=1; fi
+            done
+          done
+          [ "$follow" -eq 1 ] || continue
+        fi ;;
       *) continue ;;
     esac
     n=$((n + 1))
@@ -6694,6 +6721,8 @@ read_quiet() {
   elif [ -n "${NR_SVC// /}" ]; then
     read -r -a f <<<"$NR_SVC"
     QUIET_WHY="a restart is due: needrestart names ${f[*]}"
+  elif [ "$PROFILE" != exe-dev-exeuntu ] && { [ "${NR_KSTA// /}" = 2 ] || [ "${NR_KSTA// /}" = 3 ]; }; then
+    QUIET_WHY="a reboot is due: needrestart's kernel status is ${NR_KSTA// /}, a pending kernel"
   else
     QUIET=1
   fi

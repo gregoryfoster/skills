@@ -46,10 +46,10 @@ One JSON object, schema `1`, built key by key from values each checked against t
 
 **A scheduled host's quiet reading is recorded as its last run** (#749): a fleet executor plans only hosts with something pending, so a week with nothing pending runs nothing, and nothing wrote the marker the probe dates runs by. Quiet is the probe's call, in its facts:
 - the lists refreshed;
-- nothing is pending that a lane takes: security, `-updates`, ESM, or an origin the knob follows. A phased update apt defers here doesn't count, but only under `phasing respect`;
-- no reboot is due: no `/run/reboot-required`, no PID 1 mapping a deleted file, no service needrestart names. One that can't be read counts as due.
+- nothing is pending that a lane takes: security, `-updates`, ESM, or an origin the knob follows. A phased update apt defers here doesn't count, but only under `phasing respect`. A third-party package whose origin can't be told counts;
+- no reboot is due: no `/run/reboot-required`, no PID 1 mapping a deleted file, no service needrestart names, and off exe.dev no pending kernel. One that can't be read counts as due.
 
-The report then writes the reading's start to `/var/lib/patching-hosts-report/quiet-reading`, whatever the push does. The probe reads it beside run.md's marker ([readings.md](readings.md#what-updates-this-host)). A missed window with something pending still reads `cadence:overdue`. The journal says `quiet reading: written`, or why not. `--print` writes nothing.
+The report then writes the reading's start to `/var/lib/patching-hosts-report/quiet-reading`, whatever the push does. The probe reads it beside run.md's marker ([readings.md](readings.md#what-updates-this-host)). A quiet reading isn't a run: a window that opens after it and closes with no run still reads `cadence:overdue` at once, until a later quiet reading shows nothing was owed. The journal says `quiet reading: written`, or why not. `--print` writes nothing.
 
 ## What costs a host its plan
 
@@ -78,7 +78,7 @@ With `maps: null` it stays in, and plans a reboot.
 
 **It runs this checkout's scripts as root, daily.** Whoever can write the checkout, or the vendored skill in it, gets code run as root once a day: no change where that user already has `sudo`, as a cohort host's owner does, but an escalation for anything else running as that user. Keep the checkout writable by its owner alone.
 
-`install-report.sh --check` writes nothing and exits 1 when a unit would change: an executor's verify. To remove it: `systemctl disable --now patching-hosts-report.timer`, remove both files, `systemctl daemon-reload`.
+`install-report.sh --check` writes nothing and exits 1 when a unit would change: an executor's verify. To remove it: `systemctl disable --now patching-hosts-report.timer`, remove both files and `/var/lib/patching-hosts-report`, `systemctl daemon-reload`.
 
 **For another scheduled job on a host** (#625, #627): `scripts/_unit-lib.sh` is the pattern. Fixed unit names, templates in `assets/`, render, compare the bytes, write through a temp file only on a difference, reload only then, and never enable: the owner turns a timer on. What they'd share is that library and this page's shape; each keeps its own templates and knob line.
 

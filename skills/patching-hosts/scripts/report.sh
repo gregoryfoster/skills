@@ -16,12 +16,13 @@ The report is built key by key, never filtered from the probe's JSON: it
 carries no apt URI, cmdline, PID, path or finding. Its facts come from
 probe.sh --refresh-into <its own temp dir> --no-language --report-facts,
 which never touches /var/lib/apt/lists; the temp dir and its lists are
-removed on exit. When the facts call the reading quiet (a scheduled host,
-nothing pending a lane takes, no reboot due), it writes the stamp the
-probe dates the last run by to
+removed on exit. When the facts call the reading quiet (a scheduled
+host, nothing pending a lane takes, no reboot due), it writes the stamp
+the probe dates the last run by to
 /var/lib/patching-hosts-report/quiet-reading, whatever the push does;
-never with --print (#749). A field a pattern refuses is sent as null, never failing
-the push, and the journal names the field and the pattern, never the value.
+never with --print (#749). A field a pattern refuses is sent as null,
+never failing the push, and the journal names the field and the
+pattern, never the value.
 Over 262,144 bytes, maps is dropped, then candidates, then the run fails.
 
 The key is read from $CREDENTIALS_DIRECTORY/inventory-key, which the unit's
@@ -37,7 +38,8 @@ Options:
   --root DIR         for fixtures: the probe reads DIR as probe.sh --root
                      does, and the disk GC's files are read under DIR;
                      hostname, df, tailscale, dpkg-query, apt-cache and the
-                     runtimes' binaries still read the live system
+                     runtimes' binaries still read the live system. The
+                     quiet reading's marker is written under DIR
   --print            print the report and send nothing; needs no key
   --read-at ISO      with --print only: read_at, for a fixture's bytes
   --retry-delay SECONDS  the wait before the one retry (default 60)

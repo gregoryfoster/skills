@@ -36,8 +36,15 @@ import pytest
 from tests.structural.patching_hosts_report_rig import KEY, ReportHost
 from tests.structural.patching_hosts_rig import SKILL, dispatcher
 from tests.structural.test_patching_hosts_cadence import WEEKLY_TUE, ClockHost
-from tests.structural.test_patching_hosts_class_key import DOCKER_INST, DOCKER_POLICY
+from tests.structural.test_patching_hosts_class_key import (
+    DOCKER_INST,
+    DOCKER_POLICY,
+    NO_ORIGIN_POLICY,
+    SURY_INST,
+    VENDOR_INST,
+)
 from tests.structural.test_patching_hosts_probe import Host, _ids
+from tests.structural.test_patching_hosts_probe_environment import OCI, _exe_dev
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -184,6 +191,44 @@ def test_a_third_party_origin_counts_only_where_the_knob_follows_it(
     assert f["quiet_reading"] == is_quiet, f.get("quiet_reading_why")
 
 
+def test_a_followed_origins_package_counts_when_the_policy_is_unread(tmp_path):
+    # CR 4016: unread, the class falls back to apt's Label text, which no
+    # knob line names; whether the knob follows it can't be told.
+    h = _quiet_host(Host(tmp_path).knob(f"{SCHEDULED}origin Docker follow\n"))
+    _sim(h, DOCKER_INST + "\n")
+    h.on("apt-cache", "*policy", rc=100, stderr="E: no cache")
+    f = _facts(h)
+    assert " third-party:Docker_CE\n" in (h.tmp / "facts").read_text()
+    assert f["quiet_reading"] == "0"
+
+
+def test_a_package_two_repos_print_alike_counts(tmp_path):
+    # CR 4016: sury's and an Origin-less vendor's both print "noble", so
+    # neither package can be keyed on its o=, and a followed sury may be
+    # either.
+    h = _quiet_host(
+        Host(tmp_path).knob(f"{SCHEDULED}origin packages.sury.org follow\n")
+    )
+    _sim(h, f"{VENDOR_INST}\n{SURY_INST}\n")
+    h.on("apt-cache", "*policy", "Package files:\n" + NO_ORIGIN_POLICY)
+    f = _facts(h)
+    assert " third-party:noble\n" in (h.tmp / "facts").read_text()
+    assert f["quiet_reading"] == "0"
+    assert f["quiet_reading_why"].startswith("2 pending")
+
+
+def test_a_site_key_follows_only_the_o_its_site_serves(tmp_path):
+    # CR 4017: the lanes' own rule. A dotted key is a site, mapped to the
+    # o= names apt lists under it; Docker's packages aren't from
+    # pkgs.tailscale.com.
+    h = _quiet_host(
+        Host(tmp_path).knob(f"{SCHEDULED}origin pkgs.tailscale.com follow\n")
+    )
+    _sim(h, DOCKER_INST + "\n")
+    h.on("apt-cache", "*policy", "Package files:\n" + DOCKER_POLICY)
+    assert _facts(h)["quiet_reading"] == "1"
+
+
 def test_many_pending_name_five_then_an_ellipsis(quiet):
     sim = "".join(
         f"Inst lib{i} [1.0] (1.1 {SEC})\n" for i in ("a", "b", "c", "d", "e", "f", "g")
@@ -260,6 +305,23 @@ def test_a_reboot_or_restart_due_is_not_a_quiet_week(quiet, case, why):
     assert why in f["quiet_reading_why"]
 
 
+@pytest.mark.parametrize(
+    "ksta, exe_dev, is_quiet",
+    [("3", False, "0"), ("2", False, "0"), ("1", False, "1"), ("3", True, "1")],
+    ids=["kernel-pending", "abi-pending", "current", "exe-dev-ignores-it"],
+)
+def test_a_pending_kernel_is_a_reboot_due_off_exe_dev(quiet, ksta, exe_dev, is_quiet):
+    # CR 4015: reboot-and-record.md's rule, KSTA 2 or 3, never on exe.dev.
+    if exe_dev:
+        _exe_dev(quiet).write("exe.dev/etc/image.conf", json.dumps(OCI))
+    _set(quiet, "needrestart", "*", f"NEEDRESTART-VER: 3.6\nNEEDRESTART-KSTA: {ksta}\n")
+    f = _facts(quiet)
+    assert (f["profile"] == "exe-dev-exeuntu") is exe_dev
+    assert f["quiet_reading"] == is_quiet, f.get("quiet_reading_why")
+    if is_quiet == "0":
+        assert f"kernel status is {ksta}" in f["quiet_reading_why"]
+
+
 def test_the_probes_json_is_unchanged_by_the_fact(quiet):
     # The fact is the report's alone: the probe's JSON gains no key.
     out = quiet.run(*quiet.refreshed(), "--report-facts", str(quiet.tmp / "facts"))
@@ -273,12 +335,50 @@ def test_the_probes_json_is_unchanged_by_the_fact(quiet):
 def test_a_quiet_reading_newer_than_the_run_is_the_last_run(tmp_path):
     h = ClockHost(tmp_path).knob(WEEKLY_TUE).ran("20261006T070000Z")
     h.write(QUIET_MARKER, "20261102T163012Z\n")
-    out = h.at("2026-11-03T12:47").run()
+    out = h.at("2026-11-03T04:00").run()
     c = out["updates"]["cadence"]
     assert c["last_run"] == "2026-11-02T16:30:12Z"
     assert c["last_run_from"] == "/" + QUIET_MARKER
     assert c["windows_missed"] == 0
     assert not [i for i in _ids(out) if i.startswith("cadence:")]
+
+
+def test_a_window_missed_after_a_quiet_reading_is_overdue_at_once(tmp_path):
+    # CR 4014: the last run 10-27, a quiet reading Monday 11-02, packages
+    # that afternoon, and Tuesday's window missed. The period floor counts
+    # from the run, never the quiet reading: otherwise a daily quiet
+    # reading would push every miss a week out.
+    h = ClockHost(tmp_path).knob(WEEKLY_TUE).ran("20261027T070000Z")
+    h.write(QUIET_MARKER, "20261102T060000Z\n")
+    out = h.at("2026-11-04T00:30").run()
+    c = out["updates"]["cadence"]
+    assert (c["windows_missed"], c["first_missed"]) == (1, "2026-11-03T05:00:00Z")
+    assert "cadence:overdue" in _ids(out)
+
+
+def test_a_quiet_reading_after_the_window_shows_nothing_was_owed(tmp_path):
+    h = ClockHost(tmp_path).knob(WEEKLY_TUE).ran("20261027T070000Z")
+    h.write(QUIET_MARKER, "20261103T230000Z\n")
+    out = h.at("2026-11-04T00:30").run()
+    assert out["updates"]["cadence"]["windows_missed"] == 0
+    assert "cadence:overdue" not in _ids(out)
+
+
+def test_a_window_open_at_the_quiet_reading_isnt_counted(tmp_path):
+    h = ClockHost(tmp_path).knob(WEEKLY_TUE).ran("20261006T070000Z")
+    h.write(QUIET_MARKER, "20261103T070000Z\n")
+    out = h.at("2026-11-03T12:00").run()
+    assert out["updates"]["cadence"]["windows_missed"] == 0
+
+
+def test_only_quiet_readings_count_windows_after_the_last(tmp_path):
+    # No run on record, but a quiet reading: not no-run, and a window
+    # closed since it is a miss.
+    h = ClockHost(tmp_path).knob(WEEKLY_TUE)
+    h.write(QUIET_MARKER, "20261102T060000Z\n")
+    out = h.at("2026-11-04T00:30").run()
+    assert "cadence:no-run" not in _ids(out)
+    assert out["updates"]["cadence"]["windows_missed"] == 1
 
 
 def test_the_newer_of_the_two_markers_is_the_last_run(tmp_path):
@@ -396,6 +496,51 @@ def test_the_key_never_reaches_the_marker_or_the_journal_line(tmp_path):
     r = h.report(send=True)
     assert KEY not in (h.root / QUIET_MARKER).read_text()
     assert KEY not in r.stderr
+
+
+# A stand-in probe.sh, for what the real one can't be made to do: it
+# records when it started, takes two seconds, and writes FACTS.
+FAKE_PROBE = """#!/bin/bash
+f=
+while [ $# -gt 0 ]; do case $1 in --report-facts) f=$2; shift 2 ;; *) shift ;; esac; done
+date +%s > "$CURL_STATE/probe-start"
+sleep 2
+cat > "$f" <<'FACTS'
+"""
+
+
+def _fake_probe(h: ReportHost, facts: str) -> ReportHost:
+    (h.scripts / "probe.sh").write_text(FAKE_PROBE + facts + "FACTS\n")
+    return h
+
+
+def test_the_stamp_is_taken_before_the_probe_starts(tmp_path):
+    # CR 4018: a stamp taken after the probe would post-date what it read.
+    h = _fake_probe(_report_host(tmp_path), "version=1\nquiet_reading=1\nend=1\n")
+    h.codes("201").report(send=True)
+    start = int((h.curl_state / "probe-start").read_text())
+    stamp = _stamp_epoch((h.root / QUIET_MARKER).read_text().strip())
+    assert stamp <= start
+
+
+def test_facts_that_didnt_finish_write_nothing(tmp_path):
+    h = _fake_probe(_report_host(tmp_path), "version=1\nquiet_reading=1\n")
+    r = h.codes("201").report(send=True)
+    assert not (h.root / QUIET_MARKER).exists()
+    assert "quiet reading: not written: probe.sh's facts didn't finish" in r.stderr
+
+
+def test_a_write_that_fails_is_journalled_and_changes_no_exit(tmp_path):
+    h = _report_host(tmp_path).codes("201")
+    d = (h.root / QUIET_MARKER).parent
+    d.chmod(0o555)
+    try:
+        r = h.report(send=True)
+    finally:
+        d.chmod(0o755)
+    assert not (h.root / QUIET_MARKER).exists()
+    assert f"quiet reading: not written: no temp file could be made in {d}" in r.stderr
+    assert "sent: 201" in r.stdout
 
 
 # --- one path, three places ----------------------------------------------------
