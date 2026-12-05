@@ -21,8 +21,10 @@ of the contract has a case that holds it:
 - another program's read is bounded: a tailscale or a runtime's binary
   that blocks is a failed read, its fields null (CR 3326);
 - runtimes in #486's 11-13 read order, each origin from the index that lists
-  the installed version, dpkg where none does, unlabeled with no o=, and
-  binary for one no package owns.
+  the installed version, dpkg where none does, binary for one no package
+  owns; the index's o= where the pattern takes it, else the site apt-cache
+  policy prints under that index, else unlabeled where it prints none
+  (#747), never the index's URI.
 
 Runs under the system's bash, 3.2 on macOS, with LC_ALL=C.
 """
@@ -564,7 +566,7 @@ ALL_POLICY = """Package files:
      release v=24.04,o=LP-PPA-ondrej-php,a=noble,n=noble,l=PPA for PHP,c=main,b=amd64
      origin ppa.launchpadcontent.net
  600 https://deb.nodesource.com/node_20.x nodistro/main amd64 Packages
-     release a=nodistro,n=nodistro,c=main,b=amd64
+     release o=. nodistro,a=nodistro,n=nodistro,l=. nodistro,c=main,b=amd64
      origin deb.nodesource.com
 """
 
@@ -617,8 +619,9 @@ def test_runtimes_read_in_the_11_13_order_with_each_origin(tmp_path):
         "nginx": {"version": "1.24.0-2ubuntu7.5", "origin": "Ubuntu"},
         # No index lists the installed version: behind on updates.
         "openssl": {"version": "3.0.13-0ubuntu3.4", "origin": "dpkg"},
-        # The index's release line has no o=.
-        "node": {"version": "20.18.1-1nodesource1", "origin": "unlabeled"},
+        # NodeSource's o= is aptly's ". nodistro", which the pattern
+        # refuses: its index's site stands in (#747).
+        "node": {"version": "20.18.1-1nodesource1", "origin": "deb.nodesource.com"},
     }
 
 
@@ -738,6 +741,146 @@ def test_an_index_with_no_release_line_is_unlabeled_never_the_next_ones(tmp_path
     }
     r = _lib(tmp_path, 'rp_origin O local; printf "%s" "$O"', stubs=stubs)
     assert r.stdout == "unlabeled"
+
+
+def _origin(
+    tmp: Path, index: str, lines: str, other: str = ""
+) -> subprocess.CompletedProcess:
+    """rp_origin for a package the INDEX lists, its plain policy giving
+    LINES under INDEX (each line as apt indents it), OTHER after it."""
+    policy = f"""demo:
+  Installed: 1.0
+  Candidate: 1.0
+  Version table:
+ *** 1.0 500
+        500 {index}
+        100 /var/lib/dpkg/status
+"""
+    plain = f"Package files:\n 100 /var/lib/dpkg/status\n     release a=now\n 500 {index}\n{lines}{other}"
+    (tmp / "pkg").write_text(policy)
+    (tmp / "all").write_text(plain)
+    stubs = {
+        "apt-cache": f'for a; do last=$a; done; case $last in policy) cat "{tmp / "all"}" ;; *) cat "{tmp / "pkg"}" ;; esac'
+    }
+    return _lib(tmp, 'rp_origin O demo; printf "%s" "$O"', stubs=stubs)
+
+
+# apt-cache policy's own lines, as apt 2.8.4 printed them for local repos
+# reached over http in ubuntu:24.04 (#747's container measurement,
+# 2026-12-05): a Release whose Origin is ". nodistro", one with no Origin,
+# and a flat repo. Each index's origin line is its URI's host alone.
+NEXT = """ 500 https://ppa.launchpadcontent.net/ondrej/php/ubuntu noble/main amd64 Packages
+     release v=24.04,o=LP-PPA-ondrej-php,a=noble,n=noble,c=main,b=amd64
+     origin ppa.launchpadcontent.net
+"""
+
+
+def test_an_origin_the_pattern_refuses_falls_back_to_its_site(tmp_path):
+    r = _origin(
+        tmp_path,
+        "http://127.0.0.1:8080/dotted nodistro/main arm64 Packages",
+        "     release o=. nodistro,a=nodistro,n=nodistro,l=. nodistro,c=main,b=arm64\n"
+        "     origin 127.0.0.1\n",
+        NEXT,
+    )
+    assert r.stdout == "127.0.0.1"
+
+
+def test_an_index_with_no_o_takes_its_site(tmp_path):
+    r = _origin(
+        tmp_path,
+        "http://localhost:8080/noorig stable/main arm64 Packages",
+        "     release a=stable,n=stable,c=main,b=arm64\n     origin localhost\n",
+        NEXT,
+    )
+    assert r.stdout == "localhost"
+
+
+def test_a_flat_repo_takes_its_site(tmp_path):
+    r = _origin(
+        tmp_path,
+        "http://localhost:8080/flat ./ Packages",
+        "     release c=\n     origin localhost\n",
+        NEXT,
+    )
+    assert r.stdout == "localhost"
+
+
+def test_an_origin_the_pattern_takes_wins_over_the_site(tmp_path):
+    r = _origin(
+        tmp_path,
+        "http://localhost:8080/good stable/main arm64 Packages",
+        "     release o=Good Origin,a=stable,n=stable,l=Good Origin,c=main,b=arm64\n"
+        "     origin localhost\n",
+        NEXT,
+    )
+    assert r.stdout == "Good Origin"
+
+
+def test_the_site_is_never_the_uris_credential(tmp_path):
+    # apt 2.8.4 printed neither line with the credential (#747), but the
+    # fallback reads the origin line alone, so an apt that printed the URI
+    # whole still sends only the host.
+    r = _origin(
+        tmp_path,
+        "http://user:s3cretpass@deb.example.com:8080/node nodistro/main amd64 Packages",
+        "     release o=. nodistro,a=nodistro,n=nodistro,c=main,b=amd64\n"
+        "     origin deb.example.com\n",
+        NEXT,
+    )
+    assert r.stdout == "deb.example.com"
+    assert "s3cretpass" not in r.stdout + r.stderr
+    assert "user" not in r.stdout
+
+
+def test_a_site_the_pattern_refuses_leaves_the_origin_to_be_nulled(tmp_path):
+    # An IPv6 host's colons: neither passes, so the o= goes on as read and
+    # rp_runtime nulls runtimes, as it did before the fallback.
+    r = _origin(
+        tmp_path,
+        "http://[fe80::1]/node nodistro/main amd64 Packages",
+        "     release o=. nodistro,a=nodistro,n=nodistro,c=main,b=amd64\n     origin fe80::1\n",
+        NEXT,
+    )
+    assert r.stdout == ". nodistro"
+
+
+def test_an_empty_o_is_none(tmp_path):
+    r = _origin(
+        tmp_path, "file:/opt/repo ./ Packages", "     release o=,c=main\n", NEXT
+    )
+    assert r.stdout == "unlabeled"
+    r = _origin(
+        tmp_path,
+        "http://localhost/r ./ Packages",
+        "     release o=,c=main\n     origin localhost\n",
+        NEXT,
+    )
+    assert r.stdout == "localhost"
+
+
+def test_an_index_with_no_site_is_unlabeled(tmp_path):
+    r = _origin(tmp_path, "file:/opt/repo ./ Packages", "     release c=\n", NEXT)
+    assert r.stdout == "unlabeled"
+
+
+def test_a_site_over_64_characters_is_refused(tmp_path):
+    site = "a" * 60 + ".example.com"
+    r = _origin(
+        tmp_path,
+        f"https://{site}/r stable/main amd64 Packages",
+        f"     release a=stable,c=main,b=amd64\n     origin {site}\n",
+        NEXT,
+    )
+    assert r.stdout == "unlabeled"
+
+
+def test_runtimes_from_nodesource_survive_and_nothing_is_noted(tmp_path):
+    out, err = _json(
+        tmp_path, "rp_runtimes", stubs={"dpkg-query": DPKG, "apt-cache": APT}
+    )
+    assert out is not None and out["node"]["origin"] == "deb.nodesource.com"
+    assert "runtimes is null" not in err
 
 
 def test_apt_cache_never_writes_its_cache_files(tmp_path):
