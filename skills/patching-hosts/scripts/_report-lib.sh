@@ -678,11 +678,13 @@ rp_newest_php() {  # <var> <fpm|cli>
 # it. Its release line's o= where the contract's pattern takes it; else the
 # site its origin line names, as the knob's origin lines name a repo by it
 # (#344): NodeSource's o= is aptly's ". nodistro" (#747). dpkg where no
-# index lists it; unlabeled where the index has neither. An o= that fails
-# with no site that passes goes on as read, so the caller nulls runtimes.
-# Never the index's URI: it can carry a token. The origin line is the URI's
-# host alone, no port or credential (apt 2.8.4, #747's measurement). Fails
-# where the policy can't be read.
+# index lists it; unlabeled where it has no o= and no site the pattern
+# takes (none printed, as file: and cdrom: print none, or an IPv6 host's).
+# An o= that fails with no site that passes goes on as read, so the caller
+# nulls runtimes. Never the index's URI: it can carry a token. The origin
+# line is the URI's host alone, no port or credential (apt 2.8.4, #747's
+# measurement), and were one there, the pattern refuses its : and @ (CR
+# 4020). Fails where the policy can't be read.
 rp_origin() {  # <var> <package>
   local _p _l _t _idx="" _in=0 _next=0 _o="" _hado=0 _site=""
   printf -v "$1" '%s' ""

@@ -833,6 +833,30 @@ def test_the_site_is_never_the_uris_credential(tmp_path):
     assert "user" not in r.stdout
 
 
+@pytest.mark.parametrize(
+    "release, site, expected",
+    [
+        ("o=. nodistro,", "user:s3cretpass@deb.example.com", ". nodistro"),
+        ("", "tok3n@deb.example.com", "unlabeled"),
+    ],
+    ids=["user-pass", "token"],
+)
+def test_a_credential_in_the_origin_line_is_refused_by_the_pattern(
+    tmp_path, release, site, expected
+):
+    # CR 4020: apt prints none (#747's measurement), but were one there,
+    # the pattern refuses its : and @: the o= goes on to be nulled, or it's
+    # unlabeled, and the secret never reaches the value.
+    r = _origin(
+        tmp_path,
+        "http://deb.example.com/node nodistro/main amd64 Packages",
+        f"     release {release}a=nodistro,c=main,b=amd64\n     origin {site}\n",
+        NEXT,
+    )
+    assert r.stdout == expected
+    assert "s3cretpass" not in r.stdout and "tok3n" not in r.stdout
+
+
 def test_a_site_the_pattern_refuses_leaves_the_origin_to_be_nulled(tmp_path):
     # An IPv6 host's colons: neither passes, so the o= goes on as read and
     # rp_runtime nulls runtimes, as it did before the fallback.
