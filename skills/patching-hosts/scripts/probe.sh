@@ -1887,8 +1887,13 @@ read_tailscale() {
 # abandoned one resets the count, only windows after it count, and its own
 # record is where the failure shows (CR 1984). A run that left no bulk
 # record, one with nothing pending or one done by hand, writes the marker
-# (run.md). The newest is the last run.
+# (run.md). The daily report writes its own marker when its reading is
+# quiet (#749, report.md): nothing pending a lane takes and no reboot due,
+# under scheduled. Its own file, in the report unit's StateDirectory=, so
+# that unit never writes /var/backups, and last_run_from tells it from a
+# run. The newest of them all is the last run.
 RUN_MARKER=/var/backups/patching-hosts-last-reading
+QUIET_MARKER=/var/lib/patching-hosts-report/quiet-reading
 # A stamp further past the probe's clock than this is a clock or a typo,
 # never the last run (CR 1960); one within it is taken as now.
 RUN_CLOCK_SLACK_S=3600
@@ -1998,21 +2003,22 @@ read_cadence() {
     attempts+=("$RUN_AT $RUN_BY")
     if [ -z "$last" ] || [ "$RUN_AT" -gt "$last" ]; then last=$RUN_AT from=${t#"$P_ROOT"}; fi
   done
-  if [ -e "$P_ROOT$RUN_MARKER" ]; then
-    capture m as_reader head -n 1 -- "$P_ROOT$RUN_MARKER"
+  for t in "$RUN_MARKER" "$QUIET_MARKER"; do
+    [ -e "$P_ROOT$t" ] || continue
+    capture m as_reader head -n 1 -- "$P_ROOT$t"
     trim m "$m"
     stamp_epoch e "$m"
     if [ "$CAP_RC" -ne 0 ]; then
-      not_read "the run marker $RUN_MARKER: it couldn't be read, so it isn't counted"
+      not_read "the run marker $t: it couldn't be read, so it isn't counted"
     elif [ -z "$e" ]; then
-      not_read "the run marker $RUN_MARKER: its first line isn't a UTC stamp, YYYYMMDDTHHMMSSZ, so it isn't counted"
+      not_read "the run marker $t: its first line isn't a UTC stamp, YYYYMMDDTHHMMSSZ, so it isn't counted"
     elif [ "$e" -gt $((P_NOW + RUN_CLOCK_SLACK_S)) ]; then
-      not_read "the run marker $RUN_MARKER: it's dated $m, past the probe's clock, so it isn't counted"
+      not_read "the run marker $t: it's dated $m, past the probe's clock, so it isn't counted"
     else
       [ "$e" -le "$P_NOW" ] || e=$P_NOW
-      if [ -z "$last" ] || [ "$e" -gt "$last" ]; then last=$e from=$RUN_MARKER; fi
+      if [ -z "$last" ] || [ "$e" -gt "$last" ]; then last=$e from=$t; fi
     fi
-  fi
+  done
   for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
     IFS=$KNOB_US read -r -a f <<<"$r"
     if [ -z "${f[6]}" ]; then recurring=1; fi
@@ -2023,7 +2029,7 @@ read_cadence() {
     why="no weekday or #N window says when a run is due, and a dated window is a one-off"
   elif [ -z "$last" ]; then
     why="no run on record"
-    finding unknown cadence:no-run "" "No run is on record: no /var/backups/patching-hosts-<UTC> directory and no $RUN_MARKER marker, so whether a $KNOB_CADENCE window was missed can't be read. A retention sweep that removed every run directory reads the same. Read the last run in the host's records; the next run records one again, and so does one with nothing pending, which writes the marker (run.md)."
+    finding unknown cadence:no-run "" "No run is on record: no /var/backups/patching-hosts-<UTC> directory and no $RUN_MARKER or $QUIET_MARKER marker, so whether a $KNOB_CADENCE window was missed can't be read. A retention sweep that removed every run directory reads the same. Read the last run in the host's records; the next run records one again, and so does one with nothing pending, which writes the marker (run.md), or the daily report's quiet reading (report.md)."
   else
     missed=0
     for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
@@ -2078,7 +2084,7 @@ read_cadence() {
     [ "$missed" -ne 1 ] || ws_=""
     iso_utc lr "$last"
     iso_utc fm "$first"
-    finding deviation cadence:overdue cadence:overdue "No run or attempt since $lr ($from): $periods $unit$s of this $KNOB_CADENCE host went by with none, $missed window$ws_ closed since, the first $fm (knob.md). A scheduled host is patched only when someone starts its run: run it in the next window, or declare a freeze the owner chose as exception cadence:overdue <review-by> <reason>. A run that left no bulk record, one that found nothing pending or one done by hand, counts only once it writes the marker $RUN_MARKER (run.md, A run with nothing pending)."
+    finding deviation cadence:overdue cadence:overdue "No run or attempt since $lr ($from): $periods $unit$s of this $KNOB_CADENCE host went by with none, $missed window$ws_ closed since, the first $fm (knob.md). A scheduled host is patched only when someone starts its run: run it in the next window, or declare a freeze the owner chose as exception cadence:overdue <review-by> <reason>. A run that left no bulk record, one that found nothing pending or one done by hand, counts only once it writes the marker $RUN_MARKER (run.md, A run with nothing pending); a quiet week reads as one where the daily report runs, which writes $QUIET_MARKER (report.md)."
   fi
   # Runs that drift off their window (#708): cadence:overdue counts periods,
   # so a host whose catch-ups keep running the day after its window reads on
@@ -6628,6 +6634,71 @@ jaddsn _p run "$_r"
 read_skill "$_r"
 jadd _p skill "{$R_SKILL}"
 
+# Whether this reading is quiet (#749): under scheduled, a refreshed
+# reading with nothing pending that a lane takes and no reboot due, which
+# the daily report records as a run with nothing pending (QUIET_MARKER).
+# Pending: security, -updates and ESM, and a third-party origin the knob
+# follows by its key or site; a phased -updates package apt defers here
+# only under phasing respect, as the lanes do (#686). ubuntu-other and an
+# origin pinned, held or unnamed: no lane takes them. A reboot is due on
+# /run/reboot-required, PID 1 mapping a deleted file, or a service
+# needrestart names, any of them unread included (run.md). QUIET_WHY
+# says why not, for the report's journal.
+QUIET=0 QUIET_WHY=""
+read_quiet() {
+  local i c n=0 w="" e follow
+  local -a f=()
+  QUIET=0 QUIET_WHY=""
+  if [ "$KNOB_POSTURE" != scheduled ]; then
+    QUIET_WHY="posture $KNOB_POSTURE: no window to miss"
+    return 0
+  fi
+  if [ -z "$refresh" ] || [ "$REFRESHED" -ne 1 ]; then
+    QUIET_WHY="the lists weren't refreshed (lists:refresh), so nothing pending may be months old"
+    return 0
+  fi
+  if [ "$SIM_OK" -ne 1 ]; then
+    QUIET_WHY="the pending set couldn't be simulated"
+    return 0
+  fi
+  for i in ${PK_NAME[@]+"${!PK_NAME[@]}"}; do
+    c=${PK_CLASS[$i]}
+    case $c in
+      security | esm) ;;
+      updates)
+        if [ "$KNOB_PHASING" = respect ] && [ "$PHASED_READ" -eq 1 ] && in_words "${PK_NAME[$i]}" "$PHASED_DEFERRED"; then continue; fi ;;
+      third-party:?*)
+        c=${c#third-party:} follow=0
+        for e in ${KNOB_ORIGIN[@]+"${KNOB_ORIGIN[@]}"}; do
+          IFS=$KNOB_US read -r -a f <<<"$e"
+          [ "${f[1]}" = follow ] || continue
+          if [ "${f[0]}" = "$c" ] || in_words "$c|${f[0]}" "${THIRD_PARTY[*]-}"; then follow=1; fi
+        done
+        [ "$follow" -eq 1 ] || continue ;;
+      *) continue ;;
+    esac
+    n=$((n + 1))
+    [ "$n" -gt 5 ] || w="$w ${PK_NAME[$i]}"
+  done
+  if [ "$n" -gt 0 ]; then
+    [ "$n" -le 5 ] || w="$w ..."
+    QUIET_WHY="$n pending that a lane takes:$w"
+  elif [ "$REBOOT_REQ" -eq 1 ]; then
+    QUIET_WHY="a reboot is due: /run/reboot-required is there"
+  elif ! is_int "$REBOOT_DEL"; then
+    QUIET_WHY="whether PID 1 maps a deleted file couldn't be read"
+  elif [ "$REBOOT_DEL" -gt 0 ]; then
+    QUIET_WHY="a reboot is due: PID 1 maps $REBOOT_DEL deleted files"
+  elif [ "$NR_READ" -ne 1 ]; then
+    QUIET_WHY="whether a service maps a deleted file couldn't be read: needrestart didn't answer"
+  elif [ -n "${NR_SVC// /}" ]; then
+    read -r -a f <<<"$NR_SVC"
+    QUIET_WHY="a restart is due: needrestart names ${f[*]}"
+  else
+    QUIET=1
+  fi
+}
+
 # The daily report's facts (#486), from the readings above, never from the
 # JSON below: report.sh builds its allowlisted object from these lines
 # alone. Classes are inst_class's, as the probe's own (#695). A set the
@@ -6652,6 +6723,9 @@ if [ -n "$facts" ]; then
   fi
   fact_line _rf reboot_required "$REBOOT_REQ"
   fact_line _rf pid1_deleted_maps "$REBOOT_DEL"
+  read_quiet
+  fact_line _rf quiet_reading "$QUIET"
+  [ "$QUIET" -eq 1 ] || fact_line _rf quiet_reading_why "$QUIET_WHY"
   if [ "$R_MAPS" != null ]; then
     fact_line _rf maps 1
     if [ -n "$MAPS_FACTS" ]; then _rf="$_rf"$'\n'"$MAPS_FACTS"; fi

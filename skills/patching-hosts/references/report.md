@@ -42,6 +42,15 @@ One JSON object, schema `1`, built key by key from values each checked against t
 
 **The cap is 262,144 bytes.** Over it, `maps` goes first (the host plans a reboot instead), then `candidates` (it loses the day's run), then the run fails. A full set measured 215,407 bytes on the service's side.
 
+## A quiet week
+
+**A scheduled host's quiet reading is recorded as its last run** (#749): a fleet executor plans only hosts with something pending, so a week with nothing pending runs nothing, and nothing wrote the marker the probe dates runs by. Quiet is the probe's call, in its facts:
+- the lists refreshed;
+- nothing is pending that a lane takes: security, `-updates`, ESM, or an origin the knob follows. A phased update apt defers here doesn't count, but only under `phasing respect`;
+- no reboot is due: no `/run/reboot-required`, no PID 1 mapping a deleted file, no service needrestart names. One that can't be read counts as due.
+
+The report then writes the reading's start to `/var/lib/patching-hosts-report/quiet-reading`, whatever the push does. The probe reads it beside run.md's marker ([readings.md](readings.md#what-updates-this-host)). A missed window with something pending still reads `cadence:overdue`. The journal says `quiet reading: written`, or why not. `--print` writes nothing.
+
 ## What costs a host its plan
 
 The service's planner leaves a host out of the day's plan, as the service states it:
@@ -65,7 +74,7 @@ With `maps: null` it stays in, and plans a reboot.
 
 ## The units
 
-`patching-hosts-report.service` and `.timer`, in `/etc/systemd/system`, rendered from [assets/report/](../assets/report/patching-hosts-report.service.tmpl). The service is a `Type=oneshot` as root, so `systemctl start` blocks and fails on anything but a 200 or 201. It runs under `ProtectSystem=strict`, `ProtectHome=read-only` and `PrivateTmp`, the sandbox #486 measured, with `TimeoutStartSec=15min`. Its `ExecStart=` pins this checkout's `report.sh`, `--host` and `--config`; `LoadCredential=inventory-key:<key-file>` hands the key over, which `report.sh` passes to curl on stdin. As root with no `SUDO_USER`, the probe refuses the knob's `health` commands: the report carries no findings.
+`patching-hosts-report.service` and `.timer`, in `/etc/systemd/system`, rendered from [assets/report/](../assets/report/patching-hosts-report.service.tmpl). The service is a `Type=oneshot` as root, so `systemctl start` blocks and fails on anything but a 200 or 201. It runs under `ProtectSystem=strict`, `ProtectHome=read-only` and `PrivateTmp`, the sandbox #486 measured, with `TimeoutStartSec=15min`. `StateDirectory=patching-hosts-report` is the one path past `PrivateTmp` it writes, the quiet reading's: never `/var/backups`, where the recovery points are. Its `ExecStart=` pins this checkout's `report.sh`, `--host` and `--config`; `LoadCredential=inventory-key:<key-file>` hands the key over, which `report.sh` passes to curl on stdin. As root with no `SUDO_USER`, the probe refuses the knob's `health` commands: the report carries no findings.
 
 **It runs this checkout's scripts as root, daily.** Whoever can write the checkout, or the vendored skill in it, gets code run as root once a day: no change where that user already has `sudo`, as a cohort host's owner does, but an escalation for anything else running as that user. Keep the checkout writable by its owner alone.
 

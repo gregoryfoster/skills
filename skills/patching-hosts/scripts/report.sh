@@ -16,7 +16,11 @@ The report is built key by key, never filtered from the probe's JSON: it
 carries no apt URI, cmdline, PID, path or finding. Its facts come from
 probe.sh --refresh-into <its own temp dir> --no-language --report-facts,
 which never touches /var/lib/apt/lists; the temp dir and its lists are
-removed on exit. A field a pattern refuses is sent as null, never failing
+removed on exit. When the facts call the reading quiet (a scheduled host,
+nothing pending a lane takes, no reboot due), it writes the stamp the
+probe dates the last run by to
+/var/lib/patching-hosts-report/quiet-reading, whatever the push does;
+never with --print (#749). A field a pattern refuses is sent as null, never failing
 the push, and the journal names the field and the pattern, never the value.
 Over 262,144 bytes, maps is dropped, then candidates, then the run fails.
 
@@ -153,6 +157,8 @@ if [ -z "$read_at" ]; then read_at=$(date -u +%Y-%m-%dT%H:%M:%S+00:00); fi
 # goes nowhere; only the facts file is read.
 _pargs=(--config "$config" --host "$host" --refresh-into "$tmp/apt" --no-language --report-facts "$tmp/facts")
 if [ -n "$root" ]; then _pargs+=(--root "$root"); fi
+# The quiet reading's stamp, from before the probe starts (#749).
+_qstamp=$(date -u +%Y%m%dT%H%M%SZ)
 _prc=0
 bash "$_libdir/probe.sh" "${_pargs[@]}" >/dev/null 2>"$tmp/probe.err" || _prc=$?
 if [ "$_prc" -ne 0 ]; then
@@ -164,6 +170,18 @@ fi
 rp_fact _v lists_refreshed
 if [ "$_v" = 1 ] && [ -d "$tmp/apt/lists" ]; then
   RP_APT_OPTS+=(-o "Dir::State::Lists=$tmp/apt/lists/")
+fi
+# A quiet reading dates the host's last run, whatever the push then does
+# (#749): only from a probe that exited 0 and finished its facts, and
+# never with --print.
+if [ "$print" -ne 1 ]; then
+  if [ "$_prc" -ne 0 ]; then
+    echo "quiet reading: not written: probe.sh exited $_prc" >&2
+  elif [ "$RP_FACTS_OK" -ne 1 ]; then
+    echo "quiet reading: not written: probe.sh's facts didn't finish" >&2
+  else
+    rp_quiet_marker "$root" "$_qstamp"
+  fi
 fi
 
 _h=$(hostname 2>/dev/null) || _h=""
