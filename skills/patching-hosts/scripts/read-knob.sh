@@ -34,7 +34,8 @@ name, run, line, undo, undo_line). A standing approval carries lane,
 no_reboot, no_datastore, no_held, review_by, reason, expired and line.
 report is null where no report line applies to the host, or one in a glob
 section does (report-glob), else vm, url, key_file (a path: the reader never
-opens it) and line (#486). Every
+opens it), at (the timer's UTC HH:MM, or null: daily, #753) and line (#486).
+Every
 value from the knob carries its line number, but a datastore's databases,
 merged per unit, carry the line that first names the unit; sections are the
 matching headers' globs, with no line. A default carries line null. The
