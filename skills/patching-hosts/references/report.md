@@ -19,7 +19,7 @@ The owner's steps, once:
 3. **Install the units,** as root, from the repo's checkout: `sudo bash <install-report.sh> --host <name>`. It prints JSON naming what it wrote, the timer's state and whether the key file is ready. It needs no key, and re-running it changes nothing that already matches.
 4. **Put the key file in place:** root's, mode `0600`, at the path the line names. The service mints the key for `<vm>`; it never goes in the knob, an environment, argv or this repo.
 5. **Send one by hand,** and read the answer: `sudo systemctl start patching-hosts-report.service; journalctl -u patching-hosts-report.service -n 20`. A failure is the unit's, so `systemctl --failed` shows it.
-6. **Turn the timer on:** `sudo systemctl enable --now patching-hosts-report.timer`. With no `at`, it's `OnCalendar=daily`, `RandomizedDelaySec=1h`. With one, it's `OnCalendar=*-*-* HH:MM:00 UTC`, `RandomizedDelaySec=5min` and `FixedRandomDelay=yes`: each host's offset is the same every day, so its report lands by HH:MM+5. Both are `Persistent=true`.
+6. **Turn the timer on:** `sudo systemctl enable --now patching-hosts-report.timer`. With no `at`, it's `OnCalendar=daily`, `RandomizedDelaySec=1h`. With one, it's `OnCalendar=*-*-* HH:MM:00 UTC`, `RandomizedDelaySec=5min` and `FixedRandomDelay=yes`: each host's offset is the same every day, so its report starts by HH:MM+5. `FixedRandomDelay=` needs systemd 247; noble has 255. Both are `Persistent=true`.
 
 `sudo bash <report.sh> --host <name> --print` prints the reading and sends nothing, with no key.
 
