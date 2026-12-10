@@ -1160,7 +1160,8 @@ sel_of() {  # <package>: SV, SC := its candidate and class, or empty
 # Whether the plan's envelope policy (#753) takes drift to CLASS in the
 # plan's lane: security in any lane; an origin the knob follows in the
 # maintenance lane or an origin lane, as the standing line's lane-scope
-# reads the maintenance lane. Strict, nothing.
+# reads the maintenance lane. Strict, nothing. An origin lane takes any
+# followed origin here, as lane-scope does: its dry run selects only its own.
 policy_takes() {  # <class>
   [ "$PLAN_ENVELOPE" = policy ] || return 1
   case $1 in
