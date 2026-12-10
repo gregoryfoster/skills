@@ -31,7 +31,9 @@ Options:
   --at HH:MM     the timer's UTC time, over the knob's report line's own
                  `at HH:MM` (#753). With a time, the timer fires at it, each
                  host up to 5 minutes later at the same offset every day:
-                 set it that far before the executor takes its plan. With
+                 set it ahead of the executor's plan by that delay plus the
+                 report's own run, at most TimeoutStartSec=15min: 20
+                 minutes ahead is safe. With
                  none, it's daily, spread over an hour. A re-run without
                  --at renders the knob's time, so put a lasting time there
   --check        write nothing: exit 0 when the installed units match, 1
