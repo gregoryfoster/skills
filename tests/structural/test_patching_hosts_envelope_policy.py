@@ -186,9 +186,7 @@ STILL_OUTSIDE = {
 def test_policy_takes_nothing_else(host, case):
     lane, packages, selected, kinds = STILL_OUTSIDE[case]
     out = _run(host, packages, selected, "policy", lane=lane)
-    assert [(k, w, i, pol) for k, w, i, pol in _diffs(out)] == [
-        (k, w, False, False) for k, w in kinds
-    ]
+    assert _diffs(out) == [(k, w, False, False) for k, w in kinds]
     assert out["gate"]["plan"]["inside"] is False
 
 
