@@ -61,7 +61,8 @@ Options:
   --plan FILE              a fleet executor's plan: the step runs only if it
                            covers this host and this step, hasn't passed its
                            not-after, and the bulk's fresh reading is inside
-                           its envelope. Without --approve it changes
+                           its envelope: strict, or the host section's
+                           envelope policy (#753). Without --approve it changes
                            nothing, and gate.plan says what it would decide
   --standing               the approval is the knob's standing line for the
                            step's lane: refused unless an unexpired one
