@@ -33,6 +33,7 @@ The knob's grammar ([knob.md](knob.md)): one directive a line, `#` a comment at 
 | `not-after <YYYY-MM-DDTHH:MM:SSZ>` | once, before any section | a step whose span, as its gate reckons it, runs past this is refused: the bulk's is the rest of the run, the reboot chain's its delay and the boot. The executor's statement, taken as given; the knob's windows still gate every step |
 | `lane security\|maintenance\|origin:<origin>` | once a section, required | the bulk's lane, which its held steps run too |
 | `reboot yes\|no` | once a section, required | whether the plan approves the reboot, 3(b) |
+| `envelope strict\|policy` | at most once a section | the bulk's envelope, [below](#the-envelope-policy): `strict` when absent |
 | `package <name> <version> <class>` | a section, repeated | each planned package, at its candidate, of the class `probe.sh` names: `security`, `updates`, `esm`, `ubuntu-other` or `third-party:<origin>` |
 | `held <step>` | a section, repeated | each held step the plan approves, 3(a) |
 
@@ -62,7 +63,7 @@ package postgresql-16 16.11-0ubuntu0.24.04.1 security
 
 The bulk records which approval it ran under in the run's `approval` file, the plan by its sha256, so a held step or a reboot under another plan is refused. **One gap stays:** a package the dry run didn't select and no group holds, published in the lane between the dry run and the bulk, looks like one outside the lane, so the bulk can't hold it to the plan. Count shortly before the run.
 
-Each reports `gate.plan`: the plan's file, id, `sha256`, `not_after`, `lane` and `reboot`, whether it `covers` the step and, if not, `why`, and for the bulk, `inside` and its `differences`.
+Each reports `gate.plan`: the plan's file, id, `sha256`, `not_after`, `lane`, `reboot` and `envelope`, whether it `covers` the step and, if not, `why`, and for the bulk, `inside` and its `differences`, each saying whether the envelope's `policy` took it.
 
 ## The envelope
 
@@ -81,9 +82,26 @@ Each reports `gate.plan`: the plan's file, id, `sha256`, `not_after`, `lane` and
 | `reboot`: the run reboots, or whether it does can't be read, and the plan says `reboot no` | outside |
 | `unread`: the selection, a package's candidate or class, or the reboot couldn't be read. Unknown never passes | outside |
 
+That's the `strict` envelope. A section's `envelope policy` moves some `class-changed`, `new-origin` and `new-package` rows inside: [below](#the-envelope-policy).
+
 With `--approve`, each outside difference is a refusal: the host stops for this cycle. The step's JSON lists every difference, inside ones included, so the owner sees what the envelope let through.
 
 **The read-only check:** after a fresh `probe.sh --refresh-into DIR --dry-run-into DIR`, `apply.sh --step bulk --plan FILE --dry-run DIR`, without `--approve`, runs the whole gate and changes nothing. Its only refusal for the plan is the missing `--approve`; `gate.plan.inside` says whether the host is in. An executor runs it before the recovery point, and drops a host that's out.
+
+### The envelope policy
+
+**A plan is taken from a report hours old, and the lists move under it** (#753). In the 2026-12-08 and -09 cycles, 3 of 5 host runs drifted, and all 3 were refused. `linux-libc-dev`, planned as `updates`, read `security` by the run. `nodejs` from NodeSource, an origin the knob follows, was published 46 minutes after the report. Each host then waited a week for its next window.
+
+`envelope policy` in a host's section takes that drift: the owner approving the plan approves a policy for those classes, not only the list. It's the scope a maintenance lane's standing line already takes (`lane-scope`, [below](#a-standing-approval)):
+
+| Under `envelope policy` | Inside when |
+|---|---|
+| `class-changed`, `new-origin`: a planned package now of class `security`, or from an origin the knob follows | it wasn't planned as `security`, and its candidate is the planned version or a newer one; a followed origin only in the maintenance lane or an origin lane |
+| `new-origin`, `new-package`: an unplanned package from an origin the knob follows | in the maintenance lane or an origin lane |
+
+**Everything else is as strict:** a reboot the plan doesn't include, a held step, `version-other`, a move away from `security`, an origin the knob doesn't follow (`origin <o> follow`, by its `o=` name or its site, as the lanes read it), a class change to or a new package from `-updates`, ESM or Ubuntu's other pockets, and `unread`. So is every check after the dry run: a package the bulk would hold for a step must be in the plan's list (CR 2545). Each difference the policy took says so in its `policy` and its detail, so the record shows what it let through.
+
+**A daily report taken just before the plan narrows the gap,** without closing it: the knob's `report ... at HH:MM` ([report.md](report.md#setting-it-up-on-a-host)).
 
 ## A standing approval
 

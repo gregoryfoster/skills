@@ -1121,14 +1121,24 @@ gate_step_span() {
 #     an unplanned package from -updates, ESM, Ubuntu's other pockets or a
 #     followed origin; an origin the plan doesn't name; a planned package at
 #     another version that isn't newer; and anything that can't be read.
+# A section's `envelope policy` (#753) takes, besides, the drift a lane's
+# maintenance scope already names: a planned package now of class security,
+# or now from an origin the knob follows, at its planned version or a newer
+# one; and an unplanned package from a followed origin, either one only where
+# the lane takes that origin (maintenance, or an origin lane). A move away
+# from security, -updates, ESM and Ubuntu's other pockets, an origin the knob
+# doesn't follow, a held step, a reboot and anything unread stay outside, and
+# so does every check after the dry run: what reaches a held step must be
+# planned (CR 2545). Each difference says whether the policy took it.
 # Without --approve nothing is refused for it: gate.plan says what the plan
 # would decide, which is the executor's read-only check.
 PLAN_DIFFS="" PLAN_OUTSIDE=()
-plan_diff() {  # <inside 1|0> <kind> <what> <detail>
+plan_diff() {  # <inside 1|0> <kind> <what> <detail> [policy 1|0]
   local _d=""
   jadds _d kind "$2"
   jadds _d what "$3"
   jaddb _d inside "$1"
+  jaddb _d policy "${5:-0}"
   jadds _d detail "$4"
   jpush PLAN_DIFFS "{$_d}"
   if [ "$1" -eq 0 ]; then PLAN_OUTSIDE+=("$2 $3: $4"); fi
@@ -1144,6 +1154,35 @@ sel_of() {  # <package>: SV, SC := its candidate and class, or empty
       return 0
     fi
   done
+}
+
+# Whether the plan's envelope policy (#753) takes drift to CLASS in the
+# plan's lane: security in any lane; an origin the knob follows in the
+# maintenance lane or an origin lane, as the standing line's lane-scope
+# reads the maintenance lane. Strict, nothing.
+policy_takes() {  # <class>
+  [ "$PLAN_ENVELOPE" = policy ] || return 1
+  case $1 in
+    security) return 0 ;;
+    third-party:*)
+      case $LANE in
+        maintenance | origin:*) followed_class "$1" ;;
+        *) return 1 ;;
+      esac ;;
+    *) return 1 ;;
+  esac
+}
+
+# A planned package's candidate, now of class SC, under the policy: inside
+# when the policy takes SC, the planned class isn't security, and the
+# candidate is the planned version or a newer one. Its kind, as strict.
+plan_policy_moved() {  # <kind> <package> <planned version> <planned class> <strict detail>
+  if [ "$4" != security ] && policy_takes "$SC" &&
+    { [ "$SV" = "$3" ] || dpkg --compare-versions "$SV" gt "$3"; }; then
+    plan_diff 1 "$1" "$2" "$5; inside under the plan's envelope policy, which takes drift to ${SC} in the $LANE lane" 1
+  else
+    plan_diff 0 "$1" "$2" "$5"
+  fi
 }
 
 plan_envelope() {
@@ -1164,7 +1203,7 @@ plan_envelope() {
       continue
     fi
     if [[ $SC == third-party:* ]] && ! in_words "${SC#third-party:}" "$PLAN_ORIGINS"; then
-      plan_diff 0 new-origin "$p" "its candidate, $SV, comes from ${SC#third-party:}, an origin the plan doesn't name"
+      plan_policy_moved new-origin "$p" "$pv" "$pc" "planned as $pc at $pv, and its candidate, $SV, comes from ${SC#third-party:}, an origin the plan doesn't name"
       continue
     fi
     # Its class, as planned (CR 2531). One exception: in a security lane
@@ -1173,7 +1212,7 @@ plan_envelope() {
     # planned security package can read updates.
     if [ "$SC" != "$pc" ] && ! { [ "$pc" = security ] && [ "$SC" = updates ] &&
       [ "$LANE" = security ] && [ "$DRY_SECURITY_ONLY" = 1 ]; }; then
-      plan_diff 0 class-changed "$p" "planned as $pc, and its candidate, $SV, is $SC now"
+      plan_policy_moved class-changed "$p" "$pv" "$pc" "planned as $pc at $pv, and its candidate, $SV, is $SC now"
       continue
     fi
     [ "$SV" != "$pv" ] || continue
@@ -1193,7 +1232,11 @@ plan_envelope() {
     if [ -z "$SC" ]; then
       plan_diff 0 unread "$p" "the dry run selects it, the plan doesn't list it, and its class wasn't read"
     elif [[ $SC == third-party:* ]] && ! in_words "${SC#third-party:}" "$PLAN_ORIGINS"; then
-      plan_diff 0 new-origin "$p" "$SV from ${SC#third-party:}, an origin the plan doesn't name"
+      if policy_takes "$SC"; then
+        plan_diff 1 new-origin "$p" "$SV from ${SC#third-party:}, an origin the plan doesn't name; inside under the plan's envelope policy: the knob follows it, and the $LANE lane takes it" 1
+      else
+        plan_diff 0 new-origin "$p" "$SV from ${SC#third-party:}, an origin the plan doesn't name"
+      fi
     elif [ "$SC" = security ]; then
       plan_diff 1 new-security "$p" "$SV, in the security lane, which the plan doesn't list"
     elif [ "$LANE" = security ] && [ "$DRY_SECURITY_ONLY" = 1 ]; then
@@ -1201,6 +1244,8 @@ plan_envelope() {
       # security alone selected it, so the step takes its -security
       # version, though the simulation shows a newer one from elsewhere.
       plan_diff 1 new-security "$p" "selected by the security lane, whose origins are security alone, so the step takes its -security version; $SV is the simulation's candidate, from $SC. The plan doesn't list it"
+    elif policy_takes "$SC"; then
+      plan_diff 1 new-package "$p" "$SV, class $SC, which the plan doesn't list; inside under the plan's envelope policy: the knob follows ${SC#third-party:}, and the $LANE lane takes it" 1
     else
       plan_diff 0 new-package "$p" "$SV, class $SC, which the plan doesn't list: only a new security package is inside"
     fi

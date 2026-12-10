@@ -12,14 +12,14 @@ The owner's steps, once:
 2. **Add the knob line,** in the host's own `[host <name>]` section, or in the global lines of a one-host knob ([knob.md](knob.md)):
 
    ```
-   report <vm> http://<service>:<port> /etc/patching-hosts/inventory-key
+   report <vm> http://<service>:<port> /etc/patching-hosts/inventory-key [at HH:MM]
    ```
 
-   `<vm>` is the VM's name as the service knows it, never read from `hostname`.
+   `<vm>` is the VM's name as the service knows it, never read from `hostname`. `at HH:MM` is the timer's UTC time (#753): set it a little more than 5 minutes before the executor takes its plan, so the plan reads a report minutes old, not up to a day.
 3. **Install the units,** as root, from the repo's checkout: `sudo bash <install-report.sh> --host <name>`. It prints JSON naming what it wrote, the timer's state and whether the key file is ready. It needs no key, and re-running it changes nothing that already matches.
 4. **Put the key file in place:** root's, mode `0600`, at the path the line names. The service mints the key for `<vm>`; it never goes in the knob, an environment, argv or this repo.
 5. **Send one by hand,** and read the answer: `sudo systemctl start patching-hosts-report.service; journalctl -u patching-hosts-report.service -n 20`. A failure is the unit's, so `systemctl --failed` shows it.
-6. **Turn the timer on:** `sudo systemctl enable --now patching-hosts-report.timer`. It's `OnCalendar=daily`, `RandomizedDelaySec=1h`, `Persistent=true`.
+6. **Turn the timer on:** `sudo systemctl enable --now patching-hosts-report.timer`. With no `at`, it's `OnCalendar=daily`, `RandomizedDelaySec=1h`. With one, it's `OnCalendar=*-*-* HH:MM:00 UTC`, `RandomizedDelaySec=5min` and `FixedRandomDelay=yes`: each host's offset is the same every day, so its report lands by HH:MM+5. Both are `Persistent=true`.
 
 `sudo bash <report.sh> --host <name> --print` prints the reading and sends nothing, with no key.
 
@@ -78,7 +78,7 @@ With `maps: null` it stays in, and plans a reboot.
 
 **It runs this checkout's scripts as root, daily.** Whoever can write the checkout, or the vendored skill in it, gets code run as root once a day: no change where that user already has `sudo`, as a cohort host's owner does, but an escalation for anything else running as that user. Keep the checkout writable by its owner alone.
 
-`install-report.sh --check` writes nothing and exits 1 when a unit would change: an executor's verify. To remove it: `systemctl disable --now patching-hosts-report.timer`, remove both files and `/var/lib/patching-hosts-report`, `systemctl daemon-reload`.
+`install-report.sh --check` writes nothing and exits 1 when a unit would change: an executor's verify. A timer at another time than the knob's `at` is a change. `--at HH:MM` stands in for the knob's time in one install or check, and a later run without it renders the knob's again: keep a lasting time in the knob, where it moves with the host. To remove it: `systemctl disable --now patching-hosts-report.timer`, remove both files and `/var/lib/patching-hosts-report`, `systemctl daemon-reload`.
 
 **For another scheduled job on a host** (#625, #627): `scripts/_unit-lib.sh` is the pattern. Fixed unit names, templates in `assets/`, render, compare the bytes, write through a temp file only on a difference, reload only then, and never enable: the owner turns a timer on. What they'd share is that library and this page's shape; each keeps its own templates and knob line.
 

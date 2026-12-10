@@ -26,6 +26,8 @@ name.
   [host <name>]
   lane security|maintenance|origin:<origin> once a section
   reboot yes|no                             once a section
+  envelope strict|policy                    at most once a section; strict
+                                            when absent (#753)
   package <name> <version> <class>          class: security, updates, esm,
                                             ubuntu-other or
                                             third-party:<origin>
@@ -59,7 +61,7 @@ esac
 
 PLAN_ID="" PLAN_APPROVED_AT="" PLAN_APPROVED_BY="" PLAN_NOT_AFTER="" PLAN_NOT_AFTER_S=""
 PLAN_SHA="" PLAN_WHY="" PLAN_COVERS=0
-PLAN_LANE="" PLAN_REBOOT="" PLAN_HELD="" PLAN_ORIGINS=""
+PLAN_LANE="" PLAN_REBOOT="" PLAN_HELD="" PLAN_ORIGINS="" PLAN_ENVELOPE=""
 PLAN_PKG_NAME=() PLAN_PKG_VERSION=() PLAN_PKG_CLASS=()
 
 # <var> <YYYY-MM-DDTHH:MM:SSZ>: VAR := its seconds since 1970, or empty.
@@ -108,13 +110,14 @@ plan_sha() {  # <var> <file>
 plan_load() {  # <file> <host>
   local f=$1 h=$2 text line s n=0 sec="" seen_secs=" " d nt mine=0 hre copy
   local mine_lane="" mine_reboot="" seen_lane="" seen_reboot="" seen_pkgs=" "
+  local mine_envelope="" seen_envelope=""
   local id_re='^[A-Za-z0-9][A-Za-z0-9._:-]*$' step_re='^[a-z0-9][a-z0-9-]*$'
   local class_re='^(security|updates|esm|ubuntu-other|third-party:[^[:space:]]+)$'
   local -a tok=()
   hre='^\[host[[:space:]]+([^][:space:]]+)[[:space:]]*\]$'
   PLAN_ID="" PLAN_APPROVED_AT="" PLAN_APPROVED_BY="" PLAN_NOT_AFTER="" PLAN_NOT_AFTER_S=""
   PLAN_SHA="" PLAN_WHY="" PLAN_COVERS=0
-  PLAN_LANE="" PLAN_REBOOT="" PLAN_HELD="" PLAN_ORIGINS=""
+  PLAN_LANE="" PLAN_REBOOT="" PLAN_HELD="" PLAN_ORIGINS="" PLAN_ENVELOPE=""
   PLAN_PKG_NAME=() PLAN_PKG_VERSION=() PLAN_PKG_CLASS=()
   # Read once (CR 2529): a regular file, copied whole into P_TMP, and that
   # copy is what's parsed and hashed. A pipe, /dev/stdin or a file rewritten
@@ -163,7 +166,7 @@ plan_load() {  # <file> <host>
         return 1 ;;
       esac
       seen_secs="$seen_secs$sec "
-      seen_lane="" seen_reboot="" seen_pkgs=" "
+      seen_lane="" seen_reboot="" seen_envelope="" seen_pkgs=" "
       mine=0
       if [ "$sec" = "$h" ]; then mine=1 PLAN_COVERS=1; fi
       continue
@@ -177,13 +180,13 @@ plan_load() {  # <file> <host>
           PLAN_WHY="line $n: $d belongs before any section"
           return 1
         fi ;;
-      lane | reboot | package | held)
+      lane | reboot | envelope | package | held)
         if [ -z "$sec" ]; then
           PLAN_WHY="line $n: $d belongs in a [host <name>] section"
           return 1
         fi ;;
       *)
-        PLAN_WHY="line $n: $d isn't a plan directive (plan, approved, not-after, lane, reboot, package, held)"
+        PLAN_WHY="line $n: $d isn't a plan directive (plan, approved, not-after, lane, reboot, envelope, package, held)"
         return 1 ;;
     esac
     case $d in
@@ -234,6 +237,16 @@ plan_load() {  # <file> <host>
         if [ -n "$seen_reboot" ]; then PLAN_WHY="line $n: [host $sec] names its reboot twice"; return 1; fi
         seen_reboot=${tok[1]}
         if [ "$mine" -eq 1 ]; then mine_reboot=${tok[1]}; fi ;;
+      envelope)
+        # Opt-in (#753): under policy, drift toward security and the knob's
+        # followed origins is inside; absent, it's strict, the table as it was.
+        if [ "$nt" -ne 1 ] || ! [[ ${tok[1]} =~ ^(strict|policy)$ ]]; then
+          PLAN_WHY="line $n: envelope takes strict or policy"
+          return 1
+        fi
+        if [ -n "$seen_envelope" ]; then PLAN_WHY="line $n: [host $sec] names its envelope twice"; return 1; fi
+        seen_envelope=${tok[1]}
+        if [ "$mine" -eq 1 ]; then mine_envelope=${tok[1]}; fi ;;
       package)
         if [ "$nt" -ne 3 ] || ! [[ ${tok[3]} =~ $class_re ]]; then
           PLAN_WHY="line $n: package takes <name> <version> <class>, the class one of security, updates, esm, ubuntu-other or third-party:<origin>"
@@ -273,6 +286,7 @@ plan_load() {  # <file> <host>
     return 1
   fi
   PLAN_HELD=${PLAN_HELD# } PLAN_ORIGINS=${PLAN_ORIGINS# }
+  if [ "$PLAN_COVERS" -eq 1 ]; then PLAN_ENVELOPE=${mine_envelope:-strict}; fi
   return 0
 }
 
@@ -334,6 +348,7 @@ plan_json_head() {  # <var> <file>
   jaddsn _pj not_after "$PLAN_NOT_AFTER"
   jaddsn _pj lane "$PLAN_LANE"
   jaddsn _pj reboot "$PLAN_REBOOT"
+  jaddsn _pj envelope "$PLAN_ENVELOPE"
   printf -v "$1" '%s' "$_pj"
 }
 

@@ -4,8 +4,8 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: sudo bash install-report.sh [--host NAME] [--config FILE] [--check]
-                                   [--root DIR]
+Usage: sudo bash install-report.sh [--host NAME] [--config FILE] [--at HH:MM]
+                                   [--check] [--root DIR]
 
 Installs patching-hosts-report.service and patching-hosts-report.timer into
 /etc/systemd/system, rendered from assets/report/ with this checkout's
@@ -28,13 +28,20 @@ Options:
                  report, and <name> is the VM the reading is for
   --config FILE  the knob (default: .skills/patching-hosts at the root of the
                  repo around the current directory), pinned into the service
+  --at HH:MM     the timer's UTC time, over the knob's report line's own
+                 `at HH:MM` (#753). With a time, the timer fires at it, each
+                 host up to 5 minutes later at the same offset every day:
+                 set it that far before the executor takes its plan. With
+                 none, it's daily, spread over an hour. A re-run without
+                 --at renders the knob's time, so put a lasting time there
   --check        write nothing: exit 0 when the installed units match, 1
                  when they'd change
   --root DIR     install under DIR, reloading nothing: for fixtures
   -h, --help     show this help
 
-Prints one JSON object: service, timer, host, vm, changed (the units written,
-or with --check, those that differ), timer_enabled (systemctl is-enabled's
+Prints one JSON object: service, timer, host, vm, at (the timer's HH:MM, or
+null for daily), changed (the units written, or with --check, those that
+differ), timer_enabled (systemctl is-enabled's
 word, or null), key_file, and key_file_ok (there, a regular file, root's,
 mode 0600).
 
@@ -46,15 +53,16 @@ Exit codes:
 USAGE
 }
 
-host="" config="" check=0 root=""
+host="" config="" check=0 root="" at="" at_set=0
 while [ "$#" -gt 0 ]; do
   case $1 in
-    --host | --config | --root)
+    --host | --config | --root | --at)
       [ "$#" -ge 2 ] || { echo "ERROR $1 needs a value" >&2; exit 2; }
       case $1 in
         --host) host=$2 ;;
         --config) config=$2 ;;
         --root) root=$2 ;;
+        --at) at=$2 at_set=1 ;;
       esac
       shift 2 ;;
     --check) check=1; shift ;;
@@ -63,6 +71,10 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 case $root in "" | /*) ;; *) echo "ERROR --root takes an absolute path" >&2; exit 2 ;; esac
+if [ "$at_set" -eq 1 ] && ! [[ $at =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; then
+  echo "ERROR --at takes HH:MM, a UTC time from 00:00 to 23:59" >&2
+  exit 2
+fi
 root=${root%/}
 if [ -z "$root" ] && [ "$(id -u)" -ne 0 ]; then
   echo "ERROR run as root: it writes /etc/systemd/system" >&2
@@ -119,7 +131,17 @@ unit_render svc "$_assets/patching-hosts-report.service.tmpl" \
   echo "ERROR the service's template left a placeholder unreplaced" >&2
   exit 2
 }
-unit_render tmr "$_assets/patching-hosts-report.timer.tmpl" || {
+# The schedule (#753): --at, else the knob's at, else daily over an hour, the
+# bytes every install wrote before a time could be set. At a time, the delay
+# is short and fixed per host, so the report lands just before an executor
+# that plans at a fixed hour, the same minutes every day.
+[ "$at_set" -eq 1 ] || at=$KNOB_REPORT_AT
+if [ -n "$at" ]; then
+  sched="OnCalendar=*-*-* $at:00 UTC"$'\n'"RandomizedDelaySec=5min"$'\n'"FixedRandomDelay=yes"
+else
+  sched="OnCalendar=daily"$'\n'"RandomizedDelaySec=1h"
+fi
+unit_render tmr "$_assets/patching-hosts-report.timer.tmpl" "SCHEDULE=$sched" || {
   echo "ERROR the timer's template left a placeholder unreplaced" >&2
   exit 2
 }
@@ -163,8 +185,10 @@ _k=$root$KNOB_REPORT_KEY
 if [ -f "$_k" ] && [ ! -L "$_k" ] && [ -n "$(find "$_k" -maxdepth 0 -perm 0600 -user 0 2>/dev/null)" ]; then
   key_ok=true
 fi
-printf '{"service": "patching-hosts-report.service", "timer": "patching-hosts-report.timer", "host": %s, "vm": %s, "changed": [%s], "timer_enabled": %s, "key_file": %s, "key_file_ok": %s}\n' \
-  "$(js "$host")" "$(js "$KNOB_REPORT_VM")" "$changed" "$enabled" "$(js "$KNOB_REPORT_KEY")" "$key_ok"
+at_json=null
+[ -z "$at" ] || at_json=$(js "$at")
+printf '{"service": "patching-hosts-report.service", "timer": "patching-hosts-report.timer", "host": %s, "vm": %s, "at": %s, "changed": [%s], "timer_enabled": %s, "key_file": %s, "key_file_ok": %s}\n' \
+  "$(js "$host")" "$(js "$KNOB_REPORT_VM")" "$at_json" "$changed" "$enabled" "$(js "$KNOB_REPORT_KEY")" "$key_ok"
 if [ "$key_ok" = false ]; then
   echo "NOTE the key file isn't there yet as root's, mode 0600: the service fails until it is" >&2
 fi

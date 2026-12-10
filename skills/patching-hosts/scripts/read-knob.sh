@@ -273,8 +273,10 @@ else
 fi
 # #486: where the daily report goes, or null. The key file's path, never the key.
 if [ -n "$KNOB_REPORT_LINE" ]; then
-  printf '  "report": {"vm": %s, "url": %s, "key_file": %s, "line": %s},\n' \
-    "$(js "$KNOB_REPORT_VM")" "$(js "$KNOB_REPORT_URL")" "$(js "$KNOB_REPORT_KEY")" "$KNOB_REPORT_LINE"
+  _at=null
+  [ -z "$KNOB_REPORT_AT" ] || _at=$(js "$KNOB_REPORT_AT")
+  printf '  "report": {"vm": %s, "url": %s, "key_file": %s, "at": %s, "line": %s},\n' \
+    "$(js "$KNOB_REPORT_VM")" "$(js "$KNOB_REPORT_URL")" "$(js "$KNOB_REPORT_KEY")" "$_at" "$KNOB_REPORT_LINE"
 else
   printf '  "report": null,\n'
 fi
