@@ -4,8 +4,7 @@
 Description=patching-hosts: the host's daily report, once a day
 
 [Timer]
-OnCalendar=daily
-RandomizedDelaySec=1h
+@SCHEDULE@
 Persistent=true
 
 [Install]

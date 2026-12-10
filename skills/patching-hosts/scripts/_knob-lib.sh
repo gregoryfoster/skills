@@ -107,8 +107,8 @@ esac
 #                        line are empty where no rebuild-undo pairs it
 #
 # The daily report (#486): KNOB_REPORT_VM, _URL and _KEY (the key file's path:
-# never opened), with KNOB_REPORT_LINE, all empty where the host reports
-# nothing.
+# never opened), _AT (its timer's UTC HH:MM, #753, or empty: daily), with
+# KNOB_REPORT_LINE, all empty where the host reports nothing.
 knob_reset() {
   KNOB_PATH="" KNOB_HOST="" KNOB_TODAY="" KNOB_PRESENT=0 KNOB_TEXT=""
   KNOB_CLASS="production" KNOB_CLASS_LINE=""
@@ -134,7 +134,7 @@ knob_reset() {
   KNOB_REBUILD_RESTORE="" KNOB_REBUILD_RESTORE_LINE=""
   KNOB_REBUILD_SYNC="" KNOB_REBUILD_SYNC_LINE=""
   KNOB_REBUILD_CHECK=() KNOB_REBUILD_SECRET=() KNOB_REBUILD_STEP=()
-  KNOB_REPORT_VM="" KNOB_REPORT_URL="" KNOB_REPORT_KEY="" KNOB_REPORT_LINE=""
+  KNOB_REPORT_VM="" KNOB_REPORT_URL="" KNOB_REPORT_KEY="" KNOB_REPORT_AT="" KNOB_REPORT_LINE=""
   KNOB_REPORT_ONLY=0 KNOB_REPORT_ONLY_WHY=()
   # Parsed records: one entry per valid directive line, in file order.
   _KP_LINE=() _KP_SEC=() _KP_DIR=() _KP_KEY=() _KP_VAL=()
@@ -509,15 +509,17 @@ _knob_directive() {  # <line> <sec> <text>
     report)
       local rvre='^[a-z0-9][a-z0-9-]{0,62}$'
       local rure='^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$'
-      if [ "$nt" -ne 3 ]; then
-        _knob_malformed "$n" "report takes <vm> <url> <key-file>"
+      if [ "$nt" -ne 3 ] && [ "$nt" -ne 5 ]; then
+        _knob_malformed "$n" "report takes <vm> <url> <key-file> [at HH:MM]"
+      elif [ "$nt" -eq 5 ] && { [ "${tok[3]}" != at ] || ! [[ ${tok[4]} =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]; }; then
+        _knob_malformed "$n" "report's schedule is at HH:MM, a UTC time from 00:00 to 23:59"
       elif ! [[ ${tok[0]} =~ $rvre ]]; then
         _knob_malformed "$n" "report's <vm> is the VM's name: lowercase letters, digits and hyphens, at most 63, never a glob"
       elif ! [[ ${tok[1]} =~ $rure ]]; then
         _knob_malformed "$n" "report's <url> is http:// or https://, a host, and an optional port and path, with no user, query or fragment"
       else
         case ${tok[2]} in
-          /*) _knob_record "$n" "$sec" report "" "${tok[0]}$u${tok[1]}$u${tok[2]}" ;;
+          /*) _knob_record "$n" "$sec" report "" "${tok[0]}$u${tok[1]}$u${tok[2]}$u${tok[4]-}" ;;
           *) _knob_malformed "$n" "report's <key-file> is an absolute path, from /" ;;
         esac
       fi ;;
@@ -878,9 +880,9 @@ _knob_resolve_report() {
   done
   _knob_select report keyed
   for i in ${_KSEL[@]+"${_KSEL[@]}"}; do
-    KNOB_REPORT_VM="" KNOB_REPORT_URL="" KNOB_REPORT_KEY="" KNOB_REPORT_LINE=""
+    KNOB_REPORT_VM="" KNOB_REPORT_URL="" KNOB_REPORT_KEY="" KNOB_REPORT_AT="" KNOB_REPORT_LINE=""
     if [ "${_KP_SEC[$i]}" -ne -1 ] && [ "${_KS_EXACT[${_KP_SEC[$i]}]}" -ne 1 ]; then continue; fi
-    IFS=$u read -r KNOB_REPORT_VM KNOB_REPORT_URL KNOB_REPORT_KEY <<<"${_KP_VAL[$i]}"
+    IFS=$u read -r KNOB_REPORT_VM KNOB_REPORT_URL KNOB_REPORT_KEY KNOB_REPORT_AT <<<"${_KP_VAL[$i]}"
     KNOB_REPORT_LINE=${_KP_LINE[$i]}
   done
 }

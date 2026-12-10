@@ -18,7 +18,11 @@ What this file pins, under `--root` (no systemctl):
 - it refuses a knob with no report line for the host, or one only in a glob
   section, a path a unit file can't hold as written, and a non-root run
   without `--root`;
-- `--host` is pinned, so on `<name>-next` the knob's `[host <name>]` applies.
+- `--host` is pinned, so on `<name>-next` the knob's `[host <name>]` applies;
+- the timer's time (#753) is the knob's `at HH:MM`, or `--at HH:MM` over it:
+  `OnCalendar=` at that UTC time with a short fixed delay; with none, the
+  bytes every install wrote before. `--check` reads a timer at another time
+  as changed.
 """
 
 import json
@@ -265,3 +269,62 @@ def test_a_path_a_unit_file_cant_hold_refuses(tmp_path):
 def test_a_non_root_install_without_root_refuses(tmp_path):
     r = _install(tmp_path, root=False, rc=2)
     assert "run as root" in r.stderr
+
+
+# --- #753: the timer's time ---------------------------------------------------------
+
+AT_KNOB = KNOB.replace("inventory-key\n", "inventory-key at 06:40\n")
+AT_LINES = (
+    "OnCalendar=*-*-* 06:40:00 UTC",
+    "RandomizedDelaySec=5min",
+    "FixedRandomDelay=yes",
+    "Persistent=true",
+)
+
+
+def _timer(tmp: Path) -> list[str]:
+    return _unit(tmp, "patching-hosts-report.timer").splitlines()
+
+
+def test_the_knobs_time_renders_the_timer_at_it(tmp_path):
+    out = _out(_install(tmp_path, knob=AT_KNOB))
+    assert out["at"] == "06:40"
+    lines = _timer(tmp_path)
+    for want in AT_LINES:
+        assert want in lines, lines
+    assert "OnCalendar=daily" not in lines
+    assert _out(_install(tmp_path, "--check", knob=AT_KNOB))["changed"] == []
+
+
+def test_at_renders_the_timer_at_that_time_over_the_knobs(tmp_path):
+    out = _out(_install(tmp_path, "--at", "21:05", knob=AT_KNOB))
+    assert out["at"] == "21:05"
+    assert "OnCalendar=*-*-* 21:05:00 UTC" in _timer(tmp_path)
+
+
+def test_check_reports_a_timer_at_another_time_as_changed(tmp_path):
+    _install(tmp_path, "--at", "06:40")
+    assert _out(_install(tmp_path, "--check", "--at", "06:40"))["changed"] == []
+    r = _install(tmp_path, "--check", "--at", "07:00", rc=1)
+    assert _out(r)["changed"] == ["patching-hosts-report.timer"]
+    # Without --at, the knob says daily: the timer at 06:40 differs too.
+    r = _install(tmp_path, "--check", rc=1)
+    assert _out(r)["changed"] == ["patching-hosts-report.timer"]
+    assert "OnCalendar=*-*-* 06:40:00 UTC" in _timer(tmp_path)
+
+
+def test_without_a_time_the_timer_is_the_bytes_it_always_was(tmp_path):
+    out = _out(_install(tmp_path))
+    assert out["at"] is None
+    tmpl = (
+        SKILL / "assets" / "report" / "patching-hosts-report.timer.tmpl"
+    ).read_text()
+    want = tmpl.replace("@SCHEDULE@", "OnCalendar=daily\nRandomizedDelaySec=1h")
+    assert _unit(tmp_path, "patching-hosts-report.timer") == want
+
+
+@pytest.mark.parametrize("value", ["6:40", "24:00", "06:40:00", "06h40", ""])
+def test_at_refuses_anything_but_hh_mm(tmp_path, value):
+    r = _install(tmp_path, "--at", value, rc=2)
+    assert "--at takes HH:MM" in r.stderr
+    assert not (tmp_path / "root" / UNITS).exists()

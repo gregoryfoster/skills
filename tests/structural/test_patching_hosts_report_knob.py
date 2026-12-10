@@ -7,7 +7,8 @@ executor, which carries the key file through a move.
 What this file pins:
 
 - one line holds all three, so a host can't be half-configured;
-  `read-knob.sh` prints `report: {vm, url, key_file, line}`, or null;
+  `read-knob.sh` prints `report: {vm, url, key_file, at, line}`, or null;
+- `at HH:MM` after the three is the timer's UTC time (#753), or null;
 - the VM's name is a name, never a glob; the URL is http or https with no
   user, query or fragment; the key file is an absolute path, which the
   reader never opens;
@@ -33,6 +34,7 @@ def test_a_report_line_resolves_to_its_three_values_and_line(tmp_path):
         "vm": "web-1",
         "url": "http://inventory.example.ts.net:8000",
         "key_file": "/etc/inventory/key",
+        "at": None,
         "line": 2,
     }
     assert out["findings"] == []
@@ -125,3 +127,23 @@ def test_a_url_with_a_port_and_path_parses(tmp_path):
         tmp_path, "posture scheduled\nreport web-1 https://10.0.0.5:8443/inv/ /k\n"
     )
     assert out["report"]["url"] == "https://10.0.0.5:8443/inv/"
+
+
+# --- #753: the report's schedule --------------------------------------------------
+
+
+def test_at_sets_the_timers_time(tmp_path):
+    out = _read(tmp_path, f"posture scheduled\n{LINE} at 06:40\n")
+    assert out["report"]["at"] == "06:40"
+    assert out["findings"] == []
+
+
+@pytest.mark.parametrize(
+    "tail",
+    ["at 24:00", "at 6:40", "at 06:60", "on 06:40", "at", "at 06:40 extra"],
+)
+def test_a_schedule_that_isnt_at_hh_mm_is_malformed(tmp_path, tail):
+    out = _read(tmp_path, f"posture scheduled\n{LINE} {tail}\n")
+    assert out["report"] is None
+    assert "malformed" in _kinds(out)
+    assert out["report_only"] is True
