@@ -287,6 +287,19 @@ if ! [ -e "$env_file" ] && [ -e "$root/.env" ]; then
   env_file=$root/.env
 fi
 value="!bash $(sq "$helper") $(sq "$env_file")"
+# From a linked worktree, a path inside it dies with it, and the config that
+# names it is shared by every checkout of this clone: say so, as gh-env.sh
+# does (CR 4066, CR 4135).
+if [ "$root" != "$primary" ]; then
+  for p in "$helper" "$env_file"; do
+    case $p in
+      "$root"/*)
+        say "warning: the helper entry names $p, inside this linked worktree, so pushes from every checkout of this clone lose the token once the worktree is removed; link the skill and keep .env in the primary checkout, $primary, then re-run"
+        break
+        ;;
+    esac
+  done
+fi
 
 # Current: the marker names this value, and origin's helper list is a reset
 # followed, somewhere later, by this value as its last entry.

@@ -489,6 +489,28 @@ class TestTheInstaller:
         clone.git("worktree", "remove", "--force", str(wt))
         assert clone.fill(ORIGIN) == TOKEN
 
+    def test_a_path_inside_a_linked_worktree_is_named(self, clone: Clone):
+        """CR 4135: with nothing in the primary checkout, the paths written
+        are the worktree's, and they die with it."""
+        (clone.root / "skills" / "using-github-cli").unlink()
+        (clone.root / ".env").unlink()
+        wt = clone.tmp / "wt"
+        clone.git("worktree", "add", "-q", "-b", "w", str(wt))
+        (wt / "skills").mkdir(exist_ok=True)
+        (wt / "skills" / "using-github-cli").symlink_to(SKILL)
+        (wt / ".env").write_text(f"GH_TOKEN={TOKEN}\n")
+        r = clone.install(cwd=wt)
+        assert r.returncode == 0, r
+        assert "inside this linked worktree" in r.stderr + r.stdout, r
+        check = clone.install("--check", cwd=wt)
+        assert "inside this linked worktree" in check.stderr + check.stdout, check
+
+    def test_the_primarys_paths_are_not_named(self, clone: Clone):
+        wt = clone.tmp / "wt"
+        clone.git("worktree", "add", "-q", "-b", "w", str(wt))
+        r = clone.install(cwd=wt)
+        assert "linked worktree" not in r.stderr + r.stdout, r
+
     def test_help(self, clone: Clone):
         r = clone.install("--help")
         assert r.returncode == 0 and "--uninstall" in r.stdout

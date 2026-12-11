@@ -123,7 +123,7 @@ git doesn't read `GH_TOKEN`, so on a host with no credential helper a push to an
 bash "<install-git-credential.sh>"            # or --check, --uninstall
 ```
 
-- **It's scoped to origin.** The entry goes in the clone's local `.git/config`, which linked worktrees share, keyed on `git remote get-url --push origin` with `useHttpPath`. Other repos, other hosts and public submodule fetches get nothing.
+- **It's scoped to origin.** The entry goes in the clone's local `.git/config`, which linked worktrees share, keyed on `git remote get-url --push origin` with `useHttpPath`. It names the primary checkout's helper and `.env`, and warns when only a linked worktree's exist. Other repos, other hosts and public submodule fetches get nothing.
 - **It reads `.env` on each push,** through `env-value.sh`, so a rotated token is used at once.
 - **No other helper sees origin's token.** An empty `helper` entry before ours clears the host's helpers (osxkeychain, libsecret, `store`) for origin's URL alone, so none answers with a stale PAT or keeps a copy after a push. Other URLs keep them.
 - **It removes only what it wrote,** which marker keys record. A look-alike entry is reported and left alone. An entry for a URL that is no longer origin's is stale; `--check` reports it, and the installer removes it.
