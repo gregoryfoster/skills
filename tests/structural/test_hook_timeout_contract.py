@@ -38,13 +38,14 @@ the repair again for the only caller that matters.
 
 What this file pins, and why each is a mechanism rather than a spelling:
 
-- **Every hook a consumer installs names its own ceiling.** A manifest without
-  one is back to the harness default, which is the defect.
-- **The reminder hook's is tighter than the two network-touching hooks'.** It is
-  one `echo`; the other two reach the network. Collapsing them to one number is
-  the "unify the defaults" move `test_health_timeout_contract.py` refuses for
-  the sibling knob, for the same reason: they are two budgets, not one drifted
-  number.
+- **Every hook a consumer installs names its own ceiling,** and every manifest
+  on disk has a row here. A manifest without one is back to the harness
+  default, which is the defect.
+- **The local hooks' are tighter than the two network-touching hooks'.** The
+  reminder is one `echo` and gh-env.sh reads one .env line; the other two reach
+  the network. Collapsing them to one number is the "unify the defaults" move
+  `test_health_timeout_contract.py` refuses for the sibling knob, for the same
+  reason: they are separate budgets, not one drifted number.
 - **A fresh install writes the flag's value as a JSON number**, not a string,
   and not at all when no `--timeout` was given — absent means "the harness
   default applies", which is a state a consumer may want.
@@ -78,11 +79,15 @@ HOOK_TIMEOUTS = {
     ("skills-submodule-update.sh", "managing-skills"): 120,
     ("socraticode-reminder.sh", "init-socraticode"): 5,
     ("socraticode-health.sh", "init-socraticode"): 120,
+    ("gh-env.sh", "using-github-cli"): 5,
 }
 
-# The one hook that is pure local work. Everything else here reaches the
-# network, and the split is the point — see the module docstring.
-LOCAL_ONLY = ("socraticode-reminder.sh", "init-socraticode")
+# The hooks that are pure local work. The others reach the network, and the
+# split is the point — see the module docstring.
+LOCAL_ONLY = {
+    ("socraticode-reminder.sh", "init-socraticode"),
+    ("gh-env.sh", "using-github-cli"),
+}
 
 requires_jq = pytest.mark.skipif(
     shutil.which("jq") is None,
@@ -161,6 +166,20 @@ def _entry(repo: Path, marker: str = "demo-hook") -> dict:
 class TestEveryHookNamesItsOwnCeiling:
     """The constants stay in the manifests, and each one is a real figure."""
 
+    def test_every_manifest_is_in_the_table(self) -> None:
+        """CR 4071: gh-env.install shipped with no row here, so nothing held
+        its ceiling. The table is compared to the manifests on disk, so the
+        next hook can't arrive the same way."""
+        on_disk = {
+            (m.name.removesuffix(".install") + ".sh", m.parent.parent.name)
+            for m in SKILLS_DIR.glob("*/scripts/*.install")
+        }
+        assert on_disk == set(HOOK_TIMEOUTS), (
+            "A hook manifest and HOOK_TIMEOUTS disagree. Give each hook a "
+            "consumer installs a row with its ceiling, and say beside it "
+            "whether it reaches the network (LOCAL_ONLY)."
+        )
+
     @pytest.mark.parametrize(("hook", "skill"), sorted(HOOK_TIMEOUTS))
     def test_the_manifest_carries_a_timeout(self, hook: str, skill: str) -> None:
         args = _manifest_args(hook, skill)
@@ -184,23 +203,24 @@ class TestEveryHookNamesItsOwnCeiling:
             "reason belongs beside both copies."
         )
 
-    def test_the_local_hook_keeps_the_tighter_budget(self) -> None:
-        """A guard against 'tidying' the three numbers into one.
+    def test_the_local_hooks_keep_the_tighter_budget(self) -> None:
+        """A guard against 'tidying' the numbers into one.
 
-        They are three budgets, not one drifted number: the reminder hook is a
-        single `echo`, and the other two reach the network. Unifying upward
-        gives a trivial hook a two-minute licence to hang a session start;
-        unifying downward puts a local hook's budget on a `git submodule
-        update --remote` that legitimately needs longer.
+        They are separate budgets, not one drifted number: the reminder hook
+        is a single `echo` and gh-env.sh reads one .env line, while the other
+        two reach the network. Unifying upward gives a trivial hook a
+        two-minute licence to hang a session start; unifying downward puts a
+        local hook's budget on a `git submodule update --remote` that
+        legitimately needs longer.
         """
-        local = HOOK_TIMEOUTS[LOCAL_ONLY]
-        networked = [v for k, v in HOOK_TIMEOUTS.items() if k != LOCAL_ONLY]
-        assert networked, "the split this test describes no longer exists"
-        assert all(local < n for n in networked), (
-            "socraticode-reminder.sh's ceiling is no longer the tightest. It "
-            "is one echo; the others reach the network. If one number really "
-            "does serve all three, make that argument here rather than in a "
-            "silent edit."
+        local = [HOOK_TIMEOUTS[k] for k in sorted(LOCAL_ONLY)]
+        networked = [v for k, v in HOOK_TIMEOUTS.items() if k not in LOCAL_ONLY]
+        assert local and networked, "the split this test describes no longer exists"
+        assert max(local) < min(networked), (
+            "A local hook's ceiling is no longer below every networked one. "
+            "The local hooks touch no network; the others do. If one number "
+            "really does serve them all, make that argument here rather than "
+            "in a silent edit."
         )
 
 
