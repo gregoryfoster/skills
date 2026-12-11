@@ -1,0 +1,16 @@
+# gh-env.install — this hook's install-hook.sh arguments.
+#
+# Read by .skills/doctor.sh (#224) as the repair line for a gh-env hook that is
+# on disk with no SessionStart registration: the state in which every Bash
+# call quietly has no GH_TOKEN, and gh falls through to a stored login or to
+# unauthenticated calls.
+#
+# Format: the first line that is neither blank nor a comment is the argument
+# list, appended to a resolved `bash <vendor>/…/install-hook.sh`.
+#
+# It transcribes the install command in ../SKILL.md, and
+# tests/structural/test_doctor_hook_registration.py compares the two.
+#
+# --timeout 5: the hook reads one .env line, asks gh its version and appends
+# one line. It touches no network.
+--hook gh-env.sh --skill using-github-cli --marker gh-env --copy-fallback --timeout 5

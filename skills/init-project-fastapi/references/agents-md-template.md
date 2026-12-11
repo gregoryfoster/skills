@@ -139,7 +139,7 @@ load_env "$ENV_FILE"
 > end include
 
 Currently defined:
-- `GH_TOKEN` — GitHub personal access token (used by `gh` CLI)
+- `GH_TOKEN` — GitHub personal access token (used by `gh` CLI). The `using-github-cli` hook gives it to every Bash call, read inside the call so it never appears on a command line. Pass a cross-repo `GH_TOKEN_<REPO>` per call: `GH_TOKEN="$(bash skills/using-github-cli/scripts/env-value.sh GH_TOKEN_<REPO>)" gh …`. Check presence with `${GH_TOKEN:+set}`, never `${GH_TOKEN:-…}`.
 > Include when DB_BACKED=yes:
 - `DATABASE_URL` — PostgreSQL connection string
 - `TEST_DATABASE_URL` — PostgreSQL connection string for the test database (name must end `_test`)

@@ -75,7 +75,7 @@ POLICY_REF = (
 
 VENDOR_REL = "skills-vendor/acme-skills/skills"
 
-# The three hooks that land in one consumer's .claude/hooks/, each with the
+# The four hooks that land in one consumer's .claude/hooks/, each with the
 # skill that vendors it and the file whose install command its manifest
 # transcribes. That last column is the whole point of the parametrization: the
 # manifest is a copy of an argument list that lives somewhere else, and this is
@@ -84,6 +84,7 @@ HOOKS = [
     ("skills-submodule-update.sh", "managing-skills", INSTALL_REFRESH),
     ("socraticode-reminder.sh", "init-socraticode", POLICY_REF),
     ("socraticode-health.sh", "init-socraticode", POLICY_REF),
+    ("gh-env.sh", "using-github-cli", SKILLS_DIR / "using-github-cli" / "SKILL.md"),
 ]
 
 # Flags that belong to a WRAPPER rather than to the hook. --label renames the
@@ -221,7 +222,7 @@ def _link(repo: Path, hook: str, skill: str) -> Path:
 
 @pytest.fixture
 def consumer(tmp_path: Path) -> Path:
-    """A consumer carrying all three hooks as resolving symlinks and no
+    """A consumer carrying all four hooks as resolving symlinks and no
     settings.json at all — the strongest form of unregistered, and the exact
     state the issue's demonstration was taken from."""
     repo = tmp_path / "consumer"
@@ -249,10 +250,10 @@ def _warned_hooks(stderr: str) -> set[str]:
 
 
 class TestEveryInstalledHookIsChecked:
-    """The bug was a loop that did not exist. One of three hooks reported is
-    indistinguishable from three of three when you only ever install one."""
+    """The bug was a loop that did not exist. One of four hooks reported is
+    indistinguishable from four of four when you only ever install one."""
 
-    def test_all_three_unregistered_hooks_are_named(self, consumer: Path):
+    def test_all_four_unregistered_hooks_are_named(self, consumer: Path):
         result = _doctor(consumer)
         assert _warned_hooks(result.stderr) == {h for h, _, _ in HOOKS}, result.stderr
 
@@ -265,7 +266,7 @@ class TestEveryInstalledHookIsChecked:
         assert "socraticode-health.sh" in _warned_hooks(result.stderr), result.stderr
 
     def test_a_registered_hook_is_not_named(self, consumer: Path):
-        """Per-hook granularity. A check that warned about all three whenever
+        """Per-hook granularity. A check that warned about all four whenever
         any one was missing would be as useless as one that warned about one."""
         installed = subprocess.run(
             [
@@ -290,6 +291,7 @@ class TestEveryInstalledHookIsChecked:
         assert _warned_hooks(result.stderr) == {
             "skills-submodule-update.sh",
             "socraticode-reminder.sh",
+            "gh-env.sh",
         }, result.stderr
 
     def test_a_permissions_entry_is_not_a_registration(self, consumer: Path):
@@ -334,7 +336,7 @@ class TestCheckOnlyGatesOnTheWiringGap:
     def test_check_only_exits_nonzero_when_a_hook_is_unregistered(self, consumer: Path):
         result = _doctor(consumer, "--check-only")
         assert result.returncode == 1, (
-            f"--check-only exited {result.returncode} with three unregistered "
+            f"--check-only exited {result.returncode} with four unregistered "
             "hooks — a CI probe branching on this code reads the #167 "
             f"half-install as healthy.\n{result.stderr}"
         )
