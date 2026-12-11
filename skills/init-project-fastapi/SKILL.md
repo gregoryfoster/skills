@@ -299,6 +299,8 @@ Rules that reference cannot re-derive:
 
 Mirror every entry in `skills/` into `.claude/skills/` so Claude Code discovers them — loop in [`references/skill-symlinks.md`](references/skill-symlinks.md). Same rules as Phase 10: run from the repo root, paths relative from `.claude/skills/`, `ln -sfn`.
 
+Then install the `GH_TOKEN` hook with the line in [`using-github-cli`](../using-github-cli/SKILL.md#install-the-hook)'s "Install the hook". Each Bash call then gets the token from `.env`, read inside the call, so it never appears on a command line. Commit `.claude/hooks/gh-env.sh` and the `.claude/settings.json` entry it adds.
+
 ### Phase 12 — Verify
 
 When `PRIVATE_INDEX=co-pypi`, **lock and sync through the wrapper before the block below**: no private name resolves without the token. Run (e) in [`references/private-index.md`](references/private-index.md): probe for a **readable** reader key; if there is one, `scripts/co-pypi.sh uv lock`, then `uv sync --locked` the same way; if not, skip every step that needs the lock and record the **mandatory** follow-up.

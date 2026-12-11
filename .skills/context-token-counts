@@ -83,9 +83,9 @@
 6661 2553 skills/deploying-releases/references/retrofit.md
 6925 2578 skills/enforcing-architecture/SKILL.md
 7945 3165 skills/enforcing-architecture/references/fitness-functions.md
-33582 14139 skills/init-project-fastapi/SKILL.md
+33912 14272 skills/init-project-fastapi/SKILL.md
 13258 5263 skills/init-project-fastapi/references/admin-ui.md
-13562 5908 skills/init-project-fastapi/references/agents-md-template.md
+13882 6065 skills/init-project-fastapi/references/agents-md-template.md
 1189 508 skills/init-project-fastapi/references/claude-settings.md
 4565 1823 skills/init-project-fastapi/references/cohort-context.md
 2066 1052 skills/init-project-fastapi/references/completion-report.md
@@ -289,6 +289,7 @@
 2257 801 skills/using-git-worktrees/references/destroy-flags.md
 3094 1241 skills/using-git-worktrees/references/main-checkout.md
 3552 1358 skills/using-git-worktrees/references/pr-mode.md
+9316 3905 skills/using-github-cli/SKILL.md
 16397 5914 skills/using-mayfly-chat/SKILL.md
 7935 2500 skills/using-mayfly-chat/references/exchange-discipline.md
 7058 2450 skills/using-mayfly-chat/references/failure-modes.md
@@ -303,4 +304,3 @@
 6783 2862 skills/vendoring-openapi-client/references/live-drift.md
 6080 2756 skills/vendoring-openapi-client/references/provenance-sidecar.md
 7727 2872 skills/writing-plans/SKILL.md
-9316 3905 skills/using-github-cli/SKILL.md
