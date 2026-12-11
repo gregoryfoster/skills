@@ -151,6 +151,8 @@ report_lookalikes() {
     val=${entry#*$'\n'}
     case $val in *"$HELPER_NAME"*) ;; *) continue ;; esac
     known=""
+    # What this run just wrote for origin counts as ours too.
+    [ -z "${target:-}" ] || [ "credential.$target.helper" != "$key" ] || [ "$val" != "${value:-}" ] || known=1
     for i in "${!MARKED_VALUES[@]}"; do
       [ "credential.${MARKED_URLS[i]}.helper" = "$key" ] && [ "${MARKED_VALUES[i]}" = "$val" ] && known=1
     done

@@ -270,7 +270,8 @@ class TestTheHelperAlone:
 class TestTheInstaller:
     def test_check_before_and_after(self, clone: Clone):
         assert clone.install("--check").returncode == 1
-        assert clone.install().returncode == 0
+        r = clone.install()
+        assert r.returncode == 0 and "left alone" not in r.stdout, r
         r = clone.install("--check")
         assert r.returncode == 0, r
 
