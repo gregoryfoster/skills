@@ -8,10 +8,11 @@
 # local .git/config, scoped to origin's push URL with useHttpPath, so git asks
 # it about that one repository and nothing else.
 #
-# It answers `get` only. `store` and `erase` are no-ops, so git never keeps a
-# copy of the token anywhere. With no token it prints nothing and exits 0, and
-# git falls through to its usual failure. The token reaches git on stdout,
-# never on a command line.
+# It answers `get` only. `store` and `erase` are no-ops here, and the
+# installer's reset entry keeps every other helper from seeing origin's
+# token, so nothing keeps a copy (CR 4121). With no token it prints nothing
+# and exits 0, and git falls through to its usual failure. The token reaches
+# git on stdout, never on a command line.
 #
 # git runs it as `<configured command> <op>`: $1 is the .env file, $2 the op.
 set -euo pipefail
@@ -43,7 +44,10 @@ while IFS= read -r kv; do
 done || true
 [ "$op" = get ] || exit 0
 # The config scopes this helper to one github.com URL. If it is ever reached
-# for another host anyway, it says nothing.
+# for another host anyway, it says nothing. git matches hosts without case,
+# and :443 is https's own port, so both are normalised first (CR 4123).
+host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+host=${host%:443}
 [ -z "$host" ] || [ "$host" = github.com ] || exit 0
 [ -n "$env_file" ] || exit 0
 

@@ -110,6 +110,12 @@ class Clone:
     def config(self) -> str:
         return (self.root / ".git" / "config").read_text()
 
+    def settings(self) -> list[str]:
+        """The local config as git reads it: each key's values in order,
+        whatever the file's layout."""
+        r = self.run("git", "config", "--local", "--list")
+        return sorted(r.stdout.splitlines(), key=lambda line: line.split("=", 1)[0])
+
     def helpers(self) -> list[str]:
         r = self.run("git", "config", "--local", "--get-regexp", r"^credential\..*")
         return r.stdout.splitlines()
@@ -180,9 +186,9 @@ class TestOnlyOriginGetsTheToken:
             if path.is_file():
                 assert TOKEN not in path.read_text(errors="replace"), path
 
-    def test_a_helper_the_host_has_is_asked_first(self, clone: Clone):
-        """Ours is added after the host's, which keeps its precedence. git
-        stops at the first helper that gives a username and a password."""
+    def test_the_hosts_helpers_are_cleared_for_origin_only(self, clone: Clone):
+        """CR 4121: the reset entry before ours keeps a host helper from
+        answering for origin. Another repo still gets the host's."""
         clone.git(
             "config",
             "--global",
@@ -190,7 +196,41 @@ class TestOnlyOriginGetsTheToken:
             "!f() { printf 'username=host\\npassword=from-host\\n'; }; f",
         )
         clone.install()
-        assert clone.fill(ORIGIN) == "from-host"
+        assert clone.fill(ORIGIN) == TOKEN
+        assert clone.fill("https://github.com/CannObserv/notifier.git") == "from-host"
+
+    def test_a_host_store_keeps_no_copy(self, clone: Clone):
+        """CR 4121: after a push git sends `store` to every helper it asked.
+        A host's `store` must never see origin's token, or it answers with
+        the stale copy once the token rotates."""
+        creds = clone.home / "stored-credentials"
+        clone.git("config", "--global", "credential.helper", f"store --file {creds}")
+        clone.install()
+        filled = clone.run("git", "credential", "fill", input=f"url={ORIGIN}\n\n")
+        assert filled.returncode == 0, filled
+        r = clone.run("git", "credential", "approve", input=filled.stdout + "\n")
+        assert r.returncode == 0, r
+        assert not creds.exists() or TOKEN not in creds.read_text()
+        (clone.root / ".env").write_text("GH_TOKEN=ghp_rotated\n")
+        assert clone.fill(ORIGIN) == "ghp_rotated"
+        other = "url=https://github.com/o/other.git\nusername=a\npassword=b\n\n"
+        clone.run("git", "credential", "approve", input=other)
+        assert "github.com" in creds.read_text(), (
+            "the host's store stopped working elsewhere"
+        )
+
+    @pytest.mark.parametrize(
+        "origin",
+        [
+            "https://GitHub.com/CannObserv/status.git",
+            "https://github.com:443/CannObserv/status.git",
+        ],
+    )
+    def test_how_git_spells_the_host_does_not_matter(self, tmp_path: Path, origin: str):
+        """CR 4123: git matches hosts without case and treats :443 as https's."""
+        c = Clone(tmp_path, origin=origin)
+        assert c.install().returncode == 0
+        assert c.fill(origin) == TOKEN
 
 
 class TestTheHelperAlone:
@@ -240,7 +280,11 @@ class TestTheInstaller:
         r = clone.install()
         assert r.returncode == 0 and "already installed" in r.stdout, r
         assert clone.config() == before
-        assert sum(".helper " in h for h in clone.helpers()) == 1
+        r = clone.run(
+            "git", "config", "--local", "--get-all", f"credential.{ORIGIN}.helper"
+        )
+        values = r.stdout.splitlines()
+        assert values[0] == "" and len(values) == 2, values
 
     def test_an_ssh_origin_needs_nothing(self, tmp_path: Path):
         c = Clone(tmp_path, origin="git@github.com:CannObserv/status.git")
@@ -291,23 +335,82 @@ class TestTheInstaller:
             "git", "config", "--local", "--get-all", f"credential.{ORIGIN}.helper"
         )
         values = r.stdout.splitlines()
-        assert values[0] == other and "git-credential-env.sh" in values[1], values
+        assert values[0] == other and values[1] == "", values
+        assert "git-credential-env.sh" in values[2], values
         clone.install("--uninstall")
         r = clone.run(
             "git", "config", "--local", "--get-all", f"credential.{ORIGIN}.helper"
         )
         assert r.stdout.splitlines() == [other]
-        assert "usehttppath" in clone.config().lower(), (
-            "useHttpPath went with a helper still there"
+
+    def test_what_the_user_set_survives_uninstall(self, clone: Clone):
+        """CR 4125: a reset and a useHttpPath of the user's own stay, and so
+        does a look-alike entry for another URL, which is reported, not
+        removed."""
+        mine = "!bash /opt/mine/git-credential-env.sh /opt/fork.env"
+        fork = "https://github.com/CannObserv/fork.git"
+        clone.git("config", "--local", "--add", f"credential.{ORIGIN}.helper", "")
+        clone.git("config", "--local", f"credential.{ORIGIN}.useHttpPath", "true")
+        clone.git("config", "--local", f"credential.{fork}.helper", mine)
+        before = clone.settings()
+        r = clone.install()
+        assert "left alone" in r.stdout and fork in r.stdout, r
+        clone.install("--uninstall")
+        assert clone.settings() == before
+
+    def test_a_move_to_ssh_removes_the_entry(self, clone: Clone):
+        """CR 4126: once origin is SSH, the old HTTPS entry is stale."""
+        clone.install()
+        clone.git("remote", "set-url", "origin", "git@github.com:CannObserv/status.git")
+        r = clone.install("--check")
+        assert r.returncode == 1 and "stale" in r.stdout, r
+        clone.install()
+        assert clone.fill(ORIGIN) is None
+        assert "credential" not in clone.config()
+
+    def test_a_url_with_a_space(self, tmp_path: Path):
+        """CR 4127: keys are read NUL-separated, so a space survives."""
+        url = "https://github.com/CannObserv/my repo.git"
+        c = Clone(tmp_path, origin=url)
+        c.install()
+        assert c.install("--check").returncode == 0
+        assert c.fill(url) == TOKEN
+        c.install("--uninstall")
+        assert "credential" not in c.config()
+
+    def test_another_host_is_refused(self, tmp_path: Path):
+        """CR 4123: the helper answers for github.com only, so the installer
+        doesn't claim success elsewhere."""
+        c = Clone(tmp_path, origin="https://github.example.com/o/r.git")
+        assert c.install().returncode == 2
+        assert "credential" not in c.config()
+
+    def test_a_non_ascii_path_is_quoted_for_sh(self, tmp_path: Path):
+        """CR 4124: git runs the helper with sh, and dash has no $'...'."""
+        c = Clone(tmp_path, name="jos\u00e9 proj")
+        c.install()
+        assert "$'" not in c.config()
+        assert c.fill(ORIGIN) == TOKEN
+
+    def test_check_never_prints_another_helpers_value(self, clone: Clone):
+        """CR 4122: an inline helper can hold a literal secret."""
+        clone.git(
+            "config",
+            "--global",
+            "credential.https://gitlab.com.helper",
+            "!f() { echo password=glpat_LITERALSECRET; }; f",
         )
+        clone.install()
+        r = clone.install("--check")
+        assert "glpat_LITERALSECRET" not in r.stdout + r.stderr
 
     def test_uninstall_leaves_no_trace(self, clone: Clone):
         before = clone.config()
         clone.install()
         r = clone.install("--uninstall")
-        assert r.returncode == 0 and "removed 1 entry" in r.stdout, r
+        assert r.returncode == 0 and "for 1 URL" in r.stdout, r
         assert clone.helpers() == []
-        assert clone.config().count("credential") == before.count("credential")
+        assert clone.config() == before
 
     def test_paths_with_spaces(self, tmp_path: Path):
         c = Clone(tmp_path, name="my proj")
@@ -371,6 +474,26 @@ class TestTheHookNamesTheGap:
     def test_quiet_for_ssh(self, tmp_path: Path):
         c = Clone(tmp_path, origin="git@github.com:CannObserv/status.git")
         assert "credential helper" not in self._hook(c).stdout
+
+    def test_named_when_gh_token_is_inherited_too(self, clone: Clone):
+        """CR 4130: a session started with GH_TOKEN set still hears about it."""
+        env_file = clone.tmp / "session-env"
+        r = subprocess.run(
+            [BASH, str(HOOK)],
+            cwd=clone.root,
+            capture_output=True,
+            text=True,
+            env=_env(
+                clone.home,
+                CLAUDE_PROJECT_DIR=str(clone.root),
+                CLAUDE_ENV_FILE=str(env_file),
+                GH_TOKEN="ghp_inherited",
+                GH_ENV_GH="/nonexistent",
+            ),
+            timeout=60,
+        )
+        assert r.returncode == 0 and "no credential helper" in r.stdout, r
+        assert not env_file.exists() or "GH_TOKEN" not in env_file.read_text()
 
     def test_a_url_with_credentials_is_not_printed(self, tmp_path: Path):
         c = Clone(
