@@ -20,13 +20,13 @@
 # the file does not already hold it, never by rewriting the file. A moved
 # checkout adds a second line; the dead one unsets, the later one sets.
 #
-# The one rewrite (D7, #334): value lines an older hook wrote
-# (`export GH_TOKEN=<value>`, the cohort's shape before #748) are removed in
-# place: same inode, the other lines in order. It runs only when such a line
-# is present, which only a session started under the old hook has, and gives
-# up with a warning when the file changes between reading and writing.
-# Lines are matched by their prefix in bash, never through `awk -v`, which
-# turns %q's backslashes into escapes.
+# The one edit in place (D7, #334): value lines an older hook wrote
+# (`export GH_TOKEN=<value>`, the cohort's shape before #748) are blanked
+# where they stand, each overwritten with `:` and spaces of the same length.
+# No byte moves and nothing is truncated, so a parallel hook's append is never
+# lost. It runs only when such a line is present, which only a session started
+# under the old hook has. Lines are matched in bash and grep, never through
+# `awk -v`, which turns %q's backslashes into escapes.
 #
 # Also: a GH_TOKEN already in this hook's environment is left alone; a .env
 # with no GH_TOKEN, an unreadable one, a missing reader and an unset
@@ -36,9 +36,7 @@
 # prints the token and always exits 0. Its messages go to stdout, which
 # Claude Code adds to the session's context.
 #
-# Test seams: GH_ENV_GH names the gh to check (default gh).
-# GH_ENV_BEFORE_WRITE, when set, is run by bash between D7's read and its
-# write, to stand in for a parallel hook.
+# Test seam: GH_ENV_GH names the gh to check (default gh).
 set -euo pipefail
 trap 'exit 0' EXIT
 
@@ -101,39 +99,51 @@ else
 fi
 
 # --- D7: value lines an older hook wrote ----------------------------------------
-# A value line starts `export GH_TOKEN=` and is not this hook's `"$(` reference.
-if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -f "$CLAUDE_ENV_FILE" ]; then
-  before=$(cat -- "$CLAUDE_ENV_FILE" && printf x) || before=x
-  before=${before%x}
-  kept="" removed=0 rest=$before
-  while [ -n "$rest" ]; do
-    case $rest in
-      *$'\n'*) ln=${rest%%$'\n'*} rest=${rest#*$'\n'} nl=$'\n' ;;
-      *) ln=$rest rest="" nl="" ;;
-    esac
-    # Literal on purpose: this hook's reference line.
-    # shellcheck disable=SC2016
-    case $ln in
-      'export GH_TOKEN="$('*) ;;
-      'export GH_TOKEN='*)
-        removed=$((removed + 1))
-        continue
-        ;;
-    esac
-    kept+=$ln$nl
-  done
-  if [ "$removed" -gt 0 ]; then
-    if [ -n "${GH_ENV_BEFORE_WRITE:-}" ]; then
-      bash -c "$GH_ENV_BEFORE_WRITE" || true
+# A value line assigns GH_TOKEN a literal: `[export |declare -x ]GH_TOKEN=<v>`,
+# with no `$` or backtick in <v>. This hook's line, and any other line that
+# reads the token, has one, so it stays.
+VALUE_LINE_RE='^[[:space:]]*((export|declare[[:space:]]+-x)[[:space:]]+)?GH_TOKEN=[^$`]*$'
+
+# is_value_line <line>: the same test, in bash, for one line.
+is_value_line() {
+  [[ $1 =~ $VALUE_LINE_RE ]]
+}
+
+# blank_value_lines <file>: overwrite each value line where it stands with `:`
+# and spaces, byte for byte (dd conv=notrunc). Nothing is truncated and no
+# byte moves, so a line another hook appends meanwhile, which lands at the
+# end, is never lost: no read-then-rewrite window exists. `:` is a command
+# that does nothing, so the file still runs however the harness joins it.
+# A line that no longer reads as it did is left, and counted. Byte offsets,
+# so C locale.
+blank_value_lines() {
+  local f=$1 LC_ALL=C ln len off=0 cur pad
+  BLANKED=0 LEFT=0
+  while IFS= read -r ln || [ -n "$ln" ]; do
+    len=${#ln}
+    if is_value_line "$ln"; then
+      cur=$(dd if="$f" bs=1 skip="$off" count="$len" 2>/dev/null) || cur=""
+      pad=$(printf '%*s' "$((len - 1))" '')
+      if [ "$cur" = "$ln" ] &&
+        printf ':%s' "$pad" | dd of="$f" bs=1 seek="$off" conv=notrunc 2>/dev/null; then
+        BLANKED=$((BLANKED + 1))
+      else
+        LEFT=$((LEFT + 1))
+      fi
     fi
-    now=$(cat -- "$CLAUDE_ENV_FILE" && printf x) || now=x
-    if [ "${now%x}" != "$before" ]; then
-      say "this session's env file holds $removed GH_TOKEN value line(s) from an older hook, and it changed while being read, so they were left; start a fresh session (#748)"
-    elif { printf '%s' "$kept" >"$CLAUDE_ENV_FILE"; } 2>/dev/null; then
-      say "removed $removed GH_TOKEN value line(s) an older hook wrote to this session's env file (#748)"
-    else
-      say "could not rewrite this session's env file to remove $removed GH_TOKEN value line(s); start a fresh session (#748)"
-    fi
+    off=$((off + len + 1))
+  done <"$f"
+}
+
+if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -f "$CLAUDE_ENV_FILE" ] &&
+  grep -Eq -- "$VALUE_LINE_RE" "$CLAUDE_ENV_FILE" 2>/dev/null; then
+  BLANKED=0 LEFT=0
+  blank_value_lines "$CLAUDE_ENV_FILE" || true
+  if [ "$BLANKED" -gt 0 ]; then
+    say "blanked $BLANKED GH_TOKEN value line(s) an older hook wrote to this session's env file (#748)"
+  fi
+  if [ "$LEFT" -gt 0 ] || grep -Eq -- "$VALUE_LINE_RE" "$CLAUDE_ENV_FILE" 2>/dev/null; then
+    say "this session's env file still holds a GH_TOKEN value line this hook could not blank; start a fresh session (#748)"
   fi
 fi
 
@@ -176,6 +186,18 @@ done
 if [ -z "$reader" ]; then
   say "no env-value.sh found (link the using-github-cli skill at $SKILL_REL/..); GH_TOKEN is not exported"
   exit 0
+fi
+
+# From a linked worktree, a path inside it dies with it: say so (CR 4066).
+if [ "$root" != "$primary" ]; then
+  for p in "$reader" "$env_file"; do
+    case $p in
+      "$root"/*)
+        say "the GH_TOKEN line reads $p, inside this linked worktree, so it stops working once the worktree is removed; link the skill and keep .env in the primary checkout, $primary"
+        break
+        ;;
+    esac
+  done
 fi
 
 # Read here only to see that it is there: the value is never kept.

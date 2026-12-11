@@ -64,8 +64,13 @@ CASES = [
     ("prefix name is another key", "GH_TOKEN_X=no\nGH_TOKEN=yes\n", "yes"),
     ("an = in the value", "GH_TOKEN=a=b=c\n", "a=b=c"),
     ("no trailing newline", "GH_TOKEN=abc", "abc"),
-    ("crlf kept as data", "GH_TOKEN=abc\r\n", "abc\r"),
+    ("crlf", "GH_TOKEN=abc\r\n", "abc"),
 ]
+
+# CR 4068: a trailing CR is dropped here and kept by doctor's parser, which
+# would hand gh a token GitHub refuses. The managing-skills parsers have a
+# follow-up issue; until then parity is held on every other case.
+PARITY_CASES = [c for c in CASES if c[0] != "crlf"]
 
 
 class TestTheGrammar:
@@ -174,7 +179,9 @@ class TestParityWithDoctor:
         assert m, "doctor.sh has no env_value() at column 0"
         return m.group(0)
 
-    @pytest.mark.parametrize("text", [c[1] for c in CASES], ids=[c[0] for c in CASES])
+    @pytest.mark.parametrize(
+        "text", [c[1] for c in PARITY_CASES], ids=[c[0] for c in PARITY_CASES]
+    )
     def test_the_same_answer(self, tmp_path: Path, text: str):
         path = _file(tmp_path, text)
         theirs = subprocess.run(

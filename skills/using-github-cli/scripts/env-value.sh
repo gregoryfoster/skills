@@ -10,7 +10,9 @@
 # env_value, the refresh hook's _env_value; tests/structural/test_env_value.py
 # holds this to doctor's): blank lines and # comments skipped, a leading
 # `export ` dropped, the key trimmed, one layer of matching quotes dropped,
-# the last assignment winning. Nothing is expanded.
+# the last assignment winning. Nothing is expanded. One difference from
+# theirs (CR 4068): a line's trailing CR is dropped, so a CRLF .env gives the
+# token itself, not one that gh sends with a CR and GitHub refuses (401).
 set -euo pipefail
 
 usage() {
@@ -68,6 +70,7 @@ fi
 
 found=""
 while IFS= read -r line || [ -n "$line" ]; do
+  line=${line%$'\r'}
   line=${line#"${line%%[![:space:]]*}"}
   case $line in '' | \#*) continue ;; esac
   line=${line#export }

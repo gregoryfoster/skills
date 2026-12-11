@@ -17,12 +17,13 @@ What is pinned, and why:
 - **One line,** after re-runs and resumes. The hook appends only when the file
   doesn't hold the exact line, and never rewrites the file to get there:
   other hooks (cloudsdk-config-env.sh) write the same file in parallel.
-- **D7, the one rewrite:** value lines an older hook left in a resumed session
-  are removed in place, the other lines kept in order on the same inode. It
-  happens only when such a line is present, and the hook gives up if the file
-  changes under it.
+- **D7, the one edit in place:** value lines an older hook left in a resumed
+  session are blanked where they stand, each overwritten with `:` and spaces
+  of the same length. Nothing is truncated and no byte moves, so a parallel
+  hook's append is never lost (CR 4064, raced here with a real appender).
 - **The primary checkout's paths,** so a session started in a worktree keeps
-  the token after that worktree is removed. The paths are `%q`-quoted.
+  the token after that worktree is removed, and a warning when the primary
+  doesn't link the skill (CR 4066). The paths are `%q`-quoted.
 - **A read that fails leaves GH_TOKEN unset,** prints nothing and doesn't
   stop the call.
 - **The rest of #334's hook:** a GH_TOKEN that is already set is left alone, a
@@ -208,8 +209,9 @@ class TestNeverTheValue:
         )
         assert r.stdout == p.token, r
 
-    def test_paths_with_spaces_and_metacharacters(self, tmp_path: Path):
-        p = Project(tmp_path / "a b", name="it's $HOME; `x`")
+    @pytest.mark.parametrize("name", ["it's $HOME; `x`", "new\nline", "per%s%cent"])
+    def test_paths_with_spaces_and_metacharacters(self, tmp_path: Path, name: str):
+        p = Project(tmp_path / "a b", name=name)
         p.run()
         assert_no_value(p)
         assert_token_reaches_the_call(p)
@@ -284,10 +286,12 @@ class TestTheChecksCatchTheCohortsHook:
 
 
 class TestOneLine:
-    def test_two_starts_and_a_resume_leave_one_line(self, tmp_path: Path):
+    def test_re_runs_leave_one_line(self, tmp_path: Path):
+        """Startup, resume and compact all re-run the hook on the same file;
+        the hook doesn't read which one it is, so four runs stand for them."""
         p = Project(tmp_path)
-        for source in ("startup", "startup", "resume", "compact"):
-            p.run(CLAUDE_HOOK_SOURCE=source)
+        for _ in range(4):
+            p.run()
         assert len(p.gh_lines()) == 1, p.text()
 
     def test_other_hooks_lines_are_left_alone(self, tmp_path: Path):
@@ -340,23 +344,44 @@ class TestOldValueLines:
         p.env_file.write_text("\n".join(lines) + "\n")
         return lines
 
-    def test_they_are_removed_in_place(self, tmp_path: Path):
+    @staticmethod
+    def _blank(line: str) -> str:
+        return ":" + " " * (len(line) - 1)
+
+    def test_they_are_blanked_in_place(self, tmp_path: Path):
         p = Project(tmp_path)
-        self._seed(p)
-        inode = p.env_file.stat().st_ino
+        seeded = self._seed(p)
+        inode, size = p.env_file.stat().st_ino, p.env_file.stat().st_size
         r = p.run()
         lines = p.text().splitlines()
-        assert lines[:2] == ["export CLOUDSDK_CONFIG=/a", "export FOO=bar"], lines
-        assert len(lines) == 3 and "OLDVALUE" not in p.text()
+        assert lines[:4] == [
+            seeded[0],
+            self._blank(seeded[1]),
+            seeded[2],
+            self._blank(seeded[3]),
+        ], lines
+        assert len(lines) == 5 and "OLDVALUE" not in p.text()
         assert p.env_file.stat().st_ino == inode
-        assert "removed 2" in r.stdout, r
+        assert p.text().encode()[:size].count(b"\n") == 4, "no byte moved"
+        assert "blanked 2" in r.stdout, r
         assert_no_value(p)
 
     def test_they_go_even_when_gh_token_is_already_set(self, tmp_path: Path):
         p = Project(tmp_path)
+        seeded = self._seed(p)
+        p.run(GH_TOKEN="from-the-launcher")
+        assert "OLDVALUE" not in p.text()
+        assert p.text().splitlines()[2] == seeded[2]
+        assert p.gh_lines() == []
+
+    def test_a_blanked_last_line_still_runs_the_command(self, tmp_path: Path):
+        """Nothing is appended after it here, so the blank ends the file."""
+        p = Project(tmp_path)
         self._seed(p)
         p.run(GH_TOKEN="from-the-launcher")
-        assert p.text().splitlines() == ["export CLOUDSDK_CONFIG=/a", "export FOO=bar"]
+        for text in (p.text(), p.text().rstrip("\n")):
+            r = _call(text, "printf ran", p.root)
+            assert (r.returncode, r.stdout) == (0, "ran"), r
 
     def test_they_go_even_when_env_has_no_token(self, tmp_path: Path):
         p = Project(tmp_path)
@@ -365,21 +390,52 @@ class TestOldValueLines:
         p.run()
         assert "GH_TOKEN" not in p.text()
 
-    def test_a_quoted_value_line_goes_too(self, tmp_path: Path):
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "export GH_TOKEN='ghp_x y'",
+            'export GH_TOKEN="ghp_z"',
+            "GH_TOKEN=ghp_bare",
+            "   export GH_TOKEN=ghp_indented",
+            "export  GH_TOKEN=ghp_two_spaces",
+            "declare -x GH_TOKEN=ghp_declared",
+            "export GH_TOKEN=ghp_crlf\r",
+        ],
+    )
+    def test_every_literal_shape_is_blanked(self, tmp_path: Path, line: str):
         p = Project(tmp_path)
-        p.env_file.write_text("export GH_TOKEN='ghp_x y'\nexport GH_TOKEN=\"ghp_z\"\n")
-        p.run()
-        assert len(p.gh_lines()) == 1 and "ghp_" not in p.text()
-
-    def test_a_reference_line_is_not_a_value_line(self, tmp_path: Path):
-        """A dead line from a moved checkout stays: appending is the rule."""
-        p = Project(tmp_path)
-        dead = 'export GH_TOKEN="$(bash /gone/env-value.sh GH_TOKEN /gone/.env 2>/dev/null)"; [ -n "$GH_TOKEN" ] || unset GH_TOKEN'
-        p.env_file.write_text(dead + "\n")
+        p.env_file.write_bytes(f"export A=1\n{line}\nexport B=2\n".encode())
         r = p.run()
-        assert p.text().splitlines()[0] == dead
-        assert "removed" not in r.stdout
+        assert "ghp_" not in p.text(), p.text()
+        assert p.text().splitlines()[0] == "export A=1"
+        assert p.text().splitlines()[2] == "export B=2"
+        assert "blanked 1" in r.stdout, r
+
+    def test_a_last_line_with_no_newline(self, tmp_path: Path):
+        p = Project(tmp_path)
+        p.env_file.write_text("export A=1\nexport GH_TOKEN=ghp_last")
+        p.run()
+        assert "ghp_last" not in p.text()
+        assert len(p.gh_lines()) == 1
         assert_token_reaches_the_call(p)
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            'export GH_TOKEN="$(bash /gone/env-value.sh GH_TOKEN /gone/.env 2>/dev/null)"; '
+            '[ -n "$GH_TOKEN" ] || unset GH_TOKEN',
+            'export GH_TOKEN="$(cat ~/.token)"',
+            "export GH_TOKEN=`cat ~/.token`",
+            'export GH_TOKEN="$OTHER_TOKEN"',
+        ],
+    )
+    def test_a_line_that_reads_the_token_is_kept(self, tmp_path: Path, line: str):
+        """A dead line from a moved checkout stays too: appending is the rule."""
+        p = Project(tmp_path)
+        p.env_file.write_text(line + "\n")
+        r = p.run()
+        assert p.text().splitlines()[0] == line
+        assert "blanked" not in r.stdout and "still holds" not in r.stdout, r
 
     def test_a_backslash_path_still_matches_its_own_line(self, tmp_path: Path):
         """Archiver's trap: `awk -v` turns %q's backslashes into escapes."""
@@ -391,15 +447,46 @@ class TestOldValueLines:
         assert len(p.gh_lines()) == 1 and "ghp_late" not in p.text(), p.text()
         assert_token_reaches_the_call(p)
 
-    def test_a_file_that_changes_underneath_is_left_alone(self, tmp_path: Path):
+    def test_a_parallel_appender_loses_nothing(self, tmp_path: Path):
+        """CR 4064: a check-then-rewrite lost 13 of 3,000 appended lines in
+        review. Another process appends while the hook blanks, over and over;
+        every appended line must survive."""
         p = Project(tmp_path)
-        self._seed(p)
-        r = p.run(
-            GH_ENV_BEFORE_WRITE=f"echo 'export LATE=1' >>{shlex.quote(str(p.env_file))}"
+        count = 400
+        appender = subprocess.Popen(
+            [
+                BASH,
+                "-c",
+                'for i in $(seq 1 "$2"); do echo "export APPENDED_$i=1" >>"$1"; '
+                "sleep 0.002; done",
+                "_",
+                str(p.env_file),
+                str(count),
+            ]
         )
-        assert "OLDVALUE" in p.text() and "export LATE=1" in p.text()
-        assert "changed while" in r.stdout, r
-        assert r.returncode == 0
+        try:
+            runs = 0
+            while appender.poll() is None:
+                with p.env_file.open("a") as f:
+                    f.write("export GH_TOKEN=ghp_OLDVALUE" + "x" * runs + "\n")
+                p.run()
+                runs += 1
+        finally:
+            appender.wait(timeout=60)
+        text = p.text()
+        missing = [
+            i for i in range(1, count + 1) if f"export APPENDED_{i}=1\n" not in text
+        ]
+        assert not missing, f"{len(missing)} appended lines lost over {runs} runs"
+        assert runs > 3, "the race never ran"
+        assert "OLDVALUE" not in text
+
+    def test_a_large_clean_file_is_fast(self, tmp_path: Path):
+        """CR 4065: no value line, no scan; the hook's budget is 5 s."""
+        p = Project(tmp_path)
+        p.env_file.write_text("".join(f"export V{i}=1\n" for i in range(20000)))
+        p.run()
+        assert len(p.gh_lines()) == 1
 
 
 # --- the primary checkout ----------------------------------------------------
@@ -417,6 +504,19 @@ class TestWorktrees:
         assert str(wt) not in p.text(), p.text()
         _git(p.root, "worktree", "remove", "--force", str(wt))
         assert_token_reaches_the_call(p)
+
+    def test_a_reader_only_in_the_worktree_is_warned_about(self, tmp_path: Path):
+        """CR 4066: the primary doesn't link the skill yet (adoption on a
+        branch), so the line can only name the worktree's copy."""
+        p = Project(tmp_path)
+        (p.root / "skills" / "using-github-cli").unlink()
+        wt = tmp_path / "wt"
+        _git(p.root, "worktree", "add", "-q", "-b", "w", str(wt))
+        (wt / "skills").mkdir(exist_ok=True)
+        (wt / "skills" / "using-github-cli").symlink_to(SKILL)
+        r = p.run(project=wt)
+        assert "inside this linked worktree" in r.stdout, r
+        assert len(p.gh_lines()) == 1
 
     def test_no_reader_found_is_named_and_nothing_written(self, tmp_path: Path):
         p = Project(tmp_path)

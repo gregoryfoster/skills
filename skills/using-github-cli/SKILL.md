@@ -73,10 +73,10 @@ export GH_TOKEN="$(bash <primary>/skills/using-github-cli/scripts/env-value.sh G
 ```
 
 - **The value is read inside each call**, so a rotated token reaches the next call without a restart. It costs one small `bash` per call.
-- **The paths are the primary checkout's**, `%q`-quoted. A session started in a linked worktree keeps the token after the worktree is removed.
+- **The paths are the primary checkout's**, `%q`-quoted. A session started in a linked worktree keeps the token after the worktree is removed. If only the worktree links the skill, as while adopting it on a branch, the line names the worktree's copy and the hook warns that it will stop working.
 - **A read that fails** leaves `GH_TOKEN` unset, prints nothing, and the call runs. Examples: `.env` was moved, or the key was removed.
 - **Appended only when the file doesn't hold that exact line.** The hook never rewrites the file to remove a duplicate: other SessionStart hooks write it in parallel. A moved checkout adds a second line; the later one wins.
-- **The one rewrite:** `export GH_TOKEN=<value>` lines that an older hook wrote are removed in place. The other lines stay in order, on the same file. If the file changes while being read, the hook leaves it and says to start a fresh session.
+- **The one edit in place:** a line that an older hook wrote, assigning `GH_TOKEN` a literal value, is blanked where it stands: each one is overwritten with `:` and spaces of the same length. Nothing is truncated and no byte moves, so a line another hook appends meanwhile is never lost. A line that reads the token (`$(…)`, `$VAR`, backticks) is kept.
 - **It leaves a `GH_TOKEN` alone** if Claude Code was started with one.
 - **It names what it can't do,** printing the per-call export where that applies:
   - no `GH_TOKEN` in `.env`;
@@ -89,7 +89,7 @@ Other SessionStart hooks run beside this one, so they never see its export. A ho
 
 ## Conventions
 
-**`GH_TOKEN` lives in the repo's `.env`**, git-ignored, and nowhere else. Read a value with `<env-value.sh>`, never by sourcing the file. It exits 0 when it printed a value, 1 for an absent or empty key, and 2 for an unreadable file. With no file argument, it reads `./.env`, or the primary's from a linked worktree.
+**`GH_TOKEN` lives in the repo's `.env`**, git-ignored, and nowhere else. Read a value with `<env-value.sh>`, never by sourcing the file. It exits 0 when it printed a value, 1 for an absent or empty key, and 2 for an unreadable file. With no file argument, it reads `./.env`, or the primary's from a linked worktree. It drops a line's trailing CR, so a CRLF `.env` doesn't give `gh` a token that GitHub refuses.
 
 **Cross-repo tokens go per call.** `GH_TOKEN_<REPO>` is never exported for the session:
 
