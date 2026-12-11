@@ -151,9 +151,10 @@ if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -f "$CLAUDE_ENV_FILE" ] &&
   fi
 fi
 
-if [ -n "${GH_TOKEN:+set}" ]; then
-  exit 0
-fi
+# A GH_TOKEN already in this hook's environment is left alone: no line, no
+# token messages. The push check below still runs (CR 4130).
+inherited=""
+[ -z "${GH_TOKEN:+set}" ] || inherited=1
 
 # --- where the line points --------------------------------------------------------
 root=${CLAUDE_PROJECT_DIR:-}
@@ -189,8 +190,29 @@ for cand in "$primary/$SKILL_REL/env-value.sh" "$primary/.claude/$SKILL_REL/env-
     break
   fi
 done
+[ -n "$reader" ] || [ -z "$inherited" ] || exit 0
 if [ -z "$reader" ]; then
   say "no env-value.sh found (link the using-github-cli skill at $SKILL_REL/..); GH_TOKEN is not exported"
+  exit 0
+fi
+
+# git reads no GH_TOKEN: an HTTPS origin with no credential helper can't be
+# pushed to, a branch included (#754). Named, never fixed here: installing
+# edits .git/config, which is the operator's call.
+check_push() {
+  local push_url
+  push_url=$(git_clean -C "$root" remote get-url --push origin 2>/dev/null) || push_url=""
+  case $push_url in
+    https://*@*) ;;
+    https://*)
+      if [ -z "$(git_clean -C "$root" config --get-urlmatch credential.helper "$push_url" 2>/dev/null)" ]; then
+        say "origin is HTTPS and git has no credential helper for it, so git push will fail; install one: bash $(printf '%q' "$(dirname -- "$reader")/install-git-credential.sh")"
+      fi
+      ;;
+  esac
+}
+if [ -n "$inherited" ]; then
+  check_push
   exit 0
 fi
 
@@ -217,18 +239,7 @@ elif [ "$rc" -ne 0 ]; then
   exit 0
 fi
 
-# git reads no GH_TOKEN: an HTTPS origin with no credential helper can't be
-# pushed to, a branch included (#754). Named, never fixed here: installing
-# edits .git/config, which is the operator's call.
-push_url=$(git_clean -C "$root" remote get-url --push origin 2>/dev/null) || push_url=""
-case $push_url in
-  https://*@*) ;;
-  https://*)
-    if [ -z "$(git_clean -C "$root" config --get-urlmatch credential.helper "$push_url" 2>/dev/null)" ]; then
-      say "origin is HTTPS and git has no credential helper for it, so git push will fail; install one: bash $(dirname -- "$reader")/install-git-credential.sh"
-    fi
-    ;;
-esac
+check_push
 
 if [ -z "${CLAUDE_ENV_FILE:-}" ]; then
   say "CLAUDE_ENV_FILE is unset, so GH_TOKEN is not exported; per call: $MANUAL"
