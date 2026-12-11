@@ -33,7 +33,8 @@
 # with no GH_TOKEN, an unreadable one, a missing reader and an unset
 # CLAUDE_ENV_FILE (anthropics/claude-code#15840) are named, the last with the
 # per-call export; gh missing or older than 2.78.0 (cli/cli#11514) is warned
-# about. Only GH_TOKEN: cross-repo GH_TOKEN_<REPO> stay per call. It never
+# about, and so is an HTTPS origin with no git credential helper, with the
+# line that installs one (#754). Only GH_TOKEN: cross-repo GH_TOKEN_<REPO> stay per call. It never
 # prints the token and always exits 0. Its messages go to stdout, which
 # Claude Code adds to the session's context.
 #
@@ -52,7 +53,8 @@ Appends one line to $CLAUDE_ENV_FILE that reads GH_TOKEN from the primary
 checkout's .env inside each Bash call, so the token's value never appears on
 a command line. Blanks `export GH_TOKEN=<value>` lines an older hook wrote,
 overwriting each in place with `:` and spaces; no other line is touched.
-Warns when gh is missing or older than 2.78.0. Always exits 0.
+Warns when gh is missing or older than 2.78.0, and when origin is HTTPS with
+no git credential helper (install-git-credential.sh). Always exits 0.
 
 Environment:
   CLAUDE_PROJECT_DIR   The project root (default: git's top level, or .).
@@ -149,9 +151,10 @@ if [ -n "${CLAUDE_ENV_FILE:-}" ] && [ -f "$CLAUDE_ENV_FILE" ] &&
   fi
 fi
 
-if [ -n "${GH_TOKEN:+set}" ]; then
-  exit 0
-fi
+# A GH_TOKEN already in this hook's environment is left alone: no line, no
+# token messages. The push check below still runs (CR 4130).
+inherited=""
+[ -z "${GH_TOKEN:+set}" ] || inherited=1
 
 # --- where the line points --------------------------------------------------------
 root=${CLAUDE_PROJECT_DIR:-}
@@ -187,8 +190,70 @@ for cand in "$primary/$SKILL_REL/env-value.sh" "$primary/.claude/$SKILL_REL/env-
     break
   fi
 done
+[ -n "$reader" ] || [ -z "$inherited" ] || exit 0
 if [ -z "$reader" ]; then
   say "no env-value.sh found (link the using-github-cli skill at $SKILL_REL/..); GH_TOKEN is not exported"
+  exit 0
+fi
+
+# The URL as git matches a credential section against it (credential.c):
+# the path decoded, trailing slashes trimmed, then every byte but
+# [A-Za-z0-9._~-] and `/` percent-encoded in upper case. A key spelled any
+# other way never matches: git asks for r%40v2.git, not r@v2.git (CR 4133).
+# Bytes, through od, so the locale doesn't matter. install-git-credential.sh
+# keeps the original; test_git_credential_helper.py holds the two equal.
+git_url() {
+  local u=$1 rest path out="" i=0 b c
+  local -a hex
+  rest=${u#*://}
+  case $rest in */*) ;; *)
+    printf '%s' "$u"
+    return
+    ;;
+  esac
+  path=${rest#*/}
+  # od prints the bytes as whitespace-separated hex, so splitting is the point.
+  # shellcheck disable=SC2207
+  hex=($(printf '%s' "$path" | od -An -v -tx1))
+  while [ "$i" -lt "${#hex[@]}" ]; do
+    b=${hex[i]}
+    i=$((i + 1))
+    # %XX is byte XX, decoded before it is encoded again.
+    if [ "$b" = 25 ] && [ $((i + 2)) -le "${#hex[@]}" ]; then
+      printf -v c '%b' "\\x${hex[i]}\\x${hex[i + 1]}"
+      case $c in [0-9A-Fa-f][0-9A-Fa-f])
+        printf -v b '%02x' "$((16#$c))"
+        i=$((i + 2))
+        ;;
+      esac
+    fi
+    case $b in
+      2d | 2e | 2f | 5f | 7e | 3[0-9] | 4[1-9a-f] | 5[0-9a] | 6[1-9a-f] | 7[0-9a]) printf -v c '%b' "\\x$b" ;;
+      *) printf -v c '%%%02X' "$((16#$b))" ;;
+    esac
+    out+=$c
+  done
+  while [ "${out%/}" != "$out" ]; do out=${out%/}; done
+  printf '%s://%s/%s' "${u%%://*}" "${rest%%/*}" "$out"
+}
+
+# git reads no GH_TOKEN: an HTTPS origin with no credential helper can't be
+# pushed to, a branch included (#754). Named, never fixed here: installing
+# edits .git/config, which is the operator's call.
+# Only a github.com origin, which is all the installer accepts (CR 4132).
+check_push() {
+  local push_url host
+  push_url=$(git_clean -C "$root" remote get-url --push origin 2>/dev/null) || push_url=""
+  case $push_url in https://*) ;; *) return 0 ;; esac
+  host=${push_url#https://}
+  host=$(printf '%s' "${host%%/*}" | tr '[:upper:]' '[:lower:]')
+  [ "${host%:443}" = github.com ] || return 0
+  if [ -z "$(git_clean -C "$root" config --get-urlmatch credential.helper "$(git_url "$push_url")" 2>/dev/null)" ]; then
+    say "origin is HTTPS and git has no credential helper for it, so git push will fail; install one: bash $(printf '%q' "$(dirname -- "$reader")/install-git-credential.sh")"
+  fi
+}
+if [ -n "$inherited" ]; then
+  check_push
   exit 0
 fi
 
@@ -214,6 +279,8 @@ elif [ "$rc" -ne 0 ]; then
   say "could not read $env_file (env-value.sh exited $rc); gh calls will be unauthenticated"
   exit 0
 fi
+
+check_push
 
 if [ -z "${CLAUDE_ENV_FILE:-}" ]; then
   say "CLAUDE_ENV_FILE is unset, so GH_TOKEN is not exported; per call: $MANUAL"
