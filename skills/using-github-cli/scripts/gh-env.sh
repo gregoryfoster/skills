@@ -12,8 +12,9 @@
 # The command line then holds two paths. The value lives only in the call's
 # environment (/proc/<pid>/environ is 0400), a rotated token reaches the next
 # call, and a read that fails leaves GH_TOKEN unset, quietly, with the call
-# still running. Both paths are the primary checkout's and %q-quoted, so a
-# session started in a linked worktree keeps the token after it is removed.
+# still running. Both paths are %q-quoted, and the primary checkout's when it
+# has them, so a session started in a linked worktree keeps the token after
+# the worktree is removed; when only the worktree has one, the hook says so.
 #
 # The file outlives resume and compaction, and other SessionStart hooks write
 # it in parallel (cloudsdk-config-env.sh). So the line is appended only when
@@ -49,7 +50,8 @@ Usage (registered by install-hook.sh with the arguments in gh-env.install):
 
 Appends one line to $CLAUDE_ENV_FILE that reads GH_TOKEN from the primary
 checkout's .env inside each Bash call, so the token's value never appears on
-a command line. Removes `export GH_TOKEN=<value>` lines an older hook wrote.
+a command line. Blanks `export GH_TOKEN=<value>` lines an older hook wrote,
+overwriting each in place with `:` and spaces; no other line is touched.
 Warns when gh is missing or older than 2.78.0. Always exits 0.
 
 Environment:
