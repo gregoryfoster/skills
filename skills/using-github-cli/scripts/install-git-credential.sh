@@ -14,7 +14,8 @@
 # included once useHttpPath is set, so the token goes to this repository's
 # own remote only: never to another repo, another host, or a public
 # submodule fetch. The URL is `git remote get-url --push origin`, after
-# insteadOf and pushurl, because that is the one git contacts. Only a
+# insteadOf and pushurl, because that is the one git contacts, spelled as
+# git matches it, its path percent-encoded (CR 4133). Only a
 # github.com origin is accepted, since the helper answers for no other host.
 #
 # The empty entry clears every helper configured before it, for origin's URL
@@ -160,22 +161,72 @@ report_lookalikes() {
   done < <(lcfg -z --get-regexp '^credential\..*\.helper$' 2>/dev/null || true)
 }
 
+# The URL as git matches a credential section against it (credential.c):
+# the path decoded, trailing slashes trimmed, then every byte but
+# [A-Za-z0-9._~-] and `/` percent-encoded in upper case. A key spelled any
+# other way never matches: git asks for r%40v2.git, not r@v2.git (CR 4133).
+# Bytes, through od, so the locale doesn't matter. gh-env.sh keeps a copy.
+git_url() {
+  local u=$1 rest path out="" i=0 b c
+  local -a hex
+  rest=${u#*://}
+  case $rest in */*) ;; *)
+    printf '%s' "$u"
+    return
+    ;;
+  esac
+  path=${rest#*/}
+  # od prints the bytes as whitespace-separated hex, so splitting is the point.
+  # shellcheck disable=SC2207
+  hex=($(printf '%s' "$path" | od -An -v -tx1))
+  while [ "$i" -lt "${#hex[@]}" ]; do
+    b=${hex[i]}
+    i=$((i + 1))
+    # %XX is byte XX, decoded before it is encoded again.
+    if [ "$b" = 25 ] && [ $((i + 2)) -le "${#hex[@]}" ]; then
+      printf -v c '%b' "\\x${hex[i]}\\x${hex[i + 1]}"
+      case $c in [0-9A-Fa-f][0-9A-Fa-f])
+        printf -v b '%02x' "$((16#$c))"
+        i=$((i + 2))
+        ;;
+      esac
+    fi
+    case $b in
+      2d | 2e | 2f | 5f | 7e | 3[0-9] | 4[1-9a-f] | 5[0-9a] | 6[1-9a-f] | 7[0-9a]) printf -v c '%b' "\\x$b" ;;
+      *) printf -v c '%%%02X' "$((16#$b))" ;;
+    esac
+    out+=$c
+  done
+  while [ "${out%/}" != "$out" ]; do out=${out%/}; done
+  printf '%s://%s/%s' "${u%%://*}" "${rest%%/*}" "$out"
+}
+
 # --- origin ------------------------------------------------------------------
 url=$(git_clean -C "$root" remote get-url --push origin 2>/dev/null) || url=""
 target=""
 problem=""
+# Credentials live in the authority, before the first `/`; an `@` in the
+# path is just a name (CR 4133).
+authority=${url#*://}
+authority=${authority%%/*}
 case $url in
   "") problem="this repository has no origin remote" ;;
-  https://*@* | http://*@*) problem="origin's URL carries credentials; remove them from the URL first (it is not printed here)" ;;
-  https://*)
-    hostport=${url#https://}
-    hostport=${hostport%%/*}
-    hostport=$(printf '%s' "$hostport" | tr '[:upper:]' '[:lower:]')
-    if [ "${hostport%:443}" = github.com ]; then
-      target=$url
-    else
-      problem="origin ($url) is not on github.com, and $HELPER_NAME answers for github.com only"
-    fi
+  http://* | https://*)
+    case $authority in
+      *@*) problem="origin's URL carries credentials; remove them from the URL first (it is not printed here)" ;;
+      *)
+        hostport=$(printf '%s' "$authority" | tr '[:upper:]' '[:lower:]')
+        case $url in
+          https://*)
+            if [ "${hostport%:443}" = github.com ]; then
+              target=$(git_url "$url")
+            else
+              problem="origin ($url) is not on github.com, and $HELPER_NAME answers for github.com only"
+            fi
+            ;;
+        esac
+        ;;
+    esac
     ;;
 esac
 

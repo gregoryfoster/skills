@@ -379,6 +379,43 @@ class TestTheInstaller:
         c.install("--uninstall")
         assert "credential" not in c.config()
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://github.com/CannObserv/r@v2.git",
+            "https://github.com/CannObserv/r+x.git",
+            "https://github.com/CannObserv/status/",
+            "https://github.com/CannObserv/st%61tus.git",
+        ],
+    )
+    def test_the_key_is_spelled_as_git_asks(self, tmp_path: Path, url: str):
+        """CR 4133: userinfo sits before the first `/`, so a path may hold
+        `@`; and git matches the path decoded, trimmed and re-encoded, so
+        the key is written that way or it never matches."""
+        c = Clone(tmp_path, origin=url)
+        assert c.install().returncode == 0
+        assert c.install("--check").returncode == 0
+        assert c.fill(url) == TOKEN
+        c.install("--uninstall")
+        assert "credential" not in c.config()
+
+    def test_a_literal_key_from_before_is_replaced(self, tmp_path: Path):
+        """A key an earlier version wrote unencoded never matched: stale."""
+        url = "https://github.com/CannObserv/r@v2.git"
+        c = Clone(tmp_path, origin=url)
+        c.install()
+        good = c.config()
+        c.git(
+            "config",
+            "--rename-section",
+            "credential.https://github.com/CannObserv/r%40v2.git",
+            f"credential.{url}",
+        )
+        assert c.install("--check").returncode == 1
+        c.install()
+        assert c.config() == good
+        assert c.fill(url) == TOKEN
+
     def test_another_host_is_refused(self, tmp_path: Path):
         """CR 4123: the helper answers for github.com only, so the installer
         doesn't claim success elsewhere."""
@@ -481,6 +518,22 @@ class TestTheHookNamesTheGap:
     def test_named_for_an_uppercase_host(self, tmp_path: Path):
         c = Clone(tmp_path, origin="https://GitHub.com/CannObserv/status.git")
         assert "no credential helper" in self._hook(c).stdout
+
+    def test_quiet_once_installed_for_a_path_git_encodes(self, tmp_path: Path):
+        """CR 4133: the hook asks with the URL as git spells it."""
+        c = Clone(tmp_path, origin="https://github.com/CannObserv/r@v2.git")
+        c.install()
+        assert "credential helper" not in self._hook(c).stdout
+
+    def test_both_scripts_spell_the_url_alike(self):
+        """gh-env.sh carries a copy of the installer's git_url."""
+
+        def body(path: Path) -> str:
+            text = path.read_text()
+            start = text.index("git_url() {")
+            return text[start : text.index("\n}\n", start)]
+
+        assert body(HOOK) == body(INSTALL)
 
     def test_quiet_for_ssh(self, tmp_path: Path):
         c = Clone(tmp_path, origin="git@github.com:CannObserv/status.git")

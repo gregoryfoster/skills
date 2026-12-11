@@ -196,6 +196,47 @@ if [ -z "$reader" ]; then
   exit 0
 fi
 
+# The URL as git matches a credential section against it (credential.c):
+# the path decoded, trailing slashes trimmed, then every byte but
+# [A-Za-z0-9._~-] and `/` percent-encoded in upper case. A key spelled any
+# other way never matches: git asks for r%40v2.git, not r@v2.git (CR 4133).
+# Bytes, through od, so the locale doesn't matter. install-git-credential.sh
+# keeps the original; test_git_credential_helper.py holds the two equal.
+git_url() {
+  local u=$1 rest path out="" i=0 b c
+  local -a hex
+  rest=${u#*://}
+  case $rest in */*) ;; *)
+    printf '%s' "$u"
+    return
+    ;;
+  esac
+  path=${rest#*/}
+  # od prints the bytes as whitespace-separated hex, so splitting is the point.
+  # shellcheck disable=SC2207
+  hex=($(printf '%s' "$path" | od -An -v -tx1))
+  while [ "$i" -lt "${#hex[@]}" ]; do
+    b=${hex[i]}
+    i=$((i + 1))
+    # %XX is byte XX, decoded before it is encoded again.
+    if [ "$b" = 25 ] && [ $((i + 2)) -le "${#hex[@]}" ]; then
+      printf -v c '%b' "\\x${hex[i]}\\x${hex[i + 1]}"
+      case $c in [0-9A-Fa-f][0-9A-Fa-f])
+        printf -v b '%02x' "$((16#$c))"
+        i=$((i + 2))
+        ;;
+      esac
+    fi
+    case $b in
+      2d | 2e | 2f | 5f | 7e | 3[0-9] | 4[1-9a-f] | 5[0-9a] | 6[1-9a-f] | 7[0-9a]) printf -v c '%b' "\\x$b" ;;
+      *) printf -v c '%%%02X' "$((16#$b))" ;;
+    esac
+    out+=$c
+  done
+  while [ "${out%/}" != "$out" ]; do out=${out%/}; done
+  printf '%s://%s/%s' "${u%%://*}" "${rest%%/*}" "$out"
+}
+
 # git reads no GH_TOKEN: an HTTPS origin with no credential helper can't be
 # pushed to, a branch included (#754). Named, never fixed here: installing
 # edits .git/config, which is the operator's call.
@@ -207,7 +248,7 @@ check_push() {
   host=${push_url#https://}
   host=$(printf '%s' "${host%%/*}" | tr '[:upper:]' '[:lower:]')
   [ "${host%:443}" = github.com ] || return 0
-  if [ -z "$(git_clean -C "$root" config --get-urlmatch credential.helper "$push_url" 2>/dev/null)" ]; then
+  if [ -z "$(git_clean -C "$root" config --get-urlmatch credential.helper "$(git_url "$push_url")" 2>/dev/null)" ]; then
     say "origin is HTTPS and git has no credential helper for it, so git push will fail; install one: bash $(printf '%q' "$(dirname -- "$reader")/install-git-credential.sh")"
   fi
 }
