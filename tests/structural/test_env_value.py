@@ -68,8 +68,8 @@ CASES = [
 ]
 
 # CR 4068: a trailing CR is dropped here and kept by doctor's parser, which
-# would hand gh a token GitHub refuses. The managing-skills parsers have a
-# follow-up issue; until then parity is held on every other case.
+# would hand gh a token GitHub refuses. The managing-skills parsers follow in
+# #756; until then parity is held on every other case.
 PARITY_CASES = [c for c in CASES if c[0] != "crlf"]
 
 

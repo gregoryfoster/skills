@@ -13,6 +13,7 @@
 # the last assignment winning. Nothing is expanded. One difference from
 # theirs (CR 4068): a line's trailing CR is dropped, so a CRLF .env gives the
 # token itself, not one that gh sends with a CR and GitHub refuses (401).
+# Theirs follow in #756.
 set -euo pipefail
 
 usage() {
