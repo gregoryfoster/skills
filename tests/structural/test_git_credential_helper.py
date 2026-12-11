@@ -472,6 +472,16 @@ class TestTheHookNamesTheGap:
         clone.git("config", "--global", "credential.helper", "!f() { :; }; f")
         assert "credential helper" not in self._hook(clone).stdout
 
+    def test_quiet_for_another_host(self, tmp_path: Path):
+        """CR 4132: the installer accepts github.com only, so advising it
+        elsewhere would fail when followed."""
+        c = Clone(tmp_path, origin="https://gitlab.com/CannObserv/status.git")
+        assert "credential helper" not in self._hook(c).stdout
+
+    def test_named_for_an_uppercase_host(self, tmp_path: Path):
+        c = Clone(tmp_path, origin="https://GitHub.com/CannObserv/status.git")
+        assert "no credential helper" in self._hook(c).stdout
+
     def test_quiet_for_ssh(self, tmp_path: Path):
         c = Clone(tmp_path, origin="git@github.com:CannObserv/status.git")
         assert "credential helper" not in self._hook(c).stdout

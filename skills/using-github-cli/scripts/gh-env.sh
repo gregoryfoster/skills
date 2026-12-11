@@ -199,17 +199,17 @@ fi
 # git reads no GH_TOKEN: an HTTPS origin with no credential helper can't be
 # pushed to, a branch included (#754). Named, never fixed here: installing
 # edits .git/config, which is the operator's call.
+# Only a github.com origin, which is all the installer accepts (CR 4132).
 check_push() {
-  local push_url
+  local push_url host
   push_url=$(git_clean -C "$root" remote get-url --push origin 2>/dev/null) || push_url=""
-  case $push_url in
-    https://*@*) ;;
-    https://*)
-      if [ -z "$(git_clean -C "$root" config --get-urlmatch credential.helper "$push_url" 2>/dev/null)" ]; then
-        say "origin is HTTPS and git has no credential helper for it, so git push will fail; install one: bash $(printf '%q' "$(dirname -- "$reader")/install-git-credential.sh")"
-      fi
-      ;;
-  esac
+  case $push_url in https://*) ;; *) return 0 ;; esac
+  host=${push_url#https://}
+  host=$(printf '%s' "${host%%/*}" | tr '[:upper:]' '[:lower:]')
+  [ "${host%:443}" = github.com ] || return 0
+  if [ -z "$(git_clean -C "$root" config --get-urlmatch credential.helper "$push_url" 2>/dev/null)" ]; then
+    say "origin is HTTPS and git has no credential helper for it, so git push will fail; install one: bash $(printf '%q' "$(dirname -- "$reader")/install-git-credential.sh")"
+  fi
 }
 if [ -n "$inherited" ]; then
   check_push
