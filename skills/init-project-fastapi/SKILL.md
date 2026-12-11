@@ -299,7 +299,7 @@ Rules that reference cannot re-derive:
 
 Mirror every entry in `skills/` into `.claude/skills/` so Claude Code discovers them — loop in [`references/skill-symlinks.md`](references/skill-symlinks.md). Same rules as Phase 10: run from the repo root, paths relative from `.claude/skills/`, `ln -sfn`.
 
-Then install the `GH_TOKEN` hook with the line in [`using-github-cli`](../using-github-cli/SKILL.md#install-the-hook)'s "Install the hook". Each Bash call then gets the token from `.env`, read inside the call, so it never appears on a command line. Commit `.claude/hooks/gh-env.sh` and the `.claude/settings.json` entry it adds.
+Then install the `GH_TOKEN` hook with the line in [`using-github-cli`](../using-github-cli/SKILL.md#install-the-hook)'s "Install the hook". Each Bash call then gets the token from `.env`, read inside the call, so it never appears on a command line. Commit `.claude/hooks/gh-env.sh` and the `.claude/settings.json` entry it adds. If origin is HTTPS, also run that skill's `install-git-credential.sh` ("HTTPS pushes"), so git can push with the same token; with an SSH origin it does nothing.
 
 ### Phase 12 — Verify
 

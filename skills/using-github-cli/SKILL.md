@@ -1,18 +1,18 @@
 ---
 name: using-github-cli
-description: Gives a repo's agent sessions GH_TOKEN without putting the token on any command line. A SessionStart hook writes one line to CLAUDE_ENV_FILE that reads the token from the primary checkout's .env, as data, inside each Bash call, and removes value lines an older hook left in a resumed session. It also warns when gh is missing or older than v2.78.0, the release that fixed `gh issue view` and `gh pr view`. It states the conventions around the token, namely cross-repo tokens per call, no stored gh login, presence checks that never expand a secret, and the REST fallback below the floor. Use when the user says "GH_TOKEN", "gh auth", "gh 401", "Bad credentials", "install the gh-env hook", "gh version", "projectCards", or "export the token".
+description: Gives a repo's agent sessions GH_TOKEN without putting the token on any command line. A SessionStart hook writes one line to CLAUDE_ENV_FILE that reads the token from the primary checkout's .env, as data, inside each Bash call, and removes value lines an older hook left in a resumed session. It also warns when gh is missing or older than v2.78.0, the release that fixed `gh issue view` and `gh pr view`, and installs a git credential helper scoped to origin so a push to an HTTPS origin gets the same token. It states the conventions around the token, namely cross-repo tokens per call, no stored gh login, presence checks that never expand a secret, and the REST fallback below the floor. Use when the user says "GH_TOKEN", "gh auth", "gh 401", "Bad credentials", "install the gh-env hook", "gh version", "projectCards", "export the token", "git push credentials", or "could not read Username".
 compatibility: Designed for Claude Code (SessionStart hooks, CLAUDE_ENV_FILE) with bash and git. The hook is installed by managing-skills' install-hook.sh. gh itself is optional; the hook warns when it's missing.
 metadata:
   author: gregoryfoster
   version: "0.1"
-  triggers: GH_TOKEN, gh auth, gh 401, Bad credentials, install the gh-env hook, gh version, projectCards, export the token
+  triggers: GH_TOKEN, gh auth, gh 401, Bad credentials, install the gh-env hook, gh version, projectCards, export the token, git push credentials, could not read Username
 ---
 
 # Using GitHub CLI
 
 Every cohort repo keeps `GH_TOKEN` in its git-ignored `.env`. This skill gets it into each Bash call of an agent session, and writes down the rules that keep it out of transcripts, command lines and stale stores. Built from [#334](https://github.com/gregoryfoster/skills/issues/334), in the form [#748](https://github.com/gregoryfoster/skills/issues/748) asked for.
 
-**Activation triggers:** "GH_TOKEN", "gh auth", "gh 401", "Bad credentials", "install the gh-env hook", "gh version", "projectCards", "export the token".
+**Activation triggers:** "GH_TOKEN", "gh auth", "gh 401", "Bad credentials", "install the gh-env hook", "gh version", "projectCards", "export the token", "git push credentials", "could not read Username".
 
 ## The Iron Law
 
@@ -36,12 +36,12 @@ Claude Code inlines `CLAUDE_ENV_FILE`'s text into every Bash call's `bash -c` co
 
 ## Script path resolution
 
-The skill's `scripts/` directory ships inside the skill, not at the project root. Resolve its script once, and substitute the printed path wherever `<env-value.sh>` appears below ([#63](https://github.com/gregoryfoster/skills/issues/63), [#301](https://github.com/gregoryfoster/skills/issues/301)):
+The skill's `scripts/` directory ships inside the skill, not at the project root. Resolve its scripts once, and substitute each printed path wherever `<env-value.sh>` or `<install-git-credential.sh>` appears below ([#63](https://github.com/gregoryfoster/skills/issues/63), [#301](https://github.com/gregoryfoster/skills/issues/301)):
 
 <!-- skill:required id=skill-scripts -->
 ```bash
 N=using-github-cli
-for S in env-value.sh; do SD=
+for S in env-value.sh install-git-credential.sh; do SD=
   for d in scripts ".claude/skills/$N/scripts" "$HOME/.claude/skills/$N/scripts"; do
     [ -f "$d/$S" ] && { SD="$d"; break; }
   done
@@ -83,7 +83,7 @@ export GH_TOKEN="$(bash <primary>/skills/using-github-cli/scripts/env-value.sh G
   - an unreadable `.env`;
   - no `env-value.sh`;
   - `CLAUDE_ENV_FILE` unset ([anthropics/claude-code#15840](https://github.com/anthropics/claude-code/issues/15840)).
-- **It warns when `gh` is missing or older than v2.78.0.**
+- **It warns when `gh` is missing or older than v2.78.0,** and when origin is HTTPS with no git credential helper (see below).
 
 Other SessionStart hooks run beside this one, so they never see its export. A hook that needs the token reads `.env` itself. The refresh hook does that in `pr` mode.
 
@@ -115,9 +115,24 @@ gh api repos/<owner>/<repo>/issues/<n>/comments --paginate     # its comments
 gh api -X PATCH repos/<owner>/<repo>/pulls/<n> -F body=@body.md   # pr edit --body-file
 ```
 
+## HTTPS pushes
+
+git doesn't read `GH_TOKEN`, so on a host with no credential helper a push to an HTTPS origin fails with `could not read Username for 'https://github.com'`. Under a PR-only `main`, every ship pushes a branch. Install the helper once per clone ([#754](https://github.com/gregoryfoster/skills/issues/754)):
+
+```bash
+bash "<install-git-credential.sh>"            # or --check, --uninstall
+```
+
+- **It's scoped to origin.** The entry goes in the clone's local `.git/config`, which linked worktrees share, keyed on `git remote get-url --push origin` with `useHttpPath`. Other repos, other hosts and public submodule fetches get nothing.
+- **It reads `.env` on each push,** through `env-value.sh`. A rotated token is used at once, and `store` and `erase` are no-ops, so git keeps no copy.
+- **It keeps the host's own helpers,** which git asks first. A stale one answers with an old PAT; `--check` lists them.
+- **An SSH origin needs nothing,** and the installer says so. It refuses an origin URL that carries credentials, without printing it.
+- **The token can push branches and tags.** Only a ruleset on `main` with no bypass stops it moving `main`.
+
+The refresh hook in `pr` mode brings its own credential ([#576](https://github.com/gregoryfoster/skills/issues/576)); a repo-local helper answers before it.
+
 ## Not here
 
-- **`git push` over HTTPS:** git doesn't read `GH_TOKEN`. In `pr` mode, the refresh hook brings its own credential ([#576](https://github.com/gregoryfoster/skills/issues/576)). A git credential helper for `direct` mode is a separate issue.
 - **Rotating a token that leaked:** that's the repo's job. `/proc` `hidepid` is the provisioner's.
 
 **Self-budget:** held to a **6,000-token ratchet (estimate and exact)** by
