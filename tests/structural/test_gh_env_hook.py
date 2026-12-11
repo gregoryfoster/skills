@@ -518,6 +518,35 @@ class TestWorktrees:
         assert "inside this linked worktree" in r.stdout, r
         assert len(p.gh_lines()) == 1
 
+    def test_a_submodule_root_is_its_own_primary(self, tmp_path: Path):
+        """CR 4070: a submodule's common dir is <super>/.git/modules/<name>,
+        whose parent is no checkout. The hook names the submodule's own paths
+        and warns about no worktree."""
+        p = Project(tmp_path, "src")
+        sup = tmp_path / "sup"
+        sup.mkdir()
+        _git(sup, "init", "-q")
+        _git(
+            sup,
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            str(p.root),
+            "sub",
+        )
+        sub = sup / "sub"
+        (sub / "skills").mkdir(exist_ok=True)
+        (sub / "skills" / "using-github-cli").symlink_to(SKILL)
+        (sub / ".env").write_text(f"GH_TOKEN={p.token}\n")
+        (p.root / ".env").unlink()
+        r = p.run(project=sub)
+        assert "worktree" not in r.stdout, r
+        assert ".git/modules" not in p.text(), p.text()
+        assert str(sub / ".env") in p.text(), p.text()
+        assert_token_reaches_the_call(p)
+
     def test_no_reader_found_is_named_and_nothing_written(self, tmp_path: Path):
         p = Project(tmp_path)
         (p.root / "skills" / "using-github-cli").unlink()

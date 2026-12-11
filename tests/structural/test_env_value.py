@@ -167,6 +167,31 @@ class TestTheDefaultFile:
         )
         assert _read("GH_TOKEN", cwd=wt).stdout == "primary"
 
+    def test_a_submodule_never_reads_beside_its_git_dir(self, tmp_path: Path):
+        """CR 4070: a submodule's common dir is <super>/.git/modules/<name>.
+        Its parent is git's own store, not a checkout, so no .env is read
+        from there."""
+        src = self._repo(tmp_path)
+        sup = tmp_path / "sup"
+        sup.mkdir()
+        for args in (
+            ["init", "-q"],
+            [
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                str(src),
+                "sub",
+            ],
+        ):
+            subprocess.run(
+                ["git", *args], cwd=sup, check=True, env=_env(), capture_output=True
+            )
+        (sup / ".git" / "modules" / ".env").write_text("GH_TOKEN=git-store\n")
+        assert _read("GH_TOKEN", cwd=sup / "sub").returncode == 2
+
     def test_outside_a_repository_with_no_env_is_2(self, tmp_path: Path):
         assert _read("GH_TOKEN", cwd=tmp_path).returncode == 2
 

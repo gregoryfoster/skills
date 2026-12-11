@@ -62,7 +62,8 @@ else
     # pre-ship.sh's ENV_FILE recipe finds it.
     common=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE \
       git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
-    [ -z "$common" ] || file="$(dirname "$common")/.env"
+    # Only a <primary>/.git names a checkout; a submodule's does not (CR 4070).
+    case $common in */.git) file="${common%/.git}/.env" ;; esac
   fi
 fi
 if ! { [ -f "$file" ] && [ -r "$file" ]; }; then

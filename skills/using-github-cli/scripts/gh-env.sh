@@ -155,10 +155,12 @@ fi
 root=${CLAUDE_PROJECT_DIR:-}
 [ -n "$root" ] || root=$(git_clean rev-parse --show-toplevel 2>/dev/null) || root=""
 [ -n "$root" ] || root=$PWD
+# A linked worktree's common dir is <primary>/.git. Any other shape (a
+# submodule's <super>/.git/modules/<name>, a bare repo) has no checkout above
+# it to name, so the root is its own primary (CR 4070).
 primary=$root
-if common=$(git_clean -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
-  [ -d "$(dirname "$common")" ]; then
-  primary=$(dirname "$common")
+if common=$(git_clean -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+  case $common in */.git) [ ! -d "${common%/.git}" ] || primary=${common%/.git} ;; esac
 fi
 env_file=$primary/.env
 if ! [ -e "$env_file" ] && [ -e "$root/.env" ]; then
