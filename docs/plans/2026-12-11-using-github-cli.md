@@ -147,3 +147,16 @@ the REST fallback, and `${VAR:+set}`, never `${VAR:-…}`.
   After this set, that string holds only paths either way.
 - **Rotating the exposed tokens** and `hidepid` are the repos' and the
   provisioner's work, not this set's.
+
+## Revisions during the build
+
+- **No tenth `resolve_primary` copy.** The block is held byte-identical, and
+  its header says "one body in nine readers". A tenth copy would rewrite all
+  nine, in four skills, one of them curating-context (#745's lane). The hook
+  needs only the primary's directory. It takes that from the parent of
+  `git rev-parse --git-common-dir`, as pre-ship.sh's `ENV_FILE` recipe
+  does, and falls back to the project dir's own `.env` and skill link.
+- **The reader is found where the project links the skill**
+  (`skills/`, `.claude/skills/`), the primary's first. Failing that, it's
+  found beside the hook's own symlink target. When none is found, the hook
+  says so and writes nothing.
