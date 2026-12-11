@@ -82,6 +82,29 @@ The refresh hook (`skills-submodule-update.sh`) is not changed. In
 mode, the consumer's helpers already answer before `gh`'s. That keeps
 managing-skills and #745's files untouched.
 
+### Revision: the PR-only posture (operator, 2026-12-11)
+
+Every cohort repo is moving to a protected `main` that requires PRs. Ten
+issues were filed that day for the repos not yet there. That changes three
+things in this plan, and the design itself stays the same:
+
+- **Who needs the helper.** `direct` mode goes away, and `pr` mode brings
+  `gh`'s own helper for the refresh hook, so the hook is out of scope. What
+  remains is agents' own pushes. Under a PR-only `main`, every ship pushes a
+  branch (`shipping-work`'s PR pass), so on a host with an HTTPS origin and
+  no helper, nothing can ship at all. status is that case today.
+- **How much the token can do.** With a ruleset that has no bypass, a token
+  the helper hands out can push branches and tags, but it can't move `main`.
+  The control is GitHub's rule, not the helper, which can't see refs anyway.
+  So the helper becomes part of standard setup: `init-project-fastapi`'s
+  Phase 11 runs the installer after the gh-env hook, and it does nothing
+  when origin is SSH. That's a ruleset **without** bypass. A rule that lets
+  the Admin role bypass it, as cannobserv's does, lets an admin's PAT move
+  `main` through this helper as well.
+- **Open question 1 (reading the hosts' origins) carries less weight.** The
+  helper is safe to install everywhere, so it doesn't matter which hosts
+  are HTTPS.
+
 ## Tradeoffs / alternatives
 
 - **`gh auth setup-git`**: rejected. It writes a global helper that offers
@@ -130,6 +153,8 @@ managing-skills and #745's files untouched.
    - one dry-run push with a real token against a repo you name, if you
      want that;
    - a Linux run of the new tests in the docker rig.
+   - `init-project-fastapi` Phase 11 runs the installer after the gh-env
+     hook (the PR-only revision above).
 6. Review (CR 4121–4170), merge `--no-ff` onto a fresh `origin/main`, run
    `pre-ship.sh` once, then wait for your go to push.
 7. Write the wrap-up on #754 and a draft adoption issue for status. That
