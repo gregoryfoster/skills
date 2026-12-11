@@ -253,6 +253,31 @@ class TestTheHelperAlone:
         r = self._call(clone, "get", "protocol=https\nhost=gitlab.com\n\n")
         assert (r.returncode, r.stdout) == (0, "")
 
+    @pytest.mark.parametrize(
+        "request_",
+        [
+            "protocol=http\nhost=github.com\n\n",
+            "protocol=ssh\nhost=github.com\n\n",
+            "host=github.com\n\n",
+            "protocol=https\n\n",
+        ],
+    )
+    def test_only_https_to_github_gets_it(self, clone: Clone, request_: str):
+        """CR 4134: plain http would carry the token in the clear."""
+        r = self._call(clone, "get", request_)
+        assert (r.returncode, r.stdout) == (0, "")
+
+    def test_registered_for_http_it_still_says_nothing(self, clone: Clone):
+        """Through git: even a section that sends it an http request gets no
+        token, since that check is the helper's own, not the config's."""
+        clone.install()
+        value = clone.run(
+            "git", "config", "--get", f"credential.{ORIGIN}.usingGithubCliHelper"
+        ).stdout.strip()
+        clone.git("config", "credential.http://github.com.helper", value)
+        assert clone.fill("http://github.com/CannObserv/status.git") is None
+        assert clone.fill(ORIGIN) == TOKEN
+
     def test_a_missing_env_file_says_nothing(self, clone: Clone):
         r = clone.run(
             BASH, str(HELPER), str(clone.root / "nope.env"), "get", input="\n"
