@@ -371,7 +371,7 @@ vendored_src() {
 # `$SETTINGS.tmp` a concurrent invocation would delete an in-flight write this
 # one was midway through — a two-writer race widened into "any invocation
 # clobbers any writer". install-doctor.sh already had the right shape (#181 CR).
-# With three hooks now installed by three back-to-back invocations of this same
+# With four hooks now installed by back-to-back invocations of this same
 # script, the concurrent case stopped being hypothetical.
 SETTINGS_TMP="$SETTINGS.tmp.$$"
 trap 'rm -f "$SETTINGS_TMP"' EXIT

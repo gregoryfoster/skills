@@ -11,7 +11,7 @@ only `install-refresh.sh`, which `SKILL.md` covers.
 
 Four of twelve audited consumers once carried the symlink with no registration ([#167](https://github.com/gregoryfoster/skills/issues/167)). The procedure was prose and `install-doctor.sh` was a script, which is the only difference between them that predicts the failure population.
 
-The mechanism itself is `scripts/install-hook.sh`, which takes the hook's constants as arguments so all three hooks a consumer ends up with — this one and `init-socraticode`'s two — inherit one implementation and one set of hardening rounds ([#200](https://github.com/gregoryfoster/skills/issues/200)). `install-refresh.sh` is the wrapper that supplies this hook's; run it, not the generic one.
+The mechanism itself is `scripts/install-hook.sh`, which takes the hook's constants as arguments so every hook a consumer ends up with — this one, `init-socraticode`'s two and `using-github-cli`'s `gh-env.sh` — inherits one implementation and one set of hardening rounds ([#200](https://github.com/gregoryfoster/skills/issues/200)). `install-refresh.sh` is the wrapper that supplies this hook's; run it, not the generic one.
 
 Two details in that merge are load-bearing, and `install-hook.sh` carries the full reasoning inline:
 
