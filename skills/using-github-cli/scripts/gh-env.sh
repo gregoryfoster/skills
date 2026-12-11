@@ -33,7 +33,8 @@
 # with no GH_TOKEN, an unreadable one, a missing reader and an unset
 # CLAUDE_ENV_FILE (anthropics/claude-code#15840) are named, the last with the
 # per-call export; gh missing or older than 2.78.0 (cli/cli#11514) is warned
-# about. Only GH_TOKEN: cross-repo GH_TOKEN_<REPO> stay per call. It never
+# about, and so is an HTTPS origin with no git credential helper, with the
+# line that installs one (#754). Only GH_TOKEN: cross-repo GH_TOKEN_<REPO> stay per call. It never
 # prints the token and always exits 0. Its messages go to stdout, which
 # Claude Code adds to the session's context.
 #
@@ -52,7 +53,8 @@ Appends one line to $CLAUDE_ENV_FILE that reads GH_TOKEN from the primary
 checkout's .env inside each Bash call, so the token's value never appears on
 a command line. Blanks `export GH_TOKEN=<value>` lines an older hook wrote,
 overwriting each in place with `:` and spaces; no other line is touched.
-Warns when gh is missing or older than 2.78.0. Always exits 0.
+Warns when gh is missing or older than 2.78.0, and when origin is HTTPS with
+no git credential helper (install-git-credential.sh). Always exits 0.
 
 Environment:
   CLAUDE_PROJECT_DIR   The project root (default: git's top level, or .).
@@ -214,6 +216,19 @@ elif [ "$rc" -ne 0 ]; then
   say "could not read $env_file (env-value.sh exited $rc); gh calls will be unauthenticated"
   exit 0
 fi
+
+# git reads no GH_TOKEN: an HTTPS origin with no credential helper can't be
+# pushed to, a branch included (#754). Named, never fixed here: installing
+# edits .git/config, which is the operator's call.
+push_url=$(git_clean -C "$root" remote get-url --push origin 2>/dev/null) || push_url=""
+case $push_url in
+  https://*@*) ;;
+  https://*)
+    if [ -z "$(git_clean -C "$root" config --get-urlmatch credential.helper "$push_url" 2>/dev/null)" ]; then
+      say "origin is HTTPS and git has no credential helper for it, so git push will fail; install one: bash $(dirname -- "$reader")/install-git-credential.sh"
+    fi
+    ;;
+esac
 
 if [ -z "${CLAUDE_ENV_FILE:-}" ]; then
   say "CLAUDE_ENV_FILE is unset, so GH_TOKEN is not exported; per call: $MANUAL"

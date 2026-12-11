@@ -1,0 +1,380 @@
+"""#754 — git gets GH_TOKEN for an HTTPS push to origin, and for nothing else.
+
+git reads no GH_TOKEN, so the gh-env hook (#334) leaves `git push` to an
+HTTPS origin with no credential. `install-git-credential.sh` registers
+`git-credential-env.sh` in the clone's local config, scoped to origin's push
+URL with useHttpPath. These tests drive it through `git credential fill`,
+which is what `git push` asks, so no network is needed.
+
+Every git here runs with HOME in tmp_path, no system config and no terminal
+prompt, so a helper on the machine running the suite can't answer for ours,
+and a missing answer fails fast instead of prompting.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parent.parent.parent
+SKILL = REPO / "skills" / "using-github-cli"
+SCRIPTS = SKILL / "scripts"
+INSTALL = SCRIPTS / "install-git-credential.sh"
+HELPER = SCRIPTS / "git-credential-env.sh"
+HOOK = SCRIPTS / "gh-env.sh"
+BASH = shutil.which("bash") or "bash"
+
+ORIGIN = "https://github.com/CannObserv/status.git"
+TOKEN = "ghp_SENTINEL754abcdef"
+
+
+def _env(home: Path, **extra: str) -> dict:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    for name in (
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "CLAUDE_ENV_FILE",
+        "CLAUDE_PROJECT_DIR",
+        "SSH_ASKPASS",
+        "GIT_ASKPASS",
+    ):
+        env.pop(name, None)
+    env.update(
+        HOME=str(home),
+        XDG_CONFIG_HOME=str(home / ".config"),
+        GIT_CONFIG_NOSYSTEM="1",
+        GIT_TERMINAL_PROMPT="0",
+    )
+    env.update(extra)
+    return env
+
+
+class Clone:
+    """A clone with an HTTPS origin, the skill linked, and a .env."""
+
+    def __init__(
+        self, tmp: Path, name: str = "proj", origin: str | None = ORIGIN
+    ) -> None:
+        self.tmp = tmp
+        self.home = tmp / "home"
+        self.home.mkdir(exist_ok=True)
+        self.root = tmp / name
+        self.root.mkdir()
+        self.git("init", "-q")
+        self.git("commit", "-q", "--allow-empty", "-m", "init")
+        if origin:
+            self.git("remote", "add", "origin", origin)
+        (self.root / "skills").mkdir()
+        (self.root / "skills" / "using-github-cli").symlink_to(SKILL)
+        (self.root / ".env").write_text(f"OTHER=1\nGH_TOKEN={TOKEN}\n")
+
+    def run(
+        self, *args: str, cwd: Path | None = None, **kw
+    ) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            list(args),
+            cwd=cwd or self.root,
+            capture_output=True,
+            text=True,
+            env=_env(self.home),
+            timeout=60,
+            **kw,
+        )
+
+    def git(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
+        r = self.run("git", "-c", "user.name=t", "-c", "user.email=t@t", *args, cwd=cwd)
+        assert r.returncode == 0, r
+        return r
+
+    def install(
+        self, *args: str, cwd: Path | None = None
+    ) -> subprocess.CompletedProcess:
+        r = self.run(BASH, str(INSTALL), *args, cwd=cwd)
+        assert TOKEN not in r.stdout + r.stderr, "the installer printed the token"
+        return r
+
+    def fill(self, url: str, cwd: Path | None = None) -> str | None:
+        """The password git would push with, or None when it has none."""
+        r = self.run("git", "credential", "fill", input=f"url={url}\n\n", cwd=cwd)
+        if r.returncode != 0:
+            return None
+        for line in r.stdout.splitlines():
+            if line.startswith("password="):
+                return line.removeprefix("password=")
+        return None
+
+    def config(self) -> str:
+        return (self.root / ".git" / "config").read_text()
+
+    def helpers(self) -> list[str]:
+        r = self.run("git", "config", "--local", "--get-regexp", r"^credential\..*")
+        return r.stdout.splitlines()
+
+
+@pytest.fixture
+def clone(tmp_path: Path) -> Clone:
+    return Clone(tmp_path)
+
+
+# --- the helper, through git -------------------------------------------------
+
+
+class TestOnlyOriginGetsTheToken:
+    def test_origin_gets_it(self, clone: Clone):
+        assert clone.install().returncode == 0
+        assert clone.fill(ORIGIN) == TOKEN
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://github.com/CannObserv/notifier.git",
+            "https://github.com/gregoryfoster/skills.git",
+            "https://github.com/CannObserv/status",
+            "https://gitlab.com/CannObserv/status.git",
+            "http://github.com/CannObserv/status.git",
+        ],
+    )
+    def test_nothing_else_does(self, clone: Clone, url: str):
+        clone.install()
+        assert clone.fill(url) is None
+
+    def test_the_token_is_never_in_the_config(self, clone: Clone):
+        clone.install()
+        assert TOKEN not in clone.config()
+
+    def test_a_rotated_token_is_used_at_once(self, clone: Clone):
+        clone.install()
+        (clone.root / ".env").write_text("GH_TOKEN=ghp_rotated\n")
+        assert clone.fill(ORIGIN) == "ghp_rotated"
+
+    def test_no_token_falls_through(self, clone: Clone):
+        clone.install()
+        (clone.root / ".env").write_text("OTHER=1\n")
+        assert clone.fill(ORIGIN) is None
+
+    def test_crlf_and_quotes_give_the_bare_token(self, clone: Clone):
+        clone.install()
+        (clone.root / ".env").write_bytes(f'GH_TOKEN="{TOKEN}"\r\n'.encode())
+        assert clone.fill(ORIGIN) == TOKEN
+
+    def test_from_a_subdirectory(self, clone: Clone):
+        clone.install()
+        sub = clone.root / "a" / "b"
+        sub.mkdir(parents=True)
+        assert clone.fill(ORIGIN, cwd=sub) == TOKEN
+
+    def test_approve_and_reject_store_nothing(self, clone: Clone):
+        """`store` and `erase` are no-ops: no copy of the token lands anywhere."""
+        clone.install()
+        before = clone.config()
+        req = f"url={ORIGIN}\nusername=x-access-token\npassword={TOKEN}\n\n"
+        for op in ("approve", "reject"):
+            r = clone.run("git", "credential", op, input=req)
+            assert r.returncode == 0, r
+        assert clone.config() == before
+        for path in clone.home.rglob("*"):
+            if path.is_file():
+                assert TOKEN not in path.read_text(errors="replace"), path
+
+    def test_a_helper_the_host_has_is_asked_first(self, clone: Clone):
+        """Ours is added after the host's, which keeps its precedence. git
+        stops at the first helper that gives a username and a password."""
+        clone.git(
+            "config",
+            "--global",
+            "credential.helper",
+            "!f() { printf 'username=host\\npassword=from-host\\n'; }; f",
+        )
+        clone.install()
+        assert clone.fill(ORIGIN) == "from-host"
+
+
+class TestTheHelperAlone:
+    def _call(self, clone: Clone, op: str, request: str) -> subprocess.CompletedProcess:
+        return clone.run(BASH, str(HELPER), str(clone.root / ".env"), op, input=request)
+
+    def test_get(self, clone: Clone):
+        r = self._call(clone, "get", "protocol=https\nhost=github.com\n\n")
+        assert (r.returncode, r.stdout) == (
+            0,
+            f"username=x-access-token\npassword={TOKEN}\n",
+        )
+
+    @pytest.mark.parametrize("op", ["store", "erase", "", "bogus"])
+    def test_other_ops_say_nothing(self, clone: Clone, op: str):
+        r = self._call(clone, op, "protocol=https\nhost=github.com\npassword=x\n\n")
+        assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+    def test_another_host_gets_nothing(self, clone: Clone):
+        r = self._call(clone, "get", "protocol=https\nhost=gitlab.com\n\n")
+        assert (r.returncode, r.stdout) == (0, "")
+
+    def test_a_missing_env_file_says_nothing(self, clone: Clone):
+        r = clone.run(
+            BASH, str(HELPER), str(clone.root / "nope.env"), "get", input="\n"
+        )
+        assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+    def test_help(self, clone: Clone):
+        r = clone.run(BASH, str(HELPER), "--help")
+        assert r.returncode == 0 and "credential helper" in r.stdout
+
+
+# --- the installer -------------------------------------------------------------
+
+
+class TestTheInstaller:
+    def test_check_before_and_after(self, clone: Clone):
+        assert clone.install("--check").returncode == 1
+        assert clone.install().returncode == 0
+        r = clone.install("--check")
+        assert r.returncode == 0, r
+
+    def test_a_rerun_changes_nothing(self, clone: Clone):
+        clone.install()
+        before = clone.config()
+        r = clone.install()
+        assert r.returncode == 0 and "already installed" in r.stdout, r
+        assert clone.config() == before
+        assert sum(".helper " in h for h in clone.helpers()) == 1
+
+    def test_an_ssh_origin_needs_nothing(self, tmp_path: Path):
+        c = Clone(tmp_path, origin="git@github.com:CannObserv/status.git")
+        before = c.config()
+        for args in ((), ("--check",)):
+            r = c.install(*args)
+            assert r.returncode == 0 and "not HTTPS" in r.stdout, r
+        assert c.config() == before
+
+    def test_no_origin_is_2(self, tmp_path: Path):
+        c = Clone(tmp_path, origin=None)
+        assert c.install().returncode == 2
+
+    def test_a_url_with_credentials_is_refused_unprinted(self, tmp_path: Path):
+        c = Clone(
+            tmp_path, origin="https://u:secretpw@github.com/CannObserv/status.git"
+        )
+        r = c.install()
+        assert r.returncode == 2, r
+        assert "secretpw" not in r.stdout + r.stderr
+        assert "credential.http" not in c.config()
+
+    def test_the_push_url_is_the_scope(self, clone: Clone):
+        """git asks about the URL it contacts: pushurl wins over url."""
+        push = "https://github.com/CannObserv/status-push.git"
+        clone.git("remote", "set-url", "--push", "origin", push)
+        clone.install()
+        assert clone.fill(push) == TOKEN
+        assert clone.fill(ORIGIN) is None
+
+    def test_a_moved_origin_is_stale_until_reinstalled(self, clone: Clone):
+        clone.install()
+        moved = "https://github.com/CannObserv/status-moved.git"
+        clone.git("remote", "set-url", "origin", moved)
+        r = clone.install("--check")
+        assert r.returncode == 1 and "stale" in r.stdout, r
+        clone.install()
+        assert clone.install("--check").returncode == 0
+        assert clone.fill(moved) == TOKEN
+        assert clone.fill(ORIGIN) is None
+        assert ORIGIN not in clone.config()
+
+    def test_uninstall_removes_only_its_own(self, clone: Clone):
+        other = "!f() { :; }; f"
+        clone.git("config", "--local", "--add", f"credential.{ORIGIN}.helper", other)
+        clone.install()
+        r = clone.run(
+            "git", "config", "--local", "--get-all", f"credential.{ORIGIN}.helper"
+        )
+        values = r.stdout.splitlines()
+        assert values[0] == other and "git-credential-env.sh" in values[1], values
+        clone.install("--uninstall")
+        r = clone.run(
+            "git", "config", "--local", "--get-all", f"credential.{ORIGIN}.helper"
+        )
+        assert r.stdout.splitlines() == [other]
+        assert "usehttppath" in clone.config().lower(), (
+            "useHttpPath went with a helper still there"
+        )
+
+    def test_uninstall_leaves_no_trace(self, clone: Clone):
+        before = clone.config()
+        clone.install()
+        r = clone.install("--uninstall")
+        assert r.returncode == 0 and "removed 1 entry" in r.stdout, r
+        assert clone.helpers() == []
+        assert clone.config().count("credential") == before.count("credential")
+
+    def test_paths_with_spaces(self, tmp_path: Path):
+        c = Clone(tmp_path, name="my proj")
+        c.install()
+        assert c.fill(ORIGIN) == TOKEN
+
+    def test_a_linked_worktree_installs_the_primarys_paths(self, clone: Clone):
+        wt = clone.tmp / "wt"
+        clone.git("worktree", "add", "-q", "-b", "w", str(wt))
+        r = clone.install(cwd=wt)
+        assert r.returncode == 0, r
+        assert str(wt) not in clone.config()
+        clone.git("worktree", "remove", "--force", str(wt))
+        assert clone.fill(ORIGIN) == TOKEN
+
+    def test_help(self, clone: Clone):
+        r = clone.install("--help")
+        assert r.returncode == 0 and "--uninstall" in r.stdout
+
+
+# --- the gh-env hook's warning -------------------------------------------------
+
+
+class TestTheHookNamesTheGap:
+    def _hook(self, clone: Clone) -> subprocess.CompletedProcess:
+        env_file = clone.tmp / "session-env"
+        env_file.write_text("")
+        fake_gh = clone.tmp / "gh"
+        fake_gh.write_text("#!/bin/sh\necho 'gh version 2.106.1 (2026-12-01)'\n")
+        fake_gh.chmod(0o755)
+        r = subprocess.run(
+            [BASH, str(HOOK)],
+            cwd=clone.root,
+            capture_output=True,
+            text=True,
+            env=_env(
+                clone.home,
+                CLAUDE_PROJECT_DIR=str(clone.root),
+                CLAUDE_ENV_FILE=str(env_file),
+                GH_ENV_GH=str(fake_gh),
+            ),
+            timeout=60,
+        )
+        assert r.returncode == 0, r
+        assert TOKEN not in r.stdout + r.stderr
+        return r
+
+    def test_an_https_origin_with_no_helper_is_named(self, clone: Clone):
+        r = self._hook(clone)
+        assert "no credential helper" in r.stdout, r
+        assert "install-git-credential.sh" in r.stdout, r
+
+    def test_quiet_once_installed(self, clone: Clone):
+        clone.install()
+        assert "credential helper" not in self._hook(clone).stdout
+
+    def test_quiet_when_the_host_has_one(self, clone: Clone):
+        clone.git("config", "--global", "credential.helper", "!f() { :; }; f")
+        assert "credential helper" not in self._hook(clone).stdout
+
+    def test_quiet_for_ssh(self, tmp_path: Path):
+        c = Clone(tmp_path, origin="git@github.com:CannObserv/status.git")
+        assert "credential helper" not in self._hook(c).stdout
+
+    def test_a_url_with_credentials_is_not_printed(self, tmp_path: Path):
+        c = Clone(
+            tmp_path, origin="https://u:secretpw@github.com/CannObserv/status.git"
+        )
+        r = self._hook(c)
+        assert "secretpw" not in r.stdout + r.stderr
