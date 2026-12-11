@@ -177,3 +177,17 @@ things in this plan, and the design itself stays the same:
    them. Resetting would override the host owner's choice.
 4. **Pushes to another repo** (`GH_TOKEN_<REPO>`) stay outside this, as
    `gh` calls do: the helper answers only for origin.
+
+## Revisions during the build
+
+- **Host helpers are cleared for origin (CR 4121).** The plan kept the host's
+  helpers and asked them first. Review showed that git sends `store` to every
+  helper after a push, so a host's osxkeychain or `store` kept the token and
+  answered with the stale copy after a rotation. The installer now writes an
+  empty `helper` entry before ours, which clears them for origin's URL alone.
+  That also settles open question 3, and `--check` no longer lists other
+  helpers (CR 4122).
+- **Marker keys** (`usingGithubCliHelper`, `usingGithubCliAdded`) record what
+  the installer wrote, so it removes exactly that (CR 4125).
+- **Only github.com origins** are accepted (CR 4123), and the installer needs
+  git 2.31 or later (CR 4128).

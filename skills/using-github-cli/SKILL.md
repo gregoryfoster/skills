@@ -1,6 +1,6 @@
 ---
 name: using-github-cli
-description: Gives a repo's agent sessions GH_TOKEN without putting the token on any command line. A SessionStart hook writes one line to CLAUDE_ENV_FILE that reads the token from the primary checkout's .env, as data, inside each Bash call, and removes value lines an older hook left in a resumed session. It also warns when gh is missing or older than v2.78.0, the release that fixed `gh issue view` and `gh pr view`, and installs a git credential helper scoped to origin so a push to an HTTPS origin gets the same token. It states the conventions around the token, namely cross-repo tokens per call, no stored gh login, presence checks that never expand a secret, and the REST fallback below the floor. Use when the user says "GH_TOKEN", "gh auth", "gh 401", "Bad credentials", "install the gh-env hook", "gh version", "projectCards", "export the token", "git push credentials", or "could not read Username".
+description: Gives a repo's agent sessions GH_TOKEN without putting the token on any command line. A SessionStart hook writes one line to CLAUDE_ENV_FILE that reads the token from the primary checkout's .env, as data, inside each Bash call, and removes value lines an older hook left in a resumed session. It also warns when gh is missing or older than v2.78.0, the release that fixed `gh issue view` and `gh pr view`, and ships an installer for a git credential helper scoped to origin, so a push to an HTTPS origin gets the same token. It states the conventions around the token, namely cross-repo tokens per call, no stored gh login, presence checks that never expand a secret, and the REST fallback below the floor. Use when the user says "GH_TOKEN", "gh auth", "gh 401", "Bad credentials", "install the gh-env hook", "gh version", "projectCards", "export the token", "git push credentials", or "could not read Username".
 compatibility: Designed for Claude Code (SessionStart hooks, CLAUDE_ENV_FILE) with bash and git. The hook is installed by managing-skills' install-hook.sh. gh itself is optional; the hook warns when it's missing.
 metadata:
   author: gregoryfoster
@@ -124,9 +124,10 @@ bash "<install-git-credential.sh>"            # or --check, --uninstall
 ```
 
 - **It's scoped to origin.** The entry goes in the clone's local `.git/config`, which linked worktrees share, keyed on `git remote get-url --push origin` with `useHttpPath`. Other repos, other hosts and public submodule fetches get nothing.
-- **It reads `.env` on each push,** through `env-value.sh`. A rotated token is used at once, and `store` and `erase` are no-ops, so git keeps no copy.
-- **It keeps the host's own helpers,** which git asks first. A stale one answers with an old PAT; `--check` lists them.
-- **An SSH origin needs nothing,** and the installer says so. It refuses an origin URL that carries credentials, without printing it.
+- **It reads `.env` on each push,** through `env-value.sh`, so a rotated token is used at once.
+- **No other helper sees origin's token.** An empty `helper` entry before ours clears the host's helpers (osxkeychain, libsecret, `store`) for origin's URL alone, so none answers with a stale PAT or keeps a copy after a push. Other URLs keep them.
+- **It removes only what it wrote,** which marker keys record. A look-alike entry is reported and left alone. An entry for a URL that is no longer origin's is stale; `--check` reports it, and the installer removes it.
+- **An SSH origin needs nothing,** and the installer says so. It refuses an origin that isn't on github.com, or whose URL carries credentials, without printing them. It needs git 2.31 or later.
 - **The token can push branches and tags.** Only a ruleset on `main` with no bypass stops it moving `main`.
 
 The refresh hook in `pr` mode brings its own credential ([#576](https://github.com/gregoryfoster/skills/issues/576)); a repo-local helper answers before it.
