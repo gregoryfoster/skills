@@ -49,8 +49,8 @@ Claim classes checked:
             A `cd` into a directory that is not here is FALSE; a directory
             with no manifest is UNVERIFIABLE.
   unit      `foo.service` -> is that unit named anywhere in the repo?
-  issue     #N / owner/repo#N -> open or closed (with --issues); one gh
-            can't answer is UNVERIFIABLE, and its row says why
+  issue     #N / owner/repo#N -> open or closed (with --issues); a
+            reference gh can't answer is UNVERIFIABLE, and its row says why
 
 Everything else — behavioural rules, rationale, conventions, architecture
 prose — is UNVERIFIABLE by this script and belongs to the agent's judgement.
