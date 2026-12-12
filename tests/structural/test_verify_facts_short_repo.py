@@ -33,17 +33,15 @@ if [ "$1 $2" = "repo view" ]; then
   [ -n "${GH_REPO_VIEW:-}" ] || exit 1
   printf '%s\\n' "$GH_REPO_VIEW"; exit 0
 fi
-num="$3" repo=""
-shift 3
-while [ $# -gt 0 ]; do
-  case "$1" in --repo) repo="$2"; shift 2 ;; *) shift ;; esac
-done
-[ -n "$repo" ] || repo="${GH_REPO_VIEW:-}"
+[ "$1" = api ] || exit 9
+path="${2#repos/}"
+num="${path##*/}" repo="${path%/issues/*}"
+[ "$repo" != "{owner}/{repo}" ] || repo="${GH_REPO_VIEW:-}"
 case "$repo#$num" in
-  gregoryfoster/skills#81) echo OPEN ;;
-  gregoryfoster/skills#368) echo CLOSED ;;
-  CannObserv/watcher#368) echo OPEN ;;
-  *) exit 1 ;;
+  gregoryfoster/skills#81) echo open ;;
+  gregoryfoster/skills#368) echo closed ;;
+  CannObserv/watcher#368) echo open ;;
+  *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
 esac
 """
 
@@ -117,7 +115,7 @@ class TestAShortCrossRepoReference:
         repo = _repo(tmp_path, "# P\n\nThe headless work is watcher#368.\n")
         rows, calls = _issues(repo)
         assert rows["watcher#368"][0] == "UNVERIFIABLE", rows
-        assert not any("issue view 368" in c for c in calls), calls
+        assert not any("issues/368" in c for c in calls), calls
 
     def test_a_bare_reference_beside_it_still_resolves(self, tmp_path: Path):
         repo = _repo(
@@ -135,7 +133,7 @@ class TestAShortReferenceToThisRepo:
         repo = _repo(tmp_path, "# P\n\nTracked in skills#81.\n")
         rows, calls = _issues(repo, "--repo", CURRENT)
         assert rows == {"#81": ("TRUE", "open")}, rows
-        assert any(f"issue view 81 --repo {CURRENT}" in c for c in calls), calls
+        assert f"api repos/{CURRENT}/issues/81 --jq .state" in calls, calls
 
     def test_the_name_is_compared_without_case(self, tmp_path: Path):
         repo = _repo(tmp_path, "# P\n\nTracked in Skills#81.\n")

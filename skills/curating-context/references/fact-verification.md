@@ -116,14 +116,19 @@ it. Do not delete deployment facts on repo-only evidence. If they matter enough
 to be wrong, flag them for a human with host access.
 
 ### Issue and PR references
-`verify-facts.sh --issues` resolves state via `gh`. The subtle case is not a
+`verify-facts.sh --issues` resolves state via `gh api`, which answers at every
+`gh` version (`gh issue view` fails below v2.78.0). The subtle case is not a
 missing issue but a **closed** one: the reference is TRUE while the prose around
 it ("pending in #42", "blocked on #17") is stale. Read the sentence, not just the
 verdict. This is the most common real staleness in the cohort's "Known Issues"
 sections.
 
-An unresolvable reference is UNVERIFIABLE — it may be a PR, another repo, or
-private.
+An unresolvable reference is UNVERIFIABLE, and its row says why: no issue or PR
+in the repo asked that this token can see (missing or private, or, for a bare
+`#N`, another repo's number), deleted, or the failure `gh` printed. When `gh` can't answer anything (no `gh`, no
+`GH_TOKEN`, a refused one, a spent rate limit), the script warns once and marks
+every reference "not checked": fix that and re-run before reading the issue rows
+([#755](https://github.com/gregoryfoster/skills/issues/755)).
 
 **Rank the issue rows first (optional, TypeSafe).** `stale-issue-prose.sh`
 reads the Phase 2 TSV, finds each issue reference in its file again, and asks
