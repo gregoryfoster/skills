@@ -27,8 +27,11 @@ Usage:
 Options:
   --file PATH      Policy file to verify. Default: AGENTS.md, else CLAUDE.md.
   --also PATH      Additional file to verify (repeatable) — e.g. a live doc.
-  --issues         Resolve GitHub issue references (#N, owner/repo#N) via gh.
+  --issues         Resolve GitHub issue references (#N, owner/repo#N) via
+                   gh's REST API, which answers at every gh version.
                    Off by default: it costs one API call per reference.
+                   With no token, a refused one or a spent rate limit, it
+                   warns once and marks each reference "not checked".
   --repo SLUG      owner/repo for bare #N references. Default: gh's inference.
                    A short <word>#N resolves as #N only when <word> is this
                    repo's name (or PR, GH, issue); naming another repo it has
@@ -45,7 +48,8 @@ Claim classes checked:
             A `cd` into a directory that is not here is FALSE; a directory
             with no manifest is UNVERIFIABLE.
   unit      `foo.service` -> is that unit named anywhere in the repo?
-  issue     #N / owner/repo#N -> open, closed, or nonexistent (with --issues)
+  issue     #N / owner/repo#N -> open or closed (with --issues); one gh
+            can't answer is UNVERIFIABLE, and its row says why
 
 Everything else — behavioural rules, rationale, conventions, architecture
 prose — is UNVERIFIABLE by this script and belongs to the agent's judgement.
@@ -399,9 +403,45 @@ CURRENT_KNOWN=0
 resolve_current_repo() {
   if [ "$CURRENT_KNOWN" -eq 0 ]; then
     CURRENT_KNOWN=1
-    CURRENT_REPO="${REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>/dev/null || true)}"
+    if [ -n "$REPO" ]; then
+      CURRENT_REPO="$REPO"
+    elif CURRENT_REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>"$TMP/gh-err")"; then
+      :
+    else
+      gh_failed $?
+      CURRENT_REPO=""
+    fi
   fi
 }
+
+# Why gh couldn't answer, from its exit code and the stderr in $TMP/gh-err
+# [measured, gh 2.105.0, 2026-12-12]. A failure that would repeat for every
+# reference (no token, a bad one, a spent rate limit) sets GH_STOPPED and is
+# printed once (#755): before, each one became UNVERIFIABLE with nothing
+# saying why. Anything else is about this reference: GH_WHY says what.
+# Sets variables, so it is never called as "$(…)" (CR 844's trap).
+GH_STOPPED=""
+GH_WHY=""
+gh_failed() {
+  local rc="$1" err
+  err="$(tr '\n' ' ' <"$TMP/gh-err" 2>/dev/null)" || err=""
+  GH_WHY=""
+  case "$rc:$err" in
+    4:* | *"(HTTP 401)"* | *"gh auth login"*) GH_STOPPED="gh is not authenticated: no GH_TOKEN, or one GitHub refused (see using-github-cli)" ;;
+    *"rate limit"* | *"(HTTP 429)"*) GH_STOPPED="GitHub's API rate limit is spent; re-run once it resets" ;;
+    *"(HTTP 404)"*) GH_WHY="no issue or PR by that number that this token can see (missing, private, or in another repo)" ;;
+    *"(HTTP 410)"*) GH_WHY="deleted (HTTP 410)" ;;
+    *"expand placeholder"*) GH_WHY="neither --repo nor gh names this repo; pass --repo" ;;
+    *) GH_WHY="gh failed (exit $rc): ${err:-no message}" ;;
+  esac
+  if [ -n "$GH_STOPPED" ] && [ -z "$GH_WARNED" ]; then
+    GH_WARNED=1
+    echo "WARN --issues: $GH_STOPPED; issue references are not checked" >&2
+  fi
+}
+GH_WARNED=""
+# gh api's own placeholder: the repo gh infers, as `gh issue view` without --repo.
+INFERRED='{owner}/{repo}'
 
 check_issues() {
   local f="$1" ref slug num state word name
@@ -458,23 +498,40 @@ check_issues() {
         continue ;;
       NOREPO$'\t'*)
         ref="${ref#*$'\t'}"
+        if [ -n "$GH_STOPPED" ]; then
+          emit UNVERIFIABLE issue "$f" "$ref" "not checked: $GH_STOPPED"
+          continue
+        fi
         emit UNVERIFIABLE issue "$f" "$ref" "short reference $ref: neither --repo nor gh names this repo, so whether it is this repo's #${ref##*#} or another's can't be told; pass --repo, or write owner/$ref"
         continue ;;
     esac
     num="${ref##*#}"
     slug="${ref%#*}"
     [ -z "$slug" ] && slug="$REPO"
-    state=""
-    if [ -n "$slug" ]; then
-      state="$(gh issue view "$num" --repo "$slug" --json state --jq .state 2>/dev/null || true)"
+    if [ -n "$GH_STOPPED" ]; then
+      emit UNVERIFIABLE issue "$f" "$ref" "not checked: $GH_STOPPED"
+      continue
+    fi
+    # REST, not `gh issue view`: below gh v2.78.0 that asks for the removed
+    # projectCards field and fails on every issue (cli/cli#11514), while this
+    # answers alike at every version (#755). It answers a PR's number too.
+    [ -n "$slug" ] || slug="$INFERRED"
+    # Not `if !`: under it, $? is the negation, and gh_failed needs gh's code.
+    if state="$(gh api "repos/$slug/issues/$num" --jq .state 2>"$TMP/gh-err")"; then
+      :
     else
-      state="$(gh issue view "$num" --json state --jq .state 2>/dev/null || true)"
+      gh_failed $?
+      if [ -n "$GH_STOPPED" ]; then
+        emit UNVERIFIABLE issue "$f" "$ref" "not checked: $GH_STOPPED"
+      else
+        emit UNVERIFIABLE issue "$f" "$ref" "$GH_WHY"
+      fi
+      continue
     fi
     case "$state" in
-      OPEN) emit TRUE issue "$f" "$ref" "open" ;;
-      CLOSED) emit TRUE issue "$f" "$ref" "closed — check whether the prose still describes it as pending" ;;
-      "") emit UNVERIFIABLE issue "$f" "$ref" "gh could not resolve it (may be a PR, another repo, or private)" ;;
-      *) emit TRUE issue "$f" "$ref" "$state" ;;
+      open) emit TRUE issue "$f" "$ref" "open" ;;
+      closed) emit TRUE issue "$f" "$ref" "closed — check whether the prose still describes it as pending" ;;
+      *) emit UNVERIFIABLE issue "$f" "$ref" "gh answered an unknown state: ${state:-nothing}" ;;
     esac
   done <"$TMP/issues"
 }
