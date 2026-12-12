@@ -18,6 +18,7 @@ The stderr shapes are gh 2.105.0's, measured 2026-12-12.
 """
 
 import os
+import shutil
 import stat
 import subprocess
 from pathlib import Path
@@ -65,10 +66,33 @@ def _clean_env() -> dict:
     return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
 
 
+def _path_without_gh(tmp_path: Path) -> str:
+    """A PATH holding every tool on this one except gh.
+
+    Not just `/usr/bin:/bin`: GitHub's Ubuntu runners install gh there.
+    """
+    farm = tmp_path / "nogh"
+    farm.mkdir()
+    for d in os.environ["PATH"].split(os.pathsep):
+        if not os.path.isdir(d):
+            continue
+        for name in os.listdir(d):
+            dest = farm / name
+            src = os.path.join(d, name)
+            if name == "gh" or dest.exists() or dest.is_symlink():
+                continue
+            if os.path.isfile(src) and os.access(src, os.X_OK):
+                dest.symlink_to(src)
+    return str(farm)
+
+
 def _run(
     tmp_path: Path, policy: str, *args: str, mode: str = "ok"
 ) -> tuple[dict[str, tuple[str, str]], list[str], str]:
-    """({claim: (verdict, evidence)}, gh calls, stderr)."""
+    """({claim: (verdict, evidence)}, gh calls, stderr).
+
+    mode "missing" puts no gh on PATH at all.
+    """
     repo = tmp_path / "repo"
     repo.mkdir()
     subprocess.run(
@@ -91,8 +115,10 @@ def _run(
         GH_MODE=mode,
         GH_REPO_VIEW=CURRENT,
     )
+    if mode == "missing":
+        env["PATH"] = _path_without_gh(tmp_path)
     r = subprocess.run(
-        ["bash", str(VERIFY), "--issues", *args],
+        [shutil.which("bash") or "bash", str(VERIFY), "--issues", *args],
         capture_output=True,
         text=True,
         cwd=str(repo),
@@ -152,6 +178,22 @@ class TestAFailureForEveryReferenceIsSaidOnce:
     def test_a_spent_rate_limit(self, tmp_path: Path):
         rows, calls, err = _run(tmp_path, POLICY, "--repo", CURRENT, mode="ratelimit")
         self._assert_stopped(rows, calls, err, "rate limit")
+
+    def test_no_gh_at_all(self, tmp_path: Path):
+        """CR 4136: it warned and wrote no issue rows, so the TSV read as one
+        whose files reference no issue, and stale-issue-prose.sh then said to
+        run --issues, which had just run. Now each reference has its row."""
+        rows, calls, err = _run(
+            tmp_path,
+            POLICY + "\nAnd skills#1, read with no --repo.\n",
+            mode="missing",
+        )
+        assert set(rows) == {"#1", "#2", "CannObserv/watcher#9", "skills#1"}, rows
+        for verdict, evidence in rows.values():
+            assert verdict == "UNVERIFIABLE"
+            assert evidence == "not checked: gh is not installed (see using-github-cli)"
+        assert err.count("WARN") == 1 and "not installed" in err, err
+        assert calls == [], calls
 
     def test_found_while_naming_the_repo(self, tmp_path: Path):
         """With no --repo, a short reference asks `gh repo view` first; when

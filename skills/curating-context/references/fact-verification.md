@@ -125,9 +125,9 @@ sections.
 
 An unresolvable reference is UNVERIFIABLE, and its row says why: no issue or PR
 this token can see (missing, private, or in another repo), deleted, or the
-failure `gh` printed. When `gh` can't answer anything (no `GH_TOKEN`, a refused
-one, a spent rate limit), the script warns once and marks every reference "not
-checked": fix that and re-run before reading the issue rows
+failure `gh` printed. When `gh` can't answer anything (no `gh`, no
+`GH_TOKEN`, a refused one, a spent rate limit), the script warns once and marks
+every reference "not checked": fix that and re-run before reading the issue rows
 ([#755](https://github.com/gregoryfoster/skills/issues/755)).
 
 **Rank the issue rows first (optional, TypeSafe).** `stale-issue-prose.sh`

@@ -30,8 +30,9 @@ Options:
   --issues         Resolve GitHub issue references (#N, owner/repo#N) via
                    gh's REST API, which answers at every gh version.
                    Off by default: it costs one API call per reference.
-                   With no token, a refused one or a spent rate limit, it
-                   warns once and marks each reference "not checked".
+                   With no gh, no token, a refused one or a spent rate
+                   limit, it warns once and marks each reference
+                   "not checked".
   --repo SLUG      owner/repo for bare #N references. Default: gh's inference.
                    A short <word>#N resolves as #N only when <word> is this
                    repo's name (or PR, GH, issue); naming another repo it has
@@ -405,6 +406,8 @@ resolve_current_repo() {
     CURRENT_KNOWN=1
     if [ -n "$REPO" ]; then
       CURRENT_REPO="$REPO"
+    elif [ -n "$GH_STOPPED" ]; then
+      CURRENT_REPO=""
     elif CURRENT_REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner 2>"$TMP/gh-err")"; then
       :
     else
@@ -416,8 +419,8 @@ resolve_current_repo() {
 
 # Why gh couldn't answer, from its exit code and the stderr in $TMP/gh-err
 # [measured, gh 2.105.0, 2026-12-12]. A failure that would repeat for every
-# reference (no token, a bad one, a spent rate limit) sets GH_STOPPED and is
-# printed once (#755): before, each one became UNVERIFIABLE with nothing
+# reference (no token, a bad one, a spent rate limit) stops gh (gh_stop) and
+# is printed once (#755): before, each one became UNVERIFIABLE with nothing
 # saying why. Anything else is about this reference: GH_WHY says what.
 # Sets variables, so it is never called as "$(…)" (CR 844's trap).
 GH_STOPPED=""
@@ -427,14 +430,19 @@ gh_failed() {
   err="$(tr '\n' ' ' <"$TMP/gh-err" 2>/dev/null)" || err=""
   GH_WHY=""
   case "$rc:$err" in
-    4:* | *"(HTTP 401)"* | *"gh auth login"*) GH_STOPPED="gh is not authenticated: no GH_TOKEN, or one GitHub refused (see using-github-cli)" ;;
-    *"rate limit"* | *"(HTTP 429)"*) GH_STOPPED="GitHub's API rate limit is spent; re-run once it resets" ;;
+    4:* | *"(HTTP 401)"* | *"gh auth login"*) gh_stop "gh is not authenticated: no GH_TOKEN, or one GitHub refused (see using-github-cli)" ;;
+    *"rate limit"* | *"(HTTP 429)"*) gh_stop "GitHub's API rate limit is spent; re-run once it resets" ;;
     *"(HTTP 404)"*) GH_WHY="no issue or PR by that number that this token can see (missing, private, or in another repo)" ;;
     *"(HTTP 410)"*) GH_WHY="deleted (HTTP 410)" ;;
     *"expand placeholder"*) GH_WHY="neither --repo nor gh names this repo; pass --repo" ;;
     *) GH_WHY="gh failed (exit $rc): ${err:-no message}" ;;
   esac
-  if [ -n "$GH_STOPPED" ] && [ -z "$GH_WARNED" ]; then
+}
+# gh can answer nothing more this run: every reference from here is "not
+# checked: <why>", and why is printed once, however many files are read.
+gh_stop() {
+  GH_STOPPED="$1"
+  if [ -z "$GH_WARNED" ]; then
     GH_WARNED=1
     echo "WARN --issues: $GH_STOPPED; issue references are not checked" >&2
   fi
@@ -446,9 +454,10 @@ INFERRED='{owner}/{repo}'
 check_issues() {
   local f="$1" ref slug num state word name
   [ "$CHECK_ISSUES" -eq 1 ] || return 0
-  if ! command -v gh >/dev/null 2>&1; then
-    echo "WARN --issues requested but gh is not installed; skipping issue checks" >&2
-    return 0
+  # No gh is the same "can't answer anything" as no token (CR 4136): every
+  # reference still gets its row, so the TSV can't pass for one with none.
+  if [ -z "$GH_STOPPED" ] && ! command -v gh >/dev/null 2>&1; then
+    gh_stop "gh is not installed (see using-github-cli)"
   fi
   # Three shapes: owner/repo#N, a bare #N, and a short <word>#N (#461). The
   # reference grammar is _sentences.REF's, spelled identically (#438); the
