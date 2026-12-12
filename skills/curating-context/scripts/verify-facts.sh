@@ -427,6 +427,7 @@ resolve_current_repo() {
 # that can be another repo's number written without its owner (CR 4137).
 GH_STOPPED=""
 GH_WHY=""
+GH_WARNED=""
 gh_failed() {
   local rc="$1" where="${2:-this repo}" bare="${3:-}" err
   err="$(tr '\n' ' ' <"$TMP/gh-err" 2>/dev/null)" || err=""
@@ -455,7 +456,10 @@ gh_stop() {
     echo "WARN --issues: $GH_STOPPED; issue references are not checked" >&2
   fi
 }
-GH_WARNED=""
+# One reference's row once gh has stopped: the wording lives here alone.
+emit_not_checked() {
+  emit UNVERIFIABLE issue "$1" "$2" "not checked: $GH_STOPPED"
+}
 # gh api's own placeholder: the repo gh infers, as `gh issue view` without --repo.
 INFERRED='{owner}/{repo}'
 
@@ -516,7 +520,7 @@ check_issues() {
       NOREPO$'\t'*)
         ref="${ref#*$'\t'}"
         if [ -n "$GH_STOPPED" ]; then
-          emit UNVERIFIABLE issue "$f" "$ref" "not checked: $GH_STOPPED"
+          emit_not_checked "$f" "$ref"
           continue
         fi
         emit UNVERIFIABLE issue "$f" "$ref" "short reference $ref: neither --repo nor gh names this repo, so whether it is this repo's #${ref##*#} or another's can't be told; pass --repo, or write owner/$ref"
@@ -526,7 +530,7 @@ check_issues() {
     slug="${ref%#*}"
     [ -z "$slug" ] && slug="$REPO"
     if [ -n "$GH_STOPPED" ]; then
-      emit UNVERIFIABLE issue "$f" "$ref" "not checked: $GH_STOPPED"
+      emit_not_checked "$f" "$ref"
       continue
     fi
     # REST, not `gh issue view`: below gh v2.78.0 that asks for the removed
@@ -542,7 +546,7 @@ check_issues() {
       case "$ref" in '#'*) bare=1 ;; esac
       gh_failed "$rc" "$where" "$bare"
       if [ -n "$GH_STOPPED" ]; then
-        emit UNVERIFIABLE issue "$f" "$ref" "not checked: $GH_STOPPED"
+        emit_not_checked "$f" "$ref"
       else
         emit UNVERIFIABLE issue "$f" "$ref" "$GH_WHY"
       fi
