@@ -422,17 +422,25 @@ resolve_current_repo() {
 # reference (no token, a bad one, a spent rate limit) stops gh (gh_stop) and
 # is printed once (#755): before, each one became UNVERIFIABLE with nothing
 # saying why. Anything else is about this reference: GH_WHY says what.
-# Sets variables, so it is never called as "$(…)" (CR 844's trap).
+# Sets variables, so it is never called as "$(…)" (CR 844's trap). $2 names
+# the repo asked; $3 is set when the reference was a bare #N, the only shape
+# that can be another repo's number written without its owner (CR 4137).
 GH_STOPPED=""
 GH_WHY=""
 gh_failed() {
-  local rc="$1" err
+  local rc="$1" where="${2:-this repo}" bare="${3:-}" err
   err="$(tr '\n' ' ' <"$TMP/gh-err" 2>/dev/null)" || err=""
   GH_WHY=""
   case "$rc:$err" in
     4:* | *"(HTTP 401)"* | *"gh auth login"*) gh_stop "gh is not authenticated: no GH_TOKEN, or one GitHub refused (see using-github-cli)" ;;
     *"rate limit"* | *"(HTTP 429)"*) gh_stop "GitHub's API rate limit is spent; re-run once it resets" ;;
-    *"(HTTP 404)"*) GH_WHY="no issue or PR by that number that this token can see (missing, private, or in another repo)" ;;
+    *"(HTTP 404)"*)
+      GH_WHY="no issue or PR by that number in $where that this token can see"
+      if [ -n "$bare" ]; then
+        GH_WHY="$GH_WHY (missing, private, or another repo's number written bare)"
+      else
+        GH_WHY="$GH_WHY (missing or private)"
+      fi ;;
     *"(HTTP 410)"*) GH_WHY="deleted (HTTP 410)" ;;
     *"expand placeholder"*) GH_WHY="neither --repo nor gh names this repo; pass --repo" ;;
     *) GH_WHY="gh failed (exit $rc): ${err:-no message}" ;;
@@ -452,7 +460,7 @@ GH_WARNED=""
 INFERRED='{owner}/{repo}'
 
 check_issues() {
-  local f="$1" ref slug num state word name
+  local f="$1" ref slug num state word name rc where bare
   [ "$CHECK_ISSUES" -eq 1 ] || return 0
   # No gh is the same "can't answer anything" as no token (CR 4136): every
   # reference still gets its row, so the TSV can't pass for one with none.
@@ -529,7 +537,10 @@ check_issues() {
     if state="$(gh api "repos/$slug/issues/$num" --jq .state 2>"$TMP/gh-err")"; then
       :
     else
-      gh_failed $?
+      rc=$? where="$slug" bare=""
+      [ "$slug" != "$INFERRED" ] || where="this repo"
+      case "$ref" in '#'*) bare=1 ;; esac
+      gh_failed "$rc" "$where" "$bare"
       if [ -n "$GH_STOPPED" ]; then
         emit UNVERIFIABLE issue "$f" "$ref" "not checked: $GH_STOPPED"
       else

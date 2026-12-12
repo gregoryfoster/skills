@@ -211,9 +211,28 @@ class TestAFailureForOneReferenceIsItsOwn:
         )
         assert rows["#1"] == ("TRUE", "open"), rows
         assert rows["#3"][0] == "UNVERIFIABLE"
-        assert "no issue or PR by that number" in rows["#3"][1], rows
+        assert rows["#3"][1] == (
+            f"no issue or PR by that number in {CURRENT} that this token can"
+            " see (missing, private, or another repo's number written bare)"
+        ), rows
         assert rows["#4"] == ("UNVERIFIABLE", "deleted (HTTP 410)"), rows
         assert rows["#5"][0] == "UNVERIFIABLE"
         assert "HTTP 502" in rows["#5"][1], rows
         assert len(calls) == 4, calls
         assert "WARN" not in err, err
+
+    def test_a_404_is_worded_by_what_the_reference_names(self, tmp_path: Path):
+        """CR 4137: only a bare #N can be another repo's number; a reference
+        that names its repo can't be, so its row doesn't send the reader
+        looking there. A bare #N with no --repo names no repo but this one."""
+        rows, _, _ = _run(tmp_path, "# P\n\nSee #3 and CannObserv/watcher#10.\n")
+        assert rows["CannObserv/watcher#10"] == (
+            "UNVERIFIABLE",
+            "no issue or PR by that number in CannObserv/watcher that this"
+            " token can see (missing or private)",
+        ), rows
+        assert rows["#3"] == (
+            "UNVERIFIABLE",
+            "no issue or PR by that number in this repo that this token can"
+            " see (missing, private, or another repo's number written bare)",
+        ), rows
