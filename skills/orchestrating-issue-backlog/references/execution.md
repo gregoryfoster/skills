@@ -13,11 +13,11 @@ coordination and Orchestrator step 5. Everything else here still applies.
 
 ### Branch strategy
 
-Each **multi-agent batch** gets a shared integration branch (e.g. `batch/a`, `batch/f`), created **before any agent is spawned** (Orchestrator step 2, which also says where it is checked out). It is the merge *target* for every worker, **not the base their worktrees are cut from**, and worker output does not reliably auto-merge back (Rule 3) — the orchestrator reconciles and merges each worker explicitly (Orchestrator step 5).
+Each **multi-agent batch** gets a shared integration branch (e.g. `batch/a`, `batch/f`), created **before any agent is spawned** (Orchestrator step 2, which also says where it is checked out). It is the merge *target* for every worker, **not the base their worktrees are cut from**, and the orchestrator merges each worker into it explicitly (Rule 3, Orchestrator step 5).
 
 **Single-agent batches** do not need a separate batch branch — the agent's feature branch serves directly.
 
-The human review happens against the **batch branch**: run tests, inspect the combined diff, then merge to `main`. After merge, the orchestrator syncs its own worktree (Rule 1) and cuts the next batch branch from it.
+The human reviews the **batch branch** and merges it to `main` (Orchestrator steps 8–10).
 
 **Where the host ships one PR per work item, that answer is already taken.** `batch/<X>` then becomes a throwaway *verification* artifact — it assembles the combined suite before any PR merges — rather than a review unit, and the merge-strategy question below has a third answer to record. The intra-batch rule still governs it: FF-or-regular is a property of `worktree-destroy.sh --base`, not of who reviews what (process-log 2026-09-16 wordpress).
 
@@ -74,7 +74,7 @@ Each worker agent follows this protocol before signaling completion:
 
 **Required report-back slot: the suite's collected count (`N passed, M skipped` — never a bare "green", and tests, not assertions, which can drift between identical runs), and everything in the issue body that turned out to be wrong or stale.** The count is Rule 3's number seen from the worker's end: N verdicts cannot be reconciled against each other, N counts can (2026-08-16 skills: baseline + 4 + 6 + 15 + 17 matched the merged gate exactly), and a stale briefed baseline then surfaces as arithmetic instead of being silently adopted — three of four workers diagnosed one that way. Phrase the corrections half with its second clause — *"I want the corrections, not a report that matches the prediction"* — because without it agents reliably produce a report shaped like agreement. This is what surfaces the body-decay corrections above; it is also how the orchestrator learns its own briefs were wrong, which happens (process-log 2026-08-10: two workers corrected the orchestrator's brief and were right both times). **The corrections half extends to decisions, and the slot has a second half: what the worker left alone.** A decision taken at the decide-then-rescore gate is a hypothesis like any body claim, so brief the worker to implement it *or* to report the evidence that falsifies it and what it did instead. Worker step 5's three checks are all tree facts, so a product call gives them nothing to key on — and this log twice recorded that decisions survive where briefed numbers decay (2026-08-21, 2026-08-27) before one was falsified by production logs (2026-09-14/15 observo). Ask separately for everything it left alone as outside its window: that list is the raw material for the handoff harvest in Orchestrator step 5. Escalations are evidence, not findings — verify one before acting on it.
 
-**No PR is opened by the worker.** The orchestrator merges into the batch branch; the user reviews the batch branch as a whole.
+**No PR is opened by the worker:** the user reviews the batch branch as a whole.
 
 ## Branch Hygiene Rules
 
@@ -112,6 +112,8 @@ git push origin orchestrate/<topic>:main # refused unless a fast-forward: repeat
 **Re-make a batch's merge, don't rebase it:** `--rebase-merges` replays its worker merges, re-asking each hand-resolved conflict. Fast-forward `orchestrate/<topic>` to the fresh `origin/main`, then `merge --no-ff batch/<X>` (2026-11-02 skills).
 
 If the rebase moved the tip, what was measured on the old one is stale: re-run a batch's gate before the push, and re-measure the baseline after it (Rule 3). Where the human merges and pushes the batch themselves, Rule 1's sync is the whole sequence.
+
+**Under a PR-only ruleset** (`.skills/merge_mode` `pr`), `main` refuses this push: after the same rebase and gate, push `orchestrate/<topic>` and open one PR, whose merge is the human's go.
 
 ### Rule 3 — Do not assume `isolation: "worktree"` auto-merges; verify and merge per worker
 

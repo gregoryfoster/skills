@@ -2441,8 +2441,21 @@ class TestTheScheduledExactGate:
         `install-cadence.sh` — do not reconcile by editing the workflow.
         """
         env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        # Rendered for the knob committed in this tree, as the job reads it
+        # (#674), not the primary checkout's: from a worktree that checkout
+        # may be on another commit, as it was when #757 set `pr`.
+        knob = REPO_ROOT / ".skills" / "merge_mode"
+        words = (
+            [
+                ln.strip()
+                for ln in knob.read_text().splitlines()
+                if ln.strip() and not ln.strip().startswith("#")
+            ]
+            if knob.is_file()
+            else ["direct"]
+        )
         rendered = subprocess.run(
-            ["bash", str(INSTALL_CADENCE), "--print"],
+            ["bash", str(INSTALL_CADENCE), "--print", "--merge-mode", *words],
             capture_output=True,
             text=True,
             cwd=str(REPO_ROOT),

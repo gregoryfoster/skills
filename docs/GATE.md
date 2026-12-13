@@ -16,7 +16,30 @@ skip, so a pushed commit's tree has passed the full suite.
 
 That holds for one ref per push. pre-commit gates only the first ref in a
 push that carries new commits, so `git push origin a b` checks `a` alone.
-Push one ref at a time, as `git push origin <sha>:main` does.
+Push one ref at a time, as `git push origin <branch>` does.
+
+## Landing on `main`
+
+`main` takes no push: a ruleset on the default branch requires a pull
+request, blocks force-pushes and deletion, and has no bypass
+([#757](https://github.com/gregoryfoster/skills/issues/757)).
+`.skills/merge_mode` reads `pr`, so `shipping-work` and the weekly cadence
+workflow open PRs rather than push. No check is required and no approval
+is: the gate is the pre-push hook's full pass on the pushed branch.
+
+A set or a one-off ship brings its branch up to a fresh `origin/main`,
+gates it, pushes the branch and opens the PR with `gh pr create`. If `main`
+moves before the merge, bring it up again: only a head that contains `main`
+gives a merge commit with the tree that was gated. The operator's go is the
+merge, a merge commit that keeps each CR fix its own revertable commit:
+
+```bash
+gh pr merge <N> --merge --match-head-commit <sha> \
+  --subject 'Merge #<issue>: <summary>' --body '<body and co-author trailer>'
+```
+
+`--match-head-commit` makes GitHub refuse the merge if the head moved after
+the gate.
 
 ## The map
 
