@@ -17,8 +17,8 @@
 # GREEN is every check run and every commit status on the exact head SHA
 # ended `success`, `skipped` or `neutral`, seen twice in a row. Only that
 # set counts, not GitHub's required checks: auto-merge (`--auto`) waits on
-# required checks alone, and three of the cohort's five PR-only repos
-# require none. NO CHECK AT ALL IS NOT GREEN: a path-filtered workflow can
+# required checks alone, and a repo that requires a PR can require no
+# check, so auto-merge would wait on nothing. NO CHECK AT ALL IS NOT GREEN: a path-filtered workflow can
 # run nothing, so that stops and asks (exit 3) instead of merging untested.
 #
 # THE MERGE names the SHA it waited on (`--match-head-commit`), so a push
