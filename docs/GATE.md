@@ -41,6 +41,13 @@ gh pr merge <N> --merge --match-head-commit <sha> \
 `--match-head-commit` makes GitHub refuse the merge if the head moved after
 the gate.
 
+The weekly `context-cadence` run opens one standing PR from
+`context/weekly-measurement`, and later runs add their rows to it. It
+carries only the measurement files, so no gate runs on it. Until someone
+merges it, `main`'s ledger stops at the last merged row. Merge it with
+`gh pr merge <N> --merge` when convenient: later rows wait on the PR and are
+not lost.
+
 ## The map
 
 Every full run that passes is traced by `tests/utils/gate_trace.py`. Its
