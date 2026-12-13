@@ -1181,14 +1181,26 @@ _reconcile_pr() {
 # the one the restored pointer ships.
 DOCTOR_INSTALL_FAILED=0
 DOCTOR_FAILED_AFTER=""
+# Exit 3 is the installer declining a tree checked out behind the pointer the
+# index records (#761): a merged bump, pulled, which git pull does not check
+# out. Not a failure, and no other vendor is tried, since that would install a
+# different vendor's doctor. .skills/doctor.sh stays as the pull wrote it until
+# the tree reaches its pointer: through the doctor's own heal at any run, or
+# this hook's refresh — a pr run's restore, or a direct run's update.
 _install_doctor() {
-  local installer tried=0 restoring="${1:-}"
+  local installer tried=0 restoring="${1:-}" rc
   for installer in skills-vendor/*/skills/managing-skills/scripts/install-doctor.sh; do
     [ -x "$installer" ] || continue
     tried=$((tried + 1))
-    if bash "$installer" --quiet >>"$LOG" 2>&1; then
+    rc=0
+    bash "$installer" --quiet >>"$LOG" 2>&1 || rc=$?
+    if [ "$rc" -eq 0 ]; then
       DOCTOR_INSTALL_FAILED=0
       DOCTOR_FAILED_AFTER=""
+      return 0
+    fi
+    if [ "$rc" -eq 3 ]; then
+      _log "doctor not installed via $installer: its tree lags the pointer the index records (see the lines above) — .skills/doctor.sh left as it was"
       return 0
     fi
     _log "doctor install failed via $installer (see lines above) — trying the next vendor, if any"

@@ -26,6 +26,9 @@ do that.
 Once the PR shows as merged, update the main checkout
 ([main-checkout.md](main-checkout.md) says how to find it) with `git switch
 <default>` and `git pull --ff-only`, then destroy the worktree (Phase 5).
+A pull does not move submodules: where the merge moved a `skills-vendor/`
+pointer, `bash .skills/doctor.sh` brings the checkout to it
+([#761](https://github.com/gregoryfoster/skills/issues/761)).
 `shipping-work`'s post-merge pass does all three, and deploys between the
 pull and the destroy.
 

@@ -215,6 +215,11 @@ Started by "ship it" once `gh pr view` shows `MERGED`:
    remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'`; then `git
    fetch origin`; then `git branch --set-upstream-to=origin/<default>`. Pull
    again, and report it.
+
+   Then, when `.skills/doctor.sh` exists, run `bash .skills/doctor.sh`. A
+   pull does not move submodules, so a merged pointer bump leaves
+   `skills-vendor/` on the old commit; the doctor fast-forwards it, or says
+   why it can't ([#761](https://github.com/gregoryfoster/skills/issues/761)).
 2. **Step 8 runs there.** Without `.skills/deploy_command`, a checkout that is
    a unit's `WorkingDirectory=` became production at the pull, so the next
    steps table follows it, and a restart row waits on `.skills/pre_restart`
