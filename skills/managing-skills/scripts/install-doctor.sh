@@ -43,6 +43,10 @@ Exit codes:
   0  Success (installed, updated, or no-op).
   1  Source doctor.sh not found, or the destination is a non-doctor file
      or not a regular file at all (e.g. a directory).
+  3  Declined, nothing written: the source is a submodule of this checkout,
+     checked out behind the pointer its index records, or at a commit that
+     pointer cannot be compared with (#761). Installing from it would roll
+     .skills/doctor.sh back. The message names the repair.
 EOF
       exit 0
       ;;
@@ -112,6 +116,52 @@ if [ -f "$DEST" ] && cmp -s "$SRC" "$DEST"; then
   log "no-op (already up to date)"
   exit 0
 fi
+
+# Never install from a vendored tree that lags its pointer (#761). A consumer
+# that pulls a merged pointer bump (a merge_mode pr refresh, or a bump
+# committed from another checkout) has the new pointer in its index and the
+# old commit checked out, because `git pull` does not move submodules. That
+# tree's doctor is the old one: copied over the tracked .skills/doctor.sh, it
+# reverts what the pull brought in and dirties the checkout. The pointer is
+# the one the INDEX records, as `git submodule status` reads it, so a bump the
+# operator has staged counts.
+#
+# A tree AHEAD of its pointer is installed from, as before. That is the
+# direct-mode refresh between its `git submodule update --remote` and its
+# commit, which installs the bump's doctor so the commit ships it with the
+# pointer; and it is an operator's unstaged bump, whose doctor goes with it.
+# Only a source that is a submodule of this checkout is compared: one under
+# ~/.claude/skills, or the skills repo's own, has no pointer to lag.
+#
+# Below the no-op, so a lag that does not change the doctor says nothing.
+#
+# The submodule is asked without an inherited GIT_DIR, GIT_WORK_TREE,
+# GIT_COMMON_DIR or GIT_INDEX_FILE: a git hook exports them, and each beats -C,
+# so a doctor run from one would read the superproject instead (CR 1895).
+sub_git() {
+  env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$@"
+}
+SRC_TOP="$(sub_git "$(dirname "$SRC")" rev-parse --show-toplevel 2>/dev/null || true)"
+case "$SRC_TOP" in
+  "$DEST_ROOT"/?*)
+    SRC_REL="${SRC_TOP#"$DEST_ROOT"/}"
+    RECORDED="$(git -C "$DEST_ROOT" ls-files -s -- "$SRC_REL" 2>/dev/null |
+      awk '$1 == "160000" && $3 == "0" { print $2 }')" || RECORDED=""
+    CHECKED="$(sub_git "$SRC_TOP" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || CHECKED=""
+    if [ -n "$RECORDED" ] && [ "$CHECKED" != "$RECORDED" ] &&
+      ! sub_git "$SRC_TOP" merge-base --is-ancestor "$RECORDED" "$CHECKED" 2>/dev/null; then
+      SHOWN="${CHECKED:0:7}"
+      if [ -n "$CHECKED" ] &&
+        sub_git "$SRC_TOP" merge-base --is-ancestor "$CHECKED" "$RECORDED" 2>/dev/null; then
+        err "not installing from $SRC_REL: it is checked out at $SHOWN, behind the ${RECORDED:0:7} the index records, so its doctor is the older one"
+      else
+        err "not installing from $SRC_REL: it is checked out at ${SHOWN:-no commit}, which is neither the ${RECORDED:0:7} the index records nor ahead of it"
+      fi
+      err "a pull does not move submodules. To sync it: git submodule update --checkout -- $SRC_REL"
+      exit 3
+    fi
+    ;;
+esac
 
 # Write to a temp file in the destination directory, then rename into place.
 #

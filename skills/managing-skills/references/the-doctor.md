@@ -53,6 +53,33 @@ Nothing is committed: the report prints the `git add -A -- …` that stages exac
 
 Three consequences worth knowing. A refresh applies from the *next* run — the running instance keeps reading the copy it started from. `--check-only` skips the re-sync entirely, so that mode stays safe for a CI health probe that asserts a clean working tree. And a consumer running a doctor predating this behaviour doesn't self-heal into it: getting the self-syncing doctor takes one pass through the hook or one manual install, after which it is permanent.
 
+## A submodule behind its pointer ([#761](https://github.com/gregoryfoster/skills/issues/761))
+
+`git pull` does not move submodules. A consumer that pulls a merged pointer
+bump, a [`pr`-mode](auto-refresh-hook/pr-mode.md) refresh or a bump committed
+from another checkout, records the new pointer and keeps the old commit
+checked out. The re-sync above assumes the work tree is the pinned commit, so
+before #761 the next doctor run copied the old tree's doctor over the tracked
+one the pull had just brought in. That reverted the merge and dirtied the
+checkout, and a `git commit -a` would have shipped the revert.
+
+Two changes close it:
+
+- **`install-doctor.sh` declines a lagging tree.** When its source is a
+  submodule of the checkout, checked out behind the pointer the index records
+  or on a history that pointer is not part of, it writes nothing, names
+  `git submodule update --checkout -- <path>`, and exits 3. That covers the
+  re-sync and the hook's own installs. A tree *ahead* of its pointer is still
+  installed from: the direct-mode refresh does that between its update and its
+  commit, so the doctor ships with the pointer.
+- **The doctor fast-forwards the lag** before its re-sync, on every mutating
+  run, fast path included: `git submodule update --checkout --no-fetch` for
+  each `skills-vendor/` submodule that is clean and whose recorded commit is
+  fetched and descends from the checked-out one. Anything else is said on
+  stderr and left: local changes, an unfetched pointer, a diverged history,
+  and a tree ahead of its pointer, which is an unstaged bump.
+  `--check-only` says what it would move.
+
 ## The `<hook>.install` manifest format
 
 The doctor checks every resolving hook symlink for its `SessionStart` registration and prints a repair line; the arguments in that line come from this file, so a skill adding a hook adds a manifest rather than an edit to `doctor.sh` ([#224](https://github.com/gregoryfoster/skills/issues/224)). The first line that is neither blank nor a comment is the argument list, appended to a resolved `install-hook.sh`, and is bounded to `[A-Za-z0-9._-]` and spaces because an operator is invited to paste it. A hook with no manifest still gets named as a defect — only the exact command is withheld.
