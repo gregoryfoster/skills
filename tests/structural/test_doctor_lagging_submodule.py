@@ -26,6 +26,8 @@ Coverage:
 - a submodule held with `update = none` is left, and said (CR 4150)
 - a lag the heal passes over is still reported, once, by the installer's
   decline; one the heal reported is not repeated (CR 4151)
+- the heal holds with a git hook's GIT_DIR and GIT_INDEX_FILE exported
+  (CR 4154)
 - --check-only says what it would move and moves nothing
 - a tree ahead of its pointer is left there and still installed from
 - install-doctor.sh exits 3 on a lagging tree, naming the repair
@@ -272,6 +274,27 @@ class TestTheDoctorHealsTheLag:
 
         assert "has local changes" in result.stderr
         assert "self-sync declined" not in result.stderr, result.stderr
+
+    def test_the_heal_holds_under_a_git_hooks_environment(self, lagging):
+        """A git hook exports GIT_DIR and GIT_INDEX_FILE, and each beats -C, so
+        an unscrubbed probe of the submodule reads the superproject (CR 1895).
+        heal_lag and install-doctor.sh scrub them; this pins it (CR 4154)."""
+        env = _clean_env()
+        env["GIT_DIR"] = str(lagging.path / ".git")
+        env["GIT_INDEX_FILE"] = str(lagging.path / ".git" / "index")
+
+        result = subprocess.run(
+            ["bash", ".skills/doctor.sh"],
+            cwd=lagging.path,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=120,
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert _checked_out(lagging.path) == lagging.b, result.stderr
+        assert lagging.doctor.read_text() == lagging.new, result.stderr
 
     def test_check_only_says_what_it_would_move(self, lagging):
         result = _run(lagging.path, "bash", ".skills/doctor.sh", "--check-only")
