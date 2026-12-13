@@ -118,7 +118,7 @@ In Python, strip `GIT_*` from the environment you pass to `subprocess`; `cwd=` i
 
 **`-C` is not a fix:** four agents briefed to "always pass `-C`" still corrupted the repo. Files are addressed by path, config and the index by environment, so audit what a command *writes through*, not where it points.
 
-**A fixture's identity goes in `git -c` or its own repo's config, never `git config --global`:** one such write left a month of a workstation's commits unattributed ([#759](https://github.com/gregoryfoster/skills/issues/759)). The suite's HOME mirror supplies one.
+**A fixture's identity goes in `git -c` or its own repo's config, never `git config --global`:** one such write left a month of a workstation's commits unattributed ([#759](https://github.com/gregoryfoster/skills/issues/759)). The suite's HOME mirror supplies a test identity.
 
 Separately, `git config --local` from a **linked worktree** writes the main checkout's *shared* config: that is what `--local` means, and neither a scrub nor `extensions.worktreeConfig` (below) changes it. A script that sets repo-wide config detects a linked worktree (`.git` is a file) and refuses, naming the command to run in the main checkout; [skills/curating-context/scripts/install-cadence.sh](../skills/curating-context/scripts/install-cadence.sh)'s `ensure_driver` is the reference.
 
