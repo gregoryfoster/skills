@@ -254,7 +254,8 @@ class TestTheRepository:
             "origin",
             "https://github.com/acme/fork.git",
         )
-        world.run()
+        result = world.run()
+        assert result.returncode == 0, result.stderr
         assert world.gh_calls()[0][4].startswith("repos/acme/fork/")
 
 
