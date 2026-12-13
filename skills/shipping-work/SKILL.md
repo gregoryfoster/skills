@@ -178,7 +178,7 @@ Present a summary table:
 |---|---|---|---|
 | #19 | ... | ✅ Closed | Summary posted |
 
-**`pr` mode:** Status reads `PR #<m> open, awaiting review`, unless `bash "<pr-merge.sh>" mode` prints `on-green` or the user said "ship it and merge": then the PR merges on green CI first, and the post-merge pass reports.
+**`pr` mode:** Status reads `PR #<m> open, awaiting review`, unless `bash "<pr-merge.sh>" mode` prints `on-green` or the user said "ship it and merge": then follow pr-mode.md's Merge on green.
 
 ### Step 8 — Deploy, or next-steps notification
 

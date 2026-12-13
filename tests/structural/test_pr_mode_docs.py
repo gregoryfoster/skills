@@ -217,6 +217,7 @@ def test_skill_reaches_merge_on_green_from_steps_7_and_8():
     step7 = _section(SW_MD, "### Step 7 — Report")
     assert '"<pr-merge.sh>" mode' in step7 and "on-green" in step7
     assert "ship it and merge" in step7
+    assert "pr-mode.md's Merge on green" in step7, "Step 7 names where the merge runs"
     step8 = _section(SW_MD, "### Step 8 — Deploy, or next-steps notification")
     assert "merge on green" in step8
 
