@@ -48,7 +48,7 @@ Determine which GitHub issue(s) to close (priority order):
 ```bash
 N=shipping-work
 { [ ! -x .skills/doctor.sh ] || bash .skills/doctor.sh; } || exit 1
-for S in doc-check.sh check-status.sh push.sh comment-issue.sh close-issue.sh run-deploy-command.sh run-pre-restart.sh read-next-steps.sh merge-mode.sh pr-merge.sh pre-ship.sh; do SD=
+for S in doc-check.sh check-status.sh push.sh check-attribution.sh comment-issue.sh close-issue.sh run-deploy-command.sh run-pre-restart.sh read-next-steps.sh merge-mode.sh pr-merge.sh pre-ship.sh; do SD=
   for d in scripts ".claude/skills/$N/scripts" "$HOME/.claude/skills/$N/scripts"; do
     [ -f "$d/$S" ] && { SD="$d"; break; }
   done
@@ -58,7 +58,7 @@ done
 bash "${SD:?}/$S"
 ```
 
-The first line is a preflight: when `.skills/doctor.sh` is present, it heals any dangling vendor symlinks (or reports an actionable error); when absent, the group is a no-op. `|| exit 1` skips `pre-ship.sh` if the doctor reports unrecoverable state so the original "No such file or directory" noise doesn't drown out the doctor's message. The loop then resolves each script against the skill directory rather than the cwd — a bare `scripts/` path resolves relative to the project root, where the script does not exist ([#63](https://github.com/gregoryfoster/skills/issues/63)). A project-local `scripts/<name>` still wins, for that script alone: a `scripts/pre-ship.sh` — a wrapper that loads what the project needs and execs the skill's gate, or a whole gate for a toolchain the skill's cannot detect — must not send the others looking beside it ([#301](https://github.com/gregoryfoster/skills/issues/301)). A script found nowhere stops the block here, by name. `pre-ship.sh` is listed last, so the final line runs it. Resolution runs *after* the doctor so a freshly healed symlink chain is visible to it.
+The first line is a preflight: when `.skills/doctor.sh` is present, it heals any dangling vendor symlinks (or reports an actionable error); when absent, the group is a no-op. `|| exit 1` skips `pre-ship.sh` if the doctor reports unrecoverable state so the original "No such file or directory" noise doesn't drown out the doctor's message. The loop then resolves each script against the skill directory rather than the cwd — a bare `scripts/` path resolves relative to the project root, where the script does not exist ([#63](https://github.com/gregoryfoster/skills/issues/63)). A project-local `scripts/<name>` still wins, for that script alone: a `scripts/pre-ship.sh` wrapper, or a whole gate for a toolchain the skill's can't detect, must not send the others looking beside it ([#301](https://github.com/gregoryfoster/skills/issues/301)). A script found nowhere stops the block here, by name. `pre-ship.sh` is listed last, so the final line runs it; resolving after the doctor sees what it healed.
 
 In every later step a `<name.sh>` is a **placeholder** for the path printed for that script — substitute it literally. Each Bash invocation runs in a fresh shell, so nothing the block set is inherited.
 
@@ -78,7 +78,7 @@ Its first line reads `Detected: …`. For each `framework <name>` there, read th
 bash "<doc-check.sh>"
 ```
 
-`doc-check.sh` lists files changed on this branch vs the upstream default branch and flags any that match the project's sensitive-path list: AGENTS.md, README.md and each detected framework's paths (listed in its stack file), or a generic list of schema files and public-API directories when none is detected. Entries match path *segments*, so `src/api/` also covers `packages/<pkg>/src/api/`. When sensitive paths change, the matching doc sections may need updates too. Projects tailor the list by committing `.skills/doc-sensitive-paths` at the repo root (one path per line, `#`-comments ignored); it replaces the defaults rather than extending them. The advice printed on a hit — which doc sections to spot-check — is tailored the same way, by committing `.skills/doc-sections` (one section per line, same grammar); it too replaces the defaults. Tailor both together, or a hit's advice is written for a stack the repo may not have; a hit names the half still at its default. Changing `.skills/merge_mode` is a hit too while the cadence workflow is installed: re-render it on the branch (#674).
+`doc-check.sh` lists files changed on this branch vs the upstream default branch and flags any that match the project's sensitive-path list: AGENTS.md, README.md and each detected framework's paths (listed in its stack file), or a generic list of schema files and public-API directories when none is detected. Entries match path *segments*, so `src/api/` also covers `packages/<pkg>/src/api/`. Projects tailor the list by committing `.skills/doc-sensitive-paths` at the repo root (one path per line, `#`-comments ignored); it replaces the defaults rather than extending them. The advice printed on a hit — which doc sections to spot-check — is tailored the same way, by committing `.skills/doc-sections` (one section per line, same grammar); it too replaces the defaults. Tailor both together: a hit names the half still at its default. Changing `.skills/merge_mode` is a hit too while the cadence workflow is installed: re-render it on the branch (#674).
 
 If the script exits 1: review the listed files, decide whether each requires a doc update, and either commit the docs now or note them as deliberate skips. If the script exits 2 — or any code not named here, such as 127 when its path did not resolve — the doc check did not run: investigate the underlying error rather than proceeding. One exit 2 is a list that matches no tracked file, which would otherwise pass like a doc-neutral branch: fix the list. The same goes for anything the project committed under `.skills/` that the script cannot use, the directory included: a tailoring never silently reverts to the built-in defaults, so an exit 2 there means the override is unusable, not absent.
 
@@ -96,8 +96,6 @@ If uncommitted changes exist, commit them following the project convention. Chec
 #<number> [type]: <description>       # with GH issue
 [type]: <description>                 # without GH issue
 ```
-
-Common `[type]` values: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`.
 
 Multiple issues: `#19, #20 [type]: <description>`
 
@@ -127,6 +125,8 @@ bash "<push.sh>"
 ```
 
 Confirm push succeeded before proceeding. With `.skills/attest-local-gate`, it gates first (allow the gate's time) and attests the pass; report its `Attestation:` line ([references/attestation.md](references/attestation.md)).
+
+Then `bash "<check-attribution.sh>"`; Step 7 reports its `Attribution:` line, and on exit 1 (GitHub links the commit to no account, [#759](https://github.com/gregoryfoster/skills/issues/759)) the file it names.
 
 **`pr` mode:** this pushes the branch. Then open the PR with `Closes #<n>` per in-scope issue, or let the push update an open one; `gh pr view` finds merged and closed PRs too, so read its `state`.
 

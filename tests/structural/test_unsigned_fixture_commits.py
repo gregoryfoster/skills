@@ -178,20 +178,20 @@ class TestTheMirror:
         (real / ".cache").mkdir(parents=True)
         (real / ".cache" / "kept").write_text("x")
         (real / ".npmrc").write_text("y")
-        (real / ".gitconfig").write_text("[user]\n\tname = caller\n")
+        (real / ".gitconfig").write_text("[alias]\n\tco = checkout\n")
         environ = {"HOME": str(real)}
         done = unsigned_git.isolate(environ)
         home = Path(environ["HOME"])
         assert home != real
         assert (home / ".cache" / "kept").read_text() == "x"
         assert (home / ".npmrc").read_text() == "y"
-        name = subprocess.run(
-            ["git", "config", "--includes", "--global", "user.name"],
+        alias = subprocess.run(
+            ["git", "config", "--includes", "--global", "alias.co"],
             capture_output=True,
             text=True,
             env={"HOME": str(home), "PATH": os.environ["PATH"]},
         ).stdout.strip()
-        assert name == "caller", "the caller's own config is still included"
+        assert alias == "checkout", "the caller's own config is still included"
         unsigned_git.restore(done, environ)
         assert environ == {"HOME": str(real)}
         assert (real / ".cache" / "kept").read_text() == "x", "restore kept it"
@@ -201,20 +201,20 @@ class TestTheMirror:
         from tests.utils import unsigned_git
 
         own = tmp_path / "own.gitconfig"
-        own.write_text("[user]\n\tname = from-global\n")
+        own.write_text("[alias]\n\tco = from-global\n")
         environ = {"HOME": str(tmp_path), "GIT_CONFIG_GLOBAL": str(own)}
         done = unsigned_git.isolate(environ)
         assert environ["GIT_CONFIG_GLOBAL"] != str(own)
-        sign, name = (
+        sign, alias = (
             subprocess.run(
                 ["git", "config", "--includes", "--global", key],
                 capture_output=True,
                 text=True,
                 env={**environ, "PATH": os.environ["PATH"]},
             ).stdout.strip()
-            for key in ("commit.gpgsign", "user.name")
+            for key in ("commit.gpgsign", "alias.co")
         )
-        assert (sign, name) == ("false", "from-global")
+        assert (sign, alias) == ("false", "from-global")
         unsigned_git.restore(done, environ)
         assert environ == {"HOME": str(tmp_path), "GIT_CONFIG_GLOBAL": str(own)}
 
