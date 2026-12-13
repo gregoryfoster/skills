@@ -165,7 +165,7 @@ them at 10 minutes.
 | 0 | Merged, or already merged at the SHA. The last line is `merged <method> <merge-sha> <deleteBranchOnMerge>`. Run the post-merge pass now |
 | 1 | A check is red. Report its line, and for an Actions job the tail of `gh run view --job <id> --log-failed`, with the id from the URL's `/job/<id>`. Don't retry it or fix it without the user |
 | 3 | Nothing ran on the SHA: a path-filtered workflow can run nothing. Ask before merging. On a yes, run it again with `--allow-no-checks` |
-| 4 | Still pending at the timeout. Report what is pending. "ship it" resumes: the push changes nothing, and this runs again |
+| 4 | Still pending at the timeout. Report what is pending. "ship it" resumes: the push changes nothing, Step 5 posts no second comment where one already links the PR, the PR body stays as it is, and this runs again |
 | 5 | Refused, for the reason printed. The PR stays open |
 | 2 | No verdict: gh or the knob failed. Fix what it names |
 
