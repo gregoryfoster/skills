@@ -68,10 +68,6 @@ CASES = [
     ("crlf quoted", 'GH_TOKEN="a b"\r\n', "a b"),
 ]
 
-# Every case, CRLF included: doctor's parser dropped the CR too from #756 on
-# (CR 4068 had held parity on every other case until then).
-PARITY_CASES = CASES
-
 
 class TestTheGrammar:
     @pytest.mark.parametrize(
@@ -197,16 +193,15 @@ class TestTheDefaultFile:
 
 
 class TestParityWithDoctor:
-    """The same files, read by doctor's env_value and by this script."""
+    """The same files, read by doctor's env_value and by this script: every
+    case, CRLF included, since doctor drops the CR too (#756)."""
 
     def _doctor_env_value(self) -> str:
         m = re.search(r"^env_value\(\) \{\n.*?^\}\n", DOCTOR.read_text(), re.M | re.S)
         assert m, "doctor.sh has no env_value() at column 0"
         return m.group(0)
 
-    @pytest.mark.parametrize(
-        "text", [c[1] for c in PARITY_CASES], ids=[c[0] for c in PARITY_CASES]
-    )
+    @pytest.mark.parametrize("text", [c[1] for c in CASES], ids=[c[0] for c in CASES])
     def test_the_same_answer(self, tmp_path: Path, text: str):
         path = _file(tmp_path, text)
         theirs = subprocess.run(
