@@ -323,7 +323,7 @@ cmd_merge() {
   fi
 
   # The wait: green twice in a row, and not before --settle has passed.
-  local start=$SECONDS greens=0 last_pending=-1
+  local start=$SECONDS greens=0 last_pending=-1 blocked_since=-1
   while :; do
     poll_checks
     if [ "$N_RED" -gt 0 ]; then
@@ -361,7 +361,13 @@ cmd_merge() {
         MERGEABLE:CLEAN | MERGEABLE:HAS_HOOKS) break ;;
         CONFLICTING:* | *:DIRTY) refuse "PR #$PR conflicts with $PR_BASE (mergeable $PR_MERGEABLE, $PR_MERGE_STATE)" ;;
         *:BEHIND) refuse "PR #$PR is behind $PR_BASE, which requires it to be up to date: update the branch, re-run the gate, push" ;;
-        *:BLOCKED) refuse "GitHub reports PR #$PR BLOCKED: a requirement on $PR_BASE is unmet (a review, a required check, or conversation resolution)" ;;
+        *:BLOCKED)
+          # A required check that just went green can leave the PR BLOCKED
+          # for a few seconds: refused only once it has held for --settle.
+          [ "$blocked_since" -ge 0 ] || blocked_since=$SECONDS
+          [ $((SECONDS - blocked_since)) -lt "$settle" ] ||
+            refuse "GitHub reports PR #$PR BLOCKED with every check green: a requirement on $PR_BASE is unmet (a review, conversation resolution, a deployment, signed commits)"
+          ;;
         *:DRAFT) refuse "PR #$PR is a draft" ;;
       esac
       # UNKNOWN (GitHub still computing) or UNSTABLE (its view lagging ours):

@@ -448,6 +448,28 @@ def test_a_pr_github_would_not_merge_cleanly_is_refused(world, over, needle):
     assert world.merges() == []
 
 
+def test_blocked_just_after_green_is_waited_on_within_settle(world):
+    """A required check that just went green can leave GitHub's merge state
+    BLOCKED for a moment: refused only once it has held for --settle."""
+    world.answer("pr", _pr(mergeStateStatus="BLOCKED"), n=1)
+    world.answer("pr", _pr(), n=3)
+    result = world.run(
+        "merge", "42", SHA, "--interval", "0", "--settle", "1", "--timeout", "30"
+    )
+    assert result.returncode == 0, result.stderr
+    assert len(world.merges()) == 1
+
+
+def test_blocked_that_holds_past_settle_is_refused(world):
+    world.answer("pr", _pr(mergeStateStatus="BLOCKED"))
+    result = world.run(
+        "merge", "42", SHA, "--interval", "0", "--settle", "1", "--timeout", "30"
+    )
+    assert result.returncode == 5, result.stderr
+    assert "BLOCKED with every check green" in result.stderr
+    assert world.merges() == []
+
+
 def test_unknown_mergeability_is_waited_on_not_refused(world):
     world.answer("pr", _pr(mergeable="UNKNOWN", mergeStateStatus="UNKNOWN"), n=1)
     world.answer("pr", _pr(), n=3)

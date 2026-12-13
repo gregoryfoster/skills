@@ -150,7 +150,8 @@ them at 10 minutes.
     or code-owner review, or a `reviewDecision` of `REVIEW_REQUIRED` or
     `CHANGES_REQUESTED`;
   - merges through a merge queue;
-  - is `CONFLICTING`, `BEHIND`, `DIRTY` or `BLOCKED`;
+  - is `CONFLICTING`, `BEHIND` or `DIRTY`, or stays `BLOCKED` past
+    `--settle` once every check is green;
   - has no merge method that both the base branch's rulesets
     (`allowed_merge_methods`) and the repository's settings allow.
 - **The merge** uses the first allowed of merge, squash and rebase.
