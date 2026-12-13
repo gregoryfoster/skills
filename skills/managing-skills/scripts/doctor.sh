@@ -408,7 +408,7 @@ heal_lag() {
     fi
     if ! "${sub[@]}" merge-base --is-ancestor "$cur" "$rec" 2>/dev/null; then
       HEAL_LAG_SAID=1
-      echo "doctor: $p is checked out at ${cur:0:7}, on a history apart from the ${rec:0:7} the index records — left as it is. To sync it: git submodule update --checkout -- $p" >&2
+      echo "doctor: $p is checked out at ${cur:0:7}, on a history apart from the ${rec:0:7} the index records — left as it is. Put any commits of your own there on a branch first, since the checkout leaves them: git submodule update --checkout -- $p" >&2
       continue
     fi
     if [ "$upd" = "none" ]; then

@@ -154,10 +154,14 @@ case "$SRC_TOP" in
       if [ -n "$CHECKED" ] &&
         sub_git "$SRC_TOP" merge-base --is-ancestor "$CHECKED" "$RECORDED" 2>/dev/null; then
         err "not installing from $SRC_REL: it is checked out at $SHOWN, behind the ${RECORDED:0:7} the index records, so its doctor is the older one"
+        err "a pull does not move submodules. To sync it: git submodule update --checkout -- $SRC_REL"
       else
+        # Not behind: the recorded commit is unfetched, or the histories part.
+        # A checkout there can leave commits of the operator's own behind,
+        # reachable only from the reflog, so the remedy says so (CR 4152).
         err "not installing from $SRC_REL: it is checked out at ${SHOWN:-no commit}, which is neither the ${RECORDED:0:7} the index records nor ahead of it"
+        err "put any commits of your own there on a branch first, since the checkout leaves them: git submodule update --checkout -- $SRC_REL"
       fi
-      err "a pull does not move submodules. To sync it: git submodule update --checkout -- $SRC_REL"
       exit 3
     fi
     ;;
