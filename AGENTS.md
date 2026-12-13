@@ -269,7 +269,7 @@ file only when the new test belongs to the rule that file already owns.
 1. Create `skills/<skill-name>/SKILL.md` with valid frontmatter
 2. Add `scripts/` and `references/` as needed
 3. Validate: `skills-ref validate skills/<skill-name>`
-4. Commit and push
+4. Commit, push a branch and open a PR: `main` takes no push
 5. Update project AGENTS.md files that reference this repo to include the new skill in their `<available_skills>` block (if applicable)
 6. If the skill should be listed in this repo's README.md skills table, add it there too
 
