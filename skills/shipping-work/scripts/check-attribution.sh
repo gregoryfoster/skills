@@ -33,17 +33,22 @@ if [[ "${1:-}" == "--help" ]]; then
   echo "  0  both are linked to an account"
   echo "  1  one or both are linked to no account: the identity, and the file"
   echo "     git's own identity comes from, on stderr; one line on stdout"
-  echo "  2  not checked: no such commit, origin names no host/owner/repo,"
+  echo "  2  not checked, said on both streams: no such commit, origin names"
+  echo "     no host/owner/repo,"
   echo "     gh is missing or refused (its own message is shown), or"
   echo "     _attest-gate.sh is not beside this script or its target"
   exit 0
 fi
 
+REV=${1:-HEAD}
 SELF=${BASH_SOURCE[0]}
 case $SELF in /*) ;; *) SELF=$PWD/$SELF ;; esac
 
+# Said on both streams, as an unposted attestation is (CR 4157): Step 7
+# reports the stdout line, and the reason is on stderr.
 not_checked() {
   echo "Attribution: NOT checked: $1." >&2
+  echo "Attribution: NOT checked on $REV; the reason is on stderr."
   exit 2
 }
 
@@ -76,7 +81,6 @@ done
 PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 cd "$PROJECT_ROOT"
 
-REV=${1:-HEAD}
 SHA=$(git rev-parse --verify --quiet "$REV^{commit}") || not_checked "'$REV' names no commit here"
 
 # Where the push went: origin's push URL when it has one, else its URL. The

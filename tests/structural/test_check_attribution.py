@@ -187,7 +187,9 @@ class TestNeverAPassItDidNotRead:
         assert result.returncode == 2
         assert "gh: No commit found for SHA (HTTP 422)" in result.stderr
         assert "Attribution: NOT checked: gh could not read" in result.stderr
-        assert result.stdout == ""
+        assert result.stdout == (
+            "Attribution: NOT checked on HEAD; the reason is on stderr.\n"
+        ), "CR 4157: Step 7 reports the stdout line"
 
     def test_an_answer_that_is_not_two_words_is_2(self, world):
         result = world.run(GH_LINKED="null")
@@ -210,6 +212,9 @@ class TestNeverAPassItDidNotRead:
     def test_no_such_commit_is_2(self, world):
         result = world.run("nope")
         assert result.returncode == 2
+        assert result.stdout == (
+            "Attribution: NOT checked on nope; the reason is on stderr.\n"
+        )
         assert "'nope' names no commit here" in result.stderr
 
     def test_a_missing_library_is_2(self, world, tmp_path):
@@ -219,6 +224,7 @@ class TestNeverAPassItDidNotRead:
         result = world.run(script=alone / SCRIPT.name)
         assert result.returncode == 2
         assert "_attest-gate.sh is not beside" in result.stderr
+        assert result.stdout.startswith("Attribution: NOT checked on HEAD;")
         assert world.gh_calls() == []
 
 
