@@ -315,13 +315,15 @@ sync_self() {
     # non-empty only when something went wrong.
     #
     # Exit 3 is the installer declining a tree that lags its pointer (#761),
-    # which heal_lag could not fast-forward. It has already said why on
-    # stderr, so it is named here only under --verbose, like a failure.
+    # which heal_lag could not fast-forward. Its words are captured here like
+    # a failure's, so they are printed unless heal_lag already said why
+    # (HEAL_LAG_SAID): a lag heal_lag passed over without a word, such as one
+    # git has not initialized, would otherwise go unreported (CR 4151).
     rc=0
     out="$(bash "$installer" --quiet 2>&1)" || rc=$?
     if [ "$rc" -eq 0 ]; then
       echo "doctor: refreshed .skills/doctor.sh from $src — the update applies from the next run" >&2
-    elif [ "$rc" -eq 3 ] && [ "$VERBOSE" = "1" ]; then
+    elif [ "$rc" -eq 3 ] && { [ "$VERBOSE" = "1" ] || [ "$HEAL_LAG_SAID" != "1" ]; }; then
       echo "doctor: self-sync declined; the installed copy is unchanged:" >&2
       printf '%s\n' "$out" >&2
     elif [ "$VERBOSE" = "1" ]; then
@@ -360,6 +362,10 @@ sync_self() {
 #
 # Above call site 1, so the sync that follows reads the moved tree, and on the
 # fast path too: a lag dangles nothing, so nothing else here would see it.
+#
+# HEAL_LAG_SAID is 1 once it has reported a lag it left, so sync_self does not
+# repeat the installer's decline of the same tree (CR 4151).
+HEAL_LAG_SAID=0
 heal_lag() {
   [ -d skills-vendor ] || return 0
   local mode rec stage p top cur dirty out name key value now upd
@@ -396,23 +402,28 @@ heal_lag() {
       continue
     fi
     if ! "${sub[@]}" cat-file -e "$rec^{commit}" 2>/dev/null; then
+      HEAL_LAG_SAID=1
       echo "doctor: $p is checked out at ${cur:0:7}, but the index records ${rec:0:7}, which this clone has not fetched — a pull does not move submodules. To sync it: git submodule update --checkout -- $p" >&2
       continue
     fi
     if ! "${sub[@]}" merge-base --is-ancestor "$cur" "$rec" 2>/dev/null; then
+      HEAL_LAG_SAID=1
       echo "doctor: $p is checked out at ${cur:0:7}, on a history apart from the ${rec:0:7} the index records — left as it is. To sync it: git submodule update --checkout -- $p" >&2
       continue
     fi
     if [ "$upd" = "none" ]; then
+      HEAL_LAG_SAID=1
       echo "doctor: $p is checked out at ${cur:0:7}, behind the ${rec:0:7} the index records, and held with 'update = none' — left as it is" >&2
       continue
     fi
     if [ "$CHECK_ONLY" = "1" ]; then
+      HEAL_LAG_SAID=1
       echo "doctor: $p is checked out at ${cur:0:7}, behind the ${rec:0:7} the index records — a run without --check-only fast-forwards it" >&2
       continue
     fi
     dirty="$("${sub[@]}" status --porcelain --untracked-files=no 2>/dev/null)" || dirty="unknown"
     if [ -n "$dirty" ]; then
+      HEAL_LAG_SAID=1
       echo "doctor: $p is checked out at ${cur:0:7}, behind the ${rec:0:7} the index records, and has local changes — left as it is. To sync it: git submodule update --checkout -- $p" >&2
       continue
     fi
@@ -421,6 +432,7 @@ heal_lag() {
     if [ "$now" = "$rec" ]; then
       echo "doctor: moved $p from ${cur:0:7} to ${rec:0:7}, the pointer the index records — a pull does not move submodules (#761)" >&2
     else
+      HEAL_LAG_SAID=1
       echo "doctor: could not move $p from ${cur:0:7} to the ${rec:0:7} the index records:" >&2
       printf '%s\n' "$out" >&2
     fi

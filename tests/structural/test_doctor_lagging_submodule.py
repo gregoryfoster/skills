@@ -24,6 +24,8 @@ Coverage:
 - a half-healed submodule (#176) is left to the init path, and no move is
   claimed that git did not make (CR 4149)
 - a submodule held with `update = none` is left, and said (CR 4150)
+- a lag the heal passes over is still reported, once, by the installer's
+  decline; one the heal reported is not repeated (CR 4151)
 - --check-only says what it would move and moves nothing
 - a tree ahead of its pointer is left there and still installed from
 - install-doctor.sh exits 3 on a lagging tree, naming the repair
@@ -242,6 +244,34 @@ class TestTheDoctorHealsTheLag:
         assert "held with 'update = none'" in result.stderr
         assert _checked_out(lagging.path) == lagging.a, result.stderr
         assert lagging.doctor.read_text() == lagging.new, result.stderr
+
+    def test_a_lag_the_heal_passes_over_is_still_reported(self, lagging):
+        """A gitlink .gitmodules no longer maps is one heal_lag cannot name, so
+        it passes over it without a word. The installer's decline is then the
+        only report, and was printed only under --verbose (CR 4151)."""
+        _git(
+            lagging.path,
+            "config",
+            "-f",
+            ".gitmodules",
+            "--unset",
+            f"submodule.{SUB}.path",
+        )
+
+        result = _run(lagging.path, "bash", ".skills/doctor.sh")
+
+        assert result.returncode == 0, result.stderr
+        assert "self-sync declined" in result.stderr
+        assert f"not installing from {SUB}" in result.stderr
+        assert lagging.doctor.read_text() == lagging.new, result.stderr
+
+    def test_a_reported_lag_is_not_reported_twice(self, lagging):
+        (lagging.path / SUB / "README.md").write_text("an edit of my own\n")
+
+        result = _run(lagging.path, "bash", ".skills/doctor.sh")
+
+        assert "has local changes" in result.stderr
+        assert "self-sync declined" not in result.stderr, result.stderr
 
     def test_check_only_says_what_it_would_move(self, lagging):
         result = _run(lagging.path, "bash", ".skills/doctor.sh", "--check-only")
