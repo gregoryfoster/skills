@@ -672,3 +672,15 @@ def test_a_failed_merge_says_whether_it_merged_is_unknown(world):
     assert result.returncode == 2
     assert "whether it merged is unknown" in result.stderr
     assert "answers 0 if it did merge" in result.stderr
+
+
+def test_a_pr_merged_by_someone_else_during_the_wait_is_not_merged_again(world):
+    """The operator can merge by hand while the script waits: at the SHA,
+    that is a merge, reported as one, and gh is never asked to merge."""
+    world.answer("pr", _pr(), n=1)
+    world.answer("pr", _pr(state="MERGED", mergeCommit={"oid": MERGE_SHA}), n=2)
+    result = world.merge()
+    assert result.returncode == 0, result.stderr
+    assert "merged by someone else during the wait" in result.stderr
+    assert _merged_line(result) == ["merged", "-", MERGE_SHA, "false"]
+    assert world.merges() == []
