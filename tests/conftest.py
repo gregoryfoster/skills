@@ -41,9 +41,11 @@ def _report() -> list[str]:
         "GLOBAL GIT CONFIG CHANGED during this test session (#759).",
         *_CHANGED,
         "The suite points HOME at a mirror so that no test writes the real",
-        "global config: something wrote past it. Find it before the next run,",
-        "and put back what it changed: every commit made under a changed",
-        "identity carries it.",
+        "global config. Either a test went past the mirror, or another process",
+        "on this machine (another session, the operator, gh auth setup-git)",
+        "wrote it while the suite ran: a clean re-run tells the two apart. If",
+        "the change isn't yours, put back what it changed: every commit made",
+        "under a changed identity carries it.",
     ]
 
 
