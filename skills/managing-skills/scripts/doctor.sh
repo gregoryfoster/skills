@@ -362,7 +362,7 @@ sync_self() {
 # fast path too: a lag dangles nothing, so nothing else here would see it.
 heal_lag() {
   [ -d skills-vendor ] || return 0
-  local mode rec stage p top cur dirty out name key value now
+  local mode rec stage p top cur dirty out name key value now upd
   local -a sub
   while read -r mode rec stage p; do
     if [ "$mode" != "160000" ] || [ "$stage" != "0" ]; then
@@ -379,6 +379,12 @@ heal_lag() {
     done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null || true)
     [ -n "$name" ] || continue
     git config --get "submodule.$name.url" >/dev/null 2>&1 || continue
+    # A hold is honoured, as the init path honours it (CR 4150): `--checkout`
+    # overrides `update = none` (measured, git 2.54), so an operator's held
+    # submodule would move on a review preflight. .git/config first, as git
+    # reads it, then .gitmodules.
+    upd="$(git config --get "submodule.$name.update" 2>/dev/null ||
+      git config -f .gitmodules --get "submodule.$name.update" 2>/dev/null || true)"
     # The submodule is asked without an inherited GIT_DIR and its kin: a git
     # hook exports them, and each beats -C (CR 1895).
     sub=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$p")
@@ -395,6 +401,10 @@ heal_lag() {
     fi
     if ! "${sub[@]}" merge-base --is-ancestor "$cur" "$rec" 2>/dev/null; then
       echo "doctor: $p is checked out at ${cur:0:7}, on a history apart from the ${rec:0:7} the index records — left as it is. To sync it: git submodule update --checkout -- $p" >&2
+      continue
+    fi
+    if [ "$upd" = "none" ]; then
+      echo "doctor: $p is checked out at ${cur:0:7}, behind the ${rec:0:7} the index records, and held with 'update = none' — left as it is" >&2
       continue
     fi
     if [ "$CHECK_ONLY" = "1" ]; then

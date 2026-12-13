@@ -23,6 +23,7 @@ Coverage:
 - a pointer the clone has not fetched is said; the doctor is not rolled back
 - a half-healed submodule (#176) is left to the init path, and no move is
   claimed that git did not make (CR 4149)
+- a submodule held with `update = none` is left, and said (CR 4150)
 - --check-only says what it would move and moves nothing
 - a tree ahead of its pointer is left there and still installed from
 - install-doctor.sh exits 3 on a lagging tree, naming the repair
@@ -221,6 +222,25 @@ class TestTheDoctorHealsTheLag:
         assert result.returncode == 0, result.stderr
         assert "moved" not in result.stderr, result.stderr
         assert _checked_out(lagging.path) == lagging.b, result.stderr
+        assert lagging.doctor.read_text() == lagging.new, result.stderr
+
+    def test_a_hold_is_honoured(self, lagging):
+        """`--checkout` overrides `update = none`, so a held submodule would
+        move on a review preflight unless the heal reads the hold (CR 4150)."""
+        _git(
+            lagging.path,
+            "config",
+            "-f",
+            ".gitmodules",
+            f"submodule.{SUB}.update",
+            "none",
+        )
+
+        result = _run(lagging.path, "bash", ".skills/doctor.sh")
+
+        assert result.returncode == 0, result.stderr
+        assert "held with 'update = none'" in result.stderr
+        assert _checked_out(lagging.path) == lagging.a, result.stderr
         assert lagging.doctor.read_text() == lagging.new, result.stderr
 
     def test_check_only_says_what_it_would_move(self, lagging):
