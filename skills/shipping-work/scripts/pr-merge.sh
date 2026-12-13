@@ -384,7 +384,7 @@ cmd_merge() {
 
   [ -z "$CHECKS" ] || printf '%s\n' "$CHECKS"
   gh pr merge "$PR" "--$method" --match-head-commit "$SHA" >&2 ||
-    die "gh pr merge $PR --$method failed; nothing is known to be merged. Read gh's message above"
+    die "gh pr merge $PR --$method failed, so whether it merged is unknown. Read gh's message above; running this again answers 0 if it did merge (already merged at $SHA)"
   pr_facts
   [ "$PR_STATE" = MERGED ] || die "gh pr merge exited 0 but PR #$PR is $PR_STATE, not MERGED"
   printf 'merged\t%s\t%s\t%s\n' "$method" "$PR_MERGE_SHA" "$AUTO_DELETE"

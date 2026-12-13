@@ -662,3 +662,13 @@ def test_the_mode_works_through_a_per_script_symlink(repo, tmp_path):
         timeout=60,
     )
     assert (result.returncode, result.stdout) == (0, "on-green\n"), result.stderr
+
+
+def test_a_failed_merge_says_whether_it_merged_is_unknown(world):
+    """A merge can fail after GitHub took it (a dropped connection): the
+    message says the state is unknown and that a re-run answers."""
+    (world.dir / "merge.fail").write_text("gh: connection reset\n")
+    result = world.merge()
+    assert result.returncode == 2
+    assert "whether it merged is unknown" in result.stderr
+    assert "answers 0 if it did merge" in result.stderr

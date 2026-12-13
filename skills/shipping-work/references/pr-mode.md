@@ -167,7 +167,7 @@ them at 10 minutes.
 | 3 | Nothing ran on the SHA: a path-filtered workflow can run nothing. Ask before merging. On a yes, run it again with `--allow-no-checks` |
 | 4 | Still pending at the timeout. Report what is pending. "ship it" resumes: the push changes nothing, Step 5 posts no second comment where one already links the PR, the PR body stays as it is, and this runs again |
 | 5 | Refused, for the reason printed. The PR stays open |
-| 2 | No verdict: gh or the knob failed. Fix what it names |
+| 2 | No verdict: gh or the knob failed. Fix what it names. After a failed `gh pr merge`, whether it merged is unknown: run it again, which answers 0 if it did |
 
 On any exit but 0, Step 7 reports as above, with the Status `PR #<m> open`
 followed by why it stopped. After exit 0 the post-merge pass runs as
