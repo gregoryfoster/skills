@@ -17,6 +17,17 @@ A PR-mode ship is two passes, both started by "ship it":
 - **The post-merge pass** runs once the PR shows as merged: the main checkout
   moves to the merge, and Step 8 runs there.
 
+With `.skills/pr_merge` set to `on-green`, one "ship it" runs both: the PR
+merges once its CI is green, and the post-merge pass follows
+([Merge on green](#merge-on-green)).
+
+**A `direct` repo whose default branch needs a PR** fails at Step 4's push. In
+`direct` mode, `bash "<pr-merge.sh>" requires-pr` prints `required` when a
+ruleset on the default branch requires a pull request and this user can't
+bypass it: stop before the push, and point the user to `.skills/merge_mode`.
+`bypassable` and `none` go on. Its exit 2 is no answer, so the push decides.
+Classic branch protection isn't read, because seeing it needs admin.
+
 ## Which pass
 
 From the feature branch, after Step 1:
@@ -100,6 +111,75 @@ refusal.
   `Refs` issue reads `PR #<m> open; closes after the deploy` (or `after
   the check`).
 - **Step 8** waits for the post-merge pass. Say so in the report.
+
+## Merge on green
+
+`.skills/pr_merge` set to `on-green` carries the ship through the merge
+([#760](https://github.com/gregoryfoster/skills/issues/760)). It is for a repo
+where nobody reviews and a PR merges once CI is green. `bash "<pr-merge.sh>"
+mode` prints `review` (no file: the PR pass ends at Step 7, as above) or
+`on-green`, reading the primary checkout like `merge_mode`. Exit 2 means the
+file is unusable: fix it, and never read it as either word. A user who says
+"ship it and merge" opts in for that ship alone.
+
+After Step 6, in place of Step 7's report:
+
+```bash
+bash "<pr-merge.sh>" merge <m> "$(git rev-parse HEAD)"
+```
+
+The SHA is the head that Step 4 pushed and the gate passed. The wait is
+bounded by `--timeout`, 30 minutes by default. A shell that stops long
+commands sooner runs it in the background, or passes a shorter `--timeout`
+and runs it again on exit 4. Claude Code's Bash tool, for example, stops
+them at 10 minutes.
+
+- **Green** means every check run and every commit status on that SHA ended
+  `success`, `skipped` or `neutral`, in two polls in a row. GitHub's
+  required checks aren't the test. Auto-merge (`gh pr merge --auto`) waits on
+  those alone, and a repo can require none.
+- **An attested PR is green** by the attestation's own design
+  ([attestation.md](attestation.md)): its `Tests` step skipped on
+  `gate/local`, a `success` status. The full suite runs in the default
+  branch's push run after the merge. Name that run in the report.
+- **Refused (exit 5)**, both before the wait and before the merge, is a PR
+  that:
+  - isn't open, or is a draft;
+  - has a head other than the SHA;
+  - needs an approval: a ruleset's `required_approving_review_count` above 0
+    or code-owner review, or a `reviewDecision` of `REVIEW_REQUIRED` or
+    `CHANGES_REQUESTED`;
+  - merges through a merge queue;
+  - is `CONFLICTING`, `BEHIND`, `DIRTY` or `BLOCKED`;
+  - has no merge method that both the base branch's rulesets
+    (`allowed_merge_methods`) and the repository's settings allow.
+- **The merge** uses the first allowed of merge, squash and rebase.
+  `--method` picks one, and it is refused unless allowed. The command is
+  `gh pr merge <m> --<method> --match-head-commit <sha>`, so GitHub refuses a
+  push that lands during the wait instead of merging it unseen. The merge
+  commit gets GitHub's default subject.
+
+| Exit | Then |
+|---|---|
+| 0 | Merged, or already merged at the SHA. The last line is `merged <method> <merge-sha> <deleteBranchOnMerge>`. Run the post-merge pass now |
+| 1 | A check is red. Report its line, and for an Actions job the tail of `gh run view --job <id> --log-failed`, with the id from the URL's `/job/<id>`. Don't retry it or fix it without the user |
+| 3 | Nothing ran on the SHA: a path-filtered workflow can run nothing. Ask before merging. On a yes, run it again with `--allow-no-checks` |
+| 4 | Still pending at the timeout. Report what is pending. "ship it" resumes: the push changes nothing, and this runs again |
+| 5 | Refused, for the reason printed. The PR stays open |
+| 2 | No verdict: gh or the knob failed. Fix what it names |
+
+On any exit but 0, Step 7 reports as above, with the Status `PR #<m> open`
+followed by why it stopped. After exit 0 the post-merge pass runs as
+written, with two additions:
+
+- **In its step 1,** after the pull, run `git submodule update --init
+  --recursive` when the repo has a `.gitmodules`.
+- **In its step 4,** after Phase 5, run `git push origin --delete <branch>`
+  when the `merged` line ends in `false`: GitHub deleted nothing.
+
+Its report (step 5) is the ship's one report. It gives the Step 7 table with
+each issue's final state, the merge commit, each check by job from the
+`check` and `status` lines, and the deploy's exit.
 
 ## The post-merge pass
 

@@ -1373,6 +1373,15 @@ GATE_SCRIPTS = {
         "nothing on stdout, never `direct`, and its one git probe dies "
         "rather than answering empty"
     ),
+    "pr-merge.sh": (
+        "its exit code decides whether a `pr`-mode ship merges and runs the "
+        "post-merge pass in the same invocation (#760): 0 is the only merge, "
+        "and red, no checks, a timeout and a refusal each stop at their own "
+        "code. Every gh read is captured with its status and gh's stderr is "
+        "never redirected, so a failed read is exit 2, never an empty, green "
+        "check list; the knob read dies on any unusable shape, never "
+        "`review` or `on-green` (test_pr_merge.py)"
+    ),
     # This repo's own gate surface, in scope since #318.
     "python-lint.sh": (
         "gate 2/3 of this repo's ship gate and the pre-commit hook ahead of "

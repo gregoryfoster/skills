@@ -48,7 +48,7 @@ Determine which GitHub issue(s) to close (priority order):
 ```bash
 N=shipping-work
 { [ ! -x .skills/doctor.sh ] || bash .skills/doctor.sh; } || exit 1
-for S in doc-check.sh check-status.sh push.sh comment-issue.sh close-issue.sh run-deploy-command.sh run-pre-restart.sh read-next-steps.sh merge-mode.sh pre-ship.sh; do SD=
+for S in doc-check.sh check-status.sh push.sh comment-issue.sh close-issue.sh run-deploy-command.sh run-pre-restart.sh read-next-steps.sh merge-mode.sh pr-merge.sh pre-ship.sh; do SD=
   for d in scripts ".claude/skills/$N/scripts" "$HOME/.claude/skills/$N/scripts"; do
     [ -f "$d/$S" ] && { SD="$d"; break; }
   done
@@ -78,9 +78,9 @@ Its first line reads `Detected: …`. For each `framework <name>` there, read th
 bash "<doc-check.sh>"
 ```
 
-`doc-check.sh` lists files changed on this branch vs the upstream default branch and flags any that match the project's sensitive-path list: AGENTS.md, README.md and each detected framework's paths (listed in its stack file), or a generic list of schema files and public-API directories when none is detected. Entries match path *segments*, so `src/api/` also covers `packages/<pkg>/src/api/`. When sensitive paths change, the matching doc sections may need updates too. Projects tailor the list by committing `.skills/doc-sensitive-paths` at the repo root (one path per line, `#`-comments ignored); it replaces the defaults rather than extending them. The advice printed on a hit — which doc sections to spot-check — is tailored the same way, by committing `.skills/doc-sections` (one section per line, same grammar); it too replaces the defaults. Tailor both together: the list says what the gate watches and the sections say what to do about a hit, so a repo that tailors only the list gets advice written for a stack it may not have. A hit says so when exactly one of the two is tailored, naming the half that is still the default. Changing `.skills/merge_mode` is a hit too while the cadence workflow is installed: re-render it on the branch (#674).
+`doc-check.sh` lists files changed on this branch vs the upstream default branch and flags any that match the project's sensitive-path list: AGENTS.md, README.md and each detected framework's paths (listed in its stack file), or a generic list of schema files and public-API directories when none is detected. Entries match path *segments*, so `src/api/` also covers `packages/<pkg>/src/api/`. When sensitive paths change, the matching doc sections may need updates too. Projects tailor the list by committing `.skills/doc-sensitive-paths` at the repo root (one path per line, `#`-comments ignored); it replaces the defaults rather than extending them. The advice printed on a hit — which doc sections to spot-check — is tailored the same way, by committing `.skills/doc-sections` (one section per line, same grammar); it too replaces the defaults. Tailor both together, or a hit's advice is written for a stack the repo may not have; a hit names the half still at its default. Changing `.skills/merge_mode` is a hit too while the cadence workflow is installed: re-render it on the branch (#674).
 
-If the script exits 1: review the listed files, decide whether each requires a doc update, and either commit the docs now or note them as deliberate skips. If the script exits 2 — or any code not named here, such as 127 when its path did not resolve — the doc check did not run: investigate the underlying error rather than proceeding. One exit-2 case is worth naming: when no entry in the list matches any tracked file, the script says so instead of passing, because a list that cannot hit anything would otherwise print the same clean green as a genuinely doc-neutral branch. Fix the list; do not wave the step through. The same goes for anything the project committed under `.skills/` that the script cannot use, the directory included: a tailoring never silently reverts to the built-in defaults, so an exit 2 there means the override is unusable, not absent.
+If the script exits 1: review the listed files, decide whether each requires a doc update, and either commit the docs now or note them as deliberate skips. If the script exits 2 — or any code not named here, such as 127 when its path did not resolve — the doc check did not run: investigate the underlying error rather than proceeding. One exit 2 is a list that matches no tracked file, which would otherwise pass like a doc-neutral branch: fix the list. The same goes for anything the project committed under `.skills/` that the script cannot use, the directory included: a tailoring never silently reverts to the built-in defaults, so an exit 2 there means the override is unusable, not absent.
 
 ### Step 2 — Ensure a clean working tree
 
@@ -109,7 +109,7 @@ If this checkout is a worktree (test: `git rev-parse --show-toplevel` differs fr
 2. Invoke `using-git-worktrees` Phase 4 to merge the branch back into the main checkout before continuing
 3. The remaining steps (push, GH comments, close) run from the main checkout
 
-**`pr` mode:** check it in either checkout shape. `bash "<merge-mode.sh>"` prints `direct` (no `.skills/merge_mode`: this procedure as written) or `pr`, where work lands through a PR merged on GitHub and each step's `pr` line below replaces what it names ([references/pr-mode.md](references/pr-mode.md)). Exit 2: the knob is unusable; fix it, never read it as `direct`. Here: no Phase 4 merge; stay on the branch, in the worktree or not. A PR already merged starts the post-merge pass (Step 8) instead.
+**`pr` mode:** check it in either checkout shape. `bash "<merge-mode.sh>"` prints `direct` (no `.skills/merge_mode`: this procedure as written) or `pr`, where work lands through a PR merged on GitHub and each step's `pr` line below replaces what it names ([references/pr-mode.md](references/pr-mode.md)). Exit 2: the knob is unusable; fix it, never read it as `direct`. Here: no Phase 4 merge; stay on the branch, in the worktree or not. A PR already merged starts the post-merge pass (Step 8) instead. On `direct`, `bash "<pr-merge.sh>" requires-pr` printing `required` means a ruleset will refuse the push: stop, and point to `.skills/merge_mode`.
 
 ### Step 3 — Ensure on main
 
@@ -178,11 +178,11 @@ Present a summary table:
 |---|---|---|---|
 | #19 | ... | ✅ Closed | Summary posted |
 
-**`pr` mode:** Status reads `PR #<m> open, awaiting review`.
+**`pr` mode:** Status reads `PR #<m> open, awaiting review`, unless `bash "<pr-merge.sh>" mode` prints `on-green` or the user said "ship it and merge": then the PR merges on green CI first, and the post-merge pass reports.
 
 ### Step 8 — Deploy, or next-steps notification
 
-**`pr` mode:** this step waits for the **post-merge pass**, the next "ship it" once the PR shows merged: in the main checkout (its step 1), `git switch <default>` and `git pull --ff-only`, then this step there (`run-deploy-command.sh` refuses any branch but the default), then the held issues, then `using-git-worktrees` Phase 5.
+**`pr` mode:** this step waits for the **post-merge pass**, the next "ship it" once the PR shows merged (after a merge on green, this one): in the main checkout (its step 1), `git switch <default>` and `git pull --ff-only`, then this step there (`run-deploy-command.sh` refuses any branch but the default), then the held issues, then `using-git-worktrees` Phase 5.
 
 **With `.skills/deploy_command` set**, the project deploys through its own command, and this step runs after Step 5, before Step 6 ([references/deploy-command.md](references/deploy-command.md)):
 
@@ -207,8 +207,6 @@ Before offering a row that restarts the service (a DB migration, a restart, an e
 If nothing applies, omit this step entirely.
 
 ## Notes
-
-- If `gh` CLI hits errors (e.g., Projects API changes), use `--json` flag workarounds as needed
 
 **Self-budget:** held to a **6,000-token ratchet (estimate and exact)** by
 `tests/structural/test_skill_self_budget.py` — both readings must clear it, so

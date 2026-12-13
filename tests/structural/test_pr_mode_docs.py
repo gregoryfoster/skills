@@ -201,3 +201,65 @@ def test_step_1_names_what_a_plain_bare_clones_pull_does():
     step = _post_merge_step_1()
     assert "With a fetch refspec, its pull says" in step, step
     assert "its pull fetches origin's HEAD and fast-forwards" in step, step
+
+
+# --- merge on green (#760) --------------------------------------------------
+
+
+def _merge_on_green() -> str:
+    start = SW_REF.index("## Merge on green")
+    return SW_REF[start : SW_REF.index("\n## ", start + 1)]
+
+
+def test_skill_reaches_merge_on_green_from_steps_7_and_8():
+    """The knob is read where the PR pass would stop, and Step 8 says the
+    post-merge pass can be this invocation."""
+    step7 = _section(SW_MD, "### Step 7 — Report")
+    assert '"<pr-merge.sh>" mode' in step7 and "on-green" in step7
+    assert "ship it and merge" in step7
+    step8 = _section(SW_MD, "### Step 8 — Deploy, or next-steps notification")
+    assert "merge on green" in step8
+
+
+def test_a_direct_repo_is_told_when_a_ruleset_will_refuse_its_push():
+    step = _section(SW_MD, "### Step 2.5 — Worktree-aware merge (if applicable)")
+    assert '"<pr-merge.sh>" requires-pr' in step and "`required`" in step
+    assert "requires-pr" in SW_REF
+
+
+@pytest.mark.parametrize(
+    "needle",
+    [
+        # the merge names the head it waited on
+        '"<pr-merge.sh>" merge <m> "$(git rev-parse HEAD)"',
+        "--match-head-commit <sha>",
+        # what green is, and isn't
+        "`success`, `skipped` or `neutral`",
+        "required checks aren't the test",
+        "An attested PR is green",
+        # each stop, and what the agent does on it
+        "| 1 | A check is red",
+        "Don't retry it or fix it without the user",
+        "| 3 | Nothing ran on the SHA",
+        "--allow-no-checks",
+        "| 4 | Still pending at the timeout",
+        "| 5 | Refused",
+        "has a head other than the SHA",
+        "required_approving_review_count",
+        "allowed_merge_methods",
+        # the pass that follows, in the same invocation
+        "Run the post-merge pass now",
+        "git submodule update --init",
+        "git push origin --delete <branch>",
+        "each check by job",
+    ],
+)
+def test_the_merge_on_green_reference_covers(needle):
+    assert needle in _merge_on_green(), needle
+
+
+def test_review_mode_keeps_the_pr_pass_ending_at_step_7():
+    """No knob is `review`: the PR pass's own Step 7 line is unchanged, and
+    the reference says absent means the pass ends there."""
+    assert "PR #<m> open, awaiting review" in _section(SW_MD, "### Step 7 — Report")
+    assert "`review` (no file: the PR pass ends at Step 7" in _merge_on_green()
