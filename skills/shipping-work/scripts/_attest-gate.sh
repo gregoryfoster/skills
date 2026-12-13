@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # _attest-gate.sh — the local-gate attestation (#688). Sourced by push.sh;
 # running it does nothing, so there is no command-line path to the write.
+# check-attribution.sh sources it too, for _attest_repo_of alone (#759).
 #
 # In a private, duration-shaped repo whose PRs come from people, the gate a
 # developer just ran locally runs again on a billed runner (#602). With

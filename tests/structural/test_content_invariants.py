@@ -1463,6 +1463,12 @@ NON_GATE_SCRIPTS = {
         "No gate reads its output; structural-tests.sh still names a missing "
         "venv on its own"
     ),
+    "check-attribution.sh": (
+        "reporting after the push (#759): its answer is said in Step 7 and "
+        "never decides a ship, which has landed. It still never reports a "
+        "link it did not read: gh's stderr is not redirected, and a failed "
+        "read or an unexpected answer is exit 2 (test_check_attribution.py)"
+    ),
     "close-issue.sh": "an action: `gh issue close`'s exit code is the verdict",
     "comment-issue.sh": "an action: `gh issue comment`'s exit code is the verdict",
     "run-integration-tests.sh": (
