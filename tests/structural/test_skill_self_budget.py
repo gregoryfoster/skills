@@ -2454,6 +2454,10 @@ class TestTheScheduledExactGate:
             if knob.is_file()
             else ["direct"]
         )
+        assert len(words) == 1, (
+            f".skills/merge_mode holds {words!r}, not one word: it is "
+            "unusable, so no render can be compared. Write `pr` or `direct`."
+        )
         rendered = subprocess.run(
             ["bash", str(INSTALL_CADENCE), "--print", "--merge-mode", *words],
             capture_output=True,
