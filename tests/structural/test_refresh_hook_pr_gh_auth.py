@@ -257,6 +257,9 @@ ENV_CASES = [
     "GH_TOKENS=not-it\n",
     "GH_TOKEN=\n",
     "",
+    "GH_TOKEN=crlf\r\n",
+    'GH_TOKEN="quoted crlf"\r\n',
+    "OTHER=x\r\nGH_TOKEN=amid-crlf\r\n\r\n",
 ]
 
 

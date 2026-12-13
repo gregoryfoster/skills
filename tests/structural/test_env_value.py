@@ -65,12 +65,8 @@ CASES = [
     ("an = in the value", "GH_TOKEN=a=b=c\n", "a=b=c"),
     ("no trailing newline", "GH_TOKEN=abc", "abc"),
     ("crlf", "GH_TOKEN=abc\r\n", "abc"),
+    ("crlf quoted", 'GH_TOKEN="a b"\r\n', "a b"),
 ]
-
-# CR 4068: a trailing CR is dropped here and kept by doctor's parser, which
-# would hand gh a token GitHub refuses. The managing-skills parsers follow in
-# #756; until then parity is held on every other case.
-PARITY_CASES = [c for c in CASES if c[0] != "crlf"]
 
 
 class TestTheGrammar:
@@ -197,16 +193,15 @@ class TestTheDefaultFile:
 
 
 class TestParityWithDoctor:
-    """The same files, read by doctor's env_value and by this script."""
+    """The same files, read by doctor's env_value and by this script: every
+    case, CRLF included, since doctor drops the CR too (#756)."""
 
     def _doctor_env_value(self) -> str:
         m = re.search(r"^env_value\(\) \{\n.*?^\}\n", DOCTOR.read_text(), re.M | re.S)
         assert m, "doctor.sh has no env_value() at column 0"
         return m.group(0)
 
-    @pytest.mark.parametrize(
-        "text", [c[1] for c in PARITY_CASES], ids=[c[0] for c in PARITY_CASES]
-    )
+    @pytest.mark.parametrize("text", [c[1] for c in CASES], ids=[c[0] for c in CASES])
     def test_the_same_answer(self, tmp_path: Path, text: str):
         path = _file(tmp_path, text)
         theirs = subprocess.run(

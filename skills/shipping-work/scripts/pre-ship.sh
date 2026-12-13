@@ -126,6 +126,7 @@ cd "$PROJECT_ROOT"
 #     local line key val                          # safe to lift into a shell
 #     [ -r "$1" ] || return 0
 #     while IFS= read -r line || [ -n "$line" ]; do
+#       line=${line%$'\r'}                          # a CRLF file's CR (#756)
 #       line=${line#"${line%%[![:space:]]*}"}       # drop leading blanks
 #       case $line in ''|\#*) continue ;; esac       # blank or comment
 #       line=${line#export }                        # tolerate `export K=v`
@@ -171,6 +172,10 @@ cd "$PROJECT_ROOT"
 #     ship-gate transcript; a `#` comment line reached `export` as `'#': not a
 #     valid identifier`, so `set -e` killed the wrapper BEFORE the gate ran;
 #     and `xargs` word-split `PW=two words` into a wrong value with exit 0.
+#   - Drop a line's trailing CR first. A CRLF file (a Windows editor, a
+#     paste) otherwise exports `KEY=<value>\r`: a server refuses it as a bad
+#     credential, so a malformed file reads as a bad token. And a quoted
+#     value keeps its quotes, since the CR follows the closing one (#756).
 #   - Quoting `export "$key=$val"` is what makes spaces, globs and quoted
 #     values survive, so no `set -f` dance and no shellcheck suppressions.
 #   - Skipping a key that is not a plain identifier, rather than aborting.

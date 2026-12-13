@@ -357,6 +357,40 @@ def _function(path: Path, name: str) -> str:
     return m.group(0)
 
 
+@pytest.mark.parametrize(
+    ("path", "name"),
+    [(DOCTOR, "env_value"), (HOOK, "_env_value")],
+    ids=["doctor", "hook"],
+)
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("GH_TOKEN=abc\r\n", "abc"),
+        ('GH_TOKEN="a b"\r\n', "a b"),
+        ("# c\r\n\r\nGH_TOKEN=x\r\n", "x"),
+    ],
+)
+def test_a_crlf_env_gives_the_token_without_its_cr(tmp_path, path, name, text, want):
+    """#756: the CR was kept, so gh sent `<token>\\r` and GitHub answered
+    401 Bad credentials: a malformed file that read as a bad token. Parity
+    alone can't see this, since two readers that both keep the CR agree."""
+    envfile = tmp_path / ".env"
+    envfile.write_bytes(text.encode())
+    r = subprocess.run(
+        [
+            "bash",
+            "-c",
+            "set -euo pipefail\n"
+            + _function(path, name)
+            + f"{name} {shlex.quote(str(envfile))} GH_TOKEN\n",
+        ],
+        capture_output=True,
+        timeout=30,
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.decode() == want, (path.name, r.stdout)
+
+
 @pytest.mark.parametrize("text", ENV_CASES, ids=[repr(t) for t in ENV_CASES])
 def test_the_doctor_reads_the_env_as_the_hook_does(tmp_path, text):
     envfile = tmp_path / ".env"
