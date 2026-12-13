@@ -126,6 +126,7 @@ cd "$PROJECT_ROOT"
 #     local line key val                          # safe to lift into a shell
 #     [ -r "$1" ] || return 0
 #     while IFS= read -r line || [ -n "$line" ]; do
+#       line=${line%$'\r'}                          # a CRLF file's CR (#756)
 #       line=${line#"${line%%[![:space:]]*}"}       # drop leading blanks
 #       case $line in ''|\#*) continue ;; esac       # blank or comment
 #       line=${line#export }                        # tolerate `export K=v`

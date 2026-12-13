@@ -2018,6 +2018,7 @@ _env_value() {
     return 0
   fi
   while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
     line=${line#"${line%%[![:space:]]*}"}
     case $line in '' | \#*) continue ;; esac
     line=${line#export }

@@ -484,6 +484,22 @@ class TestTheRecipeActuallyRuns:
         )
 
     @pytest.mark.parametrize("variant", ALL_VARIANTS)
+    def test_a_crlf_file_loads_without_its_cr(self, variant):
+        """#756: a CRLF .env exported `GH_TOKEN=<token>\\r`, which gh sends and
+        GitHub refuses as `401 Bad credentials`: a malformed file that reads
+        as a bad token. A quoted value kept its quotes, too, since the CR
+        followed the closing one."""
+        r = _run_loader(
+            variant,
+            '# c\r\nT=abc\r\n\r\nQ="quoted val"\r\n',
+            'printf "T=[%s] Q=[%s]" "$T" "$Q"',
+        )
+        assert r.returncode == 0, r.stderr
+        assert r.stdout == "T=[abc] Q=[quoted val]", (
+            f"{variant}: a CRLF line kept its CR. stdout: {r.stdout!r}"
+        )
+
+    @pytest.mark.parametrize("variant", ALL_VARIANTS)
     def test_absent_env_file_leaks_nothing_and_does_not_abort(self, variant):
         """The disclosure bug. With both files absent the old substitution was
         empty and `export $(...)` degenerated to a bare `export`, printing

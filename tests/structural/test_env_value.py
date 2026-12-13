@@ -65,12 +65,12 @@ CASES = [
     ("an = in the value", "GH_TOKEN=a=b=c\n", "a=b=c"),
     ("no trailing newline", "GH_TOKEN=abc", "abc"),
     ("crlf", "GH_TOKEN=abc\r\n", "abc"),
+    ("crlf quoted", 'GH_TOKEN="a b"\r\n', "a b"),
 ]
 
-# CR 4068: a trailing CR is dropped here and kept by doctor's parser, which
-# would hand gh a token GitHub refuses. The managing-skills parsers follow in
-# #756; until then parity is held on every other case.
-PARITY_CASES = [c for c in CASES if c[0] != "crlf"]
+# Every case, CRLF included: doctor's parser dropped the CR too from #756 on
+# (CR 4068 had held parity on every other case until then).
+PARITY_CASES = CASES
 
 
 class TestTheGrammar:
