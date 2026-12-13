@@ -411,16 +411,21 @@ class TestIssueReproduction:
         assert rig.show(PR_BRANCH) == ["2026-10-01", "2026-10-08", "2026-10-15"]
         assert len([c for c in rig.calls() if c.startswith("pr create")]) == 1
 
-    def test_with_the_knob_absent_the_rendered_workflow_is_byte_identical_to_todays(
+    def test_this_repos_workflow_is_its_own_render_and_absent_reads_as_direct(
         self, tmp_path: Path
     ):
-        """This repo's committed workflow is today's render, and this repo has
-        no knob. A fixture with the same origin name draws the same cron, and
-        carries the committed file as installed so the checkout pin it keeps
-        is the committed one. Absent and an explicit `direct` both give it
-        back byte for byte."""
+        """This repo's committed workflow is the render its own committed knob
+        gives: `pr` since #757, when `main` began to require PRs. A fixture
+        with the same origin name draws the same cron, and carries the
+        committed file as installed so the checkout pin it keeps is the
+        committed one. Absent, `direct` and a commented `direct` give one
+        render among them, byte for byte: absence reads as `direct`. That
+        render plus insertions is the `pr` one, which
+        test_pr_is_the_direct_render_plus_insertions_only holds."""
         todays = THIS_REPOS_WORKFLOW.read_text()
-        knobs = (None, "direct\n", "# reviewed directly\n\n  direct  \n")
+        this_knob = (REPO_ROOT / ".skills" / "merge_mode").read_text()
+        knobs = (this_knob, None, "direct\n", "# reviewed directly\n\n  direct  \n")
+        renders = []
         for i, knob in enumerate(knobs):
             repo = _init(
                 tmp_path / f"r{i}",
@@ -432,7 +437,9 @@ class TestIssueReproduction:
             _knob(repo, knob)
             r = _install(repo, "--print")
             assert r.returncode == 0, r.stderr
-            assert r.stdout == todays, f"knob {knob!r} changed the direct render"
+            renders.append(r.stdout)
+        assert renders[0] == todays, "the committed workflow is not this repo's render"
+        assert renders[1] == renders[2] == renders[3], "absent did not read as `direct`"
 
 
 # --- the inline readers hold merge-mode.sh's grammar -----------------------
