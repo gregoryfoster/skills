@@ -21,6 +21,8 @@ Coverage:
   stay clean
 - one with local changes is left, said, and the doctor is not rolled back
 - a pointer the clone has not fetched is said; the doctor is not rolled back
+- a half-healed submodule (#176) is left to the init path, and no move is
+  claimed that git did not make (CR 4149)
 - --check-only says what it would move and moves nothing
 - a tree ahead of its pointer is left there and still installed from
 - install-doctor.sh exits 3 on a lagging tree, naming the repair
@@ -205,6 +207,20 @@ class TestTheDoctorHealsTheLag:
         assert result.returncode == 0, result.stderr
         assert "has not fetched" in result.stderr
         assert _checked_out(lagging.path) == lagging.a
+        assert lagging.doctor.read_text() == lagging.new, result.stderr
+
+    def test_a_half_healed_submodule_is_left_to_the_init_path(self, lagging):
+        """#176's state: content and gitfile on disk, nothing in .git/config.
+        `git submodule update` without --init skips it and exits 0, so a heal
+        that trusted the exit code claimed a move that never happened (CR
+        4149). The init path brings it to its pointer instead."""
+        _git(lagging.path, "config", "--remove-section", f"submodule.{SUB}")
+
+        result = _run(lagging.path, "bash", ".skills/doctor.sh")
+
+        assert result.returncode == 0, result.stderr
+        assert "moved" not in result.stderr, result.stderr
+        assert _checked_out(lagging.path) == lagging.b, result.stderr
         assert lagging.doctor.read_text() == lagging.new, result.stderr
 
     def test_check_only_says_what_it_would_move(self, lagging):

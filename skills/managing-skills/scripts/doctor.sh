@@ -347,21 +347,38 @@ sync_self() {
 # runs in every preflight), and the submodule must have no local changes.
 # Anything else is said and left alone: a tree AHEAD of its pointer is an
 # unstaged bump (the direct-mode refresh mid-run, or the operator's own), and
-# moving it back would undo it. An uninitialized submodule is the init path's,
-# below. `--checkout`, because a configured submodule.<name>.update of merge
-# or rebase would otherwise apply. Under --check-only, said, not done.
+# moving it back would undo it. `--checkout`, because a configured
+# submodule.<name>.update of merge or rebase would otherwise apply. Under
+# --check-only, said, not done.
+#
+# An uninitialized submodule is the init path's, below, and is skipped by its
+# registration, not by its files: in the half-healed state #176 found, the
+# content and its gitfile are on disk with no submodule.<name>.url in
+# .git/config, and `git submodule update` without --init prints "not
+# initialized", moves nothing and exits 0 (measured, git 2.54). For the same
+# reason the move is claimed only once HEAD reads as the recorded commit.
 #
 # Above call site 1, so the sync that follows reads the moved tree, and on the
 # fast path too: a lag dangles nothing, so nothing else here would see it.
 heal_lag() {
   [ -d skills-vendor ] || return 0
-  local mode rec stage p top cur dirty out
+  local mode rec stage p top cur dirty out name key value now
   local -a sub
   while read -r mode rec stage p; do
     if [ "$mode" != "160000" ] || [ "$stage" != "0" ]; then
       continue
     fi
     [ -d "$p" ] || continue
+    name=""
+    while read -r key value; do
+      if [ "$value" = "$p" ]; then
+        key="${key#submodule.}"
+        name="${key%.path}"
+        break
+      fi
+    done < <(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null || true)
+    [ -n "$name" ] || continue
+    git config --get "submodule.$name.url" >/dev/null 2>&1 || continue
     # The submodule is asked without an inherited GIT_DIR and its kin: a git
     # hook exports them, and each beats -C (CR 1895).
     sub=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR -u GIT_INDEX_FILE git -C "$p")
@@ -389,7 +406,9 @@ heal_lag() {
       echo "doctor: $p is checked out at ${cur:0:7}, behind the ${rec:0:7} the index records, and has local changes — left as it is. To sync it: git submodule update --checkout -- $p" >&2
       continue
     fi
-    if out="$(git submodule update --checkout --no-fetch -- "$p" 2>&1)"; then
+    out="$(git submodule update --checkout --no-fetch -- "$p" 2>&1)" || true
+    now="$("${sub[@]}" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)" || now=""
+    if [ "$now" = "$rec" ]; then
       echo "doctor: moved $p from ${cur:0:7} to ${rec:0:7}, the pointer the index records — a pull does not move submodules (#761)" >&2
     else
       echo "doctor: could not move $p from ${cur:0:7} to the ${rec:0:7} the index records:" >&2
