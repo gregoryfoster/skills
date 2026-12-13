@@ -1182,10 +1182,11 @@ _reconcile_pr() {
 DOCTOR_INSTALL_FAILED=0
 DOCTOR_FAILED_AFTER=""
 # Exit 3 is the installer declining a tree checked out behind the pointer the
-# index records (#761): a merged pr-mode bump, pulled, which git pull does not
-# check out. Not a failure, and no other vendor is tried, since that would
-# install a different vendor's doctor. Its doctor is left as the pull wrote
-# it; the doctor's own heal, or this run's restore, moves the tree.
+# index records (#761): a merged bump, pulled, which git pull does not check
+# out. Not a failure, and no other vendor is tried, since that would install a
+# different vendor's doctor. .skills/doctor.sh stays as the pull wrote it until
+# the tree reaches its pointer: through the doctor's own heal at any run, or
+# this hook's refresh — a pr run's restore, or a direct run's update.
 _install_doctor() {
   local installer tried=0 restoring="${1:-}" rc
   for installer in skills-vendor/*/skills/managing-skills/scripts/install-doctor.sh; do
