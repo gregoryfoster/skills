@@ -253,6 +253,31 @@ class TestTheSessionFails:
         assert Path(saved).read_text() == CALLER
         Path(saved).unlink()
 
+    def test_a_status_that_already_failed_is_kept(self, tmp_path):
+        """CR 4156: only a pass becomes 1; a run that stopped keeps its code."""
+        result, _ = _inner(
+            tmp_path,
+            """\
+            import os
+            from pathlib import Path
+
+            import pytest
+
+
+            def test_writes_then_stops():
+                real = Path(os.environ["SKILLS_TESTS_REAL_HOME"], ".gitconfig")
+                real.write_text("[user]\\n\\tname = t\\n")
+                pytest.exit("stopping", returncode=4)
+            """,
+        )
+        out = result.stdout + result.stderr
+        assert result.returncode == 4, out
+        assert "GLOBAL GIT CONFIG CHANGED" in out
+        saved = next(
+            line.rsplit(" ", 1)[1] for line in out.splitlines() if "is saved at" in line
+        )
+        Path(saved).unlink()
+
     def test_a_global_config_write_from_a_test_passes_and_changes_nothing(
         self, tmp_path
     ):

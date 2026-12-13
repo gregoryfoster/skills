@@ -20,11 +20,14 @@ def pytest_configure(config):
 def pytest_sessionfinish(session, exitstatus):
     """A session that changed the real global git config fails, whatever its
     tests said (#759). Only the session that isolated checks: xdist workers
-    and nested runs inherit the mirror and leave it to their parent."""
+    and nested runs inherit the mirror and leave it to their parent. A
+    status that already failed is kept (CR 4156): 2-5 say more than 1 does,
+    and structural-tests.sh passes 5, nothing collected, through as its own."""
     _CHANGED[:] = unsigned_git.changes(_ISOLATION)
     if not _CHANGED:
         return
-    session.exitstatus = pytest.ExitCode.TESTS_FAILED
+    if session.exitstatus == pytest.ExitCode.OK:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
     if session.config.pluginmanager.get_plugin("terminalreporter") is None:
         print("\n".join(_report()), file=sys.stderr)
 
