@@ -1761,6 +1761,65 @@ def test_each_invariant_fails_when_broken(acme, name):
     assert test in result.stdout, result.stdout
 
 
+def _notify_unit(acme: Path, *exec_lines: str) -> None:
+    lines = "".join(f"{line}\n" for line in exec_lines)
+    (acme / "deploy" / "acme-notify@.service").write_text(
+        "[Unit]\nDescription=acme failure notice for %i\n\n[Service]\n"
+        f"Type=oneshot\nWorkingDirectory=/srv/acme/live\n{lines}"
+    )
+
+
+def _count(acme: Path, *paths: str) -> None:
+    pyproject = acme / "pyproject.toml"
+    listed = "".join(f', "{p}"' for p in paths)
+    pyproject.write_text(
+        pyproject.read_text().replace(
+            '"scripts/deploy_drift.py"', f'"scripts/deploy_drift.py"{listed}'
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "exec_start",
+    [
+        "ExecStart=/bin/bash /srv/acme/live/scripts/notify.sh %i",
+        "ExecStart=/usr/bin/bash /srv/acme/live/scripts/notify.sh %i",
+        "ExecStart=/bin/sh -eu scripts/notify.sh %i",
+        "ExecStart=/bin/dash -o errexit -- scripts/notify.sh",
+        "ExecStart=-/bin/sh /srv/acme/dev/scripts/notify.sh",
+    ],
+)
+def test_a_script_a_unit_runs_through_a_shell_counts(acme, exec_start):
+    """#750: argv[0] is the shell, so its script is the first word past its
+    options, from either target or relative to the release."""
+    _notify_unit(
+        acme, "ExecStartPre=/bin/bash /srv/acme/live/scripts/check.sh", exec_start
+    )
+    for listed, missing in (((), "check.sh"), (("scripts/check.sh",), "notify.sh")):
+        _count(acme, *listed)
+        result = run_tests(acme)
+        assert result.returncode == 1, f"{missing} is not counted: " + result.stdout
+        assert "test_every_path_a_unit_runs_from_the_release_counts" in result.stdout
+        assert f"scripts/{missing}" in result.stdout
+    _count(acme, "scripts/notify.sh")
+    result = run_tests(acme)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_a_shell_that_runs_no_release_script_counts_nothing(acme):
+    """A -c string, in an option cluster too (replicator's `bash -ec`), runs no
+    file, and a script outside the release never changes with it."""
+    _notify_unit(
+        acme,
+        "ExecStartPre=+/bin/bash -c 'mkdir -p /run/acme && chown acme /run/acme'",
+        "ExecStartPre=+/bin/bash -ec 'rm -f /run/acme/build-id; echo $(cat REVISION)'",
+        "ExecStartPre=/bin/sh -o errexit -c 'true' scripts/not-a-script.sh",
+        "ExecStart=/bin/bash /usr/local/sbin/acme-notify.sh %i",
+    )
+    result = run_tests(acme)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_a_repo_off_the_core_needs_no_hooks_file(acme):
     """Four of the five adopters-to-be run their own deploy: the units' project
     comes from the drift unit's name, and nothing is compared with a hooks file."""
