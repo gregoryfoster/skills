@@ -117,6 +117,9 @@ class TestTheGitattributesNote:
             r"\(gregoryfoster/skills#237\).*\n.*\n\.skills/context-token-counts", text
         ), text
         assert "#745" in r.stdout, "the rewrite was not reported"
+        # The rewrite is the change to commit, so nothing calls the file
+        # unchanged in the same breath (skills CR 4268).
+        assert "unchanged: .gitattributes" not in r.stdout, r.stdout
 
     def test_a_second_reinstall_changes_nothing(self, tmp_path):
         repo = _base_installed(tmp_path)

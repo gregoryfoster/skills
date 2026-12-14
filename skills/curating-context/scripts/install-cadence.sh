@@ -1229,6 +1229,7 @@ migrate_notes() {
   ' "$ATTR_FILE" >"$ATTR_FILE.tmp" || rc=$?
   case "$rc" in
     0) mv -f "$ATTR_FILE.tmp" "$ATTR_FILE"
+       NOTES_MIGRATED=1
        echo "rewrote .gitattributes: the counts note now cites gregoryfoster/skills#237 (gregoryfoster/skills#745)" ;;
     3) rm -f "$ATTR_FILE.tmp" ;;
     *) rm -f "$ATTR_FILE.tmp"
@@ -1257,9 +1258,17 @@ ensure_attr() {
     strip_line "$ATTR_COUNTS_STALE"
     echo "removed superseded .gitattributes line: $ATTR_COUNTS_STALE (gregoryfoster/skills#237)"
   fi
+  NOTES_MIGRATED=""
   migrate_notes
   if has_all_attrs; then
-    echo "unchanged: .gitattributes already protects all three staged paths"
+    # Not "unchanged" after a rewrite: that is the one line an adopter has to
+    # commit, and an agent skimming for `unchanged:` would skip it (skills CR
+    # 4268).
+    if [ -n "$NOTES_MIGRATED" ]; then
+      echo "attributes already present: .gitattributes protects all three staged paths; commit its rewritten note"
+    else
+      echo "unchanged: .gitattributes already protects all three staged paths"
+    fi
     return 0
   fi
   # Append rather than overwrite: the file routinely carries linguist and
