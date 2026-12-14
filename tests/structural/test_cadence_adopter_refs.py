@@ -187,12 +187,15 @@ def test_no_line_the_installer_prints_cites_a_bare_ref():
     """The installer's output, `--help` included, is read in the adopter's
     checkout. A shell comment is this repo's own reading, and the rendered
     workflow is test_cadence_rendered_refs.py's; every other line of the
-    script can reach the adopter's terminal."""
+    script can reach the adopter's terminal. An `*_OLD=` assignment is the
+    text an old install wrote, kept to be matched and rewritten, never
+    printed."""
     lines = INSTALL_CADENCE.read_text().splitlines()
     bad = [
         f"{i}: {ln.strip()}"
         for i, ln in enumerate(lines, 1)
         if not ln.lstrip().startswith("#")
+        and not re.match(r"[A-Z0-9_]+_OLD=", ln.lstrip())
         and (BARE_REF.search(ln) or BARE_CR.search(ln))
     ]
     assert not bad, (

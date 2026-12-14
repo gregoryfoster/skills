@@ -75,7 +75,7 @@ ATTR_COUNTS = f"{COUNTS} merge=context-counts"
 # The real artifact's header shape, so the driver is exercised against rows
 # that sit under comments the way they always do in the tree.
 HEADER = (
-    "# <bytes> <tokens> <path> — per-file token calibration (#145)\n"
+    "# <bytes> <tokens> <path> — per-file token calibration (gregoryfoster/skills#145)\n"
     "# Written by measure-context.sh --exact; regenerate rather than hand-edit.\n"
 )
 
