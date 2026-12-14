@@ -2016,22 +2016,75 @@ in_recurring_window() {  # <epoch>: returns 0 when inside one
 }
 
 # The weekday or #N window open at an instant (#625): OW_OPEN and OW_CLOSE,
-# the epochs it opened and closes, or empty outside every one. Of two open
-# at once, the one that opened first: no run since then is one window owed.
-open_window() {  # <epoch>
-  local r d os
-  OW_OPEN="" OW_CLOSE=""
+# the epochs it opened and closes, or empty outside every one. OW_DUE is 1
+# when a run is due in it: it opens past window_lo's bound, as a closed one
+# must to count toward cadence:overdue, so a run inside a period's floor
+# leaves the windows after it not due (CR 4217). Of several open at once,
+# the first a run is due in, else the first: no run since then is one
+# window owed.
+open_window() {  # <epoch> <last real run, or empty> <last quiet reading, or empty>
+  local r d os due_os="" due_oe="" any_os="" any_oe=""
+  OW_OPEN="" OW_CLOSE="" OW_DUE=0
   for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
     window_fields "$r"
     [ -z "$WF_DATE" ] || continue
+    window_lo "$2" "$3"
     for d in $(($1 / 86400)) $(($1 / 86400 - 1)); do
       [ $(((d + 3) % 7)) -eq "$WF_WD" ] || continue
       os=$((d * 86400 + WF_WS))
       if [ "$1" -lt "$os" ] || [ "$1" -ge $((os + WF_LEN)) ]; then continue; fi
       in_window_week "$d" || continue
-      if [ -z "$OW_OPEN" ] || [ "$os" -lt "$OW_OPEN" ]; then OW_OPEN=$os OW_CLOSE=$((os + WF_LEN)); fi
+      if [ -z "$any_os" ] || [ "$os" -lt "$any_os" ]; then any_os=$os any_oe=$((os + WF_LEN)); fi
+      if [ -z "$WF_LO" ] || [ "$os" -gt "$WF_LO" ]; then
+        if [ -z "$due_os" ] || [ "$os" -lt "$due_os" ]; then due_os=$os due_oe=$((os + WF_LEN)); fi
+      fi
     done
   done
+  if [ -n "$due_os" ]; then
+    OW_OPEN=$due_os OW_CLOSE=$due_oe OW_DUE=1
+  else
+    OW_OPEN=$any_os OW_CLOSE=$any_oe
+  fi
+}
+
+# The newest weekday or #N window that has closed by an instant (CR 4216):
+# LC_OPEN, the epoch it opened, or empty. The patch-due check keys what a
+# reading settled on it, so each window that closes is read once, a no-run
+# host's included. A #5 window can skip months, so it looks back 26 weeks.
+last_closed_window() {  # <epoch>
+  local r d n
+  LC_OPEN=""
+  for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
+    window_fields "$r"
+    [ -z "$WF_DATE" ] || continue
+    d=$(($1 / 86400))
+    d=$((d - ((d + 3) % 7 - WF_WD + 7) % 7))
+    n=0
+    while [ "$n" -lt 27 ]; do
+      n=$((n + 1))
+      if [ $((d * 86400 + WF_WS + WF_LEN)) -le "$1" ] && in_window_week "$d"; then
+        if [ -z "$LC_OPEN" ] || [ $((d * 86400 + WF_WS)) -gt "$LC_OPEN" ]; then LC_OPEN=$((d * 86400 + WF_WS)); fi
+        break
+      fi
+      d=$((d - 7))
+    done
+  done
+}
+
+# A window's period floor and the bound it must open past to count: WF_FLOOR
+# and WF_LO, from the window_fields just read. It counts once it opens a
+# floor past the last run, and past the last quiet reading, which shows
+# nothing was owed until then but is no run: daily, it would push every
+# miss a period out (CR 4014). WF_LO is empty with neither on record.
+window_lo() {  # <last real run, or empty> <last quiet reading, or empty>
+  WF_FLOOR=$CADENCE_WEEK_S
+  if [ "$KNOB_CADENCE" = monthly ]; then
+    WF_FLOOR=$CADENCE_MONTH_S
+    [ -z "$WF_WEEK" ] || WF_FLOOR=$CADENCE_MONTH_WEEK_S
+  fi
+  WF_LO=""
+  [ -z "$1" ] || WF_LO=$(($1 + WF_FLOOR))
+  if [ -n "$2" ] && { [ -z "$WF_LO" ] || [ "$2" -gt "$WF_LO" ]; }; then WF_LO=$2; fi
 }
 
 # A scheduled host's weekday and #N windows that closed since its last run.
@@ -2046,9 +2099,9 @@ R_CADENCE=""
 # What --cadence-facts writes (#625), set by read_cadence: the JSON's values
 # as text, empty for null, and what only the facts carry.
 CF_LAST="" CF_FROM="" CF_PERIODS="" CF_MISSED="" CF_FIRST="" CF_OPENED="" CF_CLOSES=""
-CF_WINDOWS="" CF_DUE=0 CF_WHY="" CF_NOT_READ=0
+CF_WINDOWS="" CF_DUE=0 CF_WHY="" CF_NOT_READ=0 CF_LAST_CLOSED=""
 read_cadence() {
-  local t e last="" from="" m="" r d os oe missed="" first="" why="" recurring=0 iso floor
+  local t e last="" from="" m="" r d os oe missed="" first="" why="" recurring=0 iso
   local nr0=$NOT_READ_N
   local real="" quiet="" lo
   local periods="" prev pfloor unit wl="" b1="" b2="" by1="" by2=""
@@ -2105,17 +2158,8 @@ read_cadence() {
     for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
       window_fields "$r"
       [ -z "$WF_DATE" ] || continue
-      floor=$CADENCE_WEEK_S
-      if [ "$KNOB_CADENCE" = monthly ]; then
-        floor=$CADENCE_MONTH_S
-        [ -z "$WF_WEEK" ] || floor=$CADENCE_MONTH_WEEK_S
-      fi
-      # A window counts once it opens a floor past the last run, and past
-      # the last quiet reading, which shows nothing was owed until then but
-      # is no run: daily, it would push every miss a period out (CR 4014).
-      lo=""
-      [ -z "$real" ] || lo=$((real + floor))
-      if [ -n "$quiet" ] && { [ -z "$lo" ] || [ "$quiet" -gt "$lo" ]; }; then lo=$quiet; fi
+      window_lo "$real" "$quiet"
+      lo=$WF_LO
       # The first such weekday on or after that day: 1970-01-01 was a
       # Thursday, so (day + 3) % 7 is 0 on a Monday.
       d=$((lo / 86400))
@@ -2154,16 +2198,19 @@ read_cadence() {
   jaddsn R_CADENCE unchecked_why "$why"
   # The window open now (#625): a scheduled host's weekday or #N line, so the
   # patch-due check can say a run is due while it's open.
-  OW_OPEN="" OW_CLOSE=""
-  if [ "$KNOB_POSTURE" = scheduled ] && [ "$recurring" -eq 1 ]; then open_window "$P_NOW"; fi
+  OW_OPEN="" OW_CLOSE="" OW_DUE=0 LC_OPEN=""
+  if [ "$KNOB_POSTURE" = scheduled ] && [ "$recurring" -eq 1 ]; then
+    open_window "$P_NOW" "$real" "$quiet"
+    last_closed_window "$P_NOW"
+  fi
   iso_utc iso "$OW_OPEN"
   jaddsn R_CADENCE window_opened "$iso"
   CF_OPENED=$iso
   iso_utc iso "$OW_CLOSE"
   jaddsn R_CADENCE window_closes "$iso"
   CF_CLOSES=$iso
-  CF_DUE=0
-  if [ -n "$OW_OPEN" ] && { [ -z "$last" ] || [ "$last" -lt "$OW_OPEN" ]; }; then CF_DUE=1; fi
+  CF_DUE=$OW_DUE
+  iso_utc CF_LAST_CLOSED "$LC_OPEN"
   iso_utc CF_LAST "$last"
   iso_utc CF_FIRST "$first"
   CF_FROM=$from CF_PERIODS=$periods CF_MISSED=$missed CF_WHY=$why CF_WINDOWS=""
@@ -6877,7 +6924,8 @@ if [ -n "$facts" ]; then
 fi
 
 # The cadence reading as lines (#625): every value the patch-due check
-# reads, null as empty, in the order the JSON's cadence has them.
+# reads, null as empty, in the order the JSON's cadence has them, then
+# what only the facts carry (last_closed, due and the findings').
 if [ -n "$cfacts" ]; then
   _cf=""
   fact_line _cf version 1
@@ -6891,6 +6939,7 @@ if [ -n "$cfacts" ]; then
   fact_line _cf window_opened "$CF_OPENED"
   fact_line _cf window_closes "$CF_CLOSES"
   fact_line _cf windows "$CF_WINDOWS"
+  fact_line _cf last_closed "$CF_LAST_CLOSED"
   fact_line _cf due "$CF_DUE"
   fact_line _cf overdue "$CF_OVERDUE"
   fact_line _cf excepted "$CF_EXCEPTED"

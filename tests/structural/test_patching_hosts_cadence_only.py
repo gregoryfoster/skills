@@ -111,6 +111,12 @@ def _clock(path) -> ClockHost:
     return ClockHost(path)
 
 
+def _now(h: ClockHost, iso: str) -> ClockHost:
+    """H's clock moved to ISO: at() adds a case, and the first one wins."""
+    h.cases["date"] = [c for c in h.cases["date"] if c[0] != "+%s"]
+    return h.at(iso)
+
+
 def _host(tmp_path, case: str) -> ClockHost:
     knob, disk, now = CASES[case]
     h = _clock(tmp_path).knob(knob)
@@ -297,6 +303,61 @@ def test_a_run_since_the_window_opened_isnt_due(tmp_path):
     h = ClockHost(tmp_path).knob(BROKER).ran("20261207T231500Z")
     f = _cfacts(h.at("2026-12-08T02:00"), "--cadence-only")
     assert (f["due"], f["overdue"]) == ("0", "0")
+
+
+def test_a_window_within_the_period_floor_isnt_due(tmp_path):
+    # CR 4217: a window counts toward due as a closed one counts toward
+    # cadence:overdue, a period's floor past the last run. Monthly with a
+    # plain weekday window: a run on 12-01 isn't due again until a window
+    # opens 31 days on.
+    knob = "posture scheduled\ncadence monthly\nwindow Mon 23:00-05:00\n"
+    h = _clock(tmp_path / "m").knob(knob).ran("20261201T214435Z")
+    for iso in ("2026-12-08T02:00", "2026-12-15T02:00"):
+        f = _cfacts(_now(h, iso), "--cadence-only")
+        assert f["due"] == "0", iso
+        assert f["window_opened"] != "", iso
+    f = _cfacts(_now(h, "2027-01-05T02:00"), "--cadence-only")
+    assert f["due"] == "1"
+    assert f["window_opened"] == "2027-01-04T23:00:00Z"
+
+
+def test_a_second_window_in_the_week_of_a_run_isnt_due(tmp_path):
+    knob = BROKER.replace(
+        "window Mon 23:00-05:00\n",
+        "window Mon 23:00-05:00\nwindow Wed 23:00-05:00\n",
+    )
+    h = _clock(tmp_path / "w").knob(knob).ran("20261207T233000Z")
+    f = _cfacts(_now(h, "2026-12-10T01:00"), "--cadence-only")
+    assert (f["due"], f["window_opened"]) == ("0", "2026-12-09T23:00:00Z")
+    f = _cfacts(_now(h, "2026-12-15T01:00"), "--cadence-only")
+    assert (f["due"], f["window_opened"]) == ("1", "2026-12-14T23:00:00Z")
+
+
+def test_the_last_window_closed_is_a_fact(tmp_path):
+    # CR 4216: what the patch-due check keys a settled reading on, so a
+    # no-run host, whose windows_missed is empty, is read again each window.
+    h = _clock(tmp_path / "c").knob(BROKER)
+    for iso, want in (
+        ("2026-12-08T02:00", "2026-11-30T23:00:00Z"),
+        ("2026-12-08T05:00", "2026-12-07T23:00:00Z"),
+        ("2026-12-14T12:00", "2026-12-07T23:00:00Z"),
+        ("2026-12-15T05:01", "2026-12-14T23:00:00Z"),
+    ):
+        assert _cfacts(_now(h, iso), "--cadence-only")["last_closed"] == want, iso
+
+
+def test_a_week_of_the_month_window_closed_months_back_is_found(tmp_path):
+    knob = "posture scheduled\ncadence monthly\nwindow Sun#5 08:00-12:00\n"
+    h = _clock(tmp_path / "n").knob(knob)
+    # Sun#5 2026-11-29; none in December, so it's still the last on 12-30.
+    f = _cfacts(_now(h, "2026-12-30T12:00"), "--cadence-only")
+    assert f["last_closed"] == "2026-11-29T08:00:00Z"
+
+
+def test_no_window_to_close_leaves_last_closed_empty(tmp_path):
+    for case in ("dated-only", "automatic"):
+        f = _cfacts(_host(tmp_path / case, case), "--cadence-only")
+        assert f["last_closed"] == "", case
 
 
 def test_automatic_says_why_it_isnt_checked(tmp_path):

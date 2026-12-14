@@ -157,8 +157,9 @@ first_err() {  # <file>
 }
 
 # The settled record (#625): one line, tab-separated, of the window's key
-# (last run, windows missed, the first), what its reading said (quiet or
-# owed), when, and why. Written through a checked temp file, under the
+# (last run, windows missed, the first, and the last window closed, which
+# alone changes for a host with no run on record, CR 4216), what its
+# reading said (quiet or owed), when, and why. Written through a checked temp file, under the
 # unit's StateDirectory=; a write that fails is said, and costs only a
 # second reading next hour.
 STATE_DIR=$root/var/lib/patching-hosts-due
@@ -192,7 +193,7 @@ if [ -n "$root" ]; then pargs+=(--root "$root"); fi
 # anything was owed, once per window.
 settle() {
   local skey s0="" v0="" t0="" w0="" stamp frc=0 q unread why miss=missed iso
-  skey="$LAST $C_MISSED ${C_FIRST:-none}"
+  skey="$LAST $C_MISSED ${C_FIRST:-none} ${C_CLOSED:-none}"
   [ "$C_NO_RUN" != 1 ] || miss=no-run
   if [ -r "$STATE_DIR/settled" ]; then
     IFS=$'\t' read -r s0 v0 t0 w0 <"$STATE_DIR/settled" || true
@@ -270,6 +271,7 @@ else
     rp_fact C_OPENED window_opened
     rp_fact C_CLOSES window_closes
     rp_fact C_WINDOWS windows
+    rp_fact C_CLOSED last_closed
     rp_fact C_DUE due
     rp_fact C_OVERDUE overdue
     rp_fact C_EXCEPTED excepted
@@ -288,7 +290,7 @@ else
     elif [ -n "$C_WHY" ]; then
       verdict knob "The knob doesn't say when a run is due: $C_WHY. Add a weekday or #N window line (knob.md), or remove the patch-due line."
     elif [ "$C_DUE" = 1 ]; then
-      verdict due "The window that opened $C_OPENED is open until $C_CLOSES, and no run has started since it opened (the last: $LAST)."
+      verdict due "The window that opened $C_OPENED is open until $C_CLOSES, and a run is due in it: the last, $LAST, is more than a $C_CADENCE period before it."
     else
       verdict ok "Within its $C_CADENCE cadence: the last run $LAST ($C_FROM)."
     fi

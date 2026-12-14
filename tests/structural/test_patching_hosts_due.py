@@ -231,6 +231,17 @@ def test_an_excepted_freeze_is_ok_and_named(tmp_path):
     assert h.refreshes() == 0
 
 
+def test_a_window_within_the_period_floor_isnt_due(tmp_path):
+    # CR 4217: monthly with a plain weekday window, a run on 12-01: the
+    # windows of 12-07 and 12-14 are open, and no run is due in either.
+    knob = BROKER.replace("cadence weekly", "cadence monthly")
+    h = _quiet_host(DueHost(tmp_path, knob)).ran("20261201T214435Z")
+    for iso in ("2026-12-08T02:00", "2026-12-15T02:00"):
+        b = h.checkin(iso)
+        assert (b["status"], _kind(b)) == ("ok", "ok"), iso
+    assert _kind(h.checkin("2027-01-05T02:00")) == "due"
+
+
 # --- what can't be read --------------------------------------------------------
 
 
@@ -282,6 +293,28 @@ def test_no_run_on_record_with_something_owed_alerts_no_run(tmp_path):
         "no-run",
         {"fault": "no-run"},
     )
+
+
+def test_a_no_run_miss_is_read_again_when_the_next_window_closes(tmp_path):
+    # CR 4216: with no run, windows_missed is empty, and a key of the last
+    # run and the count alone never changed: the miss was quoted for good.
+    h = _sim(_quiet_host(DueHost(tmp_path)), SIM_SEC)
+    assert _kind(h.checkin("2026-12-08T05:01")) == "no-run"
+    assert _kind(h.checkin("2026-12-08T06:01")) == "no-run"
+    assert h.refreshes() == 1
+    assert _kind(h.checkin("2026-12-15T05:01")) == "no-run"
+    assert h.refreshes() == 2
+
+
+def test_a_quiet_no_run_record_doesnt_outlast_its_window(tmp_path):
+    h = _quiet_host(DueHost(tmp_path))
+    assert _kind(h.checkin("2026-12-08T05:01")) == "ok"
+    # The marker is gone, and something is owed now.
+    (h.root / QUIET).unlink()
+    _sim(h, SIM_SEC)
+    b = h.checkin("2026-12-15T05:01")
+    assert (b["status"], _kind(b)) == ("alert", "no-run")
+    assert h.refreshes() == 2
 
 
 # --- the knob ------------------------------------------------------------------
