@@ -31,7 +31,8 @@ A set or a one-off ship brings its branch up to a fresh `origin/main`,
 gates it, pushes the branch and opens the PR with `gh pr create`. If `main`
 moves before the merge, bring it up again: only a head that contains `main`
 gives a merge commit with the tree that was gated. The operator's go is the
-merge, a merge commit that keeps each CR fix its own revertable commit:
+merge, and the ruleset allows only a merge commit, which keeps each CR fix
+its own revertable commit (squash and rebase are refused):
 
 ```bash
 gh pr merge <N> --merge --match-head-commit <sha> \
@@ -40,6 +41,13 @@ gh pr merge <N> --merge --match-head-commit <sha> \
 
 `--match-head-commit` makes GitHub refuse the merge if the head moved after
 the gate.
+
+The weekly `context-cadence` run opens one standing PR from
+`context/weekly-measurement`, and later runs add their rows to it. It
+carries only the measurement files, so no gate runs on it. Until someone
+merges it, `main`'s ledger stops at the last merged row. Merge it with
+`gh pr merge <N> --merge` when convenient: later rows wait on the PR and are
+not lost.
 
 ## The map
 

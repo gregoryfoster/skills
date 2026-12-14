@@ -423,7 +423,9 @@ class TestIssueReproduction:
         render plus insertions is the `pr` one, which
         test_pr_is_the_direct_render_plus_insertions_only holds."""
         todays = THIS_REPOS_WORKFLOW.read_text()
-        this_knob = (REPO_ROOT / ".skills" / "merge_mode").read_text()
+        # Absent is a valid knob (`direct`), which `_knob` takes as None.
+        knob_path = REPO_ROOT / ".skills" / "merge_mode"
+        this_knob = knob_path.read_text() if knob_path.is_file() else None
         knobs = (this_knob, None, "direct\n", "# reviewed directly\n\n  direct  \n")
         renders = []
         for i, knob in enumerate(knobs):

@@ -18,8 +18,9 @@
 # origin/main:
 #   git fetch origin "$(gh pr view <N> --json headRefName -q .headRefName)"
 #   git merge --ff-only FETCH_HEAD    # refused? comment `@dependabot rebase` and
-#                                     # re-run both until it merges: a head
-#                                     # that moved can still be behind (#689)
+#                                     # re-run both until the fast-forward
+#                                     # succeeds: a head that moved can
+#                                     # still be behind (#689)
 #   bash scripts/pre-ship.sh &&
 #     gh pr merge <N> --merge --match-head-commit "$(git rev-parse HEAD)"
 # Both workflows run only on schedule/workflow_dispatch, so no PR exercised the
