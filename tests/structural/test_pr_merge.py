@@ -91,8 +91,15 @@ case "$1 ${2:-}" in
         for a in "$@"; do case $a in n=*) n=${a#n=} ;; esac; done
         answer "issue-$n" ;;
       */rules/branches/*) answer rules ;;
-      */check-runs*) answer checks ;;
-      */status*) answer status ;;
+      */branches/*) answer branch ;;
+      */check-runs* | */status*)
+        # Per SHA when the test scripted that SHA (`checks-<sha>`), else one
+        # answer for every SHA.
+        key=checks
+        case $2 in */status*) key=status ;; esac
+        s=${2#*/commits/}
+        s=${s%%/*}
+        if compgen -G "$d/$key-$s*.json" >/dev/null; then answer "$key-$s"; else answer "$key"; fi ;;
       */rulesets/*) id=${2##*/rulesets/}; answer "ruleset-${id%%\?*}" ;;
       *) echo "fake gh: unexpected api $2" >&2; exit 97 ;;
     esac ;;
@@ -233,11 +240,17 @@ class World:
             },
         )
 
-    def checks(self, runs, n: int | None = None) -> None:
-        self.answer("checks", {"total_count": len(runs), "check_runs": runs}, n)
+    def checks(self, runs, n: int | None = None, sha: str = "") -> None:
+        key = f"checks-{sha}" if sha else "checks"
+        self.answer(key, {"total_count": len(runs), "check_runs": runs}, n)
 
-    def statuses(self, statuses, n: int | None = None) -> None:
-        self.answer("status", {"state": "x", "statuses": statuses}, n)
+    def statuses(self, statuses, n: int | None = None, sha: str = "") -> None:
+        key = f"status-{sha}" if sha else "status"
+        self.answer(key, {"state": "x", "statuses": statuses}, n)
+
+    def tip(self, sha: str, n: int | None = None) -> None:
+        """The default branch's tip, as `gh api .../branches/<b>` answers."""
+        self.answer("branch", {"name": "main", "commit": {"sha": sha}}, n)
 
     def fail(self, key: str, message: str) -> None:
         (self.dir / f"{key}.fail").write_text(message + "\n")

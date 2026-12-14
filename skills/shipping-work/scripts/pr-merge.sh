@@ -48,6 +48,8 @@ Usage: bash "$0" mode
        bash "$0" merge <pr> <sha> [--timeout S] [--interval S] [--settle S]
                                   [--method merge|squash|rebase]
                                   [--allow-no-checks]
+       bash "$0" wait-main <sha> [--timeout S] [--interval S] [--settle S]
+                                 [--allow-no-checks]
        bash "$0" requires-pr [<branch>]
        bash "$0" check-body <file>
        bash "$0" check-pr <pr>
@@ -77,6 +79,17 @@ merge <pr> <sha>
   Stdout, tab-separated: one 'check' or 'status' line per check
   (kind, result, name, URL), then on a merge one line:
     merged <method> <merge-commit-sha> <deleteBranchOnMerge true|false>
+
+wait-main <sha>
+  After a merge, before the pull: waits, as merge does, until every check
+  run and commit status on <sha>, the merge commit, has ended green: the
+  default branch's push run. Once green it reads the default branch's tip,
+  and waits on that too if it moved. Prints each check line, then:
+    green <sha-proved>
+  The pull fast-forwards to exactly that SHA. Exits 1, 3 and 4 mean what
+  they mean for merge, except that the merge is done and nothing was pulled:
+  1 red, 3 no push-triggered check (on a yes, --allow-no-checks), 4 still
+  pending at --timeout (run wait-main again).
 
 requires-pr [<branch>]
   Prints 'required' when a ruleset on <branch> (default: the repository's
@@ -108,14 +121,18 @@ post-merge <pr>
 Exit codes:
   0  mode/requires-pr: the answer is printed. merge: the PR is merged (also
      when it was already merged, at <sha>). check-body/check-pr: every
-     close is declared. post-merge: done; its lines say each issue's state
-  1  merge: a check is red. Its lines say which; nothing was merged
+     close is declared. post-merge: done; its lines say each issue's state.
+     wait-main: the 'green' line's SHA is proved; pull exactly it
+  1  merge: a check is red. Its lines say which; nothing was merged.
+     wait-main: a check on the merge commit or the tip is red; nothing was
+     pulled
   2  No verdict: a bad argument, an unusable .skills/pr_merge, or git or gh
      failed (gh's own message is above)
   3  merge: no check or status at all on <sha> after --settle. Ask before
-     merging; on a yes, run again with --allow-no-checks
+     merging; on a yes, run again with --allow-no-checks. wait-main: the
+     same, on the merge commit; ask before pulling
   4  merge: checks still pending at --timeout. Nothing was merged; run
-     again to resume
+     again to resume. wait-main: nothing was pulled; run wait-main again
   5  merge: refused, for the reason printed. Nothing was merged.
      check-body/check-pr: a close the body doesn't declare, or a declared
      one GitHub doesn't link. post-merge: the PR hasn't merged
@@ -625,6 +642,86 @@ cmd_merge() {
   printf 'merged\t%s\t%s\t%s\n' "$method" "$PR_MERGE_SHA" "$AUTO_DELETE"
 }
 
+# After the merge (#766): where the main checkout is a unit's
+# `WorkingDirectory=`, the post-merge pull is production, and with strict
+# required checks off (or an attested PR's skipped `test`) the default
+# branch's push run on the merge commit is the first test of the tree that
+# lands. So the pull waits for it, with the merge's own green.
+cmd_wait_main() {
+  local timeout=1800 interval=20 settle=90 allow_none=0
+  [ "$#" -ge 1 ] || die "wait-main needs <sha>, the merge commit (see --help)"
+  SHA=$1
+  shift
+  case $SHA in *[!0-9a-f]* | '') die "<sha> must be a full commit SHA, not '$SHA'" ;; esac
+  [ "${#SHA}" -eq 40 ] || [ "${#SHA}" -eq 64 ] || die "<sha> must be a full commit SHA, not '$SHA'"
+  while [ "$#" -gt 0 ]; do
+    case $1 in
+      --timeout | --interval | --settle)
+        [ "$#" -ge 2 ] || die "$1 needs a value"
+        case $2 in '' | *[!0-9]*) die "$1 takes whole seconds, not '$2'" ;; esac
+        case $1 in
+          --timeout) timeout=$2 ;;
+          --interval) interval=$2 ;;
+          --settle) settle=$2 ;;
+        esac
+        shift 2
+        ;;
+      --allow-no-checks)
+        allow_none=1
+        shift
+        ;;
+      *) die "unknown argument: $1 (see --help)" ;;
+    esac
+  done
+
+  repo_facts
+  local start=$SECONDS since=$SECONDS greens=0 last_pending=-1 tip
+  while :; do
+    poll_checks
+    if [ "$N_RED" -gt 0 ]; then
+      printf '%s\n' "$CHECKS"
+      echo "pr-merge: $N_RED check(s) on $SHA, on $DEFAULT_BRANCH after the merge, are red. The merge is done and nothing was pulled: production stays where it was. A revert PR is the user's call" >&2
+      exit 1
+    fi
+    if [ "$N_TOTAL" -eq 0 ]; then
+      greens=0
+      if [ "$allow_none" -eq 0 ] && [ $((SECONDS - since)) -ge "$settle" ]; then
+        echo "pr-merge: no check run or commit status on $SHA after ${settle}s: no push-triggered workflow tested the merge, and nothing was pulled. Ask before pulling; on a yes, run wait-main again with --allow-no-checks" >&2
+        exit 3
+      fi
+    elif [ "$N_PENDING" -gt 0 ]; then
+      greens=0
+      if [ "$N_PENDING" -ne "$last_pending" ]; then
+        echo "pr-merge: waiting on $N_PENDING of $N_TOTAL check(s) on $SHA" >&2
+        last_pending=$N_PENDING
+      fi
+    else
+      greens=$((greens + 1))
+    fi
+    if { [ "$greens" -ge 2 ] && [ $((SECONDS - since)) -ge "$settle" ]; } ||
+      { [ "$N_TOTAL" -eq 0 ] && [ "$allow_none" -eq 1 ]; }; then
+      [ -z "$CHECKS" ] || printf '%s\n' "$CHECKS"
+      # The pull lands the tip, not the merge commit: a later merge whose
+      # run hasn't reported is waited on too, within the same timeout.
+      tip=$(gh api "repos/$REPO/branches/$DEFAULT_BRANCH" --jq .commit.sha) ||
+        die "gh api could not read $DEFAULT_BRANCH's tip, so what a pull would land is unknown"
+      if [ "$tip" = "$SHA" ]; then
+        printf 'green\t%s\n' "$SHA"
+        return 0
+      fi
+      echo "pr-merge: $DEFAULT_BRANCH moved from $SHA to $tip during the wait; waiting on $tip too" >&2
+      SHA=$tip since=$SECONDS greens=0 last_pending=-1
+      continue
+    fi
+    if [ $((SECONDS - start)) -ge "$timeout" ]; then
+      [ -z "$CHECKS" ] || printf '%s\n' "$CHECKS"
+      echo "pr-merge: still waiting after ${timeout}s ($N_PENDING of $N_TOTAL check(s) on $SHA pending). The merge is done and nothing was pulled. Run wait-main again to resume" >&2
+      exit 4
+    fi
+    sleep "$interval"
+  done
+}
+
 case "${1:-}" in
   --help | -h)
     usage
@@ -654,6 +751,10 @@ case "${1:-}" in
     shift
     cmd_post_merge "$@"
     ;;
-  "") die "a subcommand is needed: mode, merge, requires-pr, check-body, check-pr or post-merge (see --help)" ;;
+  wait-main)
+    shift
+    cmd_wait_main "$@"
+    ;;
+  "") die "a subcommand is needed: mode, merge, wait-main, requires-pr, check-body, check-pr or post-merge (see --help)" ;;
   *) die "unknown subcommand: $1 (see --help)" ;;
 esac

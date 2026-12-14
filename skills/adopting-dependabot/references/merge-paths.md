@@ -15,9 +15,14 @@ local merges and pushes, with no merged PRs, is local-merge. The
 ## GitHub-merge repos
 
 The usual: wait for every required check on the PR's head, read the changelog,
-merge on GitHub. Branch protection does the gating. Turn on "require branches
-to be up to date" only knowing that each landing then puts every other open
-Dependabot PR behind.
+merge on GitHub. Branch protection does the gating. Leave "require branches to
+be up to date" off: each landing would put every other open Dependabot PR
+behind, and Dependabot doesn't rebase a PR for being behind, only for a
+conflict, so each needs an update and another CI run before it can merge.
+What strict on buys, a test of the combined tree before the merge, comes back
+under merge on green as the wait on the default branch's push run before the
+pull (shipping-work's [pr-mode.md](../../shipping-work/references/pr-mode.md),
+Merge on green).
 
 ## Local-merge repos
 

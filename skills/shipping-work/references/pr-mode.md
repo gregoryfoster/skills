@@ -145,7 +145,8 @@ them at 10 minutes.
 - **An attested PR is green** by the attestation's own design
   ([attestation.md](attestation.md)): its `Tests` step skipped on
   `gate/local`, a `success` status. The full suite runs in the default
-  branch's push run after the merge. Name that run in the report.
+  branch's push run after the merge, which `wait-main` waits on before the
+  pull (below). Name that run in the report.
 - **Refused (exit 5)**, both before the wait and before the merge, is a PR
   that:
   - isn't open, or is a draft;
@@ -177,7 +178,28 @@ them at 10 minutes.
 
 On any exit but 0, Step 7 reports as above, with the Status `PR #<m> open`
 followed by why it stopped. After exit 0 the post-merge pass runs as
-written, with two additions:
+written, with three additions:
+
+- **In its step 1, before the pull,** wait for the default branch's push
+  run on the merge commit
+  ([#766](https://github.com/gregoryfoster/skills/issues/766)). Where the
+  main checkout is a unit's `WorkingDirectory=`, the pull is production,
+  and with strict required checks off (below) or an attested PR, that run
+  is the first test of the tree that lands. The SHA is the `merged` line's,
+  or, on a resumed ship, `gh pr view <m> --json mergeCommit --jq
+  .mergeCommit.oid`:
+
+  ```bash
+  bash "<pr-merge.sh>" wait-main <merge-sha>
+  ```
+
+  | Exit | Then |
+  |---|---|
+  | 0 | The last line is `green <sha>`: that SHA, or the default branch's later tip, is proved. The pull is `git fetch origin`, then `git merge --ff-only <sha>`, landing exactly what was proved. Should the deploy then find HEAD behind its upstream, the tip moved again: run this again |
+  | 1 | Red. Nothing is pulled or deployed, and no `Refs` issue closes. Run step 3's `post-merge` check, since the `Closes` issues closed at the merge, and report the red job as for exit 1 above. A revert PR is the user's call |
+  | 3 | No push-triggered check ran on the merge commit. Ask before pulling. On a yes, run it again with `--allow-no-checks` |
+  | 4 | Still pending at the timeout. "ship it" resumes: the PR shows `MERGED`, so the post-merge pass runs this again |
+  | 2 | No verdict: fix what it names, and run it again |
 
 - **In its step 1,** after the pull, run `git submodule update --init
   --recursive` when the repo has a `.gitmodules`.
@@ -186,7 +208,29 @@ written, with two additions:
 
 Its report (step 5) is the ship's one report. It gives the Step 7 table with
 each issue's final state, the merge commit, each check by job from the
-`check` and `status` lines, and the deploy's exit.
+`check` and `status` lines, the push run `wait-main` proved, and the deploy's
+exit.
+
+**Recommended: required checks with strict off.** In the default branch's
+ruleset, set "require branches to be up to date before merging" off. With
+it on, every merge puts every other open PR behind, and `merge` refuses
+`BEHIND` (exit 5), so each one needs an update, another gate and another CI
+run first. Dependabot doesn't rebase a PR for being behind. Strict off gives
+up one thing, the pre-merge test of the combined tree, and `wait-main` puts
+that test back in front of the pull. In the ruleset JSON (`gh api
+repos/<owner>/<repo>/rulesets/<id>`), the rule reads:
+
+```json
+{
+  "type": "required_status_checks",
+  "parameters": {
+    "strict_required_status_checks_policy": false,
+    "required_status_checks": [{ "context": "gate" }]
+  }
+}
+```
+
+The ruleset is the repo's own: this is a recommendation, not a check.
 
 ## The post-merge pass
 
