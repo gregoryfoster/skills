@@ -152,7 +152,7 @@ If the branch is **descoped** (will not be merged), document why before Phase 5:
 bash "<worktree-destroy.sh>" <branch>
 bash "<worktree-destroy.sh>" <branch> --descoped "<reason>"
 bash "<worktree-destroy.sh>" <branch> --base <ref>   # verify merge into <ref> instead of project default
-bash "<worktree-destroy.sh>" <branch> --force        # required when the worktree contains submodules
+bash "<worktree-destroy.sh>" <branch> --force        # skip the clean check; discards uncommitted work
 bash "<worktree-destroy.sh>" <branch> --unlock       # only when the destroy reports a held lock
 bash "<worktree-destroy.sh>" <branch> --dry-run      # preview the decision, change nothing
 ```
@@ -164,11 +164,11 @@ The script:
 - Verifies the branch is an ancestor of the base ref (the actual "merged" check, not just "pushed"). Default base resolution: `.skills/default_branch` → origin's HEAD → a bare clone's HEAD → `main`, preferring `origin/<base>` over local `<base>` so unpublished local merges don't fool the gate. `--base <ref>` verifies against an explicit integration branch instead (e.g., `batch/<x>` in a multi-agent orchestration), used as given. Refuses if the branch is not merged AND `--descoped <reason>` was not supplied. In `pr` mode it fetches first and also accepts a merged PR headed at the tip (squash, rebase); gh failing is exit 2.
 - Refuses to destroy the worktree it is being run from, naming the main checkout to `cd` to.
 - If `<worktree>/.port` exists, kills any process bound to that port via `lsof -ti tcp:<port>` (portable to macOS + Linux). Falls back to a warning if `lsof` isn't installed.
-- Runs `git worktree remove <path>` (or `git worktree remove --force <path>` if `--force` was supplied)
+- Runs `git worktree remove <path>`. git refuses one holding submodules unless forced, so the script forces it only once verified clean (status, local-only submodule commits and stashes), else exit 2 before any kill
 - Runs `git worktree prune` to clean stale metadata
 - Exits 0 on success, 1 on Iron Law violation (unmerged work without `--descoped`), 2 on tooling failure
 
-**Choosing a flag.** `--force` when the worktree contains submodules — it also discards uncommitted changes, so confirm the worktree is clean first. `--unlock` normally never: a held lock means the owner is still running **or** died without releasing — check which before overriding, and note `--force` is not the remedy. `--dry-run` previews the decision and exits with the code the real run would return. Harness-provisioned worktrees (`.claude/worktrees/agent-<id>`) need no flags — branch-first lookup reaches them. The reasoning behind each: [references/destroy-flags.md](references/destroy-flags.md).
+**Choosing a flag.** `--force` rarely: it discards what that check protects. `--unlock` normally never: a held lock means the owner is still running **or** died without releasing — check which before overriding, and note `--force` is not the remedy. `--dry-run` previews the decision and exits with the code the real run would return. Harness-provisioned worktrees (`.claude/worktrees/agent-<id>`) need no flags — branch-first lookup reaches them. The reasoning behind each: [references/destroy-flags.md](references/destroy-flags.md).
 
 The branch ref itself is **not** deleted: dropping it, `git branch -d <branch>` afterward, is a separate decision.
 

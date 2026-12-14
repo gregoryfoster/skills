@@ -59,6 +59,8 @@ done
 answer() {
   local key=$1 n file
   if [ -e "$d/$key.fail" ]; then cat "$d/$key.fail" >&2; exit 1; fi
+  # As gh answers a GraphQL error: the raw response on stdout, then exit 1.
+  if [ -e "$d/$key.failout" ]; then cat "$d/$key.failout"; echo "gh: GraphQL error" >&2; exit 1; fi
   n=$(($(cat "$d/$key.count" 2>/dev/null || echo 0) + 1))
   echo "$n" >"$d/$key.count"
   file="$d/$key.json"
@@ -72,15 +74,35 @@ answer() {
 case "$1 ${2:-}" in
   "repo view") answer repo ;;
   "pr view")
-    if [ -e "$d/merged" ]; then answer pr-merged; else answer pr; fi ;;
+    case " $* " in
+      *closingIssuesReferences*) answer closing ;;
+      *" commits "*) answer commits ;;
+      *)
+        if [ -e "$d/merged" ]; then answer pr-merged; else answer pr; fi ;;
+    esac ;;
   "pr merge")
     if [ -e "$d/merge.fail" ]; then cat "$d/merge.fail" >&2; exit 1; fi
     touch "$d/merged"; echo "Merged pull request #$3" ;;
+  "issue list") answer issues-closed ;;
+  "issue reopen")
+    if [ -e "$d/reopen.fail" ]; then cat "$d/reopen.fail" >&2; exit 1; fi
+    echo "Reopened issue #$3" ;;
   api*)
     case $2 in
+      graphql)
+        n=""
+        for a in "$@"; do case $a in n=*) n=${a#n=} ;; esac; done
+        answer "issue-$n" ;;
       */rules/branches/*) answer rules ;;
-      */check-runs*) answer checks ;;
-      */status*) answer status ;;
+      */branches/*) answer branch ;;
+      */check-runs* | */status*)
+        # Per SHA when the test scripted that SHA (`checks-<sha>`), else one
+        # answer for every SHA.
+        key=checks
+        case $2 in */status*) key=status ;; esac
+        s=${2#*/commits/}
+        s=${s%%/*}
+        if compgen -G "$d/$key-$s*.json" >/dev/null; then answer "$key-$s"; else answer "$key"; fi ;;
       */rulesets/*) id=${2##*/rulesets/}; answer "ruleset-${id%%\?*}" ;;
       *) echo "fake gh: unexpected api $2" >&2; exit 97 ;;
     esac ;;
@@ -116,6 +138,7 @@ def _pr(**over) -> dict:
         "mergeStateStatus": "CLEAN",
         "reviewDecision": "",
         "mergeCommit": None,
+        "title": "Add a thing & more: with spaces",
     }
     pr.update(over)
     return pr
@@ -154,12 +177,67 @@ class World:
         gh = self.bin / "gh"
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
+        # The root is the checkout a ship runs in: `merge` reads the subject
+        # template from the primary checkout (#762).
+        _git(root, "init", "-q", "-b", "main")
         self.repo(merge=True, squash=True, rebase=True)
         self.answer("pr", _pr())
         self.answer("pr-merged", _pr(state="MERGED", mergeCommit={"oid": MERGE_SHA}))
         self.answer("rules", [])
         self.checks([_run("Tests")])
         self.statuses([])
+        self.closing()
+        self.commits()
+        self.answer("issues-closed", [])
+
+    def commits(self, *messages: str) -> None:
+        """The PR's commits, each `headline\n\nbody`."""
+        commits = []
+        for m in messages:
+            head, _, body = m.partition("\n\n")
+            commits.append({"messageHeadline": head, "messageBody": body})
+        self.answer("commits", {"commits": commits})
+
+    def closing(self, refs=(), body="", state="OPEN", merged_at=None, n=None):
+        """What the PR's body declares and GitHub will close (or closed)."""
+        self.answer(
+            "closing",
+            {
+                "state": state,
+                "mergedAt": merged_at,
+                "body": body,
+                "closingIssuesReferences": [
+                    {"number": r, "repository": {"name": "r", "owner": {"login": "o"}}}
+                    if isinstance(r, int)
+                    else {
+                        "number": int(r.split("#")[1]),
+                        "repository": {
+                            "name": r.split("#")[0].split("/")[1],
+                            "owner": {"login": r.split("#")[0].split("/")[0]},
+                        },
+                    }
+                    for r in refs
+                ],
+            },
+            n,
+        )
+
+    def issue(self, number: int, state="CLOSED", closer=None) -> None:
+        """An issue as the closer query sees it; `closer` as GitHub nests it."""
+        nodes = [] if state == "OPEN" and closer is None else [{"closer": closer}]
+        self.answer(
+            "issue-" + str(number),
+            {
+                "data": {
+                    "repository": {
+                        "issueOrPullRequest": {
+                            "state": state,
+                            "timelineItems": {"nodes": nodes},
+                        }
+                    }
+                }
+            },
+        )
 
     def answer(self, key: str, body, n: int | None = None) -> None:
         name = f"{key}.{n}.json" if n else f"{key}.json"
@@ -178,11 +256,17 @@ class World:
             },
         )
 
-    def checks(self, runs, n: int | None = None) -> None:
-        self.answer("checks", {"total_count": len(runs), "check_runs": runs}, n)
+    def checks(self, runs, n: int | None = None, sha: str = "") -> None:
+        key = f"checks-{sha}" if sha else "checks"
+        self.answer(key, {"total_count": len(runs), "check_runs": runs}, n)
 
-    def statuses(self, statuses, n: int | None = None) -> None:
-        self.answer("status", {"state": "x", "statuses": statuses}, n)
+    def statuses(self, statuses, n: int | None = None, sha: str = "") -> None:
+        key = f"status-{sha}" if sha else "status"
+        self.answer(key, {"state": "x", "statuses": statuses}, n)
+
+    def tip(self, sha: str, n: int | None = None) -> None:
+        """The default branch's tip, as `gh api .../branches/<b>` answers."""
+        self.answer("branch", {"name": "main", "commit": {"sha": sha}}, n)
 
     def fail(self, key: str, message: str) -> None:
         (self.dir / f"{key}.fail").write_text(message + "\n")

@@ -60,12 +60,24 @@ usage() {
   echo "  stays ancestry-only, since no PR targets a ref given as-is. A present"
   echo "  but unusable merge_mode is exit 2."
   echo ""
-  echo "  --force propagates to 'git worktree remove --force'. Required when the"
-  echo "  worktree contains checked-out submodules (git refuses to remove those"
-  echo "  without --force). Note: --force ALSO bypasses git's dirty-working-tree"
-  echo "  check, so any uncommitted changes in the worktree are discarded. The"
-  echo "  Iron Law's merge gate is unaffected — --force only changes removal"
-  echo "  mechanics, not merge verification."
+  echo "Submodules (#763):"
+  echo "  git refuses to remove any worktree with checked-out submodules, clean"
+  echo "  or not, unless forced. So for such a worktree this script checks it"
+  echo "  first, and forces the removal only when nothing would be lost:"
+  echo "    - 'git status --porcelain --ignore-submodules=none' prints nothing"
+  echo "      (no change in the worktree or inside a submodule, no moved pointer);"
+  echo "    - no submodule holds a commit that no remote-tracking ref reaches;"
+  echo "    - no submodule holds a stash entry."
+  echo "  The last two live only in this worktree's submodule git dirs, which a"
+  echo "  forced removal deletes. Anything found is exit 2, naming it, before any"
+  echo "  process is killed. A superproject stash made on <branch> is named, not"
+  echo "  refused: stashes are shared, so it survives the removal."
+  echo ""
+  echo "  --force propagates to 'git worktree remove --force' and skips the check"
+  echo "  above. It ALSO bypasses git's dirty-working-tree check, so any"
+  echo "  uncommitted changes in the worktree are discarded. The Iron Law's merge"
+  echo "  gate is unaffected — --force only changes removal mechanics, not merge"
+  echo "  verification."
   echo ""
   echo "  --unlock releases a 'git worktree lock' before removing. Most destroys"
   echo "  never need it: the Claude Code Agent tool locks each worktree it"
@@ -78,11 +90,12 @@ usage() {
   echo "  uncommitted work still blocks removal."
   echo ""
   echo "  --dry-run reports what would happen — resolved path, base ref, merge"
-  echo "  verdict, lock state, the port kill, and the removal command — and"
-  echo "  exits WITHOUT side effects. The port line is there because that step"
-  echo "  is the only one reaching outside the worktree directory."
-  echo "  It exits with the code the real run would: 1 on an Iron Law violation,"
-  echo "  2 on a lock with no --unlock. A preview that always succeeds predicts"
+  echo "  verdict, lock state, the submodule check, the port kill, and the"
+  echo "  removal command — and exits WITHOUT side effects. The port line is"
+  echo "  there because that step is the only one reaching outside the worktree"
+  echo "  directory. It exits with the code the real run would: 1 on an Iron Law"
+  echo "  violation, 2 on a lock with no --unlock or on a submodule worktree the"
+  echo "  check refuses. A preview that always succeeds predicts"
   echo "  nothing. Safe to point at a live worktree, including one in use."
   echo "  In pr mode it fetches too, which moves remote-tracking refs only, and"
   echo "  names the merged PR it accepted."
@@ -95,7 +108,8 @@ usage() {
   echo "  1  Iron Law violation (unmerged work without --descoped)"
   echo "  2  Tooling/infra failure (not a git repo, missing arg, worktree not"
   echo "     found, worktree locked without --unlock, target is the worktree this"
-  echo "     command runs from, git list/unlock/remove failed, merge_mode"
+  echo "     command runs from, a submodule worktree not verified clean (or git"
+  echo "     failing while checking it), git list/unlock/remove failed, merge_mode"
   echo "     unusable, the primary checkout unresolved for .skills/default_branch,"
   echo "     the worktree root unresolved for a branch with no registered"
   echo "     worktree; in pr mode, gh missing or failing when it is needed)"
@@ -588,6 +602,195 @@ if [[ -n "$MERGED_PR" && $DRY_RUN -eq 0 ]]; then
   echo "Merged as PR #$MERGED_PR into '$BASE' (head $MERGED_HEAD): a squash or rebase merge leaves no ancestry to check"
 fi
 
+# --- Submodules (#763) -----------------------------------------------------
+# git refuses to remove a worktree that holds submodules, clean or dirty,
+# before it looks at dirtiness (validate_no_submodules runs first; measured on
+# git 2.54). Its only way past is --force, which skips the dirty check too. So
+# here the script makes the check git skipped, and forces only on a pass.
+#
+# git's own test is the worktree's git dir having a modules/ directory (or a
+# checked-out gitlink with an embedded .git, which this does not handle: git
+# still refuses that, and the hint at the removal says --force). Read here
+# without a GIT_* the caller exported (here_git): under a commit hook
+# GIT_INDEX_FILE would answer status from the hook's index. And only once
+# the worktree is confirmed as its own top level, since `git -C` on a
+# worktree whose .git is broken walks up into the primary, which has a
+# modules/ of its own.
+#
+# SUB_STATE: none (git will not refuse for submodules, or --force was given),
+# clean, dirty (SUB_FOUND says what), error (SUB_ERR says why the state is
+# unknown, which is not clean), unchecked (a modules/ dir but nothing checked
+# out to verify: git refuses, and this leaves it to).
+SUB_STATE=none
+SUB_PATHS=""
+SUB_FOUND=""
+SUB_ERR=""
+SUB_STASH=""
+WT_GITDIR=""
+COMMON_DIR=""
+
+# sub_found <heading> <lines>: append one finding, at most five of its lines.
+sub_found() {
+  local n
+  n=$(printf '%s\n' "$2" | wc -l | tr -d ' ')
+  SUB_FOUND+="  $1"$'\n'
+  SUB_FOUND+=$(printf '%s\n' "$2" | sed -n '1,5s/^/      /p')$'\n'
+  [[ $n -le 5 ]] || SUB_FOUND+="      ... and $((n - 5)) more"$'\n'
+}
+
+# sub_status <dir>: git status of <dir>, showing what any config hides
+# (_attest-gate.sh's form: only `-c` reaches a submodule's own config). A
+# failed git is no verdict (return 2), never "clean".
+sub_status() {
+  local rc=0
+  SUB_OUT=$(here_git -C "$1" -c status.showUntrackedFiles=all status --porcelain \
+    --untracked-files=all --ignore-submodules=none) || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    SUB_ERR="git status failed in '$1' (exit $rc; git's reason is above)"
+    return 2
+  fi
+}
+
+# keep_only_lost <sub>: drops from SUB_OUT (full SHAs) each commit the
+# primary's own copy of that submodule, <common>/modules/<same path>, already
+# holds (CR 4167). --force deletes only this worktree's copy, so those
+# survive: a pin to a commit whose upstream branch was deleted, or a shallow
+# pin behind upstream's tip, reaches no remote-tracking ref and still isn't
+# lost. 2 with SUB_ERR when git fails.
+keep_only_lost() {
+  local sub=$1 gitdir rel store out rc=0
+  gitdir=$(here_git -C "$WORKTREE_PATH/$sub" rev-parse --absolute-git-dir) || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    SUB_ERR="git rev-parse failed in '$WORKTREE_PATH/$sub' (exit $rc; git's reason is above)"
+    return 2
+  fi
+  case $gitdir in
+    "$WT_GITDIR/modules/"*) rel=${gitdir#"$WT_GITDIR/modules/"} ;;
+    *) return 0 ;;
+  esac
+  store="$COMMON_DIR/modules/$rel"
+  [[ -n "$COMMON_DIR" && -d "$store" ]] || return 0
+  # --batch-check answers '<sha> commit' for one it holds, '<sha> missing'
+  # for one it doesn't: the answer is on stdout, with nothing to hide.
+  out=$(printf '%s\n' "$SUB_OUT" | here_git --git-dir="$store" cat-file --batch-check='%(objectname) %(objecttype)') || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    SUB_ERR="git cat-file failed in '$store' (exit $rc; git's reason is above)"
+    return 2
+  fi
+  SUB_OUT=$(printf '%s\n' "$out" | awk '$2 != "commit" { print $1 }')
+}
+
+# verify_submodule_worktree: 0 clean, 1 something found (SUB_FOUND), 2 git
+# failed (SUB_ERR). Each submodule is asked three things the superproject's
+# status cannot see. A commit made inside it, even one whose pointer the
+# superproject already committed (status then clean), lives only in
+# <common>/worktrees/<wt>/modules/<sub>, which --force deletes: so every
+# commit HEAD or a local branch reaches must be on a remote-tracking ref. Its
+# stash lives in the same dir. Its own status names the file the
+# superproject reports only as ' M <sub>'.
+verify_submodule_worktree() {
+  local sub rc n
+  SUB_FOUND="" SUB_ERR=""
+  sub_status "$WORKTREE_PATH" || return 2
+  [[ -z "$SUB_OUT" ]] || sub_found "uncommitted changes (git status --ignore-submodules=none):" "$SUB_OUT"
+  while IFS= read -r sub; do
+    sub_status "$WORKTREE_PATH/$sub" || return 2
+    [[ -z "$SUB_OUT" ]] || sub_found "$sub: changes inside the submodule:" "$SUB_OUT"
+    rc=0
+    SUB_OUT=$(here_git -C "$WORKTREE_PATH/$sub" rev-list HEAD --branches --not --remotes) || rc=$?
+    if [[ $rc -ne 0 ]]; then
+      SUB_ERR="git rev-list failed in '$WORKTREE_PATH/$sub' (exit $rc; git's reason is above)"
+      return 2
+    fi
+    [[ -z "$SUB_OUT" ]] || keep_only_lost "$sub" || return 2
+    if [[ -n "$SUB_OUT" ]]; then
+      n=$(printf '%s\n' "$SUB_OUT" | wc -l | tr -d ' ')
+      sub_found "$sub: $n commit(s) no remote-tracking ref reaches, held only in this worktree's submodule git dir (push them):" "$(printf '%s\n' "$SUB_OUT" | cut -c1-12)"
+    fi
+    rc=0
+    SUB_OUT=$(here_git -C "$WORKTREE_PATH/$sub" stash list) || rc=$?
+    if [[ $rc -ne 0 ]]; then
+      SUB_ERR="git stash list failed in '$WORKTREE_PATH/$sub' (exit $rc; git's reason is above)"
+      return 2
+    fi
+    [[ -z "$SUB_OUT" ]] || sub_found "$sub: stash entries, held only in this worktree's submodule git dir:" "$SUB_OUT"
+  done <<<"$SUB_PATHS"
+  [[ -z "$SUB_FOUND" ]] || return 1
+}
+
+# branch_stashes: SUB_STASH lists the superproject stash entries made on
+# <branch> ('WIP on <branch>: ' or 'On <branch>: '). A warning, not a
+# refusal, by decision: refs/stash and its objects are in the common dir, so
+# the removal loses nothing, and a plain `git worktree remove` of a worktree
+# without submodules never looked. Refusing would make a submodule worktree
+# stricter than its twin, and a stale stash from an earlier use of the
+# branch name would refuse every destroy, leaving --force (which skips the
+# checks that do protect work) as the routine way out: the habit #763 ends.
+branch_stashes() {
+  local out line rc=0
+  SUB_STASH=""
+  out=$(here_git -C "$WORKTREE_PATH" stash list --format='%gd: %gs') || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    SUB_STASH="  (the stash list could not be read: git exited $rc, its reason is above)"$'\n'
+    return 0
+  fi
+  while IFS= read -r line; do
+    case "${line#*: }" in
+      "WIP on $BRANCH: "* | "On $BRANCH: "*) SUB_STASH+="  $line"$'\n' ;;
+    esac
+  done <<<"$out"
+}
+
+if [[ $FORCE -eq 0 ]] && WT_TOP=$(here_git -C "$WORKTREE_PATH" rev-parse --show-toplevel) &&
+  [[ "$WT_TOP" -ef "$WORKTREE_PATH" ]] &&
+  WT_GITDIR=$(here_git -C "$WORKTREE_PATH" rev-parse --absolute-git-dir) &&
+  [[ -d "$WT_GITDIR/modules" ]]; then
+  # The primary's submodule store, where a commit survives the removal.
+  COMMON_DIR=$(here_git -C "$WORKTREE_PATH" rev-parse --path-format=absolute --git-common-dir) || COMMON_DIR=""
+  SUB_RC=0
+  # $displaypath is foreach's own, relative to the worktree's top; the single
+  # quotes hand it to the shell git runs in each submodule.
+  # shellcheck disable=SC2016
+  SUB_PATHS=$(here_git -C "$WORKTREE_PATH" submodule --quiet foreach --recursive \
+    'printf "%s\n" "$displaypath"') || SUB_RC=$?
+  if [[ $SUB_RC -ne 0 ]]; then
+    SUB_STATE=error
+    SUB_ERR="git submodule foreach failed in '$WORKTREE_PATH' (exit $SUB_RC; git's reason is above), so its submodules are unknown"
+  elif [[ -z "$SUB_PATHS" ]]; then
+    SUB_STATE=unchecked
+  elif [[ $'\n'"$SUB_PATHS"$'\n' == *$'\n\n'* ]]; then
+    # An empty name would check the worktree itself in its place.
+    SUB_STATE=error
+    SUB_ERR="git submodule foreach named a submodule with an empty path in '$WORKTREE_PATH'"
+  else
+    SUB_RC=0
+    verify_submodule_worktree || SUB_RC=$?
+    case $SUB_RC in
+      0) SUB_STATE=clean ;;
+      1) SUB_STATE=dirty ;;
+      *) SUB_STATE=error ;;
+    esac
+    branch_stashes
+  fi
+fi
+SUB_COUNT=0
+[[ -z "$SUB_PATHS" ]] || SUB_COUNT=$(printf '%s\n' "$SUB_PATHS" | wc -l | tr -d ' ')
+
+# refuse_submodules: the refusal for a dirty or unknown submodule worktree.
+refuse_submodules() {
+  if [[ $SUB_STATE == error ]]; then
+    echo "ERROR: $SUB_ERR." >&2
+    echo "Whether removing '$WORKTREE_PATH' would lose work is unknown, which is not clean." >&2
+  else
+    echo "ERROR: '$WORKTREE_PATH' holds $SUB_COUNT checked-out submodule(s), so git removes it only when forced, and forcing would discard:" >&2
+    printf '%s' "$SUB_FOUND" >&2
+    echo "Commit, push or drop each of these, then re-run." >&2
+  fi
+  echo "" >&2
+  echo "Hint: the worktree contains submodules. Re-run with --force to bypass." >&2
+  echo "      (--force skips this check and git's dirty-tree check; it discards everything above.)" >&2
+}
+
 # --- Dry run ---------------------------------------------------------------
 # Everything above this line is read-only; everything below kills processes and
 # removes directories. Reporting here — after the Iron Law has run for real —
@@ -596,7 +799,7 @@ fi
 if [[ $DRY_RUN -eq 1 ]]; then
   DRY_RC=0
   REMOVE_PREVIEW="git worktree remove"
-  [[ $FORCE -eq 1 ]] && REMOVE_PREVIEW="$REMOVE_PREVIEW --force"
+  [[ $FORCE -eq 1 || $SUB_STATE == clean ]] && REMOVE_PREVIEW="$REMOVE_PREVIEW --force"
   echo "DRY RUN — no changes made."
   echo "  branch:    $BRANCH"
   echo "  worktree:  $WORKTREE_PATH"
@@ -622,6 +825,30 @@ if [[ $DRY_RUN -eq 1 ]]; then
     fi
   else
     echo "  locked:    no"
+  fi
+  # The submodule check (#763). No line when it did not apply, so a
+  # worktree without submodules previews exactly as before.
+  case $SUB_STATE in
+    clean)
+      echo "  submodules: $SUB_COUNT checked out — verified clean (status, local-only commits, stashes); removal forced"
+      ;;
+    dirty)
+      echo "  submodules: $SUB_COUNT checked out — WOULD REFUSE; forcing would discard:"
+      printf '%s' "$SUB_FOUND" | sed 's/^/    /'
+      DRY_RC=2
+      ;;
+    error)
+      echo "  submodules: WOULD REFUSE — $SUB_ERR"
+      DRY_RC=2
+      ;;
+    unchecked)
+      echo "  submodules: $WT_GITDIR/modules exists but none is checked out — WOULD FAIL; git refuses without --force"
+      DRY_RC=2
+      ;;
+  esac
+  if [[ -n "$SUB_STASH" ]]; then
+    echo "  stashes:   made on '$BRANCH', kept (stashes are shared):"
+    printf '%s' "$SUB_STASH" | sed 's/^/    /'
   fi
   # Preview the process kill too. It is the only step that reaches OUTSIDE the
   # worktree directory, so omitting it understated what the operator was about
@@ -673,6 +900,17 @@ if [[ -n "$LOCK_REASON" ]]; then
     echo "re-run with --unlock. (--force does not override a lock.)" >&2
     exit 2
   fi
+fi
+
+# The submodule refusal (#763), after the lock's (a held lock says more: its
+# owner may be running) and before the unlock and the kills, so a refused
+# destroy changes nothing: no lock released, no process stopped.
+if [[ $SUB_STATE == dirty || $SUB_STATE == error ]]; then
+  refuse_submodules
+  exit 2
+fi
+
+if [[ -n "$LOCK_REASON" ]]; then
   echo "Releasing lock ($LOCK_REASON)..."
   if ! UNLOCK_ERR=$(git worktree unlock "$WORKTREE_PATH" 2>&1 >/dev/null); then
     echo "ERROR: git worktree unlock failed:" >&2
@@ -726,10 +964,18 @@ if [[ -n "$PIDS" ]]; then
   fi
 fi
 
-# Removal: pass --force only when explicitly requested. --force bypasses BOTH
-# git's submodule-presence refusal AND its dirty-working-tree refusal, so we
-# keep it opt-in rather than auto-detecting submodules — silent auto-force
-# would also silently discard uncommitted changes in the worktree.
+# Removal: --force when the caller asked for it, or when the worktree holds
+# submodules and the check above found it clean (#763). --force bypasses
+# BOTH git's submodule-presence refusal AND its dirty-working-tree refusal,
+# so it is never applied on the mere presence of submodules: that would
+# silently discard uncommitted changes, and the commits and stashes held in
+# the worktree's submodule git dirs. git refuses a submodule worktree before
+# it looks at dirtiness, so its refusal says nothing about cleanliness, and
+# the script makes the check itself.
+#
+# The check ran before the kills, so a refusal stopped nothing. It runs again
+# here, after them: a process stopped just now may have written to the tree
+# in between, and a forced removal would discard what it wrote.
 #
 # Capture stderr so we can (a) hint at --force when git's refusal looks like
 # the submodule case, and (b) surface git's non-fatal warnings on success
@@ -738,6 +984,23 @@ fi
 # Law's merge gate has already cleared (passed or explicitly descoped) by
 # this point; the hint is purely about removal mechanics.
 REMOVE_ARGS=()
+if [[ $SUB_STATE == clean ]]; then
+  SUB_RC=0
+  verify_submodule_worktree || SUB_RC=$?
+  if [[ $SUB_RC -ne 0 ]]; then
+    SUB_STATE=error
+    [[ $SUB_RC -ne 1 ]] || SUB_STATE=dirty
+    refuse_submodules
+    echo "(This was found on a second check, after the worktree's processes were stopped.)" >&2
+    exit 2
+  fi
+  echo "Submodules: $SUB_COUNT checked out, verified clean (status, local-only commits, stashes); removing with --force"
+  if [[ -n "$SUB_STASH" ]]; then
+    echo "WARN: stash entries made on '$BRANCH' are kept (stashes are shared, so the removal loses none):" >&2
+    printf '%s' "$SUB_STASH" >&2
+  fi
+  REMOVE_ARGS+=(--force)
+fi
 [[ $FORCE -eq 1 ]] && REMOVE_ARGS+=(--force)
 # ${arr[@]+"${arr[@]}"} is the bash-3.2-safe expansion for "maybe-empty array
 # under set -u" — macOS still ships bash 3.2, where a plain "${arr[@]}" on an
@@ -746,9 +1009,13 @@ if ! REMOVE_ERR=$(git worktree remove ${REMOVE_ARGS[@]+"${REMOVE_ARGS[@]}"} "$WO
   echo "ERROR: git worktree remove failed:" >&2
   echo "$REMOVE_ERR" >&2
   if [[ $FORCE -eq 0 && "$REMOVE_ERR" == *submodule* ]]; then
+    # Reached when git refuses for submodules this script could not verify:
+    # a modules/ dir with nothing checked out (a deinit leaves it), or a
+    # submodule whose .git is a directory inside the worktree.
     echo "" >&2
-    echo "Hint: the worktree contains submodules. Re-run with --force to bypass." >&2
-    echo "      (--force also bypasses git's dirty-tree check; verify the worktree is clean first.)" >&2
+    echo "Hint: the worktree contains submodules this script could not verify. Re-run with --force to bypass." >&2
+    echo "      (--force also bypasses git's dirty-tree check, and deletes this worktree's submodule git dirs" >&2
+    echo "      with any commit only they hold; verify the worktree is clean first.)" >&2
   fi
   exit 2
 fi

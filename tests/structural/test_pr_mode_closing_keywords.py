@@ -8,12 +8,16 @@ twice, in a consumer repo. A checklist imperative to a human ("Close #<n> once
 they pass") closed one too, and neither a negation nor trailing punctuation
 defeats the parser.
 
-So the reference carries a grep to run over the body file before `gh pr
-create` and before any body edit, and the post-merge pass checks that the
-merge closed nothing outside the PR's `Closes` lines.
+So the PR pass checks the body file before `gh pr create` and before any
+body edit, and the post-merge pass checks that the merge closed nothing
+outside the PR's `Closes` lines. Since #768 both are `pr-merge.sh`
+subcommands (`check-body`, `post-merge`), not prose: an on-green ship ran
+past the prose. Their behaviour is pinned in test_pr_merge_closing.py; this
+file pins the pattern, the closer query, and what the reference tells the
+agent.
 
 The grep is pinned by behaviour, not by its text: it is lifted from the
-reference and run here, on the host's own `grep`, against the issue's cases.
+script and run here, on the host's own `grep`, against the issue's cases.
 That is what caught the issue's proposed pattern missing two forms GitHub also
 honours, `owner/repo#<n>` and a full issue URL. Measured on BSD grep 2.6.0
 (macOS `/usr/bin/grep`) and GNU grep 3.11: `\\b` works under `-E` on both.
@@ -38,6 +42,7 @@ import pytest
 from tests.utils.skill_loader import SKILLS_DIR
 
 REF = SKILLS_DIR / "shipping-work" / "references" / "pr-mode.md"
+SCRIPT = SKILLS_DIR / "shipping-work" / "scripts" / "pr-merge.sh"
 
 
 def _text() -> str:
@@ -51,11 +56,16 @@ def _section(heading: str) -> str:
     return text[start : nxt if nxt != -1 else len(text)]
 
 
-def _grep_pattern() -> str:
-    """The pattern of the one `grep -niE '<pattern>'` the reference carries."""
-    found = re.findall(r"grep -niE '([^']+)'", _text())
-    assert len(found) == 1, f"expected one `grep -niE '...'` in {REF.name}: {found}"
+def _script_var(name: str) -> str:
+    """The single-quoted value of `<name>='...'` in pr-merge.sh."""
+    found = re.findall(rf"^{name}='([^']+)'$", SCRIPT.read_text(), re.M)
+    assert len(found) == 1, f"expected one {name}='...' in {SCRIPT.name}: {found}"
     return found[0]
+
+
+def _grep_pattern() -> str:
+    """The closing-keyword pattern `check-body` and `post-merge` grep with."""
+    return _script_var("CLOSING_ERE")
 
 
 GREPS = [g for g in ("grep", "ggrep") if shutil.which(g)]
@@ -112,57 +122,64 @@ def test_the_pr_pass_says_an_edit_cannot_retract_a_closing_keyword():
     pr_pass = _section("## The PR pass")
     assert "Development" in pr_pass, pr_pass
     assert re.search(r"cannot be retracted|can't be retracted", pr_pass), pr_pass
-    assert re.search(r"[Bb]efore `gh pr create`", pr_pass), pr_pass
+    assert re.search(r"[Bb]efore\s+`gh pr create`", pr_pass), pr_pass
     assert "closingIssuesReferences" in pr_pass, pr_pass
 
 
-def test_the_post_merge_pass_checks_nothing_else_was_closed():
+def test_the_pr_pass_runs_the_body_and_pr_checks_not_a_grep_by_hand():
+    """#768: the prose grep was skipped on an on-green ship."""
+    pr_pass = _section("## The PR pass")
+    assert 'bash "<pr-merge.sh>" check-body <file>' in pr_pass, pr_pass
+    assert 'bash "<pr-merge.sh>" check-pr <m>' in pr_pass, pr_pass
+    assert "grep -niE" not in _text()
+    assert "exactly `Closes #<n>`" in pr_pass, pr_pass
+
+
+def _step3() -> str:
     post = _section("## The post-merge pass")
-    step3 = post.split("\n3. ", 1)[1].split("\n4. ", 1)[0]
+    return post.split("\n3. ", 1)[1].split("\n4. ", 1)[0]
+
+
+def test_the_post_merge_pass_checks_nothing_else_was_closed():
+    step3 = _step3()
     assert "reopen" in step3, step3
+    assert 'bash "<pr-merge.sh>" post-merge <m>' in step3, step3
 
 
 def test_the_post_merge_candidates_include_a_dropped_sidebar_link():
     """CR 1848: the PR pass says a link dropped in the Development sidebar is
     reopened by the post-merge pass, but `closingIssuesReferences` no longer
-    lists it. The candidates are the issues closed around the merge (the
-    search measured read-only against PR #106: 101, 102 and 104)."""
-    post = _section("## The post-merge pass")
-    step3 = post.split("\n3. ", 1)[1].split("\n4. ", 1)[0]
+    lists it. The candidates include the issues closed around the merge (the
+    search measured read-only against PR #106: 101, 102 and 104), now
+    searched by `post-merge` itself."""
+    script = SCRIPT.read_text()
     assert re.search(
-        r'gh issue list --state closed [^\n]*--search "closed:<mergedAt>\.\.<mergedAt\+5m>"',
-        step3,
-    ), step3
-    assert not re.search(r"each number\s+`gh pr view <m> --json closingIssues", step3)
-    assert re.search(r"[Rr]eopen each kept issue that isn't on a `Closes` line", step3)
-    assert "post-merge pass reopens it" in _section("## The PR pass")
+        r'gh issue list --state closed [^\n]*--search "closed:\$CL_MERGED_AT\.\.\$CL_WINDOW_END"',
+        script,
+    ), "post-merge no longer searches the issues closed after the merge"
+    assert "fromdateiso8601 + 300" in script
+    assert "five minutes after `mergedAt`" in " ".join(_step3().split())
+    assert "post-merge pass reopens it" in " ".join(_section("## The PR pass").split())
 
 
 def test_the_post_merge_pass_asks_github_for_the_closer_and_compares_no_times():
     """CR 1847: "a second after `mergedAt`, measured" was wrong (one to two)."""
-    post = _section("## The post-merge pass")
-    step3 = post.split("\n3. ", 1)[1].split("\n4. ", 1)[0]
+    step3 = _step3()
     assert "closedAt` is the merge's" not in step3, step3
     assert "a second after" not in step3, step3
-    queries = re.findall(r"gh api graphql -f query='([^']+)'", step3)
-    assert len(queries) == 1, step3
-    query = queries[0]
+    query = _script_var("CLOSER_QUERY")
     assert query.count("{") == query.count("}"), query
     assert "timelineItems(itemTypes:[CLOSED_EVENT]" in query, query
     assert "... on ClosedEvent{closer{" in query, query
     assert "... on PullRequest{number}" in query, query
     for var in ("$o", "$r", "$n"):
         assert var in query, (var, query)
-    assert "-f o=<owner> -f r=<repo> -F n=<n>" in step3, step3
+    assert '-f query="$CLOSER_QUERY" -f o=' in SCRIPT.read_text()
 
 
 def _closer_jq() -> tuple[str, str]:
-    """The post-merge pass's closer query and its `--jq` filter."""
-    post = _section("## The post-merge pass")
-    step3 = post.split("\n3. ", 1)[1].split("\n4. ", 1)[0]
-    found = re.findall(r"gh api graphql -f query='([^']+)'[^\n]*--jq '([^']+)'", step3)
-    assert len(found) == 1, step3
-    return found[0]
+    """`post-merge`'s closer query and its `--jq` filter."""
+    return _script_var("CLOSER_QUERY"), _script_var("CLOSER_JQ")
 
 
 # CR 1864: the query selected only `... on PullRequest{number}`, so a `Commit`
@@ -186,10 +203,14 @@ CLOSERS = {
     "manual close": (None, []),
 }
 
+# The filter's first line is the issue's state; a number that names a PR
+# (`issueOrPullRequest` answers `{}` for it) prints nothing at all.
+
 
 def test_the_closer_query_asks_a_commit_for_its_pr():
     query, _ = _closer_jq()
     assert "... on Commit{associatedPullRequests(" in query, query
+    assert "issueOrPullRequest(number:$n){... on Issue{state " in query, query
 
 
 @pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
@@ -197,11 +218,8 @@ def test_the_closer_query_asks_a_commit_for_its_pr():
 def test_the_closer_filter_prints_the_pr_a_close_belongs_to(case):
     closer, expected = CLOSERS[case]
     _, jq = _closer_jq()
-    payload = {
-        "data": {
-            "repository": {"issue": {"timelineItems": {"nodes": [{"closer": closer}]}}}
-        }
-    }
+    issue = {"state": "CLOSED", "timelineItems": {"nodes": [{"closer": closer}]}}
+    payload = {"data": {"repository": {"issueOrPullRequest": issue}}}
     result = subprocess.run(
         ["jq", "-r", jq],
         input=json.dumps(payload),
@@ -209,12 +227,22 @@ def test_the_closer_filter_prints_the_pr_a_close_belongs_to(case):
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.split() == expected, result.stdout
+    assert result.stdout.split() == ["CLOSED", *expected], result.stdout
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq not installed")
+def test_the_closer_filter_prints_nothing_for_a_pull_request_number():
+    _, jq = _closer_jq()
+    payload = {"data": {"repository": {"issueOrPullRequest": {}}}}
+    result = subprocess.run(
+        ["jq", "-r", jq], input=json.dumps(payload), capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "", result.stdout
 
 
 def test_the_post_merge_pass_says_a_manual_close_is_not_this_prs():
-    post = _section("## The post-merge pass")
-    step3 = post.split("\n3. ", 1)[1].split("\n4. ", 1)[0]
+    step3 = _step3()
     assert "manual close" in step3, step3
 
 
@@ -224,9 +252,8 @@ def test_the_refs_issues_close_after_the_reopen_check():
     a retained sidebar link ended reopened though its deploy or check passed.
     The reopen check runs first; closing the `Refs` issues that passed comes
     last, so it stands."""
-    post = _section("## The post-merge pass")
-    step3 = post.split("\n3. ", 1)[1].split("\n4. ", 1)[0]
-    reopen = step3.index("Reopen each kept issue")
+    step3 = _step3()
+    reopen = step3.index("post-merge <m>")
     closes = [m.start() for m in re.finditer(r"[Cc]lose each `Refs` issue", step3)]
     assert closes, step3
     assert all(at > reopen for at in closes), step3

@@ -227,7 +227,7 @@ commits reach it:
 
 | Commits reach the default branch by | Its push run, under the `if:` above | Do |
 |---|---|---|
-| a merge made on GitHub (merge or squash) | runs everything: the new commit carries no status | nothing, if CI has a push run there. Without one, the scheduled run is required ([The CI side](#the-ci-side)) |
+| a merge made on GitHub (merge or squash) | runs everything: the new commit carries no status | nothing, if CI has a push run there. Without one, the scheduled run is required ([The CI side](#the-ci-side)). Under merge on green, that push run gates the pull: `pr-merge.sh wait-main` ([pr-mode.md](pr-mode.md)) |
 | a fast-forward from a PR, or a rebase that keeps the SHA | **skips**: the PR's head is the commit, status and all | read the status on `pull_request` only: `if: github.event_name == 'pull_request'` on the `attest` step. An unset output reads as not attested. `\|\| github.ref == 'refs/heads/<default>'` on the heavy tier's `if:` does the same from the other side |
 | a direct ship | **skips**: that run is the one the attestation saves | have the reader check `attested` instead of the job's conclusion, or make the heavy tier [its own job](#the-heavy-tier-as-its-own-job) |
 

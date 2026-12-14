@@ -84,19 +84,24 @@ refusal.
   ([#565](https://github.com/gregoryfoster/skills/issues/565)). GitHub kept
   the link of an edited-out `Closes #<n>` and closed the issue at the merge,
   and it parses a checklist line to a human ("Close #<n> once they pass"), a
-  negation or `Closes #<n>?` alike. Before `gh pr create` and before any body
-  edit, reword every hit in the body file that isn't an intended close (this
-  pattern also finds `owner/repo#<n>` and issue URLs, on BSD and GNU grep):
+  negation or `Closes #<n>?` alike: a `Refs` issue closed that way and
+  stayed closed ([#768](https://github.com/gregoryfoster/skills/issues/768)).
+  So an intended close is a line that reads exactly `Closes #<n>`. Before
+  `gh pr create` and before any body edit:
 
   ```bash
-  grep -niE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b[^[:alnum:]#]{0,3}([[:alnum:]_.-]+/[[:alnum:]_.-]+#|#|https?://[^[:space:]]+/issues/)[0-9]+' <file>
+  bash "<pr-merge.sh>" check-body <file>
   ```
 
-  Then `gh pr view --json closingIssuesReferences --jq
-  '[.closingIssuesReferences[].number]'` lists what the merge will close,
-  sidebar links included, and must be exactly the `Closes` issues. To drop
-  one still listed, remove it in the PR's Development sidebar; the
-  post-merge pass reopens it if the merge closed it anyway.
+  Exit 5 prints each other line with a closing keyword, `owner/repo#<n>` and
+  issue URLs included, as `stray <line> <text>`: reword each. Once the PR is
+  open, and after any edit, `bash "<pr-merge.sh>" check-pr <m>` exits 5
+  unless what the merge will close, sidebar links included
+  (`closingIssuesReferences`), is exactly the `Closes` lines, and no commit
+  message on the branch closes an issue they don't declare. To drop one
+  still listed, remove it in the PR's Development sidebar; the post-merge
+  pass reopens it if the merge closed it anyway. Exit 2 is no answer, and a
+  gh without that field gives it: never skip the check.
 - **With `.skills/deploy_command` or `.skills/pre_restart` set**, an issue
   whose requirement concerns what production runs gets `Refs #<n>`, not
   `Closes #<n>`. The merge would close it before the deploy or the check
@@ -141,7 +146,8 @@ them at 10 minutes.
 - **An attested PR is green** by the attestation's own design
   ([attestation.md](attestation.md)): its `Tests` step skipped on
   `gate/local`, a `success` status. The full suite runs in the default
-  branch's push run after the merge. Name that run in the report.
+  branch's push run after the merge, which `wait-main` waits on before the
+  pull (below). Name that run in the report.
 - **Refused (exit 5)**, both before the wait and before the merge, is a PR
   that:
   - isn't open, or is a draft;
@@ -153,12 +159,25 @@ them at 10 minutes.
   - is `CONFLICTING`, `BEHIND` or `DIRTY`, or stays `BLOCKED` past
     `--settle` once every check is green;
   - has no merge method that both the base branch's rulesets
-    (`allowed_merge_methods`) and the repository's settings allow.
+    (`allowed_merge_methods`) and the repository's settings allow;
+  - would close anything but its `Closes` lines, or leave one open, as
+    `check-pr` reads it, or whose subject or `--body` would close an issue
+    they don't declare.
 - **The merge** uses the first allowed of merge, squash and rebase.
   `--method` picks one, and it is refused unless allowed. The command is
   `gh pr merge <m> --<method> --match-head-commit <sha>`, so GitHub refuses a
-  push that lands during the wait instead of merging it unseen. The merge
-  commit gets GitHub's default subject.
+  push that lands during the wait instead of merging it unseen.
+- **The subject** is GitHub's default unless `--subject <text>` names one
+  or `.skills/pr_merge_subject` holds a template, one line with `{number}`
+  and `{title}`, such as `Merge PR #{number}: {title}`
+  ([#762](https://github.com/gregoryfoster/skills/issues/762)). `--subject`
+  beats the template, and `--body <text>` sets the body. A rebase makes no
+  merge commit: `--subject` or `--body` with one is exit 2, and the template
+  isn't applied. A subject that makes the host's CI skip the default
+  branch's push run, such as a `release:` subject whose tag run re-validates
+  the tree, leaves `wait-main` no check to wait on (exit 3) or only skipped
+  ones (green). Pass `--allow-no-checks` to `wait-main` for that merge only
+  when the host's runbook says the skip is by design.
 
 | Exit | Then |
 |---|---|
@@ -171,7 +190,28 @@ them at 10 minutes.
 
 On any exit but 0, Step 7 reports as above, with the Status `PR #<m> open`
 followed by why it stopped. After exit 0 the post-merge pass runs as
-written, with two additions:
+written, with three additions:
+
+- **In its step 1, before the pull,** wait for the default branch's push
+  run on the merge commit
+  ([#766](https://github.com/gregoryfoster/skills/issues/766)). Where the
+  main checkout is a unit's `WorkingDirectory=`, the pull is production,
+  and with strict required checks off (below) or an attested PR, that run
+  is the first test of the tree that lands. The SHA is the `merged` line's,
+  or, on a resumed ship, `gh pr view <m> --json mergeCommit --jq
+  .mergeCommit.oid`:
+
+  ```bash
+  bash "<pr-merge.sh>" wait-main <merge-sha>
+  ```
+
+  | Exit | Then |
+  |---|---|
+  | 0 | The last line is `green <sha>`: that SHA, or the default branch's later tip, is proved. The pull is `git fetch origin`, then `git merge --ff-only <sha>`, landing exactly what was proved. Should the deploy then find HEAD behind its upstream, the tip moved again: run this again |
+  | 1 | Red. Nothing is pulled or deployed, and no `Refs` issue closes. Run step 3's `post-merge` check, since the `Closes` issues closed at the merge, and report the red job as for exit 1 above. A revert PR is the user's call. Red on a later tip is a later merge's: the message says so and names the merge commit if it was proved, and pulling only that is the user's call. A run cancelled because a later push landed isn't red: the wait moves to the tip |
+  | 3 | No push-triggered check ran on the merge commit. Ask before pulling. On a yes, run it again with `--allow-no-checks` |
+  | 4 | Still pending at the timeout. "ship it" resumes: the PR shows `MERGED`, so the post-merge pass runs this again |
+  | 2 | No verdict: fix what it names, and run it again |
 
 - **In its step 1,** after the pull, run `git submodule update --init
   --recursive` when the repo has a `.gitmodules`.
@@ -180,7 +220,29 @@ written, with two additions:
 
 Its report (step 5) is the ship's one report. It gives the Step 7 table with
 each issue's final state, the merge commit, each check by job from the
-`check` and `status` lines, and the deploy's exit.
+`check` and `status` lines, the push run `wait-main` proved, and the deploy's
+exit.
+
+**Recommended: required checks with strict off.** In the default branch's
+ruleset, set "require branches to be up to date before merging" off. With
+it on, every merge puts every other open PR behind, and `merge` refuses
+`BEHIND` (exit 5), so each one needs an update, another gate and another CI
+run first. Dependabot doesn't rebase a PR for being behind. Strict off gives
+up one thing, the pre-merge test of the combined tree, and `wait-main` puts
+that test back in front of the pull. In the ruleset JSON (`gh api
+repos/<owner>/<repo>/rulesets/<id>`), the rule reads:
+
+```json
+{
+  "type": "required_status_checks",
+  "parameters": {
+    "strict_required_status_checks_policy": false,
+    "required_status_checks": [{ "context": "gate" }]
+  }
+}
+```
+
+The ruleset is the repo's own: this is a recommendation, not a check.
 
 ## The post-merge pass
 
@@ -229,37 +291,34 @@ Started by "ship it" once `gh pr view` shows `MERGED`:
    (exit 2) unless HEAD is the default branch and equals its upstream. The
    deploy runs the merge commit, or a later one on the default branch,
    never the branch tip.
-3. **Close the held issues.** For each `Closes` issue, check that the merge closed it (`gh issue view <n>
-   --json state`); a PR merged into any other base closes nothing. Then
-   check that it closed nothing else. A link dropped in the Development
-   sidebar is gone from `closingIssuesReferences`, yet the merge can close
-   its issue, so take the candidates from the issues closed in the five
-   minutes after `mergedAt` (`gh pr view <m> --json mergedAt`), both ends
-   in its ISO 8601 form, such as `2026-08-07T16:16:07Z..2026-08-07T16:21:07Z`:
+3. **Close the held issues.** First, in place of checking by hand:
 
    ```bash
-   gh issue list --state closed --limit 100 --json number --search "closed:<mergedAt>..<mergedAt+5m>"
+   bash "<pr-merge.sh>" post-merge <m>
    ```
 
-   Keep each whose closer is this PR, or a commit it brought in: a keyword
-   in a commit message closes once the merge lands it. Ask GitHub for the
-   closer rather than comparing `closedAt` with `mergedAt`, since the gap
-   varies. This prints the closing PR, or the PR that brought the closing
-   commit in. Nothing printed is a manual close or a commit pushed straight
-   to the branch, neither of them this PR's:
+   It prints `closed <n>` or `open <n>` for each `Closes` issue (a PR merged
+   into any other base closes nothing, so report an `open` one), and
+   reopens, with a comment, each issue this PR closed that no `Closes` line
+   declares, printing `reopened <n>`. Its candidates are the body's closing
+   keywords, `closingIssuesReferences`, and the issues closed in the five
+   minutes after `mergedAt`: a link dropped in the Development sidebar is
+   gone from the links, yet the merge can close its issue. For each, it asks
+   GitHub for the closer, the closing PR or the PR that brought a closing
+   commit in, rather than comparing `closedAt` with `mergedAt`, since the
+   gap varies. A manual close or a commit pushed straight to the branch is
+   not this PR's. Exit 2 is no answer: run it again. Report what it printed.
 
-   ```bash
-   gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){timelineItems(itemTypes:[CLOSED_EVENT],last:1){nodes{... on ClosedEvent{closer{... on PullRequest{number} ... on Commit{associatedPullRequests(first:5){nodes{number}}}}}}}}}}' -f o=<owner> -f r=<repo> -F n=<n> --jq '.data.repository.issue.timelineItems.nodes[0].closer | .number // .associatedPullRequests.nodes[]?.number'
-   ```
-
-   Reopen each kept issue that isn't on a `Closes` line (`gh issue reopen
-   <n>`), and say why. Then close each `Refs` issue only after the deploy
+   Then close each `Refs` issue only after the deploy
    exited 0, or, without one, the check passed, under the HARD-GATE. This
    comes last, since one the merge closed through a kept sidebar link was
    just reopened.
 4. **Destroy the worktree** with `using-git-worktrees` Phase 5. In `pr` mode
    `worktree-destroy.sh` fetches first, then accepts the merged PR as evidence
-   when a squash or rebase merge left no ancestry. To delete the local branch
+   when a squash or rebase merge left no ancestry. A worktree that holds
+   initialized submodules is removed unattended too, once the script has
+   verified it clean, and anything it finds stops it with exit 2, named.
+   To delete the local branch
    afterwards: `git branch -d` deletes a squash-merged branch only while its
    pushed upstream ref is still here (with a warning), and refuses it once
    that ref is gone, so `git branch -D` is the instrument once destroy has
