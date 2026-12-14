@@ -488,7 +488,10 @@ def test_an_old_unit_without_the_state_directory_says_reinstall(tmp_path):
     h = _report_host(tmp_path, state_dir=False).codes("201")
     r = h.report(send=True)
     assert not (h.root / QUIET_MARKER).exists()
-    assert "isn't there; re-install the units (install-report.sh)" in r.stderr
+    assert (
+        "isn't there; re-install the units (install-report.sh or install-due.sh)"
+        in r.stderr
+    )
 
 
 def test_the_key_never_reaches_the_marker_or_the_journal_line(tmp_path):

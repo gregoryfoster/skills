@@ -219,7 +219,7 @@ rp_quiet_marker() {  # <root, or empty> <stamp>
     return 0
   fi
   if [ ! -d "$_d" ]; then
-    echo "quiet reading: not written: $_d isn't there; re-install the units (install-report.sh), whose StateDirectory= makes it" >&2
+    echo "quiet reading: not written: $_d isn't there; re-install the units (install-report.sh or install-due.sh), whose StateDirectory= makes it" >&2
     return 0
   fi
   if ! _t=$(mktemp "$_d/.quiet-reading.XXXXXX" 2>/dev/null); then

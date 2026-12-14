@@ -57,7 +57,9 @@ BROKER = (
     "class production\nposture scheduled\ncadence weekly\nwindow Mon 23:00-05:00\n"
     f"[host web-1]\npatch-due {MONITOR} {URL}\n"
 )
-WITH_REPORT = BROKER + "report web-1 http://inventory.example.ts.net:8000 /etc/inv/key\n"
+WITH_REPORT = (
+    BROKER + "report web-1 http://inventory.example.ts.net:8000 /etc/inv/key\n"
+)
 QUIET = "var/lib/patching-hosts-report/quiet-reading"
 SETTLED = "var/lib/patching-hosts-due/settled"
 VARIABLES = {"kind", "host", "last_run", "window", "body"}
@@ -296,7 +298,11 @@ def test_no_run_on_record_with_something_owed_alerts_no_run(tmp_path):
 def test_a_knob_that_no_longer_says_when_a_run_is_due_alerts_knob(tmp_path, change):
     h = _quiet_host(DueHost(tmp_path, BROKER.replace(*change))).ran("20261201T214435Z")
     b = h.checkin("2026-12-08T05:01")
-    assert (b["status"], _kind(b), b["metadata"]) == ("alert", "knob", {"fault": "knob"})
+    assert (b["status"], _kind(b), b["metadata"]) == (
+        "alert",
+        "knob",
+        {"fault": "knob"},
+    )
 
 
 def test_no_patch_due_line_refuses_and_sends_nothing(tmp_path):
@@ -308,7 +314,11 @@ def test_no_patch_due_line_refuses_and_sends_nothing(tmp_path):
 
 def test_a_test_alert_reads_nothing(broker):
     b = broker.checkin("2026-12-08T05:01", "--test-alert")
-    assert (b["status"], _kind(b), b["metadata"]) == ("alert", "test", {"fault": "test"})
+    assert (b["status"], _kind(b), b["metadata"]) == (
+        "alert",
+        "test",
+        {"fault": "test"},
+    )
     assert broker.calls("apt-get") == []
     assert not (broker.root / QUIET).exists()
 

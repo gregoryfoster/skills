@@ -24,7 +24,7 @@ Output keys: knob, host, sections, class, posture, cadence, bulk_factor,
 phasing, report_only, report_only_reasons, window, quiet, inflight, health,
 recovery, restarter, service, backup, caller, depends, datastore, hold,
 owner, image_owner, origin, exception, standing, records, rebuild, report,
-findings.
+patch_due, findings.
 A window carries weekday, week (of the month, or null), date (a dated
 line's, or null), start, end, wraps, reason, expired and line. rebuild is
 null where no rebuild-* line applies to the host, or image, install and
@@ -35,6 +35,9 @@ no_reboot, no_datastore, no_held, review_by, reason, expired and line.
 report is null where no report line applies to the host, or one in a glob
 section does (report-glob), else vm, url, key_file (a path: the reader never
 opens it), at (the timer's UTC HH:MM, or null: daily, #753) and line (#486).
+patch_due is null where no patch-due line applies, or one in a glob section
+does (patch-due-glob), else monitor, key_file and url, the line's or the
+defaults, and line (#625).
 Every
 value from the knob carries its line number, but a datastore's databases,
 merged per unit, carry the line that first names the unit; sections are the
@@ -280,6 +283,13 @@ if [ -n "$KNOB_REPORT_LINE" ]; then
     "$(js "$KNOB_REPORT_VM")" "$(js "$KNOB_REPORT_URL")" "$(js "$KNOB_REPORT_KEY")" "$_at" "$KNOB_REPORT_LINE"
 else
   printf '  "report": null,\n'
+fi
+# #625: the patch-due check's monitor, or null. The key file's path, never the key.
+if [ -n "$KNOB_DUE_LINE" ]; then
+  printf '  "patch_due": {"monitor": %s, "key_file": %s, "url": %s, "line": %s},\n' \
+    "$(js "$KNOB_DUE_MONITOR")" "$(js "$KNOB_DUE_KEY")" "$(js "$KNOB_DUE_URL")" "$KNOB_DUE_LINE"
+else
+  printf '  "patch_due": null,\n'
 fi
 emit_records findings o_finding "" ${KNOB_FINDING[@]+"${KNOB_FINDING[@]}"}
 printf '}\n'

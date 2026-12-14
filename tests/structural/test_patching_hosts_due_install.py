@@ -186,7 +186,9 @@ def test_no_patch_due_line_for_the_host_refuses(tmp_path, knob):
 
 @pytest.mark.parametrize("posture", ["automatic", None])
 def test_a_host_that_isnt_scheduled_refuses(tmp_path, posture):
-    knob = KNOB.replace("posture scheduled\n", f"posture {posture}\n" if posture else "")
+    knob = KNOB.replace(
+        "posture scheduled\n", f"posture {posture}\n" if posture else ""
+    )
     r = _install(tmp_path, knob=knob, rc=2)
     assert "scheduled" in r.stderr
     assert not (tmp_path / "root" / UNITS).exists()

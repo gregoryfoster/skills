@@ -109,6 +109,14 @@ esac
 # The daily report (#486): KNOB_REPORT_VM, _URL and _KEY (the key file's path:
 # never opened), _AT (its timer's UTC HH:MM, #753, or empty: daily), with
 # KNOB_REPORT_LINE, all empty where the host reports nothing.
+#
+# The patch-due check (#625): KNOB_DUE_MONITOR (a co-status monitor's ULID),
+# _KEY (the key file's path: never opened) and _URL (co-status's monitors
+# base), the line's or the defaults, with KNOB_DUE_LINE, all empty where the
+# host has no check.
+KNOB_DUE_DEFAULT_KEY=/etc/patching-hosts/status-checkin.key
+# deploying-releases' drift check's base (#641): co-status on the tailnet.
+KNOB_DUE_DEFAULT_URL=http://status:9000/api/v1/monitors
 knob_reset() {
   KNOB_PATH="" KNOB_HOST="" KNOB_TODAY="" KNOB_PRESENT=0 KNOB_TEXT=""
   KNOB_CLASS="production" KNOB_CLASS_LINE=""
@@ -135,6 +143,7 @@ knob_reset() {
   KNOB_REBUILD_SYNC="" KNOB_REBUILD_SYNC_LINE=""
   KNOB_REBUILD_CHECK=() KNOB_REBUILD_SECRET=() KNOB_REBUILD_STEP=()
   KNOB_REPORT_VM="" KNOB_REPORT_URL="" KNOB_REPORT_KEY="" KNOB_REPORT_AT="" KNOB_REPORT_LINE=""
+  KNOB_DUE_MONITOR="" KNOB_DUE_KEY="" KNOB_DUE_URL="" KNOB_DUE_LINE=""
   KNOB_REPORT_ONLY=0 KNOB_REPORT_ONLY_WHY=()
   # Parsed records: one entry per valid directive line, in file order.
   _KP_LINE=() _KP_SEC=() _KP_DIR=() _KP_KEY=() _KP_VAL=()
@@ -523,6 +532,38 @@ _knob_directive() {  # <line> <sec> <text>
           *) _knob_malformed "$n" "report's <key-file> is an absolute path, from /" ;;
         esac
       fi ;;
+    # #625: the hourly patch-due check's co-status monitor, and optionally
+    # its key file and co-status's base, told apart by their shapes. No
+    # message echoes a value, as report's doesn't.
+    patch-due)
+      local pmre='^[0-9A-HJKMNP-TV-Z]{26}$' pk="" pu="" pt pbad=""
+      local pure='^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$'
+      if [ "$nt" -lt 1 ] || [ "$nt" -gt 3 ]; then
+        _knob_malformed "$n" "patch-due takes <monitor-id> [<key-file>] [<url>]"
+      elif ! [[ ${tok[0]} =~ $pmre ]]; then
+        _knob_malformed "$n" "patch-due's <monitor-id> is a co-status monitor's ULID: 26 characters, digits and upper-case letters but I, L, O and U"
+      else
+        for pt in "${tok[@]:1}"; do
+          case $pt in
+            /*)
+              if [ -n "$pk" ]; then pbad="patch-due takes one <key-file>"; else pk=$pt; fi ;;
+            http://* | https://*)
+              if [ -n "$pu" ]; then
+                pbad="patch-due takes one <url>"
+              elif ! [[ $pt =~ $pure ]]; then
+                pbad="patch-due's <url> is http:// or https://, a host, and an optional port and path, with no user, query or fragment"
+              else
+                pu=$pt
+              fi ;;
+            *) pbad="patch-due's <key-file> is an absolute path, from /, and its <url> starts http:// or https://" ;;
+          esac
+        done
+        if [ -n "$pbad" ]; then
+          _knob_malformed "$n" "$pbad"
+        else
+          _knob_record "$n" "$sec" patch-due "" "${tok[0]}$u$pk$u$pu"
+        fi
+      fi ;;
     records)
       if [ "$nt" -eq 1 ]; then
         _knob_record "$n" "$sec" records "" "${tok[0]}"
@@ -846,6 +887,7 @@ _knob_resolve() {
 
   _knob_resolve_rebuild
   _knob_resolve_report
+  _knob_resolve_patch_due
 
   # Holds: the defaults, each replaced by a knob line naming its step, plus
   # any step only the knob names. Valkey's packages go in the redis step:
@@ -884,6 +926,31 @@ _knob_resolve_report() {
     if [ "${_KP_SEC[$i]}" -ne -1 ] && [ "${_KS_EXACT[${_KP_SEC[$i]}]}" -ne 1 ]; then continue; fi
     IFS=$u read -r KNOB_REPORT_VM KNOB_REPORT_URL KNOB_REPORT_KEY KNOB_REPORT_AT <<<"${_KP_VAL[$i]}"
     KNOB_REPORT_LINE=${_KP_LINE[$i]}
+  done
+}
+
+# The patch-due check (#625). A line in a glob section would give every host
+# it matches one monitor, which would hear each host's check-ins as one
+# host's: so it's a finding, as report's is, and the host gets no check.
+_knob_resolve_patch_due() {
+  local i u=$KNOB_US
+  for i in ${_KP_DIR[@]+"${!_KP_DIR[@]}"}; do
+    [ "${_KP_DIR[$i]}" = patch-due ] || continue
+    _knob_rank_of "$i"
+    [ "$_KR" -gt 0 ] || continue
+    if [ "${_KP_SEC[$i]}" -ne -1 ] && [ "${_KS_EXACT[${_KP_SEC[$i]}]}" -ne 1 ]; then
+      _knob_finding "${_KP_LINE[$i]}" patch-due-glob \
+        "a patch-due line in a [host <glob>] section would give each host it matches one monitor: put it in an exact [host <name>] section, or in the global lines of a one-host knob"
+    fi
+  done
+  _knob_select patch-due keyed
+  for i in ${_KSEL[@]+"${_KSEL[@]}"}; do
+    KNOB_DUE_MONITOR="" KNOB_DUE_KEY="" KNOB_DUE_URL="" KNOB_DUE_LINE=""
+    if [ "${_KP_SEC[$i]}" -ne -1 ] && [ "${_KS_EXACT[${_KP_SEC[$i]}]}" -ne 1 ]; then continue; fi
+    IFS=$u read -r KNOB_DUE_MONITOR KNOB_DUE_KEY KNOB_DUE_URL <<<"${_KP_VAL[$i]}"
+    KNOB_DUE_KEY=${KNOB_DUE_KEY:-$KNOB_DUE_DEFAULT_KEY}
+    KNOB_DUE_URL=${KNOB_DUE_URL:-$KNOB_DUE_DEFAULT_URL}
+    KNOB_DUE_LINE=${_KP_LINE[$i]}
   done
 }
 
