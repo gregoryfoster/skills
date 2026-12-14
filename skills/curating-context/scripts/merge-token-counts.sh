@@ -45,13 +45,16 @@ What it does instead, per row:
   then it is the other side's blob (#767). The other side is found from what
   git exposes while a driver runs: GITHEAD_<oid> for a merge or pull, the
   last pick in rebase-merge/done for a rebase, REBASE_HEAD for rebase
-  --apply, each checked against the three inputs before it is believed.
+  --apply, the first line of sequencer/todo for a cherry-pick or revert of
+  several commits, each checked against the three inputs before it is
+  believed.
   Otherwise the file is read from the working tree, which already holds the
   result when the other side left the path alone, and the current side's
   file when both changed it (content-merged: no row can match, so the
   current side's row stays, an anchor the estimators rescale). A
-  cherry-pick or revert names no other side, so it always reads the tree: a
-  pick that changed the file keeps the current side's row. Git 2.43's
+  cherry-pick or revert of ONE commit names no other side, so it always
+  reads the tree: such a pick that changed the file keeps the current side's
+  row. Git 2.43's
   `-s recursive` and `rebase --apply` have already written the other side's
   file to the tree by then; `ort`, the default, has not.
 
@@ -120,9 +123,12 @@ done >"$TMP/paths"
 #     merged head; the base is their one merge base;
 #   - a rebase (merge backend, also `pull --rebase`): the last line of
 #     rebase-merge/done names the commit being picked; the base is its parent;
-#   - `rebase --apply`: REBASE_HEAD, with rebase-apply/ present.
-# A cherry-pick or revert exposes nothing, and %S/%X/%Y are passed literally
-# before git 2.44, so those keep the working-tree read below.
+#   - `rebase --apply`: REBASE_HEAD, with rebase-apply/ present;
+#   - a cherry-pick or revert of several commits: the first line of
+#     sequencer/todo, `pick <oid>` (base its parent) or `revert <oid>` (the
+#     other side is its parent, the base the commit) (skills CR 4267).
+# A cherry-pick or revert of one commit exposes nothing, and %S/%X/%Y are
+# passed literally before git 2.44, so those keep the working-tree read below.
 #
 # A candidate is believed only if the counts file at HEAD, at it and at the
 # base hashes to the %A, %B and %O git handed over. That refuses an inherited
@@ -184,6 +190,16 @@ find_side() {
         other="$(oid_of "${a:-}")"
         [ -z "$other" ] || { try_side "$other" "$(oid_of "$other^")" && return 0; } ;;
     esac
+  fi
+  if [ -n "$GD" ] && [ -s "$GD/sequencer/todo" ]; then
+    read -r cmd a _ <"$GD/sequencer/todo" || true
+    other="$(oid_of "${a:-}")"
+    if [ -n "$other" ]; then
+      case "${cmd:-}" in
+        pick|p)   try_side "$other" "$(oid_of "$other^")" && return 0 ;;
+        revert)   try_side "$(oid_of "$other^")" "$other" && return 0 ;;
+      esac
+    fi
   fi
   if [ -n "$GD" ] && [ -d "$GD/rebase-apply" ]; then
     other="$(oid_of REBASE_HEAD)"

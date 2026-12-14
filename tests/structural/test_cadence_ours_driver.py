@@ -1036,11 +1036,30 @@ class TestTheArbiterIsTheMergeResult:
         self._assert_describes_the_tree(repo)
         assert self._row(repo) == self.FRESH.strip()
 
+    def test_a_pick_of_several_commits_is_arbitrated_by_its_sequencer(
+        self, tmp_path: Path
+    ):
+        """`git cherry-pick A..B` keeps sequencer/todo, whose first line names
+        the commit being picked while the driver runs (skills CR 4267)."""
+        repo = self._base(tmp_path, "seq")
+        _mgit(repo, "switch", "-qc", "bot")
+        self._commit(repo, self.FRESH, self.NEW, "edit AGENTS.md, re-measure")
+        (repo / "other.md").write_text("x\n")
+        _mgit(repo, "add", "other.md")
+        _mgit(repo, "commit", "-qm", "a second commit to pick")
+        _mgit(repo, "switch", "-q", "main")
+        self._commit(repo, self.STALE, None, "re-measure the old file")
+        r = _mgit(repo, "cherry-pick", "main..bot")
+        assert r.returncode == 0, r.stdout + r.stderr
+        self._assert_describes_the_tree(repo)
+        assert self._row(repo) == self.FRESH.strip()
+
     def test_a_cherry_pick_still_reads_the_tree_a_known_limit(self, tmp_path: Path):
-        """Nothing names the picked commit while the driver runs: no
-        `CHERRY_PICK_HEAD`, no environment [measured, git 2.43 and 2.54]. So
-        the tree is read as before, and the current side's row survives. If
-        git ever exposes the pick, this is the test to turn around."""
+        """Nothing names a single picked commit while the driver runs: no
+        `CHERRY_PICK_HEAD`, no sequencer, no environment [measured, git 2.43
+        and 2.54]. So the tree is read as before, and the current side's row
+        survives. If git ever exposes the pick, this is the test to turn
+        around."""
         repo = self._base(tmp_path, "f")
         _mgit(repo, "switch", "-qc", "bot")
         self._commit(repo, self.FRESH, self.NEW, "edit AGENTS.md, re-measure")

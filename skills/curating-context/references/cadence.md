@@ -125,8 +125,8 @@ merge produces, because that row describes a file that exists. Where only the
 other side changed that file, the driver takes its size from the other side's
 blob, found from what git exposes to a driver
 ([#767](https://github.com/gregoryfoster/skills/issues/767)); otherwise it
-reads the tree. A cherry-pick exposes nothing, so a pick that changed the file
-keeps the current side's row. When neither matches it
+reads the tree. A cherry-pick of one commit exposes nothing, so such a pick
+that changed the file keeps the current side's row. When neither matches it
 keeps the current side's row, exactly what `merge=ours` did, leaving the
 drift fallback and the next `--exact` run to absorb it.
 
