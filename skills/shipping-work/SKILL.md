@@ -182,7 +182,7 @@ Present a summary table:
 
 ### Step 8 — Deploy, or next-steps notification
 
-**`pr` mode:** this step waits for the **post-merge pass**, the next "ship it" once the PR shows merged (on green, this one): in the main checkout (its step 1), `git switch <default>` and `git pull --ff-only` (on green: `wait-main`, then fast-forward to its SHA), then this step there (`run-deploy-command.sh` refuses any branch but the default), then the held issues (`post-merge`), then `using-git-worktrees` Phase 5.
+**`pr` mode:** this step waits for the **post-merge pass**, the next "ship it" once the PR shows merged (after a merge on green, this one): in the main checkout (its step 1), `git switch <default>` and `git pull --ff-only` (on green, to `wait-main`'s SHA), then this step there (`run-deploy-command.sh` refuses any branch but the default), then the held issues (`post-merge`), then `using-git-worktrees` Phase 5.
 
 **With `.skills/deploy_command` set**, the project deploys through its own command, and this step runs after Step 5, before Step 6 ([references/deploy-command.md](references/deploy-command.md)):
 
