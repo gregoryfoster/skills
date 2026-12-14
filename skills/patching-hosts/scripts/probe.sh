@@ -9,6 +9,8 @@ Usage: bash probe.sh [--config FILE] [--host NAME] [--root DIR] [--repo DIR]
                      [--lane security|maintenance|origin:<origin>]
                      [--post-boot] [--run DIR] [--session-pid PID]
                      [--no-sudo] [--today YYYY-MM-DD] [--report-facts FILE]
+       bash probe.sh --cadence-only [--cadence-facts FILE] [--config FILE]
+                     [--host NAME] [--root DIR] [--today YYYY-MM-DD]
 
 Reads the host and prints one JSON object on stdout: its environment, what
 updates it, the pending set by class, what an apply would touch, dormant
@@ -130,6 +132,19 @@ Options:
                       KEY=VALUE: report.sh reads them, and never this
                       JSON. Its last line is end=1, so a file without it
                       is a reading that didn't finish. Not with --post-boot
+  --cadence-only      read the cadence alone (#625): the knob, the run
+                      directories and the two markers, and nothing of apt,
+                      dpkg, needrestart, systemd or the environment. Prints
+                      probe, knob, cadence (the full reading's
+                      updates.cadence), the cadence:* findings and
+                      exceptions, and not_read. Takes none of
+                      --refresh-into, --dry-run-into, --post-boot,
+                      --report-facts or --run
+  --cadence-facts FILE  also write the cadence reading as KEY=VALUE lines,
+                      for the patch-due check (references/due.md), which
+                      reads no JSON: the same from --cadence-only as from a
+                      full reading. Its last line is end=1. Not with
+                      --post-boot
   -h, --help          show this help
 
 --refresh-into and --dry-run-into need a running system: without
@@ -171,11 +186,12 @@ USAGE
 }
 
 config="" host="" root=/ repo="" refresh="" dryrun="" postboot=0 session_pid="" today="" lane="" run="" facts=""
+cadence_only=0 cfacts=""
 P_NO_SUDO=0 no_language=0
 repo_set=0
 while [ "$#" -gt 0 ]; do
   case $1 in
-    --config | --host | --root | --repo | --refresh-into | --dry-run-into | --lane | --session-pid | --today | --run | --report-facts)
+    --config | --host | --root | --repo | --refresh-into | --dry-run-into | --lane | --session-pid | --today | --run | --report-facts | --cadence-facts)
       [ "$#" -ge 2 ] || { echo "ERROR $1 needs a value" >&2; exit 2; }
       # A forgotten DIR would take the next option as a directory. Before,
       # mkdir -p failed on it with a usage error; now the refusal names the
@@ -184,7 +200,7 @@ while [ "$#" -gt 0 ]; do
         --refresh-into:-* | --dry-run-into:-*)
           echo "ERROR $1 takes a directory, and $2 reads as an option: name the directory (./$2 for one so named)" >&2
           exit 2 ;;
-        --report-facts:-*)
+        --report-facts:-* | --cadence-facts:-*)
           echo "ERROR $1 takes a file, and $2 reads as an option: name the file (./$2 for one so named)" >&2
           exit 2 ;;
       esac
@@ -200,9 +216,11 @@ while [ "$#" -gt 0 ]; do
         --today) today=$2 ;;
         --run) run=$2 ;;
         --report-facts) facts=$2 ;;
+        --cadence-facts) cfacts=$2 ;;
       esac
       shift 2 ;;
     --post-boot) postboot=1; shift ;;
+    --cadence-only) cadence_only=1; shift ;;
     --no-sudo) P_NO_SUDO=1; shift ;;
     --no-language) no_language=1; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -254,6 +272,26 @@ fi
 root=$(cd "$root" && pwd -P)
 if [ -n "$session_pid" ] && ! is_int "$session_pid"; then
   echo "ERROR --session-pid takes a process id" >&2
+  exit 2
+fi
+# The cadence alone (#625): an option that reads more is refused, never
+# ignored, so a caller that asked for both learns it got one. One that only
+# scopes a reading the cadence doesn't take (--lane, --repo, --session-pid,
+# --no-sudo) reads nothing more, and is accepted and does nothing (CR 4221).
+if [ "$cadence_only" -eq 1 ]; then
+  for _o in "--refresh-into:$refresh" "--dry-run-into:$dryrun" "--report-facts:$facts" "--run:$run"; do
+    if [ -n "${_o#*:}" ]; then
+      echo "ERROR --cadence-only reads the cadence alone: it takes no ${_o%%:*}" >&2
+      exit 2
+    fi
+  done
+  if [ "$postboot" -eq 1 ]; then
+    echo "ERROR --cadence-only reads the cadence alone: it takes no --post-boot" >&2
+    exit 2
+  fi
+fi
+if [ -n "$cfacts" ] && [ "$postboot" -eq 1 ]; then
+  echo "ERROR --cadence-facts is a pre-run reading's: --post-boot reads no cadence" >&2
   exit 2
 fi
 case $lane in
@@ -479,8 +517,11 @@ finding() {  # <kind> <id> <what an exception names, or empty> <message>
   F_MSG+=("$4")
 }
 
-NOT_READ=""
-not_read() { jpushs NOT_READ "$1"; }
+NOT_READ="" NOT_READ_N=0
+not_read() {
+  jpushs NOT_READ "$1"
+  NOT_READ_N=$((NOT_READ_N + 1))
+}
 
 # A database:<what> may be a glob, * and ? as [host <glob>] takes them, so a
 # test suite's per-worker databases need one line (#455), and so may a
@@ -1976,6 +2017,78 @@ in_recurring_window() {  # <epoch>: returns 0 when inside one
   return 1
 }
 
+# The weekday or #N window open at an instant (#625): OW_OPEN and OW_CLOSE,
+# the epochs it opened and closes, or empty outside every one. OW_DUE is 1
+# when a run is due in it: it opens past window_lo's bound, as a closed one
+# must to count toward cadence:overdue, so a run inside a period's floor
+# leaves the windows after it not due (CR 4217). Of several open at once,
+# the first a run is due in, else the first: no run since then is one
+# window owed.
+open_window() {  # <epoch> <last real run, or empty> <last quiet reading, or empty>
+  local r d os due_os="" due_oe="" any_os="" any_oe=""
+  OW_OPEN="" OW_CLOSE="" OW_DUE=0
+  for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
+    window_fields "$r"
+    [ -z "$WF_DATE" ] || continue
+    window_lo "$2" "$3"
+    for d in $(($1 / 86400)) $(($1 / 86400 - 1)); do
+      [ $(((d + 3) % 7)) -eq "$WF_WD" ] || continue
+      os=$((d * 86400 + WF_WS))
+      if [ "$1" -lt "$os" ] || [ "$1" -ge $((os + WF_LEN)) ]; then continue; fi
+      in_window_week "$d" || continue
+      if [ -z "$any_os" ] || [ "$os" -lt "$any_os" ]; then any_os=$os any_oe=$((os + WF_LEN)); fi
+      if [ -z "$WF_LO" ] || [ "$os" -gt "$WF_LO" ]; then
+        if [ -z "$due_os" ] || [ "$os" -lt "$due_os" ]; then due_os=$os due_oe=$((os + WF_LEN)); fi
+      fi
+    done
+  done
+  if [ -n "$due_os" ]; then
+    OW_OPEN=$due_os OW_CLOSE=$due_oe OW_DUE=1
+  else
+    OW_OPEN=$any_os OW_CLOSE=$any_oe
+  fi
+}
+
+# The newest weekday or #N window that has closed by an instant (CR 4216):
+# LC_OPEN, the epoch it opened, or empty. The patch-due check keys what a
+# reading settled on it, so each window that closes is read once, a no-run
+# host's included. A #5 window can skip months, so it looks back 26 weeks.
+last_closed_window() {  # <epoch>
+  local r d n
+  LC_OPEN=""
+  for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
+    window_fields "$r"
+    [ -z "$WF_DATE" ] || continue
+    d=$(($1 / 86400))
+    d=$((d - ((d + 3) % 7 - WF_WD + 7) % 7))
+    n=0
+    while [ "$n" -lt 27 ]; do
+      n=$((n + 1))
+      if [ $((d * 86400 + WF_WS + WF_LEN)) -le "$1" ] && in_window_week "$d"; then
+        if [ -z "$LC_OPEN" ] || [ $((d * 86400 + WF_WS)) -gt "$LC_OPEN" ]; then LC_OPEN=$((d * 86400 + WF_WS)); fi
+        break
+      fi
+      d=$((d - 7))
+    done
+  done
+}
+
+# A window's period floor and the bound it must open past to count: WF_FLOOR
+# and WF_LO, from the window_fields just read. It counts once it opens a
+# floor past the last run, and past the last quiet reading, which shows
+# nothing was owed until then but is no run: daily, it would push every
+# miss a period out (CR 4014). WF_LO is empty with neither on record.
+window_lo() {  # <last real run, or empty> <last quiet reading, or empty>
+  WF_FLOOR=$CADENCE_WEEK_S
+  if [ "$KNOB_CADENCE" = monthly ]; then
+    WF_FLOOR=$CADENCE_MONTH_S
+    [ -z "$WF_WEEK" ] || WF_FLOOR=$CADENCE_MONTH_WEEK_S
+  fi
+  WF_LO=""
+  [ -z "$1" ] || WF_LO=$(($1 + WF_FLOOR))
+  if [ -n "$2" ] && { [ -z "$WF_LO" ] || [ "$2" -gt "$WF_LO" ]; }; then WF_LO=$2; fi
+}
+
 # A scheduled host's weekday and #N windows that closed since its last run.
 # A dated window is a one-off, and missing it isn't overdue. A host's window
 # lines are alternatives, when a run may happen, so a window counts only
@@ -1985,8 +2098,13 @@ in_recurring_window() {  # <epoch>: returns 0 when inside one
 # automatic has no window to miss.
 CADENCE_WEEK_S=$((6 * 86400)) CADENCE_MONTH_WEEK_S=$((21 * 86400)) CADENCE_MONTH_S=$((31 * 86400))
 R_CADENCE=""
+# What --cadence-facts writes (#625), set by read_cadence: the JSON's values
+# as text, empty for null, and what only the facts carry.
+CF_LAST="" CF_FROM="" CF_PERIODS="" CF_MISSED="" CF_FIRST="" CF_OPENED="" CF_CLOSES=""
+CF_WINDOWS="" CF_DUE=0 CF_WHY="" CF_NOT_READ=0 CF_LAST_CLOSED=""
 read_cadence() {
-  local t e last="" from="" m="" r d os oe missed="" first="" why="" recurring=0 iso floor
+  local t e last="" from="" m="" r d os oe missed="" first="" why="" recurring=0 iso
+  local nr0=$NOT_READ_N
   local real="" quiet="" lo
   local periods="" prev pfloor unit wl="" b1="" b2="" by1="" by2=""
   local -a f=() opens=() attempts=()
@@ -2042,17 +2160,8 @@ read_cadence() {
     for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
       window_fields "$r"
       [ -z "$WF_DATE" ] || continue
-      floor=$CADENCE_WEEK_S
-      if [ "$KNOB_CADENCE" = monthly ]; then
-        floor=$CADENCE_MONTH_S
-        [ -z "$WF_WEEK" ] || floor=$CADENCE_MONTH_WEEK_S
-      fi
-      # A window counts once it opens a floor past the last run, and past
-      # the last quiet reading, which shows nothing was owed until then but
-      # is no run: daily, it would push every miss a period out (CR 4014).
-      lo=""
-      [ -z "$real" ] || lo=$((real + floor))
-      if [ -n "$quiet" ] && { [ -z "$lo" ] || [ "$quiet" -gt "$lo" ]; }; then lo=$quiet; fi
+      window_lo "$real" "$quiet"
+      lo=$WF_LO
       # The first such weekday on or after that day: 1970-01-01 was a
       # Thursday, so (day + 3) % 7 is 0 on a Monday.
       d=$((lo / 86400))
@@ -2089,6 +2198,29 @@ read_cadence() {
   iso_utc iso "$first"
   jaddsn R_CADENCE first_missed "$iso"
   jaddsn R_CADENCE unchecked_why "$why"
+  # The window open now (#625): a scheduled host's weekday or #N line, so the
+  # patch-due check can say a run is due while it's open.
+  OW_OPEN="" OW_CLOSE="" OW_DUE=0 LC_OPEN=""
+  if [ "$KNOB_POSTURE" = scheduled ] && [ "$recurring" -eq 1 ]; then
+    open_window "$P_NOW" "$real" "$quiet"
+    last_closed_window "$P_NOW"
+  fi
+  iso_utc iso "$OW_OPEN"
+  jaddsn R_CADENCE window_opened "$iso"
+  CF_OPENED=$iso
+  iso_utc iso "$OW_CLOSE"
+  jaddsn R_CADENCE window_closes "$iso"
+  CF_CLOSES=$iso
+  CF_DUE=$OW_DUE
+  iso_utc CF_LAST_CLOSED "$LC_OPEN"
+  iso_utc CF_LAST "$last"
+  iso_utc CF_FIRST "$first"
+  CF_FROM=$from CF_PERIODS=$periods CF_MISSED=$missed CF_WHY=$why CF_WINDOWS=""
+  for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
+    window_fields "$r"
+    [ -z "$WF_DATE" ] || continue
+    CF_WINDOWS="${CF_WINDOWS:+$CF_WINDOWS, }$WF_TEXT"
+  done
   if is_int "$periods" && [ "$periods" -gt 0 ]; then
     local s=s ws_=s lr fm
     unit=week
@@ -2121,6 +2253,7 @@ read_cadence() {
       finding deviation cadence:off-window cadence:off-window "The newest two run directories' bulks started outside every weekday and #N window ($wl): $b2 and $b1. On cadence or not, the runs have left the window, and cadence:overdue doesn't say so, since it counts periods (knob.md). Move the window line to when the runs happen, or run in it; a dated window doesn't count. Catch-ups in dated windows read off-window too: their cause is the missed $KNOB_CADENCE run, which cadence:overdue reports, and a run in the window settles both. An owner's choice to run elsewhere for a while is exception cadence:off-window <review-by> <reason>."
     fi
   fi
+  CF_NOT_READ=$((NOT_READ_N - nr0))
 }
 
 read_updates() {
@@ -6579,10 +6712,14 @@ read_run_named() {
   not_read "the run --run names, $run: its steps couldn't be read${CAP_ERR:+ ($CAP_ERR)}, so it's read as no run: the pending set isn't split by it (#721), no in-use is carried from it (#719), and its bulk's commit isn't compared (#720)"
 }
 
-read_environment
-if [ "$postboot" -eq 1 ]; then
+if [ "$cadence_only" -eq 1 ]; then
+  # The cadence alone (#625): no environment, no apt, no unit.
+  read_cadence
+elif [ "$postboot" -eq 1 ]; then
+  read_environment
   read_post_boot
 else
+  read_environment
   read_run_named
   refresh_lists
   read_updates
@@ -6596,22 +6733,32 @@ fi
 
 # The knob's own findings join the probe's. An exception covers a finding
 # only when the finding names a <what>, and only until its review-by date.
-for _r in ${KNOB_FINDING[@]+"${KNOB_FINDING[@]}"}; do
-  IFS=$KNOB_US read -r -a _f <<<"$_r"
-  finding knob "knob:${_f[1]}" "" "knob line ${_f[0]:-(none)}: ${_f[2]}"
-done
-# A backup line the recovery point and the bulk would refuse, named before
-# a run (#480). No exception covers it: the knob's own line is the fix.
-for _r in ${KNOB_BACKUP[@]+"${KNOB_BACKUP[@]}"}; do
-  backup_covers "$_r"
-  IFS=$KNOB_US read -r -a _f <<<"$_r"
-  unit_name _u "${_f[0]}"
-  for _i in ${BC_WHY[@]+"${!BC_WHY[@]}"}; do
-    finding knob "backup-covers:$_u:${BC_WHY_DS[$_i]}" "" "${BC_WHY[$_i]}."
+# A cadence-only reading lists the cadence's findings alone (#625).
+if [ "$cadence_only" -ne 1 ]; then
+  for _r in ${KNOB_FINDING[@]+"${KNOB_FINDING[@]}"}; do
+    IFS=$KNOB_US read -r -a _f <<<"$_r"
+    finding knob "knob:${_f[1]}" "" "knob line ${_f[0]:-(none)}: ${_f[2]}"
   done
-done
+  # A backup line the recovery point and the bulk would refuse, named before
+  # a run (#480). No exception covers it: the knob's own line is the fix.
+  for _r in ${KNOB_BACKUP[@]+"${KNOB_BACKUP[@]}"}; do
+    backup_covers "$_r"
+    IFS=$KNOB_US read -r -a _f <<<"$_r"
+    unit_name _u "${_f[0]}"
+    for _i in ${BC_WHY[@]+"${!BC_WHY[@]}"}; do
+      finding knob "backup-covers:$_u:${BC_WHY_DS[$_i]}" "" "${BC_WHY[$_i]}."
+    done
+  done
+fi
 FINDINGS="" EXCEPTED=""
+# What --cadence-facts says of the cadence's findings (#625).
+CF_OVERDUE=0 CF_EXCEPTED=0 CF_REVIEW="" CF_REASON="" CF_NO_RUN=0 CF_OFF=0
 for _i in ${F_ID[@]+"${!F_ID[@]}"}; do
+  case ${F_ID[$_i]} in
+    cadence:overdue) CF_OVERDUE=1 ;;
+    cadence:no-run) CF_NO_RUN=1 ;;
+    cadence:off-window) CF_OFF=1 ;;
+  esac
   _e=""
   jadds _e kind "${F_KIND[$_i]}"
   jadds _e id "${F_ID[$_i]}"
@@ -6623,6 +6770,7 @@ for _i in ${F_ID[@]+"${!F_ID[@]}"}; do
     jaddn _e exception_line "$EX_LINE"
     jadds _e review_by "$EX_REVIEW"
     jadds _e reason "$EX_REASON"
+    if [ "${F_ID[$_i]}" = cadence:overdue ]; then CF_EXCEPTED=1 CF_REVIEW=$EX_REVIEW CF_REASON=$EX_REASON; fi
     EXCEPTED="${EXCEPTED:+$EXCEPTED,
 }    {$_e}"
   else
@@ -6633,7 +6781,13 @@ done
 
 _p=""
 jaddn _p version 1
-if [ "$postboot" -eq 1 ]; then jadds _p mode post-boot; else jadds _p mode pre-run; fi
+if [ "$cadence_only" -eq 1 ]; then
+  jadds _p mode cadence-only
+elif [ "$postboot" -eq 1 ]; then
+  jadds _p mode post-boot
+else
+  jadds _p mode pre-run
+fi
 jadds _p root "${P_ROOT:-/}"
 jaddb _p live "$P_LIVE"
 jadds _p privilege "$P_PRIV"
@@ -6662,22 +6816,27 @@ jadd _p skill "{$R_SKILL}"
 # deleted file, a service needrestart names, any of those unread, or a
 # pending kernel, KSTA 2 or 3, off exe.dev (reboot-and-record.md, CR
 # 4015). No KSTA line is no kernel check, as in a container: the file
-# still speaks. QUIET_WHY says why not, for the report's journal.
-QUIET=0 QUIET_WHY=""
+# still speaks. QUIET_WHY says why not, for the report's journal, and
+# QUIET_UNREAD whether it's because something couldn't be read rather than
+# something owed: the patch-due check reads again on the one and alerts on
+# the other (#625).
+QUIET=0 QUIET_WHY="" QUIET_UNREAD=0
 read_quiet() {
   local i c n=0 w="" e names x follow
   local -a f=()
-  QUIET=0 QUIET_WHY=""
+  QUIET=0 QUIET_WHY="" QUIET_UNREAD=0
   if [ "$KNOB_POSTURE" != scheduled ]; then
     QUIET_WHY="posture $KNOB_POSTURE: no window to miss"
     return 0
   fi
   if [ -z "$refresh" ] || [ "$REFRESHED" -ne 1 ]; then
     QUIET_WHY="the lists weren't refreshed (lists:refresh), so nothing pending may be months old"
+    QUIET_UNREAD=1
     return 0
   fi
   if [ "$SIM_OK" -ne 1 ]; then
     QUIET_WHY="the pending set couldn't be simulated"
+    QUIET_UNREAD=1
     return 0
   fi
   for i in ${PK_NAME[@]+"${!PK_NAME[@]}"}; do
@@ -6714,10 +6873,12 @@ read_quiet() {
     QUIET_WHY="a reboot is due: /run/reboot-required is there"
   elif ! is_int "$REBOOT_DEL"; then
     QUIET_WHY="whether PID 1 maps a deleted file couldn't be read"
+    QUIET_UNREAD=1
   elif [ "$REBOOT_DEL" -gt 0 ]; then
     QUIET_WHY="a reboot is due: PID 1 maps $REBOOT_DEL deleted files"
   elif [ "$NR_READ" -ne 1 ]; then
     QUIET_WHY="whether a service maps a deleted file couldn't be read: needrestart didn't answer"
+    QUIET_UNREAD=1
   elif [ -n "${NR_SVC// /}" ]; then
     read -r -a f <<<"$NR_SVC"
     QUIET_WHY="a restart is due: needrestart names ${f[*]}"
@@ -6755,12 +6916,55 @@ if [ -n "$facts" ]; then
   read_quiet
   fact_line _rf quiet_reading "$QUIET"
   [ "$QUIET" -eq 1 ] || fact_line _rf quiet_reading_why "$QUIET_WHY"
+  [ "$QUIET_UNREAD" -ne 1 ] || fact_line _rf quiet_reading_unread 1
   if [ "$R_MAPS" != null ]; then
     fact_line _rf maps 1
     if [ -n "$MAPS_FACTS" ]; then _rf="$_rf"$'\n'"$MAPS_FACTS"; fi
   fi
   fact_line _rf end 1
   printf '%s\n' "$_rf" >"$facts"
+fi
+
+# The cadence reading as lines (#625): every value the patch-due check
+# reads, null as empty, in the order the JSON's cadence has them, then
+# what only the facts carry (last_closed, due and the findings').
+if [ -n "$cfacts" ]; then
+  _cf=""
+  fact_line _cf version 1
+  fact_line _cf posture "$KNOB_POSTURE"
+  fact_line _cf cadence "$KNOB_CADENCE"
+  fact_line _cf last_run "$CF_LAST"
+  fact_line _cf last_run_from "$CF_FROM"
+  fact_line _cf periods_missed "$CF_PERIODS"
+  fact_line _cf windows_missed "$CF_MISSED"
+  fact_line _cf first_missed "$CF_FIRST"
+  fact_line _cf window_opened "$CF_OPENED"
+  fact_line _cf window_closes "$CF_CLOSES"
+  fact_line _cf windows "$CF_WINDOWS"
+  fact_line _cf last_closed "$CF_LAST_CLOSED"
+  fact_line _cf due "$CF_DUE"
+  fact_line _cf overdue "$CF_OVERDUE"
+  fact_line _cf excepted "$CF_EXCEPTED"
+  fact_line _cf review_by "$CF_REVIEW"
+  fact_line _cf reason "$CF_REASON"
+  fact_line _cf no_run "$CF_NO_RUN"
+  fact_line _cf off_window "$CF_OFF"
+  fact_line _cf unchecked_why "$CF_WHY"
+  fact_line _cf not_read "$CF_NOT_READ"
+  fact_line _cf end 1
+  printf '%s\n' "$_cf" >"$cfacts"
+fi
+
+if [ "$cadence_only" -eq 1 ]; then
+  printf '{\n'
+  printf '  "probe": {%s},\n' "$_p"
+  printf '  "knob": %s,\n' "$knob_json"
+  printf '  "cadence": {%s},\n' "$R_CADENCE"
+  if [ -n "$FINDINGS" ]; then printf '  "findings": [\n%s\n  ],\n' "$FINDINGS"; else printf '  "findings": [],\n'; fi
+  if [ -n "$EXCEPTED" ]; then printf '  "excepted": [\n%s\n  ],\n' "$EXCEPTED"; else printf '  "excepted": [],\n'; fi
+  printf '  "not_read": [%s]\n' "$NOT_READ"
+  printf '}\n'
+  exit 0
 fi
 
 printf '{\n'

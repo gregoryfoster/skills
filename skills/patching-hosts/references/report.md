@@ -49,7 +49,7 @@ One JSON object, schema `1`, built key by key from values each checked against t
 - nothing is pending that a lane takes: security, `-updates`, ESM, or an origin the knob follows. A phased update apt defers here doesn't count, but only under `phasing respect`. A third-party package whose origin can't be told counts;
 - no reboot is due: no `/run/reboot-required`, no PID 1 mapping a deleted file, no service needrestart names, and off exe.dev no pending kernel. One that can't be read counts as due.
 
-The report then writes the reading's start to `/var/lib/patching-hosts-report/quiet-reading`, whatever the push does. The probe reads it beside run.md's marker ([readings.md](readings.md#what-updates-this-host)). A quiet reading isn't a run: a window that opens after it and closes with no run still reads `cadence:overdue` at once, until a later quiet reading shows nothing was owed. The journal says `quiet reading: written`, or why not. `--print` writes nothing.
+The report then writes the reading's start to `/var/lib/patching-hosts-report/quiet-reading`, whatever the push does. The probe reads it beside run.md's marker ([readings.md](readings.md#what-updates-this-host)). A quiet reading isn't a run: a window that opens after it and closes with no run still reads `cadence:overdue` at once, until a later quiet reading shows nothing was owed. The journal says `quiet reading: written`, or why not. `--print` writes nothing. The patch-due check writes the same marker from its own reading of a closed window, on a host with no report too ([due.md](due.md)).
 
 ## What costs a host its plan
 

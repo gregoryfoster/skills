@@ -706,6 +706,9 @@ CADENCE_KEYS = {
     "windows_missed",
     "first_missed",
     "unchecked_why",
+    # #625: the weekday or #N window open now, for the patch-due check.
+    "window_opened",
+    "window_closes",
 }
 
 

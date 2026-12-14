@@ -1,0 +1,27 @@
+# patching-hosts' patch-due check (#625): rendered by install-due.sh from
+# skills/patching-hosts/assets/due/. Don't edit it here: change the knob's
+# patch-due line, or the skill, and run the install again.
+[Unit]
+Description=patching-hosts: whether this host's patch run is due or missed, to co-status
+Documentation=https://github.com/gregoryfoster/skills/blob/main/skills/patching-hosts/references/due.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# A oneshot, so systemctl start blocks, and fails when co-status didn't take
+# the check-in: the monitor's grace turns that silence into missing.
+Type=oneshot
+User=root
+ExecStart=/bin/bash @DUE@ --host @HOST@ --config @CONFIG@
+# The knob's key file, root's and 0600, as $CREDENTIALS_DIRECTORY/status-checkin-key:
+# the name deploying-releases' drift check gives it (#641).
+LoadCredential=status-checkin-key:@KEY@
+# A closed window's full reading is the report's, about 12 s (#486).
+TimeoutStartSec=15min
+# The report's sandbox: the full reading's lists go to PrivateTmp's /tmp.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+# The quiet reading's marker (#749), which a quiet week's reading writes on
+# a host with no report too, and the check's own record of a settled window.
+StateDirectory=patching-hosts-report patching-hosts-due

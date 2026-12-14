@@ -1,0 +1,15 @@
+# patching-hosts' patch-due check (#625): rendered by install-due.sh, which
+# never enables it. systemctl enable --now patching-hosts-due.timer
+[Unit]
+Description=patching-hosts: the patch-due check, hourly
+
+[Timer]
+# Hourly, 30 s past: a window that closes on the hour is read at once
+# (processor#118's schedule). No catch-up of missed runs: a boot's first
+# run is OnBootSec's, five minutes in.
+OnCalendar=*-*-* *:00:30
+AccuracySec=1s
+OnBootSec=5min
+
+[Install]
+WantedBy=timers.target
