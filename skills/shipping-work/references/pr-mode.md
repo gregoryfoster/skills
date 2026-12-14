@@ -313,7 +313,10 @@ Started by "ship it" once `gh pr view` shows `MERGED`:
    just reopened.
 4. **Destroy the worktree** with `using-git-worktrees` Phase 5. In `pr` mode
    `worktree-destroy.sh` fetches first, then accepts the merged PR as evidence
-   when a squash or rebase merge left no ancestry. To delete the local branch
+   when a squash or rebase merge left no ancestry. A worktree that holds
+   initialized submodules is removed unattended too, once the script has
+   verified it clean, and anything it finds stops it with exit 2, named.
+   To delete the local branch
    afterwards: `git branch -d` deletes a squash-merged branch only while its
    pushed upstream ref is still here (with a warning), and refuses it once
    that ref is gone, so `git branch -D` is the instrument once destroy has
