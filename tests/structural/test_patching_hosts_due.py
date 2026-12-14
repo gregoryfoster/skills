@@ -275,6 +275,40 @@ def test_a_settling_probe_that_exits_non_zero_alerts_unreadable(broker):
     assert (b["status"], _kind(b)) == ("alert", "unreadable")
 
 
+def test_a_quiet_marker_that_couldnt_be_written_settles_nothing(broker):
+    # CR 4218: rp_quiet_marker says a failure and returns 0. With no marker,
+    # the probe and the report still read the window missed, so the record
+    # mustn't say quiet: the next hour reads again, and the body says why.
+    (broker.root / QUIET).parent.rmdir()
+    b = broker.checkin("2026-12-08T05:01")
+    assert (b["status"], _kind(b)) == ("ok", "ok")
+    assert "couldn't be written" in b["variables"]["body"]
+    assert b["variables"]["last_run"] == "2026-12-01T21:44:35Z"
+    assert not (broker.root / SETTLED).exists()
+    broker.checkin("2026-12-08T06:01")
+    assert broker.refreshes() == 2
+
+
+def test_a_run_record_past_the_clock_makes_a_miss_unreadable(tmp_path):
+    # CR 4219: the probe drops a run dated past its clock into not_read.
+    # With it the only run, no-run's "no run directory" would be false.
+    h = _sim(_quiet_host(DueHost(tmp_path)), SIM_SEC).ran("20270301T000000Z")
+    b = h.checkin("2026-12-08T05:01")
+    assert (b["status"], _kind(b), b["metadata"]) == (
+        "alert",
+        "unreadable",
+        {"fault": "unreadable"},
+    )
+    assert "couldn't be counted" in b["variables"]["body"]
+
+
+def test_a_record_not_read_is_named_in_an_ok_body(broker):
+    broker.write("var/backups/patching-hosts-last-reading", "not a stamp\n")
+    b = broker.checkin("2026-12-08T02:00")
+    assert (b["status"], _kind(b)) == ("ok", "due")
+    assert "1 run record couldn't be counted" in b["variables"]["body"]
+
+
 # --- no run on record ----------------------------------------------------------
 
 
@@ -346,6 +380,8 @@ def test_no_patch_due_line_refuses_and_sends_nothing(tmp_path):
 
 
 def test_a_test_alert_reads_nothing(broker):
+    # CR 4220: a probe that fails would turn any reading into unreadable.
+    (broker.scripts / "probe.sh").write_text("#!/bin/bash\nexit 1\n")
     b = broker.checkin("2026-12-08T05:01", "--test-alert")
     assert (b["status"], _kind(b), b["metadata"]) == (
         "alert",

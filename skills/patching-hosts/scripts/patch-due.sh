@@ -192,7 +192,7 @@ if [ -n "$root" ]; then pargs+=(--root "$root"); fi
 # A closed window, or no run on record: one full reading says whether
 # anything was owed, once per window.
 settle() {
-  local skey s0="" v0="" t0="" w0="" stamp frc=0 q unread why miss=missed iso
+  local skey s0="" v0="" t0="" w0="" stamp frc=0 q unread why miss=missed iso m
   skey="$LAST $C_MISSED ${C_FIRST:-none} ${C_CLOSED:-none}"
   [ "$C_NO_RUN" != 1 ] || miss=no-run
   if [ -r "$STATE_DIR/settled" ]; then
@@ -224,12 +224,21 @@ settle() {
   rp_fact why quiet_reading_why
   stamp_iso iso "$stamp"
   if [ "$q" = 1 ]; then
+    # rp_quiet_marker says a failure and returns 0, and without the marker
+    # the probe and the report still read the window missed: the record is
+    # written only over a marker that holds this stamp (CR 4218).
+    m=""
     if [ "$print" -ne 1 ]; then
       rp_quiet_marker "$root" "$stamp"
-      write_settled "$skey"$'\t'quiet$'\t'"$iso"$'\t'
+      if [ -r "$root$RP_QUIET_MARKER" ]; then m=$(head -n 1 -- "$root$RP_QUIET_MARKER" 2>/dev/null) || m=""; fi
     fi
-    LAST=$iso
-    verdict ok "A quiet week: nothing a lane takes was pending and no reboot was due, read at $iso; the quiet reading dates it (report.md, A quiet week)."
+    if [ "$print" -eq 1 ] || [ "$m" = "$stamp" ]; then
+      [ "$print" -eq 1 ] || write_settled "$skey"$'\t'quiet$'\t'"$iso"$'\t'
+      LAST=$iso
+      verdict ok "A quiet week: nothing a lane takes was pending and no reboot was due, read at $iso; the quiet reading dates it (report.md, A quiet week)."
+    else
+      verdict ok "A quiet week: nothing a lane takes was pending and no reboot was due, read at $iso, but the quiet marker $RP_QUIET_MARKER couldn't be written (the journal says why), so the probe and the report still read the window missed, and the next hour reads again. Re-install the units (install-due.sh), whose StateDirectory= makes its directory."
+    fi
   elif [ "$unread" = 1 ]; then
     verdict unreadable "A window closed with no run on record since $LAST, and whether anything was owed couldn't be read: $why. The next hour reads again."
   else
@@ -280,6 +289,7 @@ else
     rp_fact C_NO_RUN no_run
     rp_fact C_OFF off_window
     rp_fact C_WHY unchecked_why
+    rp_fact C_NOT_READ not_read
     LAST=${C_LAST:-none} WINDOW=${C_WINDOWS:-none}
     if [ "$C_POSTURE" != scheduled ]; then
       verdict knob "$host's posture is $C_POSTURE: no window to miss, and this check is for a scheduled host. Put the posture back, or remove the patch-due line and turn the timer off (due.md)."
@@ -295,6 +305,21 @@ else
       verdict ok "Within its $C_CADENCE cadence: the last run $LAST ($C_FROM)."
     fi
     if [ "$C_OFF" = 1 ]; then BODY="$BODY The newest two runs started outside every weekday and #N window (cadence:off-window, knob.md)."; fi
+    # A run record the probe couldn't count (CR 4219): dated past its clock,
+    # or a marker whose first line isn't a stamp. It may be the run that
+    # would clear a miss, so a miss is unreadable, and any other body names it.
+    case $C_NOT_READ in
+      "" | 0 | *[!0-9]*) ;;
+      *)
+        nr="$C_NOT_READ run records couldn't be counted"
+        [ "$C_NOT_READ" != 1 ] || nr="1 run record couldn't be counted"
+        nr="$nr: a run directory or marker dated past the clock, or a marker whose first line isn't a UTC stamp (probe.sh --cadence-only names each under not_read)."
+        case $KIND in
+          missed | no-run) KIND=unreadable BODY="Whether a window was missed can't be read: $nr Without it, this reads: $BODY" ;;
+          *) BODY="$BODY $nr" ;;
+        esac
+        ;;
+    esac
   fi
 fi
 

@@ -8,7 +8,7 @@ Each hour, `probe.sh --cadence-only`: the knob, the run directories and the two 
 
 When a weekday or `#N` window has closed with nothing on record after it, or nothing is on record at all, the check takes **one full reading**, the daily report's own: `probe.sh --refresh-into <its temp dir> --no-language --report-facts`. It refreshes the lists into its temp dir, so a host whose apt timers are masked, as `scheduled` wants them, isn't read on stale lists. The reading says which week it was:
 
-- **Quiet:** nothing a lane takes was pending and no reboot was due ([report.md](report.md#a-quiet-week)). The check writes the quiet marker, `/var/lib/patching-hosts-report/quiet-reading`, which the probe dates the last run by, and checks in `ok`. A host with no daily report needs no report for this.
+- **Quiet:** nothing a lane takes was pending and no reboot was due ([report.md](report.md#a-quiet-week)). The check writes the quiet marker, `/var/lib/patching-hosts-report/quiet-reading`, which the probe dates the last run by, and checks in `ok`. A marker that couldn't be written settles nothing: the body says so, and the next hour reads again. A host with no daily report needs no report for this.
 - **Owed:** something a lane takes is pending, or a reboot is due: `missed`, or `no-run` with nothing on record.
 - **Unread:** the reading failed, or something it needs couldn't be read (the refresh, the simulation, needrestart, PID 1's maps): `unreadable`, and the next hour reads again.
 
@@ -26,7 +26,7 @@ One check-in an hour, in co-status's shape (status#51), as deploying-releases' d
 | `due` | ok | a weekday or `#N` window is open that a run is due in: it would count toward `cadence:overdue` if it closed now, so a run within the period's floor before it leaves it not due. It asks nobody to run: it says so on the monitor (the operator's call, 2026-12-14). CannObserv/processor#118's `due` alerted |
 | `missed` | alert | a window closed with no run since, and something is owed |
 | `no-run` | alert | nothing on record, and something is owed |
-| `unreadable` | alert | a reading failed or couldn't be taken. Never `ok`, never silence |
+| `unreadable` | alert | a reading failed or couldn't be taken, or a miss when a run record couldn't be counted (dated past the clock, or a marker that isn't a stamp), since it may be the run that clears it; any other kind's body names such a record. Never `ok`, never silence |
 | `knob` | alert | the posture isn't `scheduled`, or no weekday or `#N` window says when a run is due |
 | `test` | alert | `--test-alert`, sent by hand, reading nothing |
 
