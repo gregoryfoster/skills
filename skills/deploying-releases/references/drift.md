@@ -46,13 +46,15 @@ No monitor, no key, or co-status refusing the check-in is also exit 1. One `drif
 5. **Run the copied test**, which holds:
    - the module unedited;
    - the table loading;
-   - every path and module a unit runs counting;
+   - every path, script and module a unit runs counting, a script run through `bash` or `sh` too;
    - every unit the deploy installs counting;
    - the drift unit's shape;
    - `service_dir` being where the release root is in the checkout;
    - with the core, `repo` and `workflow` agreeing with the hooks.
 
    A new runtime directory that's missing from `runtime_paths` fails here, not silently on the host.
+
+   A script the *service's own process* runs (replicator's `browser_exec.sh`, which Playwright launches) is in no unit, so the test can't see it: name it in `runtime_paths` by hand.
 6. **With the core, in the hooks:**
    - `verify` returns 2 for `<p>-drift.service`: its exit code is GitHub's state, not the build's.
    - `ENABLE_NEW` names `<p>-drift.timer` only once the monitor exists.
