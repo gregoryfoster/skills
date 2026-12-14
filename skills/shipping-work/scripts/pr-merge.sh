@@ -27,6 +27,16 @@
 # allow. A PR that needs an approval is refused here: this path is for
 # repos where nobody reviews.
 #
+# THE CLOSING GUARDS (#768) are steps here, not prose, since an on-green
+# ship ran past all three when they were prose and a `Refs` issue closed at
+# the merge and stayed closed. An intended close is a body line that reads
+# exactly `Closes #N`; any other closing keyword in the body still closes
+# its issue (#565). `check-body` refuses a body file with such a keyword
+# before the PR opens or its body is edited. `check-pr`, and `merge` both
+# before the wait and just before the merge, refuse when GitHub's
+# closingIssuesReferences differs from those lines, either way. `post-merge`
+# reopens each issue the merge closed that no `Closes` line declares.
+#
 # gh's stderr is never redirected: a failed call is said in gh's own words,
 # then exit 2. Nothing here retries or fixes a red check.
 
@@ -39,6 +49,9 @@ Usage: bash "$0" mode
                                   [--method merge|squash|rebase]
                                   [--allow-no-checks]
        bash "$0" requires-pr [<branch>]
+       bash "$0" check-body <file>
+       bash "$0" check-pr <pr>
+       bash "$0" post-merge <pr>
 
 mode
   Prints 'review' or 'on-green', from the primary checkout's .skills/pr_merge.
@@ -50,7 +63,9 @@ merge <pr> <sha>
   pushed, has ended success, skipped or neutral, then merges PR <pr> with
   --match-head-commit <sha>. Refuses a PR that is not open, is a draft,
   needs an approval or has changes requested, is behind, conflicts or is
-  blocked, sits behind a merge queue, or whose head is not <sha>.
+  blocked, sits behind a merge queue, or whose head is not <sha>. Refuses,
+  before the wait and again just before the merge, a PR whose
+  closingIssuesReferences differs from its body's 'Closes #N' lines.
     --timeout S        stop waiting after S seconds (default 1800)
     --interval S       seconds between polls (default 20)
     --settle S         seconds to wait for a first check to appear, and the
@@ -70,9 +85,30 @@ requires-pr [<branch>]
   'none' when no ruleset asks for one. Classic branch protection is not
   read: it needs admin to see.
 
+check-body <file>
+  Reads a PR body file. An intended close is a line that reads exactly
+  'Closes #N'; each is printed as 'closes <N>'. Any other line with a
+  closing keyword (close, fix, resolve and their forms, before #N,
+  owner/repo#N or an issue URL) is printed as 'stray <line> <text>', and
+  that is exit 5: GitHub closes its issue at the merge.
+
+check-pr <pr>
+  Prints 'closes <N>' per 'Closes #N' line of PR <pr>'s body, and exits 5
+  when GitHub's closingIssuesReferences, sidebar links included, is not
+  exactly those issues.
+
+post-merge <pr>
+  After PR <pr> merged: asks GitHub who closed each candidate (the body's
+  'Closes' lines and other closing keywords, closingIssuesReferences, and
+  the issues closed in the five minutes after the merge), and reopens,
+  with a comment, each this PR closed that no 'Closes #N' line declares.
+  Prints, tab-separated, 'closed <N>' or 'open <N>' per declared issue
+  and 'reopened <N>' per reopened one.
+
 Exit codes:
   0  mode/requires-pr: the answer is printed. merge: the PR is merged (also
-     when it was already merged, at <sha>)
+     when it was already merged, at <sha>). check-body/check-pr: every
+     close is declared. post-merge: done; its lines say each issue's state
   1  merge: a check is red. Its lines say which; nothing was merged
   2  No verdict: a bad argument, an unusable .skills/pr_merge, or git or gh
      failed (gh's own message is above)
@@ -80,7 +116,9 @@ Exit codes:
      merging; on a yes, run again with --allow-no-checks
   4  merge: checks still pending at --timeout. Nothing was merged; run
      again to resume
-  5  merge: refused, for the reason printed. Nothing was merged
+  5  merge: refused, for the reason printed. Nothing was merged.
+     check-body/check-pr: a close the body doesn't declare, or a declared
+     one GitHub doesn't link. post-merge: the PR hasn't merged
 EOF
 }
 
@@ -212,6 +250,194 @@ pr_still_ours() {
   esac
 }
 
+# A closing keyword as GitHub parses one (#565): the keyword, up to three
+# characters that are neither alphanumeric nor `#`, then `#N`,
+# `owner/repo#N` or an issue URL. `\b` works under -E on BSD grep 2.6.0 and
+# GNU grep 3.11. The one line that declares an intended close is
+# CLOSES_LINE, alone on its line.
+CLOSING_ERE='\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b[^[:alnum:]#]{0,3}([[:alnum:]_.-]+/[[:alnum:]_.-]+#|#|https?://[^[:space:]]+/issues/)[0-9]+'
+CLOSES_LINE='^Closes #([0-9]+)[[:space:]]*$'
+
+# Who closed an issue: the closing PR, or the PRs that brought the closing
+# commit in. Nothing printed is a manual close or a commit pushed straight
+# to the branch. `issueOrPullRequest`, so a number that names a PR prints
+# nothing rather than failing the query; the first line is the issue's state.
+# The `$o`, `$r` and `$n` are GraphQL's variables, for gh to fill, not bash's.
+# shellcheck disable=SC2016
+CLOSER_QUERY='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issueOrPullRequest(number:$n){... on Issue{state timelineItems(itemTypes:[CLOSED_EVENT],last:1){nodes{... on ClosedEvent{closer{... on PullRequest{number} ... on Commit{associatedPullRequests(first:5){nodes{number}}}}}}}}}}}'
+CLOSER_JQ='.data.repository.issueOrPullRequest | select(.state != null) | .state, (.timelineItems.nodes[0].closer | .number // .associatedPullRequests.nodes[]?.number)'
+
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# DECLARED := ` N N … `, the issues on the body's `Closes #N` lines; STRAY :=
+# one `stray <line> <text>` line per other line with a closing keyword;
+# STRAY_REFS := ` N … `, this repository's issues those lines name.
+scan_body() {
+  local text=$1 hits rc=0 line n=0 hit at ref
+  DECLARED=" " STRAY="" STRAY_REFS=" "
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    if [[ $line =~ $CLOSES_LINE ]]; then
+      case $DECLARED in *" ${BASH_REMATCH[1]} "*) ;; *) DECLARED="$DECLARED${BASH_REMATCH[1]} " ;; esac
+    fi
+  done <<<"$text"
+  hits=$(grep -niE "$CLOSING_ERE" <<<"$text") || rc=$?
+  [ "$rc" -le 1 ] || die "grep failed (exit $rc) reading the PR body"
+  [ -n "$hits" ] || return 0
+  while IFS= read -r hit; do
+    at=${hit%%:*}
+    line=${hit#*:}
+    line=${line%$'\r'}
+    [[ $line =~ $CLOSES_LINE ]] && continue
+    STRAY="${STRAY}stray"$'\t'"$at"$'\t'"$line"$'\n'
+    while IFS= read -r ref; do
+      [ -n "$ref" ] || continue
+      n=$(own_issue "$ref") || continue
+      case $STRAY_REFS in *" $n "*) ;; *) STRAY_REFS="$STRAY_REFS$n " ;; esac
+    done <<<"$(grep -oiE "$CLOSING_ERE" <<<"$line" || true)"
+  done <<<"$hits"
+}
+
+# The issue number a closing-keyword match names, when it is in $REPO.
+own_issue() {
+  local m=$1 n path repo
+  n=$(printf '%s' "$m" | grep -oE '[0-9]+$') || return 1
+  case $m in
+    *github.com/*/issues/*)
+      path=${m#*github.com/}
+      repo=${path%/issues/*}
+      ;;
+    */*\#*)
+      repo=${m%\#*}
+      repo=${repo##*[!A-Za-z0-9_./-]}
+      ;;
+    *) repo=$REPO ;;
+  esac
+  [ "$(lower "$repo")" = "$(lower "$REPO")" ] || return 1
+  printf '%s\n' "$n"
+}
+
+# CL_STATE, CL_MERGED_AT, CL_WINDOW_END (five minutes after the merge),
+# CL_REFS (` owner/repo#N … `, what GitHub links the PR to close) and
+# CL_BODY, in one read. A gh without the closingIssuesReferences field is
+# no verdict, never an empty list.
+closing_facts() {
+  local out
+  out=$(gh pr view "$PR" --json state,mergedAt,body,closingIssuesReferences \
+    --jq '.state, (.mergedAt // "-"), (if .mergedAt then (.mergedAt | fromdateiso8601 + 300 | todate) else "-" end), "refs " + ([.closingIssuesReferences[] | "\(.repository.owner.login)/\(.repository.name)#\(.number)"] | join(" ")), .body') ||
+    die "gh pr view $PR could not read what its merge closes (closingIssuesReferences, a field an older gh lacks). Nothing is merged or reopened without it"
+  {
+    IFS= read -r CL_STATE && IFS= read -r CL_MERGED_AT && IFS= read -r CL_WINDOW_END &&
+      IFS= read -r CL_REFS && CL_BODY=$(cat)
+  } <<<"$out" || die "gh pr view $PR answered '$out', not a PR's closing facts"
+  case $CL_REFS in "refs "*) ;; *) die "gh pr view $PR answered '$out', not a PR's closing facts" ;; esac
+  [ -n "$CL_STATE" ] || die "gh pr view $PR answered no state"
+  CL_REFS=" ${CL_REFS#refs } "
+}
+
+# Refuses (exit 5) when what GitHub will close is not exactly DECLARED.
+closing_matches() {
+  local key n extra="" missing="" own refs_lc
+  own=$(lower "$REPO")
+  refs_lc=$(lower "$CL_REFS")
+  for key in $CL_REFS; do
+    case $(lower "$key") in
+      "$own#"*)
+        n=${key##*#}
+        case $DECLARED in *" $n "*) ;; *) extra="$extra #$n" ;; esac
+        ;;
+      *) extra="$extra $key" ;;
+    esac
+  done
+  for n in $DECLARED; do
+    case $refs_lc in *" $own#$n "*) ;; *) missing="$missing #$n" ;; esac
+  done
+  [ -z "$extra" ] ||
+    refuse "PR #$PR's merge would close$extra, which no 'Closes #N' line of its body declares. Reword the keyword in the body ('check-body' finds it), or unlink the issue in the PR's Development sidebar, then run again"
+  [ -z "$missing" ] ||
+    refuse "PR #$PR's body declares 'Closes'$missing, but GitHub links no such close, so the merge would leave it open: a PR into a branch other than the default closes nothing"
+}
+
+print_declared() {
+  local n
+  for n in $DECLARED; do printf 'closes\t%s\n' "$n"; done
+}
+
+cmd_check_body() {
+  [ "$#" -eq 1 ] || die "check-body takes one PR body file (see --help)"
+  local file=$1 text
+  { [ -f "$file" ] && [ -r "$file" ]; } || die "$file is not a readable file"
+  text=$(cat -- "$file") || die "could not read $file"
+  REPO=""
+  scan_body "$text"
+  print_declared
+  if [ -n "$STRAY" ]; then
+    printf '%s' "$STRAY"
+    refuse "each 'stray' line above closes the issue it names when the PR merges, whatever the sentence says. Reword it (Refs #N, or the issue without a keyword), and put each intended close on its own line, exactly 'Closes #N'"
+  fi
+}
+
+check_pr_args() {
+  [ "$#" -eq 1 ] || die "$CMD takes one PR number (see --help)"
+  PR=$1
+  case $PR in '' | *[!0-9]*) die "<pr> must be a PR number, not '$PR'" ;; esac
+}
+
+cmd_check_pr() {
+  CMD=check-pr check_pr_args "$@"
+  repo_facts
+  closing_facts
+  scan_body "$CL_BODY"
+  closing_matches
+  print_declared
+}
+
+cmd_post_merge() {
+  CMD=post-merge check_pr_args "$@"
+  repo_facts
+  closing_facts
+  [ "$CL_STATE" = MERGED ] || refuse "PR #$PR is $CL_STATE, not MERGED: the post-merge check runs once it has merged"
+  scan_body "$CL_BODY"
+  local cands="$DECLARED${STRAY_REFS# }" key n found sorted out state closer by_this own
+  own=$(lower "$REPO")
+  for key in $CL_REFS; do
+    case $(lower "$key") in
+      "$own#"*) cands="$cands${key##*#} " ;;
+      *) echo "pr-merge: PR #$PR also links $key, in another repository: check it by hand" >&2 ;;
+    esac
+  done
+  # The widening (#565): a link dropped from the sidebar or an edited-out
+  # keyword is in neither the body nor the links, yet the merge closes it.
+  found=$(gh issue list --state closed --limit 100 --json number --search "closed:$CL_MERGED_AT..$CL_WINDOW_END" --jq '.[].number') ||
+    die "gh issue list could not search the issues closed after the merge"
+  while IFS= read -r n; do
+    [ -z "$n" ] || cands="$cands$n "
+  done <<<"$found"
+  sorted=$(tr ' ' '\n' <<<"$cands" | sed '/^$/d' | sort -nu)
+  while IFS= read -r n <&3; do
+    [ -n "$n" ] || continue
+    out=$(gh api graphql -f query="$CLOSER_QUERY" -f o="${REPO%%/*}" -f r="${REPO#*/}" -F n="$n" --jq "$CLOSER_JQ") ||
+      die "gh api graphql could not read who closed #$n, so whether to reopen it is unknown"
+    [ -n "$out" ] || continue
+    state=${out%%$'\n'*}
+    by_this=0
+    while IFS= read -r closer; do
+      if [ "$closer" = "$PR" ]; then by_this=1; fi
+    done <<<"$(printf '%s\n' "$out" | sed 1d)"
+    case $DECLARED in
+      *" $n "*)
+        if [ "$state" = CLOSED ]; then printf 'closed\t%s\n' "$n"; else printf 'open\t%s\n' "$n"; fi
+        ;;
+      *)
+        if [ "$state" != CLOSED ] || [ "$by_this" -eq 0 ]; then continue; fi
+        gh issue reopen "$n" --comment "Reopened: PR #$PR closed this issue when it merged, but no \`Closes #$n\` line of its body declares it, so a closing keyword elsewhere in the body, or a link in the PR's Development sidebar, closed it (\`pr-merge.sh post-merge\`)." >&2 ||
+          die "gh issue reopen $n failed: #$n stays closed though PR #$PR's body doesn't declare it. Reopen it by hand"
+        printf 'reopened\t%s\n' "$n"
+        ;;
+    esac
+  done 3<<<"$sorted"
+}
+
 # CHECKS := one line per check run and commit status on $SHA; counts in
 # N_TOTAL, N_PENDING, N_RED.
 poll_checks() {
@@ -281,6 +507,12 @@ cmd_merge() {
     echo "pr-merge: PR #$PR was already merged, at $SHA" >&2
     return 0
   fi
+
+  # What the merge will close, before the wait and again just before the
+  # merge, since a sidebar link can be added during the wait (#768).
+  closing_facts
+  scan_body "$CL_BODY"
+  closing_matches
 
   # The rules are read before the wait, so a refusal costs no CI time.
   local rules type _id approvals owners methods allowed=" merge squash rebase " m kept
@@ -382,6 +614,9 @@ cmd_merge() {
     sleep "$interval"
   done
 
+  closing_facts
+  scan_body "$CL_BODY"
+  closing_matches
   [ -z "$CHECKS" ] || printf '%s\n' "$CHECKS"
   gh pr merge "$PR" "--$method" --match-head-commit "$SHA" >&2 ||
     die "gh pr merge $PR --$method failed, so whether it merged is unknown. Read gh's message above; running this again answers 0 if it did merge (already merged at $SHA)"
@@ -407,6 +642,18 @@ case "${1:-}" in
     shift
     cmd_requires_pr "$@"
     ;;
-  "") die "a subcommand is needed: mode, merge or requires-pr (see --help)" ;;
+  check-body)
+    shift
+    cmd_check_body "$@"
+    ;;
+  check-pr)
+    shift
+    cmd_check_pr "$@"
+    ;;
+  post-merge)
+    shift
+    cmd_post_merge "$@"
+    ;;
+  "") die "a subcommand is needed: mode, merge, requires-pr, check-body, check-pr or post-merge (see --help)" ;;
   *) die "unknown subcommand: $1 (see --help)" ;;
 esac

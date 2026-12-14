@@ -84,19 +84,23 @@ refusal.
   ([#565](https://github.com/gregoryfoster/skills/issues/565)). GitHub kept
   the link of an edited-out `Closes #<n>` and closed the issue at the merge,
   and it parses a checklist line to a human ("Close #<n> once they pass"), a
-  negation or `Closes #<n>?` alike. Before `gh pr create` and before any body
-  edit, reword every hit in the body file that isn't an intended close (this
-  pattern also finds `owner/repo#<n>` and issue URLs, on BSD and GNU grep):
+  negation or `Closes #<n>?` alike: a `Refs` issue closed that way and
+  stayed closed ([#768](https://github.com/gregoryfoster/skills/issues/768)).
+  So an intended close is a line that reads exactly `Closes #<n>`. Before
+  `gh pr create` and before any body edit:
 
   ```bash
-  grep -niE '\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b[^[:alnum:]#]{0,3}([[:alnum:]_.-]+/[[:alnum:]_.-]+#|#|https?://[^[:space:]]+/issues/)[0-9]+' <file>
+  bash "<pr-merge.sh>" check-body <file>
   ```
 
-  Then `gh pr view --json closingIssuesReferences --jq
-  '[.closingIssuesReferences[].number]'` lists what the merge will close,
-  sidebar links included, and must be exactly the `Closes` issues. To drop
-  one still listed, remove it in the PR's Development sidebar; the
-  post-merge pass reopens it if the merge closed it anyway.
+  Exit 5 prints each other line with a closing keyword, `owner/repo#<n>` and
+  issue URLs included, as `stray <line> <text>`: reword each. Once the PR is
+  open, and after any edit, `bash "<pr-merge.sh>" check-pr <m>` exits 5
+  unless what the merge will close, sidebar links included
+  (`closingIssuesReferences`), is exactly the `Closes` lines. To drop one
+  still listed, remove it in the PR's Development sidebar; the post-merge
+  pass reopens it if the merge closed it anyway. Exit 2 is no answer, and a
+  gh without that field gives it: never skip the check.
 - **With `.skills/deploy_command` or `.skills/pre_restart` set**, an issue
   whose requirement concerns what production runs gets `Refs #<n>`, not
   `Closes #<n>`. The merge would close it before the deploy or the check
@@ -153,7 +157,9 @@ them at 10 minutes.
   - is `CONFLICTING`, `BEHIND` or `DIRTY`, or stays `BLOCKED` past
     `--settle` once every check is green;
   - has no merge method that both the base branch's rulesets
-    (`allowed_merge_methods`) and the repository's settings allow.
+    (`allowed_merge_methods`) and the repository's settings allow;
+  - would close anything but its `Closes` lines, or leave one open, as
+    `check-pr` reads it.
 - **The merge** uses the first allowed of merge, squash and rebase.
   `--method` picks one, and it is refused unless allowed. The command is
   `gh pr merge <m> --<method> --match-head-commit <sha>`, so GitHub refuses a
@@ -229,31 +235,25 @@ Started by "ship it" once `gh pr view` shows `MERGED`:
    (exit 2) unless HEAD is the default branch and equals its upstream. The
    deploy runs the merge commit, or a later one on the default branch,
    never the branch tip.
-3. **Close the held issues.** For each `Closes` issue, check that the merge closed it (`gh issue view <n>
-   --json state`); a PR merged into any other base closes nothing. Then
-   check that it closed nothing else. A link dropped in the Development
-   sidebar is gone from `closingIssuesReferences`, yet the merge can close
-   its issue, so take the candidates from the issues closed in the five
-   minutes after `mergedAt` (`gh pr view <m> --json mergedAt`), both ends
-   in its ISO 8601 form, such as `2026-08-07T16:16:07Z..2026-08-07T16:21:07Z`:
+3. **Close the held issues.** First, in place of checking by hand:
 
    ```bash
-   gh issue list --state closed --limit 100 --json number --search "closed:<mergedAt>..<mergedAt+5m>"
+   bash "<pr-merge.sh>" post-merge <m>
    ```
 
-   Keep each whose closer is this PR, or a commit it brought in: a keyword
-   in a commit message closes once the merge lands it. Ask GitHub for the
-   closer rather than comparing `closedAt` with `mergedAt`, since the gap
-   varies. This prints the closing PR, or the PR that brought the closing
-   commit in. Nothing printed is a manual close or a commit pushed straight
-   to the branch, neither of them this PR's:
+   It prints `closed <n>` or `open <n>` for each `Closes` issue (a PR merged
+   into any other base closes nothing, so report an `open` one), and
+   reopens, with a comment, each issue this PR closed that no `Closes` line
+   declares, printing `reopened <n>`. Its candidates are the body's closing
+   keywords, `closingIssuesReferences`, and the issues closed in the five
+   minutes after `mergedAt`: a link dropped in the Development sidebar is
+   gone from the links, yet the merge can close its issue. For each, it asks
+   GitHub for the closer, the closing PR or the PR that brought a closing
+   commit in, rather than comparing `closedAt` with `mergedAt`, since the
+   gap varies. A manual close or a commit pushed straight to the branch is
+   not this PR's. Exit 2 is no answer: run it again. Report what it printed.
 
-   ```bash
-   gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){timelineItems(itemTypes:[CLOSED_EVENT],last:1){nodes{... on ClosedEvent{closer{... on PullRequest{number} ... on Commit{associatedPullRequests(first:5){nodes{number}}}}}}}}}}' -f o=<owner> -f r=<repo> -F n=<n> --jq '.data.repository.issue.timelineItems.nodes[0].closer | .number // .associatedPullRequests.nodes[]?.number'
-   ```
-
-   Reopen each kept issue that isn't on a `Closes` line (`gh issue reopen
-   <n>`), and say why. Then close each `Refs` issue only after the deploy
+   Then close each `Refs` issue only after the deploy
    exited 0, or, without one, the check passed, under the HARD-GATE. This
    comes last, since one the merge closed through a kept sidebar link was
    just reopened.

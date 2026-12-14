@@ -72,12 +72,24 @@ answer() {
 case "$1 ${2:-}" in
   "repo view") answer repo ;;
   "pr view")
-    if [ -e "$d/merged" ]; then answer pr-merged; else answer pr; fi ;;
+    case " $* " in
+      *closingIssuesReferences*) answer closing ;;
+      *)
+        if [ -e "$d/merged" ]; then answer pr-merged; else answer pr; fi ;;
+    esac ;;
   "pr merge")
     if [ -e "$d/merge.fail" ]; then cat "$d/merge.fail" >&2; exit 1; fi
     touch "$d/merged"; echo "Merged pull request #$3" ;;
+  "issue list") answer issues-closed ;;
+  "issue reopen")
+    if [ -e "$d/reopen.fail" ]; then cat "$d/reopen.fail" >&2; exit 1; fi
+    echo "Reopened issue #$3" ;;
   api*)
     case $2 in
+      graphql)
+        n=""
+        for a in "$@"; do case $a in n=*) n=${a#n=} ;; esac; done
+        answer "issue-$n" ;;
       */rules/branches/*) answer rules ;;
       */check-runs*) answer checks ;;
       */status*) answer status ;;
@@ -160,6 +172,49 @@ class World:
         self.answer("rules", [])
         self.checks([_run("Tests")])
         self.statuses([])
+        self.closing()
+        self.answer("issues-closed", [])
+
+    def closing(self, refs=(), body="", state="OPEN", merged_at=None, n=None):
+        """What the PR's body declares and GitHub will close (or closed)."""
+        self.answer(
+            "closing",
+            {
+                "state": state,
+                "mergedAt": merged_at,
+                "body": body,
+                "closingIssuesReferences": [
+                    {"number": r, "repository": {"name": "r", "owner": {"login": "o"}}}
+                    if isinstance(r, int)
+                    else {
+                        "number": int(r.split("#")[1]),
+                        "repository": {
+                            "name": r.split("#")[0].split("/")[1],
+                            "owner": {"login": r.split("#")[0].split("/")[0]},
+                        },
+                    }
+                    for r in refs
+                ],
+            },
+            n,
+        )
+
+    def issue(self, number: int, state="CLOSED", closer=None) -> None:
+        """An issue as the closer query sees it; `closer` as GitHub nests it."""
+        nodes = [] if state == "OPEN" and closer is None else [{"closer": closer}]
+        self.answer(
+            "issue-" + str(number),
+            {
+                "data": {
+                    "repository": {
+                        "issueOrPullRequest": {
+                            "state": state,
+                            "timelineItems": {"nodes": nodes},
+                        }
+                    }
+                }
+            },
+        )
 
     def answer(self, key: str, body, n: int | None = None) -> None:
         name = f"{key}.{n}.json" if n else f"{key}.json"
