@@ -388,6 +388,34 @@ closing_matches() {
     refuse "PR #$PR's body declares 'Closes'$missing, but GitHub links no such close, so the merge would leave it open: a PR into a branch other than the default closes nothing"
 }
 
+# Refuses (exit 5) when <text> carries a closing keyword for one of this
+# repository's issues that the body's `Closes` lines don't declare (CR 4170).
+# A commit message closes its issue once the merge lands it on the default
+# branch, whatever the PR body says, and so do --body and the subject.
+undeclared_in() {
+  local what=$1 text=$2 declared=$DECLARED n extra=" "
+  scan_body "$text"
+  for n in $DECLARED $STRAY_REFS; do
+    case $declared in *" $n "*) continue ;; esac
+    case $extra in *" #$n "*) ;; *) extra="$extra#$n " ;; esac
+  done
+  DECLARED=$declared
+  [ "$extra" = " " ] ||
+    refuse "$what carry a closing keyword for${extra% }, which no 'Closes #N' line of PR #$PR's body declares, and it closes once the merge lands on the default branch. Reword it (a commit: amend or rebase, push, and re-run the gate), or declare the close"
+}
+
+# The guard before a merge: the links against the body's `Closes` lines,
+# then the PR's commit messages against them.
+closing_guard() {
+  local commits
+  closing_facts
+  scan_body "$CL_BODY"
+  closing_matches
+  commits=$(gh pr view "$PR" --json commits --jq '.commits[] | .messageHeadline, .messageBody') ||
+    die "gh pr view $PR could not read its commits' messages, so whether one closes an undeclared issue is unknown"
+  undeclared_in "PR #$PR's commit messages" "$commits"
+}
+
 print_declared() {
   local n
   for n in $DECLARED; do printf 'closes\t%s\n' "$n"; done
@@ -416,9 +444,7 @@ check_pr_args() {
 cmd_check_pr() {
   CMD=check-pr check_pr_args "$@"
   repo_facts
-  closing_facts
-  scan_body "$CL_BODY"
-  closing_matches
+  closing_guard
   print_declared
 }
 
@@ -428,7 +454,7 @@ cmd_post_merge() {
   closing_facts
   [ "$CL_STATE" = MERGED ] || refuse "PR #$PR is $CL_STATE, not MERGED: the post-merge check runs once it has merged"
   scan_body "$CL_BODY"
-  local cands="$DECLARED${STRAY_REFS# }" key n found sorted out state closer by_this own
+  local cands="$DECLARED${STRAY_REFS# }" key n found sorted out state closer by_this own rc
   own=$(lower "$REPO")
   for key in $CL_REFS; do
     case $(lower "$key") in
@@ -446,8 +472,20 @@ cmd_post_merge() {
   sorted=$(tr ' ' '\n' <<<"$cands" | sed '/^$/d' | sort -nu)
   while IFS= read -r n <&3; do
     [ -n "$n" ] || continue
-    out=$(gh api graphql -f query="$CLOSER_QUERY" -f o="${REPO%%/*}" -f r="${REPO#*/}" -F n="$n" --jq "$CLOSER_JQ") ||
+    rc=0
+    out=$(gh api graphql -f query="$CLOSER_QUERY" -f o="${REPO%%/*}" -f r="${REPO#*/}" -F n="$n" --jq "$CLOSER_JQ") || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      # On a GraphQL error gh prints the raw response, not the filter's
+      # answer. A number that names nothing (a typo in the body) is skipped,
+      # not the end of the check (CR 4169); gh's own message is above.
+      case $out in
+        *'"type":"NOT_FOUND"'*'"issueOrPullRequest"'*)
+          echo "pr-merge: #$n names no issue or pull request in $REPO; skipped" >&2
+          continue
+          ;;
+      esac
       die "gh api graphql could not read who closed #$n, so whether to reopen it is unknown"
+    fi
     [ -n "$out" ] || continue
     state=${out%%$'\n'*}
     by_this=0
@@ -460,7 +498,7 @@ cmd_post_merge() {
         ;;
       *)
         if [ "$state" != CLOSED ] || [ "$by_this" -eq 0 ]; then continue; fi
-        gh issue reopen "$n" --comment "Reopened: PR #$PR closed this issue when it merged, but no \`Closes #$n\` line of its body declares it, so a closing keyword elsewhere in the body, or a link in the PR's Development sidebar, closed it (\`pr-merge.sh post-merge\`)." >&2 ||
+        gh issue reopen "$n" --comment "Reopened: PR #$PR closed this issue when it merged, but no \`Closes #$n\` line of its body declares it, so a closing keyword elsewhere in its body or in one of its commits, or a link in its Development sidebar, closed it (\`pr-merge.sh post-merge\`)." >&2 ||
           die "gh issue reopen $n failed: #$n stays closed though PR #$PR's body doesn't declare it. Reopen it by hand"
         printf 'reopened\t%s\n' "$n"
         ;;
@@ -610,9 +648,7 @@ cmd_merge() {
 
   # What the merge will close, before the wait and again just before the
   # merge, since a sidebar link can be added during the wait (#768).
-  closing_facts
-  scan_body "$CL_BODY"
-  closing_matches
+  closing_guard
 
   # The rules are read before the wait, so a refusal costs no CI time.
   local rules type _id approvals owners methods allowed=" merge squash rebase " m kept
@@ -722,9 +758,7 @@ cmd_merge() {
     sleep "$interval"
   done
 
-  closing_facts
-  scan_body "$CL_BODY"
-  closing_matches
+  closing_guard
   local title
   local -a extra=()
   if [ -n "$TEMPLATE" ]; then
@@ -734,8 +768,14 @@ cmd_merge() {
     replace_all "$REPLACED" "{title}" "$title"
     subject=$REPLACED has_subject=1
   fi
-  [ "$has_subject" -eq 0 ] || extra+=(--subject "$subject")
-  [ "$has_body" -eq 0 ] || extra+=(--body "$body")
+  if [ "$has_subject" -eq 1 ]; then
+    undeclared_in "The merge subject" "$subject"
+    extra+=(--subject "$subject")
+  fi
+  if [ "$has_body" -eq 1 ]; then
+    undeclared_in "The merge body (--body)" "$body"
+    extra+=(--body "$body")
+  fi
   [ -z "$CHECKS" ] || printf '%s\n' "$CHECKS"
   gh pr merge "$PR" "--$method" --match-head-commit "$SHA" ${extra[@]+"${extra[@]}"} >&2 ||
     die "gh pr merge $PR --$method failed, so whether it merged is unknown. Read gh's message above; running this again answers 0 if it did merge (already merged at $SHA)"

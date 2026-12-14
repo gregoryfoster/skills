@@ -97,7 +97,8 @@ refusal.
   issue URLs included, as `stray <line> <text>`: reword each. Once the PR is
   open, and after any edit, `bash "<pr-merge.sh>" check-pr <m>` exits 5
   unless what the merge will close, sidebar links included
-  (`closingIssuesReferences`), is exactly the `Closes` lines. To drop one
+  (`closingIssuesReferences`), is exactly the `Closes` lines, and no commit
+  message on the branch closes an issue they don't declare. To drop one
   still listed, remove it in the PR's Development sidebar; the post-merge
   pass reopens it if the merge closed it anyway. Exit 2 is no answer, and a
   gh without that field gives it: never skip the check.
@@ -160,7 +161,8 @@ them at 10 minutes.
   - has no merge method that both the base branch's rulesets
     (`allowed_merge_methods`) and the repository's settings allow;
   - would close anything but its `Closes` lines, or leave one open, as
-    `check-pr` reads it.
+    `check-pr` reads it, or whose subject or `--body` would close an issue
+    they don't declare.
 - **The merge** uses the first allowed of merge, squash and rebase.
   `--method` picks one, and it is refused unless allowed. The command is
   `gh pr merge <m> --<method> --match-head-commit <sha>`, so GitHub refuses a

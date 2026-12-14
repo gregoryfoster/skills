@@ -245,3 +245,74 @@ def test_a_failed_closer_read_is_no_verdict(world):
     world.fail("issue-12", "GraphQL: rate limited")
     result = world.run("post-merge", "42")
     assert result.returncode == 2, result.stderr
+
+
+# --- CR 4169: a number that names nothing ----------------------------------
+
+
+def test_post_merge_skips_a_number_that_names_nothing(world):
+    _merged(world, [12], "Closes #12\n\nThis fixes #9999 too.\n")
+    world.issue(12, closer={"number": 42})
+    (world.dir / "issue-9999.failout").write_text(
+        '{"data":{"repository":{"issueOrPullRequest":null}},"errors":[{"type":'
+        '"NOT_FOUND","path":["repository","issueOrPullRequest"],"message":"x"}]}'
+    )
+    result = world.run("post-merge", "42")
+    assert result.returncode == 0, (result.returncode, result.stderr)
+    assert result.stdout.splitlines() == ["closed\t12"]
+    assert "#9999 names no issue" in result.stderr, result.stderr
+
+
+def test_post_merge_still_stops_on_another_graphql_error(world):
+    _merged(world, [12], "Closes #12\n")
+    (world.dir / "issue-12.failout").write_text(
+        '{"errors":[{"type":"RATE_LIMITED","message":"slow down"}]}'
+    )
+    result = world.run("post-merge", "42")
+    assert result.returncode == 2, result.stderr
+
+
+# --- CR 4170: closes the body can't see ------------------------------------
+
+
+def test_a_commit_message_that_closes_an_undeclared_issue_is_refused(world):
+    world.closing(refs=[12], body="Closes #12\n")
+    world.commits("fix: #77 — a typo", "feat: the thing (#12)")
+    result = world.merge()
+    assert result.returncode == 5, (result.returncode, result.stderr)
+    assert world.merges() == []
+    assert "#77" in result.stderr and "commit messages" in result.stderr
+    assert world.run("check-pr", "42").returncode == 5
+
+
+def test_a_commit_that_closes_a_declared_issue_merges(world):
+    world.closing(refs=[12], body="Closes #12\n")
+    world.commits("feat: the thing\n\nCloses #12")
+    result = world.merge()
+    assert result.returncode == 0, result.stderr
+
+
+def test_a_subject_that_closes_an_undeclared_issue_is_refused(world):
+    result = world.merge("--subject", "release: fixes #5")
+    assert result.returncode == 5, (result.returncode, result.stderr)
+    assert world.merges() == []
+    assert "subject" in result.stderr
+
+
+def test_a_rendered_title_that_closes_an_undeclared_issue_is_refused(world):
+    from tests.structural.test_pr_merge import _pr
+
+    world.answer("pr", _pr(title="Fix #5 crash"))
+    (world.root / ".skills").mkdir()
+    (world.root / ".skills" / "pr_merge_subject").write_text("{title} (#{number})\n")
+    result = world.merge()
+    assert result.returncode == 5, (result.returncode, result.stderr)
+    assert world.merges() == []
+
+
+def test_the_reopen_comment_names_commits_too(world):
+    _merged(world, [287], WSLCB_288)
+    world.issue(287, closer={"number": 42})
+    world.run("post-merge", "42")
+    reopen = [c for c in world.calls() if c.startswith("gh\tissue\treopen")][0]
+    assert "one of its commits" in reopen, reopen

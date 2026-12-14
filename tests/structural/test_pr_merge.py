@@ -59,6 +59,8 @@ done
 answer() {
   local key=$1 n file
   if [ -e "$d/$key.fail" ]; then cat "$d/$key.fail" >&2; exit 1; fi
+  # As gh answers a GraphQL error: the raw response on stdout, then exit 1.
+  if [ -e "$d/$key.failout" ]; then cat "$d/$key.failout"; echo "gh: GraphQL error" >&2; exit 1; fi
   n=$(($(cat "$d/$key.count" 2>/dev/null || echo 0) + 1))
   echo "$n" >"$d/$key.count"
   file="$d/$key.json"
@@ -74,6 +76,7 @@ case "$1 ${2:-}" in
   "pr view")
     case " $* " in
       *closingIssuesReferences*) answer closing ;;
+      *" commits "*) answer commits ;;
       *)
         if [ -e "$d/merged" ]; then answer pr-merged; else answer pr; fi ;;
     esac ;;
@@ -184,7 +187,16 @@ class World:
         self.checks([_run("Tests")])
         self.statuses([])
         self.closing()
+        self.commits()
         self.answer("issues-closed", [])
+
+    def commits(self, *messages: str) -> None:
+        """The PR's commits, each `headline\n\nbody`."""
+        commits = []
+        for m in messages:
+            head, _, body = m.partition("\n\n")
+            commits.append({"messageHeadline": head, "messageBody": body})
+        self.answer("commits", {"commits": commits})
 
     def closing(self, refs=(), body="", state="OPEN", merged_at=None, n=None):
         """What the PR's body declares and GitHub will close (or closed)."""
