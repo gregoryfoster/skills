@@ -105,9 +105,15 @@ CASES = {
 }
 
 
+def _clock(path) -> ClockHost:
+    """A ClockHost in PATH, made first: a case may take two."""
+    path.mkdir(parents=True, exist_ok=True)
+    return ClockHost(path)
+
+
 def _host(tmp_path, case: str) -> ClockHost:
     knob, disk, now = CASES[case]
-    h = ClockHost(tmp_path).knob(knob)
+    h = _clock(tmp_path).knob(knob)
     for what, value in disk:
         if what == "ran":
             h.ran(value)
@@ -132,7 +138,7 @@ def test_cadence_only_reads_what_the_full_probe_reads(tmp_path, case):
         assert [f for f in only[key] if not f["id"].startswith("cadence:")] == []
     assert set(only["not_read"]) <= set(full["not_read"])
     assert only["probe"]["mode"] == "cadence-only"
-    assert only["knob"]["posture"] in ("scheduled", "automatic")
+    assert only["knob"]["posture"]["value"] in ("scheduled", "automatic")
 
 
 def test_cadence_only_asks_apt_dpkg_and_systemd_nothing(tmp_path):
@@ -212,10 +218,10 @@ def test_outside_every_window_none_is_open(tmp_path):
 
 def test_a_week_of_the_month_window_is_open_only_in_its_week(tmp_path):
     knob = "posture scheduled\ncadence monthly\nwindow Sun#2 08:00-12:00\n"
-    h = ClockHost(tmp_path / "in").knob(knob).ran("20261011T090000Z")
+    h = _clock(tmp_path / "in").knob(knob).ran("20261011T090000Z")
     c = h.at("2026-11-08T09:00").run("--cadence-only")["cadence"]
     assert c["window_opened"] == "2026-11-08T08:00:00Z"
-    h = ClockHost(tmp_path / "out").knob(knob).ran("20261011T090000Z")
+    h = _clock(tmp_path / "out").knob(knob).ran("20261011T090000Z")
     c = h.at("2026-11-01T09:00").run("--cadence-only")["cadence"]
     assert c["window_opened"] is None
 
