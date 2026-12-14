@@ -136,3 +136,11 @@ def test_an_empty_subject_or_body_is_exit_2(world, flag):
     result = world.merge(flag, "")
     assert result.returncode == 2, result.stderr
     assert world.calls() == []
+
+
+def test_the_template_is_trimmed_and_takes_an_indented_comment(world):
+    """CR 4173: `merge_mode`'s grammar, as the `mode` reader applies it."""
+    _template(world, "  # the host's convention\n\tMerge PR #{number}: {title}  \n")
+    result = world.merge()
+    assert result.returncode == 0, (result.returncode, result.stderr)
+    assert _argv(world) == [*BASE, "--subject", f"Merge PR #42: {TITLE}"]

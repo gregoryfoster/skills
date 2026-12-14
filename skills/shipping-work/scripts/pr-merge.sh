@@ -577,8 +577,10 @@ read_subject_template() {
   fi
   while IFS= read -r line <&4 || [ -n "$line" ]; do
     line=${line%$'\r'}
-    # Trailing blanks trimmed; a blank line is skipped.
+    # Blanks trimmed at both ends, so an indented comment is a comment and
+    # a leading tab isn't in the subject (CR 4173); a blank line is skipped.
     line=${line%"${line##*[![:space:]]}"}
+    line=${line#"${line%%[![:space:]]*}"}
     [ -n "${line//[[:space:]]/}" ] || continue
     case $line in \#*) continue ;; esac
     lines=$((lines + 1))
