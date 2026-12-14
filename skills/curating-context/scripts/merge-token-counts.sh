@@ -139,13 +139,24 @@ SIDE_HEAD="$(oid_of HEAD)"
 SIDE_OTHER=""
 SIDE_BASE=""
 
+# A side without the counts file hands the driver an empty input, which
+# hashes to the empty blob: an add/add, where the base has no counts file
+# (skills CR 4266).
+EMPTY_BLOB="$(git hash-object --no-filters --stdin </dev/null 2>/dev/null || echo unhashable)"
+blob_or_empty() {
+  local b
+  b="$(blob_at "$1")"
+  [ "$b" != none ] || b="$EMPTY_BLOB"
+  printf '%s\n' "$b"
+}
+
 # Takes a candidate other commit and its base; keeps them if they verify.
 try_side() {
   local other="$1" base="$2"
   [ -n "$SIDE_HEAD" ] && [ -n "$other" ] && [ -n "$base" ] || return 1
-  [ "$(blob_at "$SIDE_HEAD")" = "$H_CUR" ] || return 1
-  [ "$(blob_at "$other")" = "$H_OTH" ] || return 1
-  [ "$(blob_at "$base")" = "$H_ANC" ] || return 1
+  [ "$(blob_or_empty "$SIDE_HEAD")" = "$H_CUR" ] || return 1
+  [ "$(blob_or_empty "$other")" = "$H_OTH" ] || return 1
+  [ "$(blob_or_empty "$base")" = "$H_ANC" ] || return 1
   SIDE_OTHER="$other"
   SIDE_BASE="$base"
 }

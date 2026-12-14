@@ -1008,6 +1008,34 @@ class TestTheArbiterIsTheMergeResult:
         assert merged_size not in (mine_size, theirs_size), "not a content merge"
         assert self._row(repo) == f"{mine_size} 25 AGENTS.md"
 
+    def test_an_add_add_of_the_counts_file_is_arbitrated_too(self, tmp_path: Path):
+        """The base has no counts file, so git hands the driver an empty %O,
+        which must verify against a base without the path rather than refuse
+        the side found (skills CR 4266): an adopter's first measurement PR
+        meeting a default branch that ran --exact on its own."""
+        repo = _repo(tmp_path, "addadd")
+        (repo / ".skills").mkdir()
+        (repo / ".gitattributes").write_text(f"{ATTR_COUNTS}\n")
+        (repo / "AGENTS.md").write_bytes(self.OLD)
+        _mgit(repo, "add", "-A")
+        _mgit(repo, "commit", "-qm", "base, no counts file")
+        _mgit(repo, "config", COUNTS_DRIVER, f"bash '{MERGE_SCRIPT}' %O %A %B %P")
+        _mgit(repo, "switch", "-qc", "measure")
+        (repo / COUNTS).write_text(HEADER + self.STALE)
+        _mgit(repo, "add", "-A")
+        _mgit(repo, "commit", "-qm", "first measurement")
+        _mgit(repo, "switch", "-q", "main")
+        (repo / "AGENTS.md").write_bytes(self.NEW)
+        (repo / ".skills").mkdir(exist_ok=True)  # untracked, so the switch took it
+        (repo / COUNTS).write_text(HEADER + self.FRESH)
+        _mgit(repo, "add", "-A")
+        _mgit(repo, "commit", "-qm", "edit AGENTS.md, measure")
+        _mgit(repo, "switch", "-q", "measure")
+        r = _mgit(repo, "merge", "-q", "--no-edit", "main")
+        assert r.returncode == 0, r.stdout + r.stderr
+        self._assert_describes_the_tree(repo)
+        assert self._row(repo) == self.FRESH.strip()
+
     def test_a_cherry_pick_still_reads_the_tree_a_known_limit(self, tmp_path: Path):
         """Nothing names the picked commit while the driver runs: no
         `CHERRY_PICK_HEAD`, no environment [measured, git 2.43 and 2.54]. So
