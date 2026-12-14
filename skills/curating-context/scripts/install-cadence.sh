@@ -1627,6 +1627,13 @@ YAML
 # written is what runs. Each is spliced in after one anchor line of the
 # direct render, and add_pr_mode refuses a render that misses an anchor.
 
+# What GitHub does with the runs of a PR this job opens, and how a human
+# starts them: the PR body says it and the pr note below folds it, so the two
+# can't drift (#751). Measured on three cohort repos: the runs are created and
+# held, not absent, and an unapproved one ends red. Spliced into `--body "…"`
+# on the runner, so it carries no quote, `$`, backtick or backslash.
+HELD_RUNS="A PR opened with GITHUB_TOKEN gets its pull_request runs, but GitHub holds them for a maintainer's approval (action_required, no jobs). Unapproved, they expire as failure when the PR closes, whether it merges or is closed to reopen. If a required check blocks the merge, a human starts the checks: push to the branch (merge the default branch in), approve the held runs, or close and reopen the PR."
+
 pr_permissions() {
   cat <<'YAML'
   # pull-requests: write because .skills/merge_mode said `pr` when this was
@@ -1891,12 +1898,16 @@ YAML
                 echo "updated PR #$OPEN with this run's row"
                 exit 0
               fi
-              # A PR opened with GITHUB_TOKEN starts no pull_request workflow,
-              # so a required check never runs on it until a human acts.
+              # GitHub holds this PR's pull_request runs for a maintainer's
+              # approval (gregoryfoster/skills#751): the body says how a human
+              # starts them.
               CREATE_ERR=$(mktemp)
               gh pr create --base "$BRANCH" --head "$PR_BRANCH" \
                 --title "chore: weekly context measurement" \
-                --body "Opened by the context-cadence workflow, because .skills/merge_mode is pr. Each run appends its row to this branch while this PR is open. It was opened with GITHUB_TOKEN, so no pull_request workflow runs on it: if a required check blocks the merge, close and reopen this PR to start them." \
+YAML
+  printf '                --body "%s" \\\n' \
+    "Opened by the context-cadence workflow, because .skills/merge_mode is pr. Each run appends its row to this branch while this PR is open. $HELD_RUNS"
+  cat <<'YAML'
                 2>"$CREATE_ERR" && exit 0
               cat "$CREATE_ERR"
               echo "::error::the row is on $PR_BRANCH, but no PR was opened for it. The next run keeps it and tries again."
@@ -2053,8 +2064,7 @@ opens or updates one PR instead of pushing to the default branch. GitHub must
 let it open that PR, or the job fails with the row left on the branch:
   Settings > Actions > General > Workflow permissions >
   \"Allow GitHub Actions to create and approve pull requests\"
-A PR opened with GITHUB_TOKEN starts no pull_request workflow. If a required
-check blocks its merge, close and reopen the PR to start them."
+$(printf '%s\n' "$HELD_RUNS" | fold -s -w 76 | sed 's/ *$//')"
   if [ "$KNOB_MODE" = pr ] && ! knob_tracked; then
     PR_NOTE="$PR_NOTE
 The job reads the COMMITTED knob, and .skills/merge_mode is not committed as

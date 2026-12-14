@@ -388,19 +388,26 @@ as it reads (untracked, only staged, or edited after a `direct` commit)
 renders the PR path and then runs `direct`; the installer and `--check` say
 so.
 
-**What GitHub needs, and what it won't do** [GitHub's documented behaviour;
-not measured here]:
+**What GitHub needs, and what it won't do:**
 
-- **Actions must be allowed to open PRs:** Settings → Actions → General →
-  Workflow permissions → *Allow GitHub Actions to create and approve pull
-  requests* (an organization can hold it off). Off, the branch is still
-  pushed, the job fails naming the setting, and the next run keeps that row.
-- **A PR opened with `GITHUB_TOKEN` starts no `pull_request` workflow,** and
-  neither does a later run's push to it. A required check never reports, so a
-  ruleset requiring one won't merge the PR until a human acts. The remedy is
-  in the PR's body: close and reopen it, which a human does and which starts
-  the checks. *Known limit:* a GitHub App token would avoid it, at the cost
-  of a secret this job doesn't otherwise need.
+- **Actions must be allowed to open PRs** [documented]: Settings → Actions →
+  General → Workflow permissions → *Allow GitHub Actions to create and
+  approve pull requests* (an organization can hold it off). Off, the branch
+  is still pushed, the job fails naming the setting, and the next run keeps
+  that row.
+- **A PR opened with `GITHUB_TOKEN` gets its `pull_request` runs, but GitHub
+  holds them for a maintainer's approval** (`action_required`, no jobs).
+  Unapproved, they expire as `failure` when the PR closes, whether it merges
+  or is closed to reopen. If a required check blocks the merge, a human
+  starts the checks: push to the branch (merge the default branch in),
+  approve the held runs, or close and reopen the PR. [Measured on three
+  cohort repos (#751); close-and-reopen measured to work, approval not
+  observed, and whether a later run's push gets a held run of its own
+  unverified.] The PR's body says the same; nothing on the PR shows a held
+  run unless a ruleset requires a check. A strict ruleset asks for the push
+  anyway; [`shipping-work`'s *Merge on green*](../../shipping-work/references/pr-mode.md#merge-on-green)
+  recommends strict off. *Known limit:* a GitHub App token avoids the hold,
+  at the cost of a secret this job doesn't otherwise need.
 - **The late merge is safe where git merges it, not on GitHub's button.** The
   union attribute is in the tree, and the runner defines the other two
   drivers, so every merge *this job* makes is clean. GitHub's merge has no
