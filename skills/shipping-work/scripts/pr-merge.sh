@@ -95,7 +95,9 @@ wait-main <sha>
   After a merge, before the pull: waits, as merge does, until every check
   run and commit status on <sha>, the merge commit, has ended green: the
   default branch's push run. Once green it reads the default branch's tip,
-  and waits on that too if it moved. Prints each check line, then:
+  and waits on that too if it moved; a run cancelled while the tip moved on
+  (a concurrency group) is waited past, on the tip. Prints each check line,
+  then:
     green <sha-proved>
   The pull fast-forwards to exactly that SHA. Exits 1, 3 and 4 mean what
   they mean for merge, except that the merge is done and nothing was pulled:
@@ -467,7 +469,7 @@ cmd_post_merge() {
 }
 
 # CHECKS := one line per check run and commit status on $SHA; counts in
-# N_TOTAL, N_PENDING, N_RED.
+# N_TOTAL, N_PENDING, N_RED, and N_CANCELLED of the red.
 poll_checks() {
   local runs statuses line kind result
   runs=$(gh api "repos/$REPO/commits/$SHA/check-runs?per_page=100" --paginate \
@@ -477,7 +479,7 @@ poll_checks() {
     --jq '.statuses[] | ["status", .state, .context, (.target_url // "-")] | join("\t")') ||
     die "gh api could not read the commit statuses on $SHA"
   CHECKS=$(printf '%s\n%s\n' "$runs" "$statuses" | sed '/^$/d')
-  N_TOTAL=0 N_PENDING=0 N_RED=0
+  N_TOTAL=0 N_PENDING=0 N_RED=0 N_CANCELLED=0
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     N_TOTAL=$((N_TOTAL + 1))
@@ -488,6 +490,10 @@ poll_checks() {
       check:success | check:skipped | check:neutral | status:success) ;;
       check:queued | check:in_progress | check:waiting | check:requested | check:pending | status:pending)
         N_PENDING=$((N_PENDING + 1))
+        ;;
+      check:cancelled)
+        N_RED=$((N_RED + 1))
+        N_CANCELLED=$((N_CANCELLED + 1))
         ;;
       *) N_RED=$((N_RED + 1)) ;;
     esac
@@ -771,12 +777,31 @@ cmd_wait_main() {
   done
 
   repo_facts
-  local start=$SECONDS since=$SECONDS greens=0 last_pending=-1 tip
+  local start=$SECONDS since=$SECONDS greens=0 last_pending=-1 tip merged=$SHA proved="" note
   while :; do
     poll_checks
+    if [ "$N_RED" -gt 0 ] && [ "$N_RED" -eq "$N_CANCELLED" ]; then
+      # A push workflow's concurrency group cancels a run when a later push
+      # lands (CR 4166): superseded, not red, once the tip has moved on.
+      tip=$(gh api "repos/$REPO/branches/$DEFAULT_BRANCH" --jq .commit.sha) ||
+        die "gh api could not read $DEFAULT_BRANCH's tip, so whether $SHA's cancelled run was superseded is unknown"
+      if [ "$tip" != "$SHA" ]; then
+        echo "pr-merge: $SHA's run was cancelled and $DEFAULT_BRANCH moved to $tip: waiting on $tip, which holds it" >&2
+        SHA=$tip since=$SECONDS greens=0 last_pending=-1
+        sleep "$interval"
+        continue
+      fi
+    fi
     if [ "$N_RED" -gt 0 ]; then
       printf '%s\n' "$CHECKS"
-      echo "pr-merge: $N_RED check(s) on $SHA, on $DEFAULT_BRANCH after the merge, are red. The merge is done and nothing was pulled: production stays where it was. A revert PR is the user's call" >&2
+      if [ "$SHA" = "$merged" ]; then
+        echo "pr-merge: $N_RED check(s) on $SHA, on $DEFAULT_BRANCH after the merge, are red. The merge is done and nothing was pulled: production stays where it was. A revert PR is the user's call" >&2
+      else
+        # CR 4172: a later merge's run, not this one's.
+        note=""
+        [ -z "$proved" ] || note=" $proved was proved green; fast-forwarding to it alone is the user's call."
+        echo "pr-merge: $N_RED check(s) on $SHA, $DEFAULT_BRANCH's tip, are red: a later merge than $merged. Nothing was pulled.$note" >&2
+      fi
       exit 1
     fi
     if [ "$N_TOTAL" -eq 0 ]; then
@@ -794,8 +819,11 @@ cmd_wait_main() {
     else
       greens=$((greens + 1))
     fi
+    # The user's yes to no checks was for the merge commit; a later tip gets
+    # --settle to show a run first (CR 4168).
     if { [ "$greens" -ge 2 ] && [ $((SECONDS - since)) -ge "$settle" ]; } ||
-      { [ "$N_TOTAL" -eq 0 ] && [ "$allow_none" -eq 1 ]; }; then
+      { [ "$N_TOTAL" -eq 0 ] && [ "$allow_none" -eq 1 ] &&
+        { [ "$SHA" = "$merged" ] || [ $((SECONDS - since)) -ge "$settle" ]; }; }; then
       [ -z "$CHECKS" ] || printf '%s\n' "$CHECKS"
       # The pull lands the tip, not the merge commit: a later merge whose
       # run hasn't reported is waited on too, within the same timeout.
@@ -806,7 +834,8 @@ cmd_wait_main() {
         return 0
       fi
       echo "pr-merge: $DEFAULT_BRANCH moved from $SHA to $tip during the wait; waiting on $tip too" >&2
-      SHA=$tip since=$SECONDS greens=0 last_pending=-1
+      proved=$SHA SHA=$tip since=$SECONDS greens=0 last_pending=-1
+      sleep "$interval"
       continue
     fi
     if [ $((SECONDS - start)) -ge "$timeout" ]; then

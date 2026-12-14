@@ -150,3 +150,58 @@ def test_help_names_wait_main_and_its_exits():
     ).stdout
     assert "wait-main <sha>" in out
     assert "nothing was pulled" in out or "not pulled" in out
+
+
+# --- CR 4166, 4168, 4172 ----------------------------------------------------
+
+
+def test_a_run_cancelled_by_a_later_push_waits_on_the_tip(world):
+    """CR 4166: a concurrency group cancels the merge commit's run when a
+    later merge lands; that is superseded, not red."""
+    world.checks([_run("Tests", "cancelled")], sha=MERGE_SHA)
+    world.tip(OTHER)
+    world.checks([_run("Tests")], sha=OTHER)
+    result = _wait(world)
+    assert result.returncode == 0, (result.returncode, result.stderr)
+    assert _last(result) == ["green", OTHER]
+    assert "cancelled" in result.stderr
+
+
+def test_a_cancelled_run_on_the_tip_itself_is_red(world):
+    world.checks([_run("Tests", "cancelled")], sha=MERGE_SHA)
+    result = _wait(world)
+    assert result.returncode == 1, result.stderr
+
+
+def test_allow_no_checks_does_not_green_a_later_tip_before_settle(world):
+    """CR 4168: the yes was for the merge commit; the tip's run may not have
+    registered on the first poll."""
+    world.checks([], sha=MERGE_SHA)
+    world.tip(OTHER)
+    world.checks([], n=1, sha=OTHER)
+    world.checks([_run("Tests", None, "in_progress")], n=2, sha=OTHER)
+    world.checks([_run("Tests", "failure")], n=3, sha=OTHER)
+    result = world.run(
+        "wait-main",
+        MERGE_SHA,
+        "--interval",
+        "0",
+        "--settle",
+        "1",
+        "--timeout",
+        "30",
+        "--allow-no-checks",
+    )
+    assert result.returncode == 1, (result.returncode, result.stdout, result.stderr)
+    assert "green" not in result.stdout
+
+
+def test_red_on_a_later_tip_names_the_proved_merge(world):
+    """CR 4172: the red belongs to a later merge; ours was proved green."""
+    world.checks([_run("Tests")], sha=MERGE_SHA)
+    world.tip(OTHER)
+    world.checks([_run("Tests", "failure")], sha=OTHER)
+    result = _wait(world)
+    assert result.returncode == 1, result.stderr
+    assert f"a later merge than {MERGE_SHA}" in result.stderr, result.stderr
+    assert f"{MERGE_SHA} was proved green" in result.stderr, result.stderr

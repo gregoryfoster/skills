@@ -206,7 +206,7 @@ written, with three additions:
   | Exit | Then |
   |---|---|
   | 0 | The last line is `green <sha>`: that SHA, or the default branch's later tip, is proved. The pull is `git fetch origin`, then `git merge --ff-only <sha>`, landing exactly what was proved. Should the deploy then find HEAD behind its upstream, the tip moved again: run this again |
-  | 1 | Red. Nothing is pulled or deployed, and no `Refs` issue closes. Run step 3's `post-merge` check, since the `Closes` issues closed at the merge, and report the red job as for exit 1 above. A revert PR is the user's call |
+  | 1 | Red. Nothing is pulled or deployed, and no `Refs` issue closes. Run step 3's `post-merge` check, since the `Closes` issues closed at the merge, and report the red job as for exit 1 above. A revert PR is the user's call. Red on a later tip is a later merge's: the message says so and names the merge commit if it was proved, and pulling only that is the user's call. A run cancelled because a later push landed isn't red: the wait moves to the tip |
   | 3 | No push-triggered check ran on the merge commit. Ask before pulling. On a yes, run it again with `--allow-no-checks` |
   | 4 | Still pending at the timeout. "ship it" resumes: the PR shows `MERGED`, so the post-merge pass runs this again |
   | 2 | No verdict: fix what it names, and run it again |
