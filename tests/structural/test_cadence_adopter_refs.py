@@ -145,6 +145,23 @@ class TestTheGitattributesNote:
         text = (repo / ".gitattributes").read_text()
         assert text.strip() == "*.png binary", text
 
+    def test_a_crlf_gitattributes_is_rewritten_and_stripped_too(self, tmp_path):
+        """A .gitattributes checked out with CRLF endings: the note matchers
+        compare the line without its CR, and a rewritten line keeps its ending
+        (skills CR 4269)."""
+        repo = _base_installed(tmp_path)
+        ga = repo / ".gitattributes"
+        ga.write_bytes(BASE_INSTALL.replace("\n", "\r\n").encode())
+        r = _install(repo, *CRON)
+        assert r.returncode == 0, r.stdout + r.stderr
+        raw = ga.read_bytes()
+        assert b"(#237)" not in raw, raw
+        assert raw.count(b"per-file calibration merges") == 1, raw
+        assert b"(gregoryfoster/skills#237): on a\r\n" in raw, raw
+        r = _install(repo, "--uninstall")
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert b"calibration" not in ga.read_bytes(), ga.read_bytes()
+
     def test_print_and_check_rewrite_nothing(self, tmp_path):
         repo = _base_installed(tmp_path)
         for args in (("--print", *CRON), ("--check",)):

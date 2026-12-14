@@ -752,7 +752,7 @@ strip_attr() {
       n = split(ENVIRON["STRIP_NOTES"], N, "\n")
       for (i = 1; i <= n; i++) if (N[i] != "") drop[N[i]] = 1
     }
-    { line = $0; sub(/^[ \t]+/, "", line) }
+    { line = $0; sub(/^[ \t]+/, "", line); sub(/\r$/, "", line) }
     line in drop { next }
     { print }
   ' "$ATTR_FILE" >"$ATTR_FILE.tmp" || {
@@ -1221,9 +1221,10 @@ migrate_notes() {
   local rc=0
   O5="$ATTR_NOTE_5_OLD" O6="$ATTR_NOTE_6_OLD" \
   N5="$ATTR_NOTE_5" N6="$ATTR_NOTE_6" awk '
-    { line = $0; sub(/^[ \t]+/, "", line) }
-    line == ENVIRON["O5"] { print ENVIRON["N5"]; n++; next }
-    line == ENVIRON["O6"] { print ENVIRON["N6"]; n++; next }
+    # A CRLF checkout matches too, and keeps its ending (skills CR 4269).
+    { line = $0; sub(/^[ \t]+/, "", line); cr = sub(/\r$/, "", line) ? "\r" : "" }
+    line == ENVIRON["O5"] { print ENVIRON["N5"] cr; n++; next }
+    line == ENVIRON["O6"] { print ENVIRON["N6"] cr; n++; next }
     { print }
     END { exit (n ? 0 : 3) }
   ' "$ATTR_FILE" >"$ATTR_FILE.tmp" || rc=$?
