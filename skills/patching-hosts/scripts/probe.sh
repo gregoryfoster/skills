@@ -275,7 +275,9 @@ if [ -n "$session_pid" ] && ! is_int "$session_pid"; then
   exit 2
 fi
 # The cadence alone (#625): an option that reads more is refused, never
-# ignored, so a caller that asked for both learns it got one.
+# ignored, so a caller that asked for both learns it got one. One that only
+# scopes a reading the cadence doesn't take (--lane, --repo, --session-pid,
+# --no-sudo) reads nothing more, and is accepted and does nothing (CR 4221).
 if [ "$cadence_only" -eq 1 ]; then
   for _o in "--refresh-into:$refresh" "--dry-run-into:$dryrun" "--report-facts:$facts" "--run:$run"; do
     if [ -n "${_o#*:}" ]; then

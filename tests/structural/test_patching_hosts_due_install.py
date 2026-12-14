@@ -18,8 +18,8 @@ What this file pins, under `--root` (no systemctl):
 - it never enables the timer, and needs no key file, only says whether
   it's ready;
 - it refuses a knob with no patch-due line for the host, a host whose
-  posture isn't scheduled, a path a unit file can't hold, and a non-root
-  run without `--root`.
+  posture isn't scheduled, one with no weekday or `#N` window, a path a
+  unit file can't hold, and a non-root run without `--root`.
 """
 
 import json
@@ -192,6 +192,18 @@ def test_a_host_that_isnt_scheduled_refuses(tmp_path, posture):
     r = _install(tmp_path, knob=knob, rc=2)
     assert "scheduled" in r.stderr
     assert not (tmp_path / "root" / UNITS).exists()
+
+
+@pytest.mark.parametrize(
+    "windows",
+    ["window 2026-12-20 01:00-05:00 one-off\n", ""],
+    ids=["dated-only", "none"],
+)
+def test_a_host_with_no_weekday_or_week_window_refuses(tmp_path, windows):
+    # CR 4221: the check would alert knob every hour from the first one.
+    r = _install(tmp_path, knob=KNOB.replace("window Mon 23:00-05:00\n", windows), rc=2)
+    assert "weekday or #N window" in r.stderr
+    assert not (tmp_path / "root" / UNITS / SERVICE).exists()
 
 
 def test_a_path_a_unit_file_cant_hold_refuses(tmp_path):

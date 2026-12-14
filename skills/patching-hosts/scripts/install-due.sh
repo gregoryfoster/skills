@@ -111,6 +111,17 @@ if [ "$KNOB_POSTURE" != scheduled ]; then
   echo "ERROR $host's posture is $KNOB_POSTURE: the patch-due check is for a scheduled host, whose run someone starts" >&2
   exit 2
 fi
+# A dated window is a one-off, so a host with only those has no window to
+# miss, and the check would alert knob every hour from the first (CR 4221).
+_recurring=0
+for _r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
+  IFS=$KNOB_US read -r -a _f <<<"$_r"
+  [ -n "${_f[6]}" ] || _recurring=1
+done
+if [ "$_recurring" -ne 1 ]; then
+  echo "ERROR $host's knob has no weekday or #N window line, so no window says when a run is due, and a dated one is a one-off: add one (references/knob.md) before installing the check" >&2
+  exit 2
+fi
 for _v in "$_libdir/patch-due.sh" "$config" "$host" "$KNOB_DUE_KEY"; do
   if ! unit_value_ok "$_v"; then
     echo "ERROR a unit file can't hold this path or name as written (whitespace, a quote, a backslash, % or \$): ${_v//[![:print:]]/?}" >&2

@@ -55,7 +55,7 @@ Every step that changes the host needs the owner's approval, given in the host's
    sudo install -D -m 0600 -o root -g root /dev/null /etc/patching-hosts/status-checkin.key
    sudoedit /etc/patching-hosts/status-checkin.key
    ```
-4. **The units:** `sudo bash "<install-due.sh>" --host <name>`. It refuses a host with no `patch-due` line or not `scheduled`, never enables the timer, and prints `key_file_ok`.
+4. **The units:** `sudo bash "<install-due.sh>" --host <name>`. It refuses a host with no `patch-due` line, not `scheduled`, or with no weekday or `#N` window, never enables the timer, and prints `key_file_ok`.
 5. **The first reading:** `sudo bash "<patch-due.sh>" --host <name> --print`. **A disabled monitor still pages on an alert** (found on CannObserv/processor#118): where it reads `missed` or `no-run`, run the catch-up first, in a dated window if need be ([knob.md](knob.md)).
 6. **The first check-in, then the monitor, then the timer:** `sudo systemctl start patching-hosts-due.service`, and read `checked in ok (…): HTTP 202` in `sudo journalctl -u patching-hosts-due.service -n 5`. Then enable the monitor, then:
 
