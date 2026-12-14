@@ -164,8 +164,18 @@ them at 10 minutes.
 - **The merge** uses the first allowed of merge, squash and rebase.
   `--method` picks one, and it is refused unless allowed. The command is
   `gh pr merge <m> --<method> --match-head-commit <sha>`, so GitHub refuses a
-  push that lands during the wait instead of merging it unseen. The merge
-  commit gets GitHub's default subject.
+  push that lands during the wait instead of merging it unseen.
+- **The subject** is GitHub's default unless `--subject <text>` names one
+  or `.skills/pr_merge_subject` holds a template, one line with `{number}`
+  and `{title}`, such as `Merge PR #{number}: {title}`
+  ([#762](https://github.com/gregoryfoster/skills/issues/762)). `--subject`
+  beats the template, and `--body <text>` sets the body. A rebase makes no
+  merge commit: `--subject` or `--body` with one is exit 2, and the template
+  isn't applied. A subject that makes the host's CI skip the default
+  branch's push run, such as a `release:` subject whose tag run re-validates
+  the tree, leaves `wait-main` no check to wait on (exit 3) or only skipped
+  ones (green). Pass `--allow-no-checks` to `wait-main` for that merge only
+  when the host's runbook says the skip is by design.
 
 | Exit | Then |
 |---|---|

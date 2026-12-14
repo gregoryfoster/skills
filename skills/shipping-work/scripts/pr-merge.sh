@@ -37,6 +37,12 @@
 # closingIssuesReferences differs from those lines, either way. `post-merge`
 # reopens each issue the merge closed that no `Closes` line declares.
 #
+# THE SUBJECT (#762) is GitHub's default unless `--subject` names one or the
+# primary checkout's `.skills/pr_merge_subject` holds a one-line template
+# with `{number}` and `{title}`, so a host keeps its own convention, or a
+# release flow its `release:` subject. Neither changes what is merged or
+# when; with neither, the merge's argv is exactly what it was.
+#
 # gh's stderr is never redirected: a failed call is said in gh's own words,
 # then exit 2. Nothing here retries or fixes a red check.
 
@@ -47,7 +53,7 @@ usage() {
 Usage: bash "$0" mode
        bash "$0" merge <pr> <sha> [--timeout S] [--interval S] [--settle S]
                                   [--method merge|squash|rebase]
-                                  [--allow-no-checks]
+                                  [--allow-no-checks] [--subject T] [--body T]
        bash "$0" wait-main <sha> [--timeout S] [--interval S] [--settle S]
                                  [--allow-no-checks]
        bash "$0" requires-pr [<branch>]
@@ -76,6 +82,11 @@ merge <pr> <sha>
                        Default: the first allowed of merge, squash, rebase
     --allow-no-checks  merge a head with no check at all (after the user
                        said yes to exit 3)
+    --subject T        the merge commit's subject (merge or squash). Without
+                       it, the primary checkout's .skills/pr_merge_subject,
+                       one line with {number} and {title}, renders one; with
+                       neither, GitHub's default
+    --body T           the merge commit's body (merge or squash)
   Stdout, tab-separated: one 'check' or 'status' line per check
   (kind, result, name, URL), then on a merge one line:
     merged <method> <merge-commit-sha> <deleteBranchOnMerge true|false>
@@ -483,8 +494,65 @@ poll_checks() {
   done <<<"$CHECKS"
 }
 
+# Every occurrence of $2 in $1 becomes $3, into REPLACED. Prefix and suffix
+# removal, not ${1//…}: bash 3.2 keeps the quotes of a quoted replacement,
+# and bash 5.2 reads an unquoted `&` in one as the match.
+replace_all() {
+  local text=$1 token=$2 value=$3 out=""
+  while :; do
+    case $text in
+      *"$token"*)
+        out="$out${text%%"$token"*}$value"
+        text=${text#*"$token"}
+        ;;
+      *) break ;;
+    esac
+  done
+  REPLACED="$out$text"
+}
+
+# TEMPLATE := the primary checkout's .skills/pr_merge_subject, or empty when
+# it is absent. One line, `merge_mode`'s grammar otherwise (blank lines and
+# whole-line `#` comments ignored); a placeholder other than {number} and
+# {title} is exit 2, as an unusable knob is.
+read_subject_template() {
+  script_dir
+  [ -f "$SCRIPT_DIR/_command-knob.sh" ] || die "_command-knob.sh not found next to this script in $SCRIPT_DIR"
+  # shellcheck source=_command-knob.sh
+  . "$SCRIPT_DIR/_command-knob.sh"
+  primary_checkout
+  local knob="$PRIMARY/.skills/pr_merge_subject" remedy line lines=0 rest
+  remedy="write one line such as 'Merge PR #{number}: {title}', or delete the file for GitHub's default subject"
+  TEMPLATE=""
+  if [ ! -e "$knob" ] && [ ! -L "$knob" ]; then
+    return 0
+  fi
+  { [ -f "$knob" ] && [ -r "$knob" ]; } || die "$knob is present but not a readable file: $remedy"
+  if ! exec 4<"$knob"; then
+    die "could not open $knob: $remedy"
+  fi
+  while IFS= read -r line <&4 || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    # Trailing blanks trimmed; a blank line is skipped.
+    line=${line%"${line##*[![:space:]]}"}
+    [ -n "${line//[[:space:]]/}" ] || continue
+    case $line in \#*) continue ;; esac
+    lines=$((lines + 1))
+    TEMPLATE=$line
+  done
+  exec 4<&-
+  [ "$lines" -gt 0 ] || die "$knob holds no subject: $remedy"
+  [ "$lines" -eq 1 ] || die "$knob has $lines lines; it takes one: $remedy"
+  replace_all "$TEMPLATE" "{number}" ""
+  replace_all "$REPLACED" "{title}" ""
+  rest=$REPLACED
+  case $rest in
+    *"{"*"}"*) die "$knob says '$TEMPLATE', with a placeholder other than {number} and {title}: $remedy" ;;
+  esac
+}
+
 cmd_merge() {
-  local timeout=1800 interval=20 settle=90 method="" allow_none=0
+  local timeout=1800 interval=20 settle=90 method="" allow_none=0 subject="" body="" has_subject=0 has_body=0
   [ "$#" -ge 2 ] || die "merge needs <pr> and <sha> (see --help)"
   PR=$1 SHA=$2
   shift 2
@@ -493,10 +561,14 @@ cmd_merge() {
   [ "${#SHA}" -eq 40 ] || [ "${#SHA}" -eq 64 ] || die "<sha> must be a full commit SHA, not '$SHA'"
   while [ "$#" -gt 0 ]; do
     case $1 in
-      --timeout | --interval | --settle | --method)
+      --timeout | --interval | --settle | --method | --subject | --body)
         [ "$#" -ge 2 ] || die "$1 needs a value"
         case $1 in
           --method) method=$2 ;;
+          --subject | --body)
+            [ -n "$2" ] || die "$1 needs a value, not an empty one"
+            if [ "$1" = --subject ]; then subject=$2 has_subject=1; else body=$2 has_body=1; fi
+            ;;
           *)
             case $2 in '' | *[!0-9]*) die "$1 takes whole seconds, not '$2'" ;; esac
             case $1 in
@@ -516,6 +588,11 @@ cmd_merge() {
     esac
   done
   case $method in '' | merge | squash | rebase) ;; *) die "--method takes merge, squash or rebase, not '$method'" ;; esac
+  if [ "$method" = rebase ] && [ $((has_subject + has_body)) -gt 0 ]; then
+    die "--method rebase makes no merge commit for --subject or --body to name"
+  fi
+  TEMPLATE=""
+  [ "$has_subject" -eq 1 ] || read_subject_template
 
   repo_facts
   pr_facts
@@ -569,6 +646,14 @@ cmd_merge() {
       esac
     done
     [ -n "$method" ] || refuse "no merge method is allowed on $PR_BASE by both its rules and the repository's settings"
+  fi
+  if [ "$method" = rebase ]; then
+    [ $((has_subject + has_body)) -eq 0 ] ||
+      die "the rules on $PR_BASE allow only a rebase, which makes no merge commit for --subject or --body to name"
+    if [ -n "$TEMPLATE" ]; then
+      echo "pr-merge: a rebase makes no merge commit, so .skills/pr_merge_subject is not applied" >&2
+      TEMPLATE=""
+    fi
   fi
 
   # The wait: green twice in a row, and not before --settle has passed.
@@ -634,8 +719,19 @@ cmd_merge() {
   closing_facts
   scan_body "$CL_BODY"
   closing_matches
+  local title
+  local -a extra=()
+  if [ -n "$TEMPLATE" ]; then
+    # Its own read: the title has spaces, which pr_facts' one-line read splits.
+    title=$(gh pr view "$PR" --json title --jq .title) || die "gh pr view $PR could not read its title for .skills/pr_merge_subject"
+    replace_all "$TEMPLATE" "{number}" "$PR"
+    replace_all "$REPLACED" "{title}" "$title"
+    subject=$REPLACED has_subject=1
+  fi
+  [ "$has_subject" -eq 0 ] || extra+=(--subject "$subject")
+  [ "$has_body" -eq 0 ] || extra+=(--body "$body")
   [ -z "$CHECKS" ] || printf '%s\n' "$CHECKS"
-  gh pr merge "$PR" "--$method" --match-head-commit "$SHA" >&2 ||
+  gh pr merge "$PR" "--$method" --match-head-commit "$SHA" ${extra[@]+"${extra[@]}"} >&2 ||
     die "gh pr merge $PR --$method failed, so whether it merged is unknown. Read gh's message above; running this again answers 0 if it did merge (already merged at $SHA)"
   pr_facts
   [ "$PR_STATE" = MERGED ] || die "gh pr merge exited 0 but PR #$PR is $PR_STATE, not MERGED"

@@ -135,6 +135,7 @@ def _pr(**over) -> dict:
         "mergeStateStatus": "CLEAN",
         "reviewDecision": "",
         "mergeCommit": None,
+        "title": "Add a thing & more: with spaces",
     }
     pr.update(over)
     return pr
@@ -173,6 +174,9 @@ class World:
         gh = self.bin / "gh"
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
+        # The root is the checkout a ship runs in: `merge` reads the subject
+        # template from the primary checkout (#762).
+        _git(root, "init", "-q", "-b", "main")
         self.repo(merge=True, squash=True, rebase=True)
         self.answer("pr", _pr())
         self.answer("pr-merged", _pr(state="MERGED", mergeCommit={"oid": MERGE_SHA}))
