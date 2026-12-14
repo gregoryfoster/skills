@@ -298,3 +298,50 @@ class TestForceKeepsItsMeaning:
         result = _destroy(layout["repo"], "feature", "--force")
         assert result.returncode == 0, _show(result)
         assert not layout["wt"].exists()
+
+
+class TestACommitThePrimaryHoldsSurvives:
+    """CR 4167: a pin no remote-tracking ref reaches isn't lost when the
+    primary's own copy of the submodule holds it: --force deletes only the
+    worktree's copy."""
+
+    def test_a_pin_to_a_deleted_upstream_branch_is_removed(self, tmp_path):
+        subsrc = tmp_path / "subsrc"
+        subsrc.mkdir()
+        _git(subsrc, "init", "-q", "-b", "main")
+        _git(subsrc, "config", "uploadpack.allowAnySHA1InWant", "true")
+        (subsrc / "lib.txt").write_text("lib\n")
+        _git(subsrc, "add", "lib.txt")
+        _git(subsrc, "commit", "-qm", "lib")
+        _git(subsrc, "switch", "-q", "-c", "topic")
+        (subsrc / "topic.txt").write_text("topic\n")
+        _git(subsrc, "add", "topic.txt")
+        _git(subsrc, "commit", "-qm", "topic")
+        pin = _git(subsrc, "rev-parse", "HEAD").strip()
+        _git(subsrc, "switch", "-q", "main")
+
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q", "-b", "main")
+        (repo / ".gitignore").write_text(".worktrees/\n")
+        _git(repo, "add", ".gitignore")
+        _git(repo, "commit", "-qm", "initial")
+        _git(repo, *FILE_OK, "submodule", "add", "-q", str(subsrc), "sub")
+        _git(repo / "sub", "fetch", "-q", "origin", "topic")
+        _git(repo / "sub", "checkout", "-q", pin)
+        _git(repo, "add", "sub")
+        _git(repo, "commit", "-qm", "pin sub to topic")
+        _git(repo, "branch", "feature")
+        _git(subsrc, "branch", "-q", "-D", "topic")
+
+        wt = repo / ".worktrees" / "feature"
+        _git(repo, "worktree", "add", "-q", str(wt), "feature")
+        _git(wt, *FILE_OK, "submodule", "update", "--init", "-q")
+        assert _git(wt / "sub", "rev-parse", "HEAD").strip() == pin
+        _git(wt / "sub", "fetch", "-q", "--prune", "origin")
+        lost = _git(wt / "sub", "rev-list", "HEAD", "--branches", "--not", "--remotes")
+        assert pin in lost, "the fixture must reach no remote-tracking ref"
+
+        result = _destroy(repo, "feature")
+        assert result.returncode == 0, _show(result)
+        assert not wt.exists()

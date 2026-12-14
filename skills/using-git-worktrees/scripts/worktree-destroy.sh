@@ -627,6 +627,7 @@ SUB_FOUND=""
 SUB_ERR=""
 SUB_STASH=""
 WT_GITDIR=""
+COMMON_DIR=""
 
 # sub_found <heading> <lines>: append one finding, at most five of its lines.
 sub_found() {
@@ -650,6 +651,35 @@ sub_status() {
   fi
 }
 
+# keep_only_lost <sub>: drops from SUB_OUT (full SHAs) each commit the
+# primary's own copy of that submodule, <common>/modules/<same path>, already
+# holds (CR 4167). --force deletes only this worktree's copy, so those
+# survive: a pin to a commit whose upstream branch was deleted, or a shallow
+# pin behind upstream's tip, reaches no remote-tracking ref and still isn't
+# lost. 2 with SUB_ERR when git fails.
+keep_only_lost() {
+  local sub=$1 gitdir rel store out rc=0
+  gitdir=$(here_git -C "$WORKTREE_PATH/$sub" rev-parse --absolute-git-dir) || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    SUB_ERR="git rev-parse failed in '$WORKTREE_PATH/$sub' (exit $rc; git's reason is above)"
+    return 2
+  fi
+  case $gitdir in
+    "$WT_GITDIR/modules/"*) rel=${gitdir#"$WT_GITDIR/modules/"} ;;
+    *) return 0 ;;
+  esac
+  store="$COMMON_DIR/modules/$rel"
+  [[ -n "$COMMON_DIR" && -d "$store" ]] || return 0
+  # --batch-check answers '<sha> commit' for one it holds, '<sha> missing'
+  # for one it doesn't: the answer is on stdout, with nothing to hide.
+  out=$(printf '%s\n' "$SUB_OUT" | here_git --git-dir="$store" cat-file --batch-check='%(objectname) %(objecttype)') || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    SUB_ERR="git cat-file failed in '$store' (exit $rc; git's reason is above)"
+    return 2
+  fi
+  SUB_OUT=$(printf '%s\n' "$out" | awk '$2 != "commit" { print $1 }')
+}
+
 # verify_submodule_worktree: 0 clean, 1 something found (SUB_FOUND), 2 git
 # failed (SUB_ERR). Each submodule is asked three things the superproject's
 # status cannot see. A commit made inside it, even one whose pointer the
@@ -667,14 +697,15 @@ verify_submodule_worktree() {
     sub_status "$WORKTREE_PATH/$sub" || return 2
     [[ -z "$SUB_OUT" ]] || sub_found "$sub: changes inside the submodule:" "$SUB_OUT"
     rc=0
-    SUB_OUT=$(here_git -C "$WORKTREE_PATH/$sub" rev-list --abbrev-commit HEAD --branches --not --remotes) || rc=$?
+    SUB_OUT=$(here_git -C "$WORKTREE_PATH/$sub" rev-list HEAD --branches --not --remotes) || rc=$?
     if [[ $rc -ne 0 ]]; then
       SUB_ERR="git rev-list failed in '$WORKTREE_PATH/$sub' (exit $rc; git's reason is above)"
       return 2
     fi
+    [[ -z "$SUB_OUT" ]] || keep_only_lost "$sub" || return 2
     if [[ -n "$SUB_OUT" ]]; then
       n=$(printf '%s\n' "$SUB_OUT" | wc -l | tr -d ' ')
-      sub_found "$sub: $n commit(s) no remote-tracking ref reaches, held only in this worktree's submodule git dir (push them):" "$SUB_OUT"
+      sub_found "$sub: $n commit(s) no remote-tracking ref reaches, held only in this worktree's submodule git dir (push them):" "$(printf '%s\n' "$SUB_OUT" | cut -c1-12)"
     fi
     rc=0
     SUB_OUT=$(here_git -C "$WORKTREE_PATH/$sub" stash list) || rc=$?
@@ -714,6 +745,8 @@ if [[ $FORCE -eq 0 ]] && WT_TOP=$(here_git -C "$WORKTREE_PATH" rev-parse --show-
   [[ "$WT_TOP" -ef "$WORKTREE_PATH" ]] &&
   WT_GITDIR=$(here_git -C "$WORKTREE_PATH" rev-parse --absolute-git-dir) &&
   [[ -d "$WT_GITDIR/modules" ]]; then
+  # The primary's submodule store, where a commit survives the removal.
+  COMMON_DIR=$(here_git -C "$WORKTREE_PATH" rev-parse --path-format=absolute --git-common-dir) || COMMON_DIR=""
   SUB_RC=0
   # $displaypath is foreach's own, relative to the worktree's top; the single
   # quotes hand it to the shell git runs in each submodule.
