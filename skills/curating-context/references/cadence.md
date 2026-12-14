@@ -120,8 +120,13 @@ it pushes a branch of its own), so it was structurally always the side that lost
 nothing went red because the file is a cache (`c7be4eb` is the incident
 record). The `context-counts` driver (`merge-token-counts.sh`) merges
 one-sided edits — deletions included — as ordinary three-way; on a genuine
-collision it keeps, per path, the row whose `bytes` matches the file in the
-tree, because that row describes a file that exists. When neither matches it
+collision it keeps, per path, the row whose `bytes` matches the file the
+merge produces, because that row describes a file that exists. Where only the
+other side changed that file, the driver takes its size from the other side's
+blob, found from what git exposes to a driver
+([#767](https://github.com/gregoryfoster/skills/issues/767)); otherwise it
+reads the tree. A cherry-pick exposes nothing, so a pick that changed the file
+keeps the current side's row. When neither matches it
 keeps the current side's row, exactly what `merge=ours` did, leaving the
 drift fallback and the next `--exact` run to absorb it.
 
