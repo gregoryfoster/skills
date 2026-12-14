@@ -2085,7 +2085,7 @@ if [ "$exact_flag" = true ] && [ "$PERSIST_ANCHORS" -eq 1 ]; then
     # since become degenerate is refused above, and its stale row has to go with
     # it. Kept, it would outlive the measurement that justified it.
     {
-      printf '# <bytes> <tokens> <path> — per-file token calibration (#145)\n'
+      printf '# <bytes> <tokens> <path> — per-file token calibration (gregoryfoster/skills#145)\n'
       printf '# Written by measure-context.sh --exact; regenerate rather than hand-edit.\n'
       printf '# The offline estimators prefer a file'"'"'s own last exact measurement to the\n'
       printf '# repo-wide figure in .skills/context-token-ratio, falling back to it for a\n'

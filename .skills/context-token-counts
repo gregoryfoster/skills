@@ -1,4 +1,4 @@
-# <bytes> <tokens> <path> — per-file token calibration (#145)
+# <bytes> <tokens> <path> — per-file token calibration (gregoryfoster/skills#145)
 # Written by measure-context.sh --exact; regenerate rather than hand-edit.
 # The offline estimators prefer a file's own last exact measurement to the
 # repo-wide figure in .skills/context-token-ratio, falling back to it for a
@@ -62,7 +62,7 @@
 19908 7579 skills/curating-context/SKILL.md
 12707 4753 skills/curating-context/references/budget-and-metrics.md
 17434 6175 skills/curating-context/references/budget-and-metrics/measuring-tokens.md
-26400 9359 skills/curating-context/references/cadence.md
+27255 9672 skills/curating-context/references/cadence.md
 18959 7157 skills/curating-context/references/cadence/workflow.md
 22268 8554 skills/curating-context/references/cohort-patterns.md
 4931 1853 skills/curating-context/references/continuous-surfaces.md

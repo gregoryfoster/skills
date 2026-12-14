@@ -26,9 +26,10 @@ Usage:
 Options:
   --cron EXPR      Five-field cron for the schedule. Default: a re-run keeps
                    the installed schedule, as it keeps the checkout pin, and
-                   says so when that differs from the derived slot (#664). A
-                   first install takes a weekly slot derived from the repo
-                   name, so the cohort spreads across the window
+                   says so when that differs from the derived slot
+                   (gregoryfoster/skills#664). A first install takes a weekly
+                   slot derived from the repo name, so the cohort spreads
+                   across the window
                    instead of firing at once. `--cron derived` moves an
                    installed workflow back to that slot.
   --file PATH      Workflow path. Default: .github/workflows/context-cadence.yml
@@ -46,13 +47,17 @@ Options:
                    exist at all, and the newest-wins driver behind the counts
                    attribute — because each is its own way to lose a row or a
                    warning, and one combined "ok" would have read green through
-                   all of #173, #192, #237, #273 and #325.
+                   all of gregoryfoster/skills#173, gregoryfoster/skills#192,
+                   gregoryfoster/skills#237, gregoryfoster/skills#273 and
+                   gregoryfoster/skills#325.
                    A ninth line, the checkout pin, says what a re-render
                    would write over the installed actions/checkout line
-                   (#373); it is not a guarantee and never sets the exit.
+                   (gregoryfoster/skills#373); it is not a guarantee and
+                   never sets the exit.
                    A tenth, re-render, compares the whole installed workflow
                    with what a re-render keeping its schedule and ledger
-                   would write (#647): `none`, or `behind` and how many lines.
+                   would write (gregoryfoster/skills#647): `none`, or
+                   `behind` and how many lines.
                    It never sets the exit either: a newer template is not a
                    broken install.
                    Exit 0 all present, 3 any missing, or a merge mode it
@@ -69,25 +74,26 @@ Options:
                    a git repo: a schedule it doesn't keep is derived from the
                    repo identity.
   --merge-mode M   Render for M, `pr` or `direct`, instead of the mode the
-                   primary checkout's .skills/merge_mode reads (#674). For
-                   the branch that changes the knob, so it carries its own
-                   re-render: install, --print and --check alike. The knob
+                   primary checkout's .skills/merge_mode reads
+                   (gregoryfoster/skills#674). For the branch that changes
+                   the knob, so it carries its own re-render: install,
+                   --print and --check alike. The knob
                    is still read, and named on stderr (in --check, on the
                    merge mode line) when it disagrees.
   -h, --help       Show this help and exit 0.
 
-Merge mode (#560):
-  The primary checkout's .skills/merge_mode (#342) picks what renders. Absent
-  or `direct`: the workflow below, exactly as before. `pr`: the same workflow
-  plus `pull-requests: write`, a step that reads the committed knob at run
-  time, one that merges the open PR's rows in before the measurement, and a
-  push to context/weekly-measurement that opens or updates one PR instead of
-  pushing to the default branch. Present but unusable refuses
-  (exit 5) before anything is written. --check reports a knob the installed
-  workflow does not match. --merge-mode overrides the knob for the render
-  and for that comparison, and is never refused for an unusable knob: the
-  flag names the mode, so nothing is read from it. Design:
-  references/cadence.md.
+Merge mode (gregoryfoster/skills#560):
+  The primary checkout's .skills/merge_mode (gregoryfoster/skills#342) picks
+  what renders. Absent or `direct`: the workflow below, exactly as before.
+  `pr`: the same workflow plus `pull-requests: write`, a step that reads the
+  committed knob at run time, one that merges the open PR's rows in before
+  the measurement, and a push to context/weekly-measurement that opens or
+  updates one PR instead of pushing to the default branch. Present but
+  unusable refuses (exit 5) before anything is written. --check reports a
+  knob the installed workflow does not match. --merge-mode overrides the
+  knob for the render and for that comparison, and is never refused for an
+  unusable knob: the flag names the mode, so nothing is read from it.
+  Design: references/cadence.md.
 
 What it does:
   Ensures .gitattributes carries `<ledger> merge=union`.
@@ -103,10 +109,11 @@ What it does:
   (`merge.context-counts.driver` running merge-token-counts.sh — per row,
   newest wins: on a collision each path keeps the row whose bytes match the
   file in the tree, so the cadence's fresh measurement survives whichever
-  side of the merge it lands on, #237). Neither driver is a git built-in, so
-  the attributes alone are inert. Config is not versioned, so this is per
-  clone and does not travel with the commit — run this (or the two config
-  one-liners) once in every checkout, and use --check to confirm.
+  side of the merge it lands on, gregoryfoster/skills#237). Neither driver
+  is a git built-in, so the attributes alone are inert. Config is not
+  versioned, so this is per clone and does not travel with the commit — run
+  this (or the two config one-liners) once in every checkout, and use
+  --check to confirm.
 
   Renders .github/workflows/context-cadence.yml, which weekly:
     1. checks out with submodules (the skill is reached through a symlink into
@@ -117,10 +124,12 @@ What it does:
        `pr`, to one standing PR instead),
     5. emits ::warning:: when the POLICY FILE OR ANY LIVE REFERENCE DOC is over
        budget, when seams accrued, or when a rot-prone count went unjudged, and
-       ::notice:: for each file approaching its budget (#273).
+       ::notice:: for each file approaching its budget
+       (gregoryfoster/skills#273).
 
   It never runs on pull_request and never blocks a merge. Turning the budget
-  into a merge gate is a different job (#88), with its own sequencing rule.
+  into a merge gate is a different job (gregoryfoster/skills#88), with its
+  own sequencing rule.
 
 REQUIRED, or the job records nothing at all:
   ANTHROPIC_API_KEY must exist as a repository secret. Without it --exact
@@ -150,7 +159,7 @@ WF_PATH=".github/workflows/context-cadence.yml"
 LEDGER=".skills/context-metrics.jsonl"
 LEDGER_SET=0
 MODE="install"
-MERGE_MODE_ARG=""   # --merge-mode, when given: pr | direct (#674)
+MERGE_MODE_ARG=""   # --merge-mode, when given: pr | direct (gregoryfoster/skills#674)
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -563,12 +572,12 @@ flag_knob_note() {
   if [ "$MERGE_MODE_ARG" = pr ]; then
     echo "The job reads .skills/merge_mode as committed on the branch it runs"
     echo "on, never this flag, so it must say pr there. --check without the"
-    echo "flag agrees once the default branch's knob does (#674)."
+    echo "flag agrees once the default branch's knob does (gregoryfoster/skills#674)."
   else
     echo "The direct render reads no knob at run time: it pushes to the"
     echo "default branch whatever .skills/merge_mode says. --check without the"
     echo "flag agrees once the default branch's knob is absent or says direct"
-    echo "(#674)."
+    echo "(gregoryfoster/skills#674)."
   fi
 }
 KNOB_AGREES=1
@@ -681,8 +690,13 @@ ATTR_NOTE_1="# Append-only telemetry: concurrent appends must union-merge, or a"
 ATTR_NOTE_2="# scheduled measurement racing a human commit conflicts and is lost."
 ATTR_NOTE_3="# Calibration is regenerated, never reconciled: on a collision keep"
 ATTR_NOTE_4="# the branch's copy and let the next --exact run recompute it."
-ATTR_NOTE_5="# The per-file calibration merges per row (#237): on a collision each"
-ATTR_NOTE_6="# path keeps the row whose bytes match the file in the tree."
+ATTR_NOTE_5="# The per-file calibration merges per row (gregoryfoster/skills#237): on a"
+ATTR_NOTE_6="# collision each path keeps the row whose bytes match the file in the tree."
+# The pair every install wrote before #745, whose bare #237 an adopter reads
+# as its own issue. Matched, never written: a re-install rewrites it in place
+# (migrate_notes) and an uninstall strips it (notes_for).
+ATTR_NOTE_5_OLD="# The per-file calibration merges per row (#237): on a collision each"
+ATTR_NOTE_6_OLD="# path keeps the row whose bytes match the file in the tree."
 
 # strip_attr's failure path removes this itself; the trap covers the signal case
 # it cannot, so a killed run never strands a temp file beside .gitattributes for
@@ -718,7 +732,8 @@ notes_for() {
   case "$1" in
     *" merge=union")  printf '%s\n%s' "$ATTR_NOTE_1" "$ATTR_NOTE_2" ;;
     "$ATTR_RATIO")    printf '%s\n%s' "$ATTR_NOTE_3" "$ATTR_NOTE_4" ;;
-    "$ATTR_COUNTS")   printf '%s\n%s' "$ATTR_NOTE_5" "$ATTR_NOTE_6" ;;
+    "$ATTR_COUNTS")   printf '%s\n%s\n%s\n%s' "$ATTR_NOTE_5" "$ATTR_NOTE_6" \
+                        "$ATTR_NOTE_5_OLD" "$ATTR_NOTE_6_OLD" ;;
   esac
 }
 
@@ -737,7 +752,7 @@ strip_attr() {
       n = split(ENVIRON["STRIP_NOTES"], N, "\n")
       for (i = 1; i <= n; i++) if (N[i] != "") drop[N[i]] = 1
     }
-    { line = $0; sub(/^[ \t]+/, "", line) }
+    { line = $0; sub(/^[ \t]+/, "", line); sub(/\r$/, "", line) }
     line in drop { next }
     { print }
   ' "$ATTR_FILE" >"$ATTR_FILE.tmp" || {
@@ -861,7 +876,7 @@ if [ "$MODE" = "check" ]; then
       echo "workflow drivers:   yes (defined inside the commit step)"
     else
       echo "workflow drivers:   STALE — the installed workflow predates the"
-      echo "                    per-row counts merge (#237); its rebase would"
+      echo "                    per-row counts merge (gregoryfoster/skills#237); its rebase would"
       echo "                    conflict on $COUNTS_PATH."
       echo "                    Re-run install-cadence.sh to re-render it."
       rc=3
@@ -877,7 +892,7 @@ if [ "$MODE" = "check" ]; then
     else
       echo "drift report:       STALE — the installed workflow reports the policy"
       echo "                    file only, and only once it is already over"
-      echo "                    budget (#273). Re-run install-cadence.sh."
+      echo "                    budget (gregoryfoster/skills#273). Re-run install-cadence.sh."
       rc=3
     fi
     # Same shape, third half (#325): a ledger a merge interleaved reads clean
@@ -888,7 +903,7 @@ if [ "$MODE" = "check" ]; then
       echo "delta check:        STALE — the installed workflow never checks the"
       echo "                    ledger's recorded deltas, so a row a merge left"
       echo "                    describing the wrong predecessor goes unreported"
-      echo "                    (#325). Re-run install-cadence.sh."
+      echo "                    (gregoryfoster/skills#325). Re-run install-cadence.sh."
       rc=3
     fi
     # Not a guarantee, so never rc=3: it says what a re-render would write over
@@ -913,7 +928,7 @@ if [ "$MODE" = "check" ]; then
         echo "                    a tag, which can move: pin its SHA with a # v comment." ;;
       tag)
         echo "checkout pin:       tag (@$INSTALLED_CHECKOUT_REF can move; a re-render pins it"
-        echo "                    to the template's SHA, $TEMPLATE_CHECKOUT_SHOWN) (#675)"
+        echo "                    to the template's SHA, $TEMPLATE_CHECKOUT_SHOWN) (gregoryfoster/skills#675)"
         if [ -n "$CHECKOUT_TAG_FLOATS" ]; then
           echo "                    @$INSTALLED_CHECKOUT_REF runs its newest release, so the pin"
           echo "                    may be older than what it runs now, until Dependabot"
@@ -1197,6 +1212,33 @@ append_attr() {
   echo "wrote .gitattributes: $attr"
 }
 
+# An install before #745 wrote the counts note with a bare #237. ensure_attr
+# stops at "unchanged" once the three attributes are present, and append_attr
+# adds a note only beside a missing attribute, so without this a re-install
+# would never reach the old note. Rewritten line for line, where it stands.
+migrate_notes() {
+  [ -f "$ATTR_FILE" ] || return 0
+  local rc=0
+  O5="$ATTR_NOTE_5_OLD" O6="$ATTR_NOTE_6_OLD" \
+  N5="$ATTR_NOTE_5" N6="$ATTR_NOTE_6" awk '
+    # A CRLF checkout matches too, and keeps its ending (skills CR 4269).
+    { line = $0; sub(/^[ \t]+/, "", line); cr = sub(/\r$/, "", line) ? "\r" : "" }
+    line == ENVIRON["O5"] { print ENVIRON["N5"] cr; n++; next }
+    line == ENVIRON["O6"] { print ENVIRON["N6"] cr; n++; next }
+    { print }
+    END { exit (n ? 0 : 3) }
+  ' "$ATTR_FILE" >"$ATTR_FILE.tmp" || rc=$?
+  case "$rc" in
+    0) mv -f "$ATTR_FILE.tmp" "$ATTR_FILE"
+       NOTES_MIGRATED=1
+       echo "rewrote .gitattributes: the counts note now cites gregoryfoster/skills#237 (gregoryfoster/skills#745)" ;;
+    3) rm -f "$ATTR_FILE.tmp" ;;
+    *) rm -f "$ATTR_FILE.tmp"
+       echo "ERROR could not rewrite .gitattributes — nothing was changed" >&2
+       exit 2 ;;
+  esac
+}
+
 ensure_attr() {
   # A deliberate ledger change supersedes the old attribute. Leaving it makes
   # .gitattributes accumulate one dead line per reconfiguration and makes
@@ -1215,10 +1257,19 @@ ensure_attr() {
   # the ones whose --check read green.
   if has_attr "$ATTR_COUNTS_STALE"; then
     strip_line "$ATTR_COUNTS_STALE"
-    echo "removed superseded .gitattributes line: $ATTR_COUNTS_STALE (#237)"
+    echo "removed superseded .gitattributes line: $ATTR_COUNTS_STALE (gregoryfoster/skills#237)"
   fi
+  NOTES_MIGRATED=""
+  migrate_notes
   if has_all_attrs; then
-    echo "unchanged: .gitattributes already protects all three staged paths"
+    # Not "unchanged" after a rewrite: that is the one line an adopter has to
+    # commit, and an agent skimming for `unchanged:` would skip it (skills CR
+    # 4268).
+    if [ -n "$NOTES_MIGRATED" ]; then
+      echo "attributes already present: .gitattributes protects all three staged paths; commit its rewritten note"
+    else
+      echo "unchanged: .gitattributes already protects all three staged paths"
+    fi
     return 0
   fi
   # Append rather than overwrite: the file routinely carries linguist and
@@ -1279,7 +1330,7 @@ ensure_driver() {
   if [ -f "$ROOT/.git" ]; then
     echo "note: $ROOT is a linked worktree, whose \`git config --local\` writes" >&2
     echo "      the SHARED config of the main checkout. Refusing to set the" >&2
-    echo "      merge drivers from here (#189). The attributes are installed;" >&2
+    echo "      merge drivers from here (gregoryfoster/skills#189). The attributes are installed;" >&2
     echo "      run these once in the main checkout:" >&2
     echo "        $DRIVER_FIX" >&2
     echo "        $COUNTS_DRIVER_FIX" >&2
@@ -1627,6 +1678,13 @@ YAML
 # written is what runs. Each is spliced in after one anchor line of the
 # direct render, and add_pr_mode refuses a render that misses an anchor.
 
+# What GitHub does with the runs of a PR this job opens, and how a human
+# starts them: the PR body says it and the pr note below folds it, so the two
+# can't drift (#751). Measured on three cohort repos: the runs are created and
+# held, not absent, and an unapproved one ends red. Spliced into `--body "…"`
+# on the runner, so it carries no quote, `$`, backtick or backslash.
+HELD_RUNS="A PR opened with GITHUB_TOKEN gets its pull_request runs, but GitHub holds them for a maintainer's approval (action_required, no jobs). Unapproved, they expire as failure when the PR closes, whether it merges or is closed to reopen. If a required check blocks the merge, a human starts the checks: push to the branch (merge the default branch in), approve the held runs, or close and reopen the PR."
+
 pr_permissions() {
   cat <<'YAML'
   # pull-requests: write because .skills/merge_mode said `pr` when this was
@@ -1891,12 +1949,16 @@ YAML
                 echo "updated PR #$OPEN with this run's row"
                 exit 0
               fi
-              # A PR opened with GITHUB_TOKEN starts no pull_request workflow,
-              # so a required check never runs on it until a human acts.
+              # GitHub holds this PR's pull_request runs for a maintainer's
+              # approval (gregoryfoster/skills#751): the body says how a human
+              # starts them.
               CREATE_ERR=$(mktemp)
               gh pr create --base "$BRANCH" --head "$PR_BRANCH" \
                 --title "chore: weekly context measurement" \
-                --body "Opened by the context-cadence workflow, because .skills/merge_mode is pr. Each run appends its row to this branch while this PR is open. It was opened with GITHUB_TOKEN, so no pull_request workflow runs on it: if a required check blocks the merge, close and reopen this PR to start them." \
+YAML
+  printf '                --body "%s" \\\n' \
+    "Opened by the context-cadence workflow, because .skills/merge_mode is pr. Each run appends its row to this branch while this PR is open. $HELD_RUNS"
+  cat <<'YAML'
                 2>"$CREATE_ERR" && exit 0
               cat "$CREATE_ERR"
               echo "::error::the row is on $PR_BRANCH, but no PR was opened for it. The next run keeps it and tries again."
@@ -1961,7 +2023,7 @@ fi
 # --uninstall, which never render: neither needs the knob to do its job.
 if [ "$KNOB_MODE" = "unusable" ] && [ -z "$MERGE_MODE_ARG" ]; then
   echo "ERROR $KNOB_ERR" >&2
-  echo "      Nothing was rendered or written (#560)." >&2
+  echo "      Nothing was rendered or written (gregoryfoster/skills#560)." >&2
   exit 5
 fi
 
@@ -1992,23 +2054,23 @@ case "$CRON_SRC" in
   kept)
     if [ "$CRON" != "$DERIVED_CRON" ]; then
       echo "kept: schedule '$CRON', the installed one; the derived slot is" \
-           "'$DERIVED_CRON' (--cron derived moves to it) (#664)"
+           "'$DERIVED_CRON' (--cron derived moves to it) (gregoryfoster/skills#664)"
     fi ;;
   unread)
     echo "replaced: schedule $(quote_cron "$INSTALLED_CRON") (not five fields) with the derived" \
-         "'$CRON' — restore it with --cron if it was deliberate (#664)" >&2 ;;
+         "'$CRON' — restore it with --cron if it was deliberate (gregoryfoster/skills#664)" >&2 ;;
 esac
 case "$CHECKOUT_PIN" in
-  sha|newer) echo "kept: actions/checkout@$INSTALLED_CHECKOUT_REF, the installed pin (#373)" ;;
+  sha|newer) echo "kept: actions/checkout@$INSTALLED_CHECKOUT_REF, the installed pin (gregoryfoster/skills#373)" ;;
   tag|older)
     echo "pinned: actions/checkout@$INSTALLED_CHECKOUT_REF to the template's SHA," \
-         "$TEMPLATE_CHECKOUT_SHOWN: a tag can be moved (#675)"
+         "$TEMPLATE_CHECKOUT_SHOWN: a tag can be moved (gregoryfoster/skills#675)"
     if [ -n "$CHECKOUT_TAG_FLOATS" ]; then
       echo "        @$INSTALLED_CHECKOUT_REF ran its newest release, so the pin may be older" \
            "than what it runs now, until Dependabot or the next skills bump moves it"
     fi ;;
   unread)    echo "replaced: actions/checkout@$INSTALLED_CHECKOUT_REF with the template's" \
-                  "$TEMPLATE_CHECKOUT_SHOWN — restore it if it was deliberate (#373)" >&2 ;;
+                  "$TEMPLATE_CHECKOUT_SHOWN — restore it if it was deliberate (gregoryfoster/skills#373)" >&2 ;;
 esac
 # NOT inside the else. The installer's contract is two artifacts, and an early
 # exit on "the workflow is current" skipped this entirely — so every repo that
@@ -2053,8 +2115,7 @@ opens or updates one PR instead of pushing to the default branch. GitHub must
 let it open that PR, or the job fails with the row left on the branch:
   Settings > Actions > General > Workflow permissions >
   \"Allow GitHub Actions to create and approve pull requests\"
-A PR opened with GITHUB_TOKEN starts no pull_request workflow. If a required
-check blocks its merge, close and reopen the PR to start them."
+$(printf '%s\n' "$HELD_RUNS" | fold -s -w 76 | sed 's/ *$//')"
   if [ "$KNOB_MODE" = pr ] && ! knob_tracked; then
     PR_NOTE="$PR_NOTE
 The job reads the COMMITTED knob, and .skills/merge_mode is not committed as

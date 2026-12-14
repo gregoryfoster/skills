@@ -75,7 +75,7 @@ ATTR_COUNTS = f"{COUNTS} merge=context-counts"
 # The real artifact's header shape, so the driver is exercised against rows
 # that sit under comments the way they always do in the tree.
 HEADER = (
-    "# <bytes> <tokens> <path> — per-file token calibration (#145)\n"
+    "# <bytes> <tokens> <path> — per-file token calibration (gregoryfoster/skills#145)\n"
     "# Written by measure-context.sh --exact; regenerate rather than hand-edit.\n"
 )
 
@@ -841,3 +841,259 @@ class TestInstallerWiresTheNewestWinsDriver:
         assert _run(repo, "--uninstall").returncode == 0
         assert not (repo / ".gitattributes").exists()
         assert _git(repo, "config", "--get", COUNTS_DRIVER).stdout.strip()
+
+
+def _merge_env() -> dict:
+    """`_env()` without any inherited `GITHEAD_*` too. `git merge` exports one
+    per merged head to its drivers, and the driver now reads it (#767): a
+    suite run under a merge would otherwise hand every fixture a stranger's."""
+    return {k: v for k, v in _env().items() if not k.startswith("GITHEAD_")}
+
+
+def _mgit(repo: Path, *args: str, env: dict | None = None):
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        env=env or _merge_env(),
+        timeout=30,
+    )
+
+
+class TestTheArbiterIsTheMergeResult:
+    """#767: a collision is arbitrated on the file the merge PRODUCES.
+
+    Git's default `ort` merge runs every content merge, drivers included, in
+    memory and writes the working tree afterwards, so while the driver runs
+    the tree still holds the current side's files. When only the OTHER side
+    changed `AGENTS.md` and re-measured it, the tree's size is the pre-merge
+    one, the current side's stale row matched it, and the merge kept that row
+    silently (CannObserv/address-validator#468). Every test here has the other
+    side change the file while the current side re-measured the old one, and
+    asserts the kept row describes the `AGENTS.md` the operation leaves.
+
+    The other side is found from what git exposes while the driver runs
+    [measured, git 2.43.0 and 2.54.0]: `GITHEAD_<oid>` in the environment for
+    a merge, the last `pick` in `rebase-merge/done` for a rebase, and
+    `REBASE_HEAD` for `rebase --apply`. Cherry-pick exposes nothing, so it
+    keeps the working-tree read, which is a known limit pinned below.
+    """
+
+    OLD = b"x" * 100
+    NEW = b"y" * 150
+    STALE = "100 41 AGENTS.md\n"  # the old file, re-measured
+    FRESH = "150 60 AGENTS.md\n"  # the new file, measured where it changed
+
+    def _base(self, tmp_path: Path, name: str) -> Path:
+        repo = _repo(tmp_path, name)
+        (repo / ".skills").mkdir()
+        (repo / ".gitattributes").write_text(f"{ATTR_COUNTS}\n")
+        (repo / "AGENTS.md").write_bytes(self.OLD)
+        (repo / COUNTS).write_text(HEADER + "100 40 AGENTS.md\n")
+        _mgit(repo, "add", "-A")
+        _mgit(repo, "commit", "-qm", "base")
+        _mgit(repo, "config", COUNTS_DRIVER, f"bash '{MERGE_SCRIPT}' %O %A %B %P")
+        return repo
+
+    def _commit(self, repo: Path, counts: str, agents: bytes | None, msg: str):
+        if agents is not None:
+            (repo / "AGENTS.md").write_bytes(agents)
+        (repo / COUNTS).write_text(HEADER + counts)
+        r = _mgit(repo, "commit", "-qam", msg)
+        assert r.returncode == 0, r.stdout + r.stderr
+
+    def _row(self, repo: Path) -> str:
+        rows = [
+            ln
+            for ln in (repo / COUNTS).read_text().splitlines()
+            if ln.endswith(" AGENTS.md") and not ln.startswith("#")
+        ]
+        assert len(rows) == 1, rows
+        return rows[0]
+
+    def _assert_describes_the_tree(self, repo: Path) -> None:
+        size = (repo / "AGENTS.md").stat().st_size
+        row = self._row(repo)
+        assert row.split()[0] == str(size), (
+            f"the merge left AGENTS.md at {size} bytes but kept the row "
+            f"'{row}', which describes a file it doesn't have"
+        )
+
+    def test_merging_the_default_branch_into_the_measurement_branch(
+        self, tmp_path: Path
+    ):
+        """The issue's reproduction: the measurement branch re-measured the
+        old file, the default branch changed it, and the measurement branch
+        merges the default branch in."""
+        repo = self._base(tmp_path, "a")
+        _mgit(repo, "switch", "-qc", "measure")
+        self._commit(repo, self.STALE, None, "weekly measurement")
+        _mgit(repo, "switch", "-q", "main")
+        self._commit(repo, self.FRESH, self.NEW, "edit AGENTS.md, re-measure")
+        _mgit(repo, "switch", "-q", "measure")
+        r = _mgit(repo, "merge", "-q", "--no-edit", "main")
+        assert r.returncode == 0, r.stdout + r.stderr
+        self._assert_describes_the_tree(repo)
+        assert self._row(repo) == self.FRESH.strip()
+
+    def test_the_cadence_take_in_merge_on_the_default_branch(self, tmp_path: Path):
+        """The workflow's take-in step, `git merge --no-commit --no-ff "$TIP"`
+        on the default branch: here the PR branch's tip carries the change."""
+        repo = self._base(tmp_path, "b")
+        _mgit(repo, "switch", "-qc", "context/weekly-measurement")
+        self._commit(repo, self.FRESH, self.NEW, "edit AGENTS.md, re-measure")
+        tip = _mgit(repo, "rev-parse", "HEAD").stdout.strip()
+        _mgit(repo, "switch", "-q", "main")
+        self._commit(repo, self.STALE, None, "re-measure the old file")
+        r = _mgit(repo, "merge", "-q", "--no-commit", "--no-ff", tip)
+        assert r.returncode == 0, r.stdout + r.stderr
+        self._assert_describes_the_tree(repo)
+        assert self._row(repo) == self.FRESH.strip()
+
+    def test_a_rebase_whose_pick_changed_the_file(self, tmp_path: Path):
+        """The merge backend, as `git rebase` and `git pull --rebase` run it:
+        the current side is the onto commit, and the picked commit is the one
+        that changed the file."""
+        repo = self._base(tmp_path, "c")
+        _mgit(repo, "switch", "-qc", "bot")
+        self._commit(repo, self.FRESH, self.NEW, "edit AGENTS.md, re-measure")
+        _mgit(repo, "switch", "-q", "main")
+        self._commit(repo, self.STALE, None, "re-measure the old file")
+        _mgit(repo, "switch", "-q", "bot")
+        r = _mgit(repo, "rebase", "-q", "main")
+        assert r.returncode == 0, r.stdout + r.stderr
+        self._assert_describes_the_tree(repo)
+        assert self._row(repo) == self.FRESH.strip()
+
+    def test_an_apply_backend_rebase_whose_pick_changed_the_file(self, tmp_path: Path):
+        repo = self._base(tmp_path, "d")
+        _mgit(repo, "switch", "-qc", "bot")
+        self._commit(repo, self.FRESH, self.NEW, "edit AGENTS.md, re-measure")
+        _mgit(repo, "switch", "-q", "main")
+        self._commit(repo, self.STALE, None, "re-measure the old file")
+        _mgit(repo, "switch", "-q", "bot")
+        r = _mgit(repo, "rebase", "-q", "--apply", "main")
+        assert r.returncode == 0, r.stdout + r.stderr
+        self._assert_describes_the_tree(repo)
+        assert self._row(repo) == self.FRESH.strip()
+
+    def test_a_file_both_sides_changed_keeps_the_current_sides_row(
+        self, tmp_path: Path
+    ):
+        """Content-merged, so neither row can match the result. The current
+        side's row is kept, never dropped: the estimator rescales any row
+        within its drift band, and an exact count at a nearby size beats the
+        repo ratio a missing row would fall back to."""
+        lines = [f"line {i}\n".encode() for i in range(10)]
+        repo = self._base(tmp_path, "e")
+        (repo / "AGENTS.md").write_bytes(b"".join(lines))
+        size0 = (repo / "AGENTS.md").stat().st_size
+        self._commit(repo, f"{size0} 20 AGENTS.md\n", None, "a ten-line file")
+        _mgit(repo, "switch", "-qc", "measure")
+        mine = [b"line 0, edited on the branch\n", *lines[1:]]
+        mine_size = len(b"".join(mine))
+        self._commit(
+            repo, f"{mine_size} 25 AGENTS.md\n", b"".join(mine), "edit the top"
+        )
+        _mgit(repo, "switch", "-q", "main")
+        theirs = [*lines[:-1], b"line 9, edited on main, and at some length\n"]
+        theirs_size = len(b"".join(theirs))
+        self._commit(
+            repo, f"{theirs_size} 30 AGENTS.md\n", b"".join(theirs), "edit the end"
+        )
+        _mgit(repo, "switch", "-q", "measure")
+        r = _mgit(repo, "merge", "-q", "--no-edit", "main")
+        assert r.returncode == 0, r.stdout + r.stderr
+        merged_size = (repo / "AGENTS.md").stat().st_size
+        assert merged_size not in (mine_size, theirs_size), "not a content merge"
+        assert self._row(repo) == f"{mine_size} 25 AGENTS.md"
+
+    def test_an_add_add_of_the_counts_file_is_arbitrated_too(self, tmp_path: Path):
+        """The base has no counts file, so git hands the driver an empty %O,
+        which must verify against a base without the path rather than refuse
+        the side found (skills CR 4266): an adopter's first measurement PR
+        meeting a default branch that ran --exact on its own."""
+        repo = _repo(tmp_path, "addadd")
+        (repo / ".skills").mkdir()
+        (repo / ".gitattributes").write_text(f"{ATTR_COUNTS}\n")
+        (repo / "AGENTS.md").write_bytes(self.OLD)
+        _mgit(repo, "add", "-A")
+        _mgit(repo, "commit", "-qm", "base, no counts file")
+        _mgit(repo, "config", COUNTS_DRIVER, f"bash '{MERGE_SCRIPT}' %O %A %B %P")
+        _mgit(repo, "switch", "-qc", "measure")
+        (repo / COUNTS).write_text(HEADER + self.STALE)
+        _mgit(repo, "add", "-A")
+        _mgit(repo, "commit", "-qm", "first measurement")
+        _mgit(repo, "switch", "-q", "main")
+        (repo / "AGENTS.md").write_bytes(self.NEW)
+        (repo / ".skills").mkdir(exist_ok=True)  # untracked, so the switch took it
+        (repo / COUNTS).write_text(HEADER + self.FRESH)
+        _mgit(repo, "add", "-A")
+        _mgit(repo, "commit", "-qm", "edit AGENTS.md, measure")
+        _mgit(repo, "switch", "-q", "measure")
+        r = _mgit(repo, "merge", "-q", "--no-edit", "main")
+        assert r.returncode == 0, r.stdout + r.stderr
+        self._assert_describes_the_tree(repo)
+        assert self._row(repo) == self.FRESH.strip()
+
+    def test_a_pick_of_several_commits_is_arbitrated_by_its_sequencer(
+        self, tmp_path: Path
+    ):
+        """`git cherry-pick A..B` keeps sequencer/todo, whose first line names
+        the commit being picked while the driver runs (skills CR 4267)."""
+        repo = self._base(tmp_path, "seq")
+        _mgit(repo, "switch", "-qc", "bot")
+        self._commit(repo, self.FRESH, self.NEW, "edit AGENTS.md, re-measure")
+        (repo / "other.md").write_text("x\n")
+        _mgit(repo, "add", "other.md")
+        _mgit(repo, "commit", "-qm", "a second commit to pick")
+        _mgit(repo, "switch", "-q", "main")
+        self._commit(repo, self.STALE, None, "re-measure the old file")
+        r = _mgit(repo, "cherry-pick", "main..bot")
+        assert r.returncode == 0, r.stdout + r.stderr
+        self._assert_describes_the_tree(repo)
+        assert self._row(repo) == self.FRESH.strip()
+
+    def test_a_cherry_pick_still_reads_the_tree_a_known_limit(self, tmp_path: Path):
+        """Nothing names a single picked commit while the driver runs: no
+        `CHERRY_PICK_HEAD`, no sequencer, no environment [measured, git 2.43
+        and 2.54]. So the tree is read as before, and the current side's row
+        survives. If git ever exposes the pick, this is the test to turn
+        around."""
+        repo = self._base(tmp_path, "f")
+        _mgit(repo, "switch", "-qc", "bot")
+        self._commit(repo, self.FRESH, self.NEW, "edit AGENTS.md, re-measure")
+        _mgit(repo, "switch", "-q", "main")
+        self._commit(repo, self.STALE, None, "re-measure the old file")
+        r = _mgit(repo, "cherry-pick", "bot")
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert (repo / "AGENTS.md").stat().st_size == len(self.NEW)
+        assert self._row(repo) == self.STALE.strip()
+
+    def test_a_githead_naming_another_merge_is_refused(self, tmp_path: Path):
+        """A `GITHEAD_<oid>` the driver didn't get from this merge, here a
+        direct call under an inherited one, is checked before it is believed:
+        the counts file at HEAD, at that commit and at their base must be the
+        three inputs git handed over. They aren't, so the tree is read as
+        before. Believed, it would have priced the row at 150 bytes."""
+        repo = self._base(tmp_path, "g")
+        _mgit(repo, "switch", "-qc", "x")
+        self._commit(repo, self.FRESH, self.NEW, "edit AGENTS.md elsewhere")
+        stranger = _mgit(repo, "rev-parse", "HEAD").stdout.strip()
+        _mgit(repo, "switch", "-q", "main")
+        o, a, b = repo / ".merge_O", repo / ".merge_A", repo / ".merge_B"
+        o.write_text(HEADER + "100 40 AGENTS.md\n")
+        a.write_text(HEADER + self.STALE)
+        b.write_text(HEADER + self.FRESH)
+        env = _merge_env()
+        env[f"GITHEAD_{stranger}"] = "x"
+        r = subprocess.run(
+            ["bash", str(MERGE_SCRIPT), str(o), str(a), str(b), COUNTS],
+            cwd=str(repo),
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=30,
+        )
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "100 41 AGENTS.md" in a.read_text(), a.read_text()
