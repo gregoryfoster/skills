@@ -471,6 +471,26 @@ class TestInstall:
             "# replicator's own test\n"
         ), "a test is never overwritten"
 
+    @pytest.mark.parametrize("check", [True, False], ids=["check", "replace"])
+    def test_replace_never_discards_a_hand_edit_beside_a_foreign_file(
+        self, repo, check
+    ):
+        """CR 4416: replicator's shape with a local fix to the installed minter."""
+        scripts = repo / "scripts"
+        scripts.mkdir()
+        for src in (WRAPPER, MINTER):
+            (scripts / src.name).write_text(as_version(src.read_text(), 1))
+        minter = scripts / "co_pypi_token.py"
+        minter.write_text(minter.read_text() + "# a local fix\n")
+        (scripts / "co_pypi_wheels.py").write_text("# replicator's own\n")
+        result = install(repo, "--check" if check else "--replace")
+        assert result.stdout.startswith("foreign\t")
+        assert result.returncode == (1 if check else 2)
+        assert "scripts/co_pypi_token.py" in result.stderr
+        assert "edited by hand" in result.stderr
+        assert minter.read_text().endswith("# a local fix\n")
+        assert (scripts / "co_pypi_wheels.py").read_text() == "# replicator's own\n"
+
     def test_a_ruff_that_reaches_the_fetcher_is_named(self, repo):
         (repo / "pyproject.toml").write_text(
             '[tool.ruff]\nextend-exclude = ["scripts/co_pypi_token.py"]\n'
@@ -484,7 +504,7 @@ class TestInstall:
 
     def test_a_ruff_that_reaches_the_minter_is_named(self, repo):
         (repo / "pyproject.toml").write_text("[tool.ruff]\nline-length = 100\n")
-        assert "extend-exclude" in install(repo).stderr
+        assert 'add "scripts/co_pypi_token.py"' in install(repo).stderr
         (repo / "pyproject.toml").write_text(
             '[tool.ruff]\nextend-exclude = ["scripts/co_pypi_token.py"]\n'
         )

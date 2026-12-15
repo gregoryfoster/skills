@@ -38,7 +38,7 @@ tests/deploy/test_deploy_drift.py when there is none. With --harness, installs
 the hook harness: tests/deploy/deploy_harness.py, and
 tests/deploy/test_deploy_hooks.py when there is none. One mode per run.
 
-  --co-pypi      the co-pypi wrapper, not the core (run both for a repo with both)
+  --co-pypi      the co-pypi set, not the core (run both for a repo with both)
   --drift        the drift check, not the core; --repo is the release's root
   --harness      the hook harness, not the core
   --check        change nothing; report the installed copy against this skill's
@@ -102,7 +102,7 @@ ASSETS="$HERE/../assets"
 # Each copy: <asset> <path in the repo> <mode>. Each once-only file (the hooks
 # template, a test) is written when absent and never overwritten, with its note.
 if ((CO_PYPI)); then
-  NAME="co-pypi wrapper"
+  NAME="co-pypi set"
   MARK='deploying-releases-co-pypi'
   SRCS=("$ASSETS/co-pypi/co-pypi.sh" "$ASSETS/co-pypi/co_pypi_token.py" "$ASSETS/co-pypi/co_pypi_wheels.py")
   DESTS=(scripts/co-pypi.sh scripts/co_pypi_token.py scripts/co_pypi_wheels.py)
@@ -318,7 +318,10 @@ if ((CHECK)); then
   case "$state" in
     current) exit 0 ;;
     edited) echo "install.sh: $(named edited) in $REPO was edited by hand; $EDIT_ADVICE" >&2 ;;
-    foreign) echo "install.sh: $(named foreign) in $REPO is this repo's own, not the $NAME" >&2 ;;
+    foreign)
+      echo "install.sh: $(named foreign) in $REPO is this repo's own, not the $NAME" >&2
+      if any edited; then echo "install.sh: and $(named edited) was edited by hand; $EDIT_ADVICE" >&2; fi
+      ;;
     missing) echo "install.sh: no $NAME at $DEST" >&2 ;;
     drift) echo "install.sh: the $NAME in $REPO is version ${installed:-?} or partial; this skill ships $vendored" >&2 ;;
   esac
@@ -339,6 +342,14 @@ case "$state" in
     exit 2
     ;;
   foreign)
+    # --replace adopts the repo's own file, never discards a hand edit to ours
+    # beside it (CR 4416): a set holds both in replicator's shape.
+    if any edited; then
+      echo "install.sh: $(named edited) in $REPO was edited by hand, so --replace would discard that edit." \
+        "$EDIT_ADVICE" >&2
+      report foreign ""
+      exit 2
+    fi
     if ((!REPLACE)); then
       echo "install.sh: $REPO holds this repo's own $(named foreign). Adopting the $NAME replaces it:" \
         "pass --replace once its behaviour is covered" >&2
