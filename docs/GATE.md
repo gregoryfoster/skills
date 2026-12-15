@@ -77,7 +77,10 @@ Each test file depends on some of:
 | anything else | every test that read it or checked for it |
 
 Every whole-tree test, and every test file the map has never seen, runs on
-every commit.
+every commit. So does every test file whose content differs from the version
+the map traced. The map is shared by every worktree, so it may come from
+another branch's tree, and a test's dependencies are only as current as the
+version traced (#618). A map that records no versions runs the full suite.
 
 ## Knobs and logs
 

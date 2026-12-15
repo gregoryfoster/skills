@@ -141,7 +141,9 @@ ALWAYS = ["tests/structural/test_new.py", "tests/structural/test_whole.py"]
 def map_path(tmp_path):
     path = tmp_path / "map.json"
     path.write_text(
-        json.dumps({"version": gs.VERSION, "tree": "t", "tests": MAP_TESTS})
+        json.dumps(
+            {"version": gs.VERSION, "tree": "t", "tests": MAP_TESTS, "blobs": {}}
+        )
     )
     return str(path)
 
@@ -192,7 +194,9 @@ class TestSelect:
 
     def test_a_map_of_another_version_runs_the_full_suite(self, tmp_path):
         path = tmp_path / "map.json"
-        path.write_text(json.dumps({"version": gs.VERSION + 1, "tests": {}}))
+        path.write_text(
+            json.dumps({"version": gs.VERSION + 1, "tests": {}, "blobs": {}})
+        )
         rc, _ = gs.select(str(path), ["AGENTS.md"], ON_DISK)
         assert rc == 3
 
@@ -217,6 +221,9 @@ class TestCli:
         for f in ON_DISK:
             (root / f).parent.mkdir(parents=True, exist_ok=True)
             (root / f).write_text("")
+        doc = json.loads(Path(map_path).read_text())
+        doc["blobs"] = {f: gs.blob_of(str(root), f) for f in MAP_TESTS}
+        Path(map_path).write_text(json.dumps(doc))
         r = _cli("select", "--map", map_path, "--root", str(root), stdin="AGENTS.md\n")
         assert r.returncode == 0, r.stderr
         assert r.stdout.split() == sorted({"tests/structural/test_agents.py", *ALWAYS})
