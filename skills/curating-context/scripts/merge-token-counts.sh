@@ -13,7 +13,7 @@ set -euo pipefail
 usage() {
   cat <<'USAGE'
 merge-token-counts.sh — per-row newest-wins merge driver for
-.skills/context-token-counts (#237)
+.skills/context-token-counts (gregoryfoster/skills#237)
 
 Usage (as git invokes it, per the config install-cadence.sh writes):
   merge-token-counts.sh <ancestor> <current> <other> [<path>]
@@ -29,7 +29,7 @@ Why not merge=ours:
   more recently. The weekly cadence only ever pushes to the default branch,
   so it was structurally always the side that lost: merging origin/main back
   onto a branch silently reverted the week's fresh measurement, and nothing
-  went red because the file is a cache (#237).
+  went red because the file is a cache (gregoryfoster/skills#237).
 
 What it does instead, per row:
   - changed on one side only: that side wins, deletions included — ordinary
@@ -42,12 +42,12 @@ What it does instead, per row:
     the estimators' drift fallback plus the next --exact run absorb it.
 
   The file the merge produces is known where only the other side changed it:
-  then it is the other side's blob (#767). The other side is found from what
-  git exposes while a driver runs: GITHEAD_<oid> for a merge or pull, the
-  last pick in rebase-merge/done for a rebase, REBASE_HEAD for rebase
-  --apply, the first line of sequencer/todo for a cherry-pick or revert of
-  several commits, each checked against the three inputs before it is
-  believed.
+  then it is the other side's blob (gregoryfoster/skills#767). The other
+  side is found from what git exposes while a driver runs: GITHEAD_<oid> for
+  a merge or pull, the last pick in rebase-merge/done for a rebase,
+  REBASE_HEAD for rebase --apply, the first line of sequencer/todo for a
+  cherry-pick or revert of several commits, each checked against the three
+  inputs before it is believed.
   Otherwise the file is read from the working tree, which already holds the
   result when the other side left the path alone, and the current side's
   file when both changed it (content-merged: no row can match, so the

@@ -1513,6 +1513,12 @@ if [ -n "$SC_PLUGIN_FIXED" ]; then
     else
       hint "Pin both to one version: $SPEC_NAME=socraticode@$SC_PIN_VER, or re-pin the driver with 'npm install --save-exact --prefix \"$SC_PIN_DIR\" socraticode@$SC_PLUGIN_FIXED'"
     fi
+  elif [ -n "$SC_SEEN_SPEC" ] && [ "${SC_SEEN_PIDS% *}" != "$SC_SEEN_PIDS" ]; then
+    # One spec, several pids: plugin-launch dedupes the specs and keeps every
+    # pid, so two servers on one build arrive here as one spec (#746). The
+    # npx twin of CR 3871's two path launches below.
+    warn "The session's claude launched socraticode@$SC_PLUGIN_FIXED more than once (pids $SC_SEEN_PIDS) — two servers writing one store"
+    hint "A standalone MCP entry beside the plugin's is the usual source: claude mcp remove socraticode, then restart the session"
   elif [ -n "$SC_SEEN_SPEC" ]; then
     pass "Plugin session launched socraticode $SC_PLUGIN_FIXED — observed: its server (pid $SC_SEEN_PIDS) was launched as socraticode@$SC_PLUGIN_FIXED${SC_PIN_VER:+, matching the driver pin} — no launch installs"
   elif [ -n "${SC_SEEN_PATH:-}" ] && [ "${SC_SEEN_PATH% *}" != "$SC_SEEN_PATH" ]; then

@@ -45,7 +45,7 @@ import {
   GRAPH_UNRESOLVED_WARN_PCT,
   parseContextArtifacts, parseIndexedAt,
   sessionLaunchFromProcesses, isClaudeProcess, launchedSpecOf, exactSpecVersion,
-  specDefaultOf, sessionServer, sessionPinFinding,
+  specDefaultOf, sessionServer, sessionPinFinding, sessionDuplicateFinding,
   storeParity,
 } from './mcp-driver.mjs';
 
@@ -1093,6 +1093,18 @@ console.log('— the session\'s launch, off the process table (#332) —');
     sessionPinFinding({ observed: { observed: false, reason: 'x' }, specVariable: 'SOCRATICODE_SPEC', value: 'socraticode@1.14.0' }), null);
   eq('a floating value pins nothing to miss',
     sessionPinFinding({ observed: seen, specVariable: 'SOCRATICODE_SPEC', value: 'socraticode@latest' }), null);
+  // #746: one spec, two pids — two processes writing one store, which every
+  // pin agrees with. The CR 9 shape (two specs, one pid each) is not this.
+  const twice = sessionLaunchFromProcesses(`${PS}\n28593 28287 npm exec socraticode@latest`, 76700);
+  const dup = sessionDuplicateFinding(twice);
+  eq('two servers launched as one spec are a defect naming both pids',
+    [twice.spec, dup?.severity, /two servers writing one store/.test(dup?.message),
+      /'socraticode@latest' \(pid 28592, pid 28593\)/.test(dup?.message), /claude mcp remove socraticode/.test(dup?.message)],
+    ['socraticode@latest', SEVERITY.defect, true, true, true]);
+  eq('one server, or one each on two specs, is no duplicate',
+    [sessionDuplicateFinding(seen), sessionDuplicateFinding(beside)], [null, null]);
+  eq('nothing observed is no duplicate',
+    sessionDuplicateFinding({ observed: false, reason: 'x' }), null);
 
   const unseen = pinDriftFinding({
     running: '1.13.2', floatingSpec: 'socraticode@latest', resolves: '1.14.0', pinPath: '/PIN',

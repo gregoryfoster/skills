@@ -17,7 +17,7 @@ import subprocess
 
 import pytest
 
-from tests.structural.test_cadence_rendered_refs import ANY_REF, BARE_CR, BARE_REF
+from tests.structural.test_cadence_rendered_refs import ANY_REF, BARE_REF
 from tests.structural.test_policy_inside_docs_dir import (
     AT_ROOT,
     MEASURE,
@@ -89,14 +89,19 @@ def test_the_scoped_run_info_line_names_this_repo(tmp_path):
 
 @pytest.mark.parametrize("name", sorted(SCRIPTS))
 def test_no_line_either_script_prints_cites_a_bare_ref(name):
-    """A shell comment is this repo's own reading; any other line can print."""
+    """A shell comment is this repo's own reading; any other line can print.
+
+    Issue refs only, #775's scope: measure-context.sh's embedded Python
+    cites review numbers in docstrings, which never print, and a `CR N` names
+    no issue an adopter could open by mistake.
+    """
     lines = SCRIPTS[name].read_text().splitlines()
     bad = [
         f"{i}: {ln.strip()}"
         for i, ln in enumerate(lines, 1)
-        if not ln.lstrip().startswith("#") and (_unqualified(ln) or BARE_CR.search(ln))
+        if not ln.lstrip().startswith("#") and _unqualified(ln)
     ]
     assert not bad, (
-        f"{len(bad)} line(s) of {name} print a bare or foreign #N or CR "
-        f"number; write {UPSTREAM}#N or `skills CR NNNN`:\n" + "\n".join(bad)
+        f"{len(bad)} line(s) of {name} print a bare or foreign #N; "
+        f"write {UPSTREAM}#N:\n" + "\n".join(bad)
     )

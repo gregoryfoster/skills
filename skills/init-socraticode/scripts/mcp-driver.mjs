@@ -515,6 +515,27 @@ function sessionPinFinding({ observed, specVariable, value }) {
   };
 }
 
+// Two servers launched as one spec are two processes writing one store, and
+// every pin agrees with them, so nothing above says so (#746). sessionServer()
+// names both pids in its basis; this is the verdict. Independent of the pin
+// variable: two on @latest are as much two writers. An `npm exec` wrapper's
+// `node` child is the wrapper's, not claude's, so it never counts here.
+function sessionDuplicateFinding(observed) {
+  if (!observed?.observed) return null;
+  const bySpec = new Map();
+  for (const s of observed.servers) bySpec.set(s.spec, [...(bySpec.get(s.spec) ?? []), s.pid]);
+  const twice = [...bySpec].filter(([, pids]) => pids.length > 1);
+  if (!twice.length) return null;
+  const named = twice.map(([spec, pids]) => `'${spec}' (${pids.map((p) => `pid ${p}`).join(', ')})`).join('; ');
+  return {
+    severity: SEVERITY.defect,
+    message:
+      `the session's claude launched socraticode more than once as ${named} — two servers writing one store; `
+      + 'a standalone MCP entry beside the plugin\'s is the usual source: claude mcp remove socraticode, '
+      + 'then restart the session',
+  };
+}
+
 // A deliberately pre-installed, pinned server — the one launch path that
 // installs nothing (#295).
 //
@@ -3883,6 +3904,8 @@ async function cmdHealthCheck(projectPath, probePath) {
     value: sessionPlugin?.specVariable ? process.env[sessionPlugin.specVariable] : undefined,
   });
   if (missed) findings.push(missed);
+  const twice = sessionDuplicateFinding(session?.observed);
+  if (twice) findings.push(twice);
 
   // ── pinned driver vs floating session (#295) ─────────────────────────────
   // Both halves must hold: this run launched from the pin, AND the session's
@@ -4460,7 +4483,7 @@ export {
   // the session's own pin, and whether the installed plugin reads one (#327)
   specVariableOf, specDefaultOf, exactSpecVersion,
   // what the session's launch ran, read off the process table (#332)
-  sessionLaunchFromProcesses, observeSessionLaunch, sessionPinFinding,
+  sessionLaunchFromProcesses, observeSessionLaunch, sessionPinFinding, sessionDuplicateFinding,
   isClaudeProcess, launchedSpecOf,
   // following plugin.json rather than guessing a launcher filename (#309)
   pluginServerFromVersionDir, expandVars,
