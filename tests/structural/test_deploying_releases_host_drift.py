@@ -25,6 +25,7 @@ apart from the differential test: no host tools beyond python.
 
 from __future__ import annotations
 
+import fcntl
 import os
 import shutil
 import subprocess
@@ -45,6 +46,11 @@ def unit(workdir: str | None = f"{ROOT}/live", extra: str = "") -> str:
 
 
 TIMER = "[Timer]\nOnUnitActiveSec=1h\n"
+#: The drift unit, as the template runs the module: what names the project.
+DRIFT_UNIT = (
+    f"[Service]\nWorkingDirectory={ROOT}/live\nExecStart=/bin/sh -c "
+    """'exec "$$(pwd -P)/.venv/bin/$$0" "$$@"' python scripts/deploy_drift.py\n"""
+)
 
 
 class Box:
@@ -58,7 +64,7 @@ class Box:
         self.unit_dir = self.host / "etc" / "systemd" / "system"
         self.unit_dir.mkdir(parents=True)
         monkeypatch.setattr(drift, "HOST", self.host)
-        self.ship("acme-drift.service", unit())
+        self.ship("acme-drift.service", DRIFT_UNIT)
         self.ship("acme-drift.timer", TIMER)
         self.ship("acme-api.service", unit())
 
@@ -129,6 +135,9 @@ class TestTheTable:
             ("host_configs", ["=/etc/a"]),
             ("host_configs", ["a=/etc/../root/a"]),
             ("host_configs", [3]),
+            ("host_configs", ["a=/home/u/a"]),
+            ("host_configs", ["a=/root/a"]),
+            ("host_configs", ["a=/run/user/1000/a"]),
         ],
     )
     def test_a_wrong_value_is_named(self, key, value):
@@ -212,7 +221,7 @@ class TestUnits:
 
     def test_no_unit_on_live_is_a_unit_fault(self, box):
         for path in box.units.iterdir():
-            path.write_text(unit(f"{ROOT}/dev"))
+            path.write_text(path.read_text().replace(f"{ROOT}/live", f"{ROOT}/dev"))
         assert f"runs {ROOT}/live" in only(box.faults(), "unit")
 
     def test_units_dir_is_read_under_the_release(self, box):
@@ -230,13 +239,14 @@ class TestDropIns:
             "/etc/systemd/system.control",
             "/run/systemd/system",
             "/run/systemd/system.control",
+            "/usr/local/lib/systemd/system",
         ],
     )
     def test_an_unowned_drop_in_on_a_live_unit_is_a_unit_fault(self, box, directory):
         box.put(f"{directory}/acme-api.service.d/override.conf", "[Service]\nNice=5\n")
         assert only(box.faults(), "unit") == (
             f"acme-api.service carries {directory}/acme-api.service.d/override.conf, "
-            "which the release doesn't: systemctl revert acme-api.service, or put it in the release"
+            "which the release doesn't: remove it and systemctl daemon-reload, or put it in the release"
         )
 
     @pytest.mark.parametrize("instance", ["acme@.service.d", "acme@one.service.d"])
@@ -286,6 +296,97 @@ class TestDropIns:
             path.parent.chmod(0o755)
 
 
+@pytest.mark.parametrize(
+    ("name", "dirs"),
+    [
+        ("acme.service", ["acme.service.d"]),
+        ("acme-api.service", ["acme-.service.d", "acme-api.service.d"]),
+        (
+            "acme-api-x.timer",
+            ["acme-.timer.d", "acme-api-.timer.d", "acme-api-x.timer.d"],
+        ),
+        ("acme@.service", ["acme@*.service.d"]),
+        ("acme-x@.service", ["acme-.service.d", "acme-x@*.service.d"]),
+        (
+            "acme-x@one.service",
+            ["acme-.service.d", "acme-x@.service.d", "acme-x@one.service.d"],
+        ),
+    ],
+)
+def test_systemd_reads_a_units_dash_prefixes_too(name, dirs):
+    """CR 4323: acme-.service.d/ changes every acme-*.service, so it is read."""
+    assert drift.drop_in_dirs(name) == dirs
+
+
+def test_a_dash_prefix_drop_in_is_a_fault_on_every_live_unit_it_reaches(box):
+    box.put(
+        "/etc/systemd/system/acme-.service.d/env.conf", "[Service]\nEnvironment=X=1\n"
+    )
+    found = box.faults()
+    assert {k for k, _ in found} == {"unit"}
+    assert sorted(text.split()[0] for _, text in found) == [
+        "acme-api.service",
+        "acme-drift.service",
+    ]
+
+
+class TestTheProject:
+    def test_another_drift_unit_is_not_the_checks(self, box):
+        """CR 4322: vendoring-openapi-client's <consumer>-<producer>-live-drift.service."""
+        box.ship("acme-power-map-live-drift.service", unit())
+        assert box.report() == drift.HostReport()
+
+    def test_two_units_that_run_the_check_name_no_project(self, box):
+        box.ship("acme-old-drift.service", DRIFT_UNIT)
+        assert "is units_dir right?" in only(box.faults(), "unit")
+
+
+def _hold(root: Path) -> int:
+    """The core's lock: flock -n on the root directory itself."""
+    root.mkdir(parents=True, exist_ok=True)
+    fd = os.open(root, os.O_RDONLY)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return fd
+
+
+class TestTheDeployLock:
+    """CR 4328: mid-deploy the link and the units disagree for seconds."""
+
+    def test_a_deploy_in_progress_defers_the_host_to_the_next_run(self, box):
+        box.put("/etc/systemd/system/acme-api.service", unit(extra="Nice=5\n"))
+        fd = _hold(box.host / "srv" / "acme")
+        try:
+            report = box.report()
+        finally:
+            os.close(fd)
+        assert report == drift.HostReport(
+            notes=("a deploy holds /srv/acme: the host is read next run",)
+        )
+        assert only(box.faults(), "unit").startswith(
+            "installed acme-api.service differs"
+        )
+
+    def test_the_check_lets_go_of_the_lock(self, box):
+        (box.host / "srv" / "acme").mkdir(parents=True)
+        box.report()
+        os.close(_hold(box.host / "srv" / "acme"))  # raises if the check still held it
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root stats through a 0000 directory")
+def test_an_entry_it_cannot_stat_is_no_crash(box):
+    """CR 4324: Path.is_file raises EACCES before 3.14; ProtectHome hides /home."""
+    hidden = box.host / "home" / "u"
+    hidden.mkdir(parents=True)
+    (hidden / "x.service").write_text(unit())
+    for name in ("acme-linked.service", "tailscaled.service"):
+        (box.unit_dir / name).symlink_to(hidden / "x.service")
+    hidden.chmod(0)
+    try:
+        assert box.report() == drift.HostReport()
+    finally:
+        hidden.chmod(0o755)
+
+
 class TestHostConfigs:
     REL, DEST = "sysctl.d/60-acme.conf", "/etc/sysctl.d/60-acme.conf"
 
@@ -321,6 +422,18 @@ class TestHostConfigs:
             )
         finally:
             path.chmod(0o644)
+
+    @pytest.mark.parametrize("shape", ["a file above it", "a link loop"])
+    def test_a_path_that_cannot_exist_is_not_installed(self, box, table, shape):
+        """CR 4327: as the core's -e, never "make it world-readable"."""
+        dest = box.host / self.DEST.lstrip("/")
+        dest.unlink()
+        if shape == "a link loop":
+            dest.symlink_to(dest)
+        else:
+            dest.parent.rmdir()
+            dest.parent.write_text("")
+        assert "is not installed at" in only(box.faults(**table), "host_config")
 
     def test_one_the_release_lacks_is_skipped_as_the_core_skips_it(self, box, table):
         (box.units / self.REL).unlink()

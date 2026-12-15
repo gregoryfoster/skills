@@ -1,6 +1,6 @@
 # scripts/deploy_drift.py — the release deploy's drift check (deploying-releases).
 # deploying-releases-drift: version 2
-# deploying-releases-drift-sha256: 79b9fb6e3e9675104053b1e892b72f6bc5ea7877a9efb6ae4ba2c66f9b1f5f05
+# deploying-releases-drift-sha256: 8802fdc970f028706e5ea8afc97c70ce59ca57800bececde0651a683549af14a
 """Does live lag origin/main in code that runs, or the host the live release?
 The drift check (gregoryfoster/skills#641, #741).
 
@@ -82,6 +82,8 @@ check`` record per run on stdout, a JSON line with ``revision``, live's, and
 from __future__ import annotations
 
 import argparse
+import errno
+import fcntl
 import fnmatch
 import http.client
 import json
@@ -111,15 +113,19 @@ HOST = Path("/")
 #: Where the core installs units, under :data:`HOST`.
 UNIT_DIR = "etc/systemd/system"
 #: Where a unit's drop-ins are written: ``systemctl edit`` (``etc/...``),
-#: ``set-property`` (``.control``), and either with ``--runtime`` (``run/...``).
-#: ``/usr/lib``'s, ``/run/systemd/transient`` and type-wide ones (``service.d/``)
-#: are never the project's.
+#: ``set-property`` (``.control``), either with ``--runtime`` (``run/...``),
+#: and the administrator's own (``usr/local/lib``). ``/usr/lib``'s,
+#: ``/run/systemd/transient`` and type-wide ones (``service.d/``) are never the
+#: project's.
 DROP_IN_DIRS = (
     "etc/systemd/system",
     "etc/systemd/system.control",
     "run/systemd/system",
     "run/systemd/system.control",
+    "usr/local/lib/systemd/system",
 )
+#: A destination the unit's ``ProtectHome=yes`` hides, whatever its mode.
+HIDDEN_HOMES = ("/home/", "/root/", "/run/user/")
 GITHUB_API = "https://api.github.com"
 DEV = "dev"
 UNKNOWN = "unknown"
@@ -270,7 +276,8 @@ def parse_config(table: Mapping) -> Config:
     if host_configs is None:
         errors.append(
             'host_configs must be a list of "<file>=<installed path>", the file '
-            "under units_dir and the path absolute, as the core's HOST_CONFIGS"
+            "under units_dir and the path absolute, as the core's HOST_CONFIGS, "
+            "and none under /home, /root or /run/user, which the unit can't read"
         )
     if errors:
         raise ConfigError("; ".join(errors))
@@ -306,6 +313,7 @@ def _host_configs(value: object) -> tuple[tuple[str, str], ...] | None:
         and _inside(p[0])
         and p[1].startswith("/")
         and ".." not in p[1].split("/")
+        and not p[1].startswith(HIDDEN_HOMES)
         for p in pairs
     )
     return pairs if ok else None
@@ -788,7 +796,20 @@ def units_of(units: Path, project: str) -> list[str]:
         paths = sorted(units.iterdir())
     except OSError:
         return []
-    return [p.name for p in paths if p.is_file() and is_unit_name(p.name, project)]
+    return [p.name for p in paths if is_unit_name(p.name, project) and _file(p)]
+
+
+def _text(path: Path) -> str:
+    """A file's text, or ``""`` when it can't be read."""
+    try:
+        return path.read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def _file(path: Path) -> bool:
+    """``-f``: never raises, where ``Path.is_file`` does on EACCES before 3.14."""
+    return os.path.isfile(path)
 
 
 def workdir_of(unit: Path) -> str:
@@ -829,14 +850,23 @@ def live_units(units: Path, project: str, root: str) -> list[str] | None:
 
 
 def project_of(units: Path) -> str | None:
-    """The units' prefix: the one ``<project>-drift.service`` under *units*."""
+    """The units' prefix: the one ``<project>-drift.service`` under *units* that
+    runs this module (another ``*-drift.service``, as vendoring-openapi-client's
+    live drift, is not it)."""
     try:
-        names = [p.name for p in units.glob("*-drift.service") if p.is_file()]
+        paths = sorted(units.glob("*-drift.service"))
     except OSError:
         return None
-    projects = [n.removesuffix("-drift.service") for n in names]
-    found = [p for p in projects if re.fullmatch(r"[a-z][a-z0-9-]*", p)]
+    found = [
+        p.name.removesuffix("-drift.service")
+        for p in paths
+        if _file(p) and _RUNS_THIS.search(_text(p))
+    ]
+    found = [p for p in found if re.fullmatch(r"[a-z][a-z0-9-]*", p)]
     return found[0] if len(found) == 1 else None
+
+
+_RUNS_THIS = re.compile(r"^ExecStart=.*\bscripts/deploy_drift\.py\b", flags=re.M)
 
 
 def compare_file(ours: Path, theirs: Path) -> tuple[str, str]:
@@ -850,34 +880,54 @@ def compare_file(ours: Path, theirs: Path) -> tuple[str, str]:
     want = ours.read_bytes()
     try:
         return ("same" if theirs.read_bytes() == want else "differs"), ""
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return "missing", ""
     except IsADirectoryError:
         return "differs", ""
     except OSError as exc:
+        if exc.errno == errno.ELOOP:  # the core's -e is false for it too
+            return "missing", ""
         return "unreadable", exc.strerror or type(exc).__name__
+
+
+def drop_in_dirs(name: str) -> list[str]:
+    """The directory names (a glob for a template's instances) systemd reads
+    drop-ins for unit *name* from: its own, and each dash prefix's
+    (``acme-.service.d`` for ``acme-api.service``)."""
+    unit, _, kind = name.rpartition(".")
+    stem, at, instance = unit.partition("@")
+    found = [f"{stem[: i + 1]}.{kind}.d" for i, c in enumerate(stem) if c == "-" and i]
+    if at and not instance:
+        found.append(f"{stem}@*.{kind}.d")  # the template's and every instance's
+    elif at:
+        found += [f"{stem}@.{kind}.d", f"{name}.d"]
+    else:
+        found.append(f"{name}.d")
+    return found
 
 
 def drop_ins(name: str) -> list[tuple[Path, str]]:
     """The drop-ins systemd reads for unit *name* from :data:`DROP_IN_DIRS`.
 
     Each is ``(path, "")``, or ``(directory, why)`` for a directory that can't
-    be listed. A template's (``<p>@.service``) are its own and every
-    instance's. As systemd, only ``*.conf``, and never a hidden one.
+    be listed. As systemd, only ``*.conf``, and never a hidden one.
     """
-    pattern = f"{name.removesuffix('@.service')}@*.service.d" if "@." in name else ""
     found: list[tuple[Path, str]] = []
     for directory in DROP_IN_DIRS:
         base = HOST / directory
-        for d in sorted(base.glob(pattern)) if pattern else [base / f"{name}.d"]:
-            try:
-                names = sorted(e.name for e in os.scandir(d))
-            except (FileNotFoundError, NotADirectoryError):
-                continue
-            except OSError as exc:
-                found.append((d, exc.strerror or type(exc).__name__))
-                continue
-            found += [(d / n, "") for n in names if n.endswith(".conf") and n[0] != "."]
+        for pattern in drop_in_dirs(name):
+            dirs = sorted(base.glob(pattern)) if "*" in pattern else [base / pattern]
+            for d in dirs:
+                try:
+                    names = sorted(e.name for e in os.scandir(d))
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                except OSError as exc:
+                    found.append((d, exc.strerror or type(exc).__name__))
+                    continue
+                found += [
+                    (d / n, "") for n in names if n.endswith(".conf") and n[0] != "."
+                ]
     return found
 
 
@@ -890,9 +940,7 @@ def leftovers(units: Path, project: str) -> list[str]:
     return [
         p.name
         for p in paths
-        if p.is_file()
-        and is_unit_name(p.name, project)
-        and not (units / p.name).is_file()
+        if is_unit_name(p.name, project) and _file(p) and not _file(units / p.name)
     ]
 
 
@@ -917,9 +965,50 @@ def host_drift(release: Path, config: Config, live: str) -> HostReport:
     where = f"the live release's {config.units_dir}/"
     project = project_of(units)
     if project is None:
-        why = f"no one <project>-drift.service in {where}: is units_dir right?"
+        why = (
+            f"no one <project>-drift.service in {where} runs this check: "
+            "is units_dir right?"
+        )
         return HostReport((("unit", why),))
     root = f"/srv/{project}"
+    try:
+        lock = deploy_lock(HOST / root.lstrip("/"))
+    except BlockingIOError:
+        return HostReport(notes=(f"a deploy holds {root}: the host is read next run",))
+    try:
+        return _host_drift(units, where, project, root, config, live)
+    finally:
+        if lock is not None:
+            os.close(lock)
+
+
+def deploy_lock(root: Path) -> int | None:
+    """A shared hold on the core's deploy lock, ``flock`` on *root* itself.
+
+    Raises :class:`BlockingIOError` while a deploy holds it: mid-deploy, the
+    link and the units disagree for seconds. ``None`` with no *root* to lock,
+    or no lock to take.
+    Held only while the host is read, milliseconds: a deploy starting then
+    is refused as "another deploy is running", and the next try runs.
+    """
+    try:
+        fd = os.open(root, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        raise
+    except OSError:  # no locking here at all: read unguarded, as v1's never were
+        os.close(fd)
+        return None
+    return fd
+
+
+def _host_drift(
+    units: Path, where: str, project: str, root: str, config: Config, live: str
+) -> HostReport:
     names = live_units(units, project, root)
     if not names:
         why = f"no unit in {where} runs {root}/live: is units_dir right?"
@@ -950,7 +1039,8 @@ def host_drift(release: Path, config: Config, live: str) -> HostReport:
                     (
                         "unit",
                         f"{name} carries {_host_path(path)}, which the release "
-                        f"doesn't: systemctl revert {name}, or put it in the release",
+                        "doesn't: remove it and systemctl daemon-reload, or put it "
+                        "in the release",
                     )
                 )
     for rel, dest in config.host_configs:
@@ -1027,9 +1117,15 @@ def main(argv: list[str] | None = None) -> int:
         verdict = assess(live, now=datetime.now(UTC), get=get, config=config)
         try:
             verdict = combine(verdict, host_drift(RELEASE, config, live))
-        except Exception:  # a bug here: silence, never a false ok
+        except Exception:  # a bug here: never a false ok, never a lost alert
             record("WARNING", "unexpected host check", traceback=traceback.format_exc())
-            verdict = Verdict("silent", "the host check failed", live, verdict.main)
+            failed = "the host check failed (its traceback is in the journal)"
+            if verdict.status == "alert":
+                verdict = Verdict(
+                    verdict.kind, f"{verdict.body}; {failed}", live, verdict.main
+                )
+            else:
+                verdict = Verdict("silent", failed, live, verdict.main)
     fields = {
         "revision": live,
         "main": verdict.main,

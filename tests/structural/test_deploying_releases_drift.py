@@ -1022,7 +1022,11 @@ class World:
         self.unit_dir = self.host / "etc" / "systemd" / "system"
         self.unit_dir.mkdir(parents=True)
         (self.release / "deploy").mkdir()
-        self.ship("acme-drift.service", "[Service]\nWorkingDirectory=/srv/acme/live\n")
+        self.ship(
+            "acme-drift.service",
+            "[Service]\nWorkingDirectory=/srv/acme/live\n"
+            "ExecStart=/usr/bin/python3 scripts/deploy_drift.py\n",
+        )
         monkeypatch.setattr(drift, "HOST", self.host)
         self.credentials = tmp / "credentials"
         self.credentials.mkdir()
@@ -1388,6 +1392,23 @@ class TestTheHostHalf:
         drop_in.write_text("[Service]\nEnvironment=X=1\n")
         assert drift.main([]) == 0
         assert world.checkins()[0]["metadata"] == {"fault": "unit"}
+
+    def test_a_bug_in_the_host_half_keeps_githubs_alert(self, world, monkeypatch):
+        """CR 4325: a fault already in hand is never lost to silence."""
+        world.github.route(
+            "GET",
+            f"{BASE}/compare/{LIVE}...main",
+            body=compare(1, status="diverged"),
+        )
+
+        def broken(*_):
+            raise KeyError("x")
+
+        monkeypatch.setattr(drift, "host_drift", broken)
+        assert drift.main([]) == 0
+        (checkin_body,) = world.checkins()
+        assert checkin_body["metadata"] == {"fault": "off_main"}
+        assert "the host check failed" in checkin_body["variables"]["body"]
 
     def test_a_bug_in_the_host_half_is_silence(self, world, capsys, monkeypatch):
         """Never a false ok: the traceback, then no check-in, which the grace reads."""
@@ -1876,9 +1897,9 @@ BREAKS = {
         lambda t: t + f"host_configs = [{json.dumps(HOST_CONFIG)}]\n",
         "test_the_table_agrees_with_the_hooks",
     ),
-    "a second drift unit": (
+    "a second unit that runs the check": (
         "deploy/acme-old-drift.service",
-        lambda t: t,
+        lambda _: render(UNITS / "drift.service.tmpl", PROJECT="acme"),
         "test_the_drift_unit_names_the_project",
     ),
     "a drift unit off live": (
