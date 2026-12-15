@@ -515,9 +515,9 @@ case "$m" in
     exit 1 ;;
 esac'
 #
-# choom because at oom_score_adj -1000 — broker's and address-validator's
-# sessions — a MemoryMax= cap stalls a process instead of killing it (#303,
-# #307). Raising a score is unprivileged.
+# choom because at oom_score_adj -1000 — broker's sessions, and
+# address-validator's until 2026-12-08 (#752) — a MemoryMax= cap stalls a
+# process instead of killing it (#303, #307). Raising a score is unprivileged.
 _capped() {
   local unit="$1"
   shift

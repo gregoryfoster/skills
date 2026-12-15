@@ -872,9 +872,11 @@ class TestTheOomPremiseIsConditional:
     def test_each_host_is_named_with_what_was_measured_on_it(self) -> None:
         """#307 CR 31: "corroborated on a fourth" hid two single-host findings.
 
-        The templated-slice clamp and the -1000 reading with no `exe-init`
-        were measured on address-validator and nowhere else, and a reader
-        weighing either needs to know that.
+        The templated-slice clamp was measured on address-validator and
+        nowhere else, and a reader weighing it needs to know that. So was the
+        -1000 reading with no `exe-init`, until exe.dev replaced that build on
+        2026-12-08 (#752): §1's 0 row carries the host now, so the intro no
+        longer does.
         """
         text = " ".join(HOST_MEMORY.read_text().split())
         start = text.index("## A production service on the same host")
@@ -883,8 +885,11 @@ class TestTheOomPremiseIsConditional:
         for host in ("broker", "notifier", "wslcb-licensing-tracker"):
             assert host in intro, f"{host} is not named: {intro}"
         on_av = intro[intro.index("address-validator") :]
-        assert "templated-slice clamp" in on_av and "exe-init" in on_av, (
-            f"address-validator's own findings must be attributed to it: {intro}"
+        assert "templated-slice clamp" in on_av, (
+            f"address-validator's own finding must be attributed to it: {intro}"
+        )
+        assert "-1000" not in on_av, (
+            f"address-validator's sessions have read 0 since 2026-12-08: {intro}"
         )
 
     def test_no_killer_is_promised_a_minus_1000_session(self) -> None:
