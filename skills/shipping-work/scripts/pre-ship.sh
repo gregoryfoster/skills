@@ -7,7 +7,9 @@
 #
 #   uv        ruff check, ruff format --check, an import check, then pytest
 #             with integration tests deselected, --no-cov when pytest-cov is
-#             installed, and xdist when the project's environment has it
+#             installed, and xdist when the project's environment has it;
+#             then, when pyproject.toml has [tool.vulture], an advisory
+#             dead-code scan that never changes the verdict (#377)
 #   composer  composer validate at each composer.json (the root's, and each
 #             one git tracks one level under themes/ and plugins/, #588),
 #             php -l on every tracked PHP file, and composer test when the
@@ -58,7 +60,12 @@ usage() {
   echo "            check (.skills/import-targets, else the [project] name) ;"
   echo "            uv run pytest, integration-marked tests deselected on top of"
   echo "            the project's own marker expression, --no-cov when pytest-cov"
-  echo "            is installed, -n N --dist MODE when xdist is"
+  echo "            is installed, -n N --dist MODE when xdist is ; then, when the"
+  echo "            root pyproject.toml has a [tool.vulture] table, uv run vulture:"
+  echo "            advisory, after passing tests and on a reused pass, never"
+  echo "            changing the exit code. Variable, attribute and import findings"
+  echo "            are dropped; the rest are listed for the pruning-dead-code"
+  echo "            skill's sweep"
   echo "  composer  composer validate at the root's composer.json and each one"
   echo "            git tracks in themes/*/ or plugins/*/ ; php -l on tracked PHP"
   echo "            files ; composer test"
@@ -397,6 +404,70 @@ if [[ -e "$UV_ARGS_FILE" || -L "$UV_ARGS_FILE" ]]; then
 fi
 uv_run() { uv run ${UV_ARGS[@]+"${UV_ARGS[@]}"} "$@"; }
 
+# --- Dead code: advisory, never a verdict (#377) ------------------------------
+# A uv repo turns it on with a `[tool.vulture]` table header in its root
+# pyproject.toml (pruning-dead-code's install mode writes one). It runs after a
+# passing test phase, and on a reused pass too, so the stamp never hides it. No
+# state of it touches FAILED or an exit code (D5). Its allowlist holds every
+# finding already known, so whatever it reports came from this branch.
+#
+# The kind filter: a finding is `<path>:<line>: <message> (<NN>% confidence)`,
+# with `, <N> lines` before the `)` under sort_by_size (CR 4467).
+# Variables, attributes and imports are dropped: a field's deadness is a
+# schema question, and imports are ruff F401's. Every other finding is
+# printed. Any other non-blank line means the scan failed, since vulture 2.16
+# prints a syntax error on stderr and still exits 3 when another file has
+# findings. ONE DEFINITION, TWO COPIES: this and pruning-dead-code's scan.sh,
+# held together by tests/structural/test_pruning_dead_code_twins.py.
+dead_code_filter() {
+  local line bad=0
+  local finding='^(.+):([0-9]+): (.+) \(([0-9]+)% confidence(, [0-9]+ lines?)?\)$'
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line=${line%$'\r'}
+    [[ -n "${line//[[:space:]]/}" ]] || continue
+    if [[ "$line" =~ $finding ]]; then
+      case ${BASH_REMATCH[3]} in
+        "unused variable"* | "unused attribute"* | "unused import"*) ;;
+        *) printf '%s\n' "$line" ;;
+      esac
+    else
+      bad=1
+    fi
+  done
+  return "$bad"
+}
+
+dead_code() {
+  local rc=0 n
+  grep -Eq '^[[:space:]]*\[tool\.vulture\][[:space:]]*(#.*)?$' pyproject.toml || return 0
+  echo ""
+  echo "=== Dead code (vulture, advisory) ==="
+  if ! uv_run python -c "import vulture" >/dev/null 2>&1; then
+    echo "WARN: [tool.vulture] configured but vulture is not installed — dead-code check did not run" >&2
+    return 0
+  fi
+  # Both streams: the syntax-error line is on stderr. `-q` keeps uv's own
+# `warning:` lines (a mismatched VIRTUAL_ENV, a deprecated setting) out of
+# them, or every scan would read as failed (CR 4466).
+  uv_run -q vulture >"$TMP/vulture" 2>&1 || rc=$?
+  if [[ $rc -ne 0 && $rc -ne 3 ]] || ! dead_code_filter <"$TMP/vulture" >"$TMP/vulture.kept"; then
+    echo "WARN: dead-code scan failed — check did not run (vulture exit $rc):" >&2
+    cat "$TMP/vulture" >&2
+    return 0
+  fi
+  n=$(grep -c . "$TMP/vulture.kept") || n=0
+  if [[ $n -eq 0 ]]; then
+    echo "No new dead-code candidates."
+    return 0
+  fi
+  {
+    echo "WARN: $n new dead-code candidate(s) — advisory, the gate's verdict is unchanged:"
+    sed 's/^/  /' "$TMP/vulture.kept"
+    echo "  Triage each with the pruning-dead-code skill's sweep: delete it, or"
+    echo "  allowlist it in import form with a reason."
+  } >&2
+}
+
 # --- Workers -----------------------------------------------------------------
 # gate-workers.sh: PYTEST_XDIST_AUTO_NUM_WORKERS, then .skills/test-workers,
 # then the cores shared across the gates running now. It only sets how fast
@@ -503,6 +574,10 @@ if [[ $STAMP_OK -eq 1 ]]; then
         echo "Pre-ship: this exact tree already passed — not re-running."
         echo "  recorded: $RECORD"
         echo "  (GATE_STAMP=off forces a run)"
+        # A reused pass means the tests passed: the block still runs (#377).
+        if [[ $UV -eq 1 ]]; then
+          dead_code || echo "WARN: the dead-code check errored (exit $?) — it did not run" >&2
+        fi
         exit 0
         ;;
       1) ;;
@@ -633,6 +708,10 @@ PY
     5) echo "NOTE: pytest collected no tests (exit 5) — counted as a pass." ;;
     *) FAILED+=("Tests (pytest) (exit $PYTEST_RC)") ;;
   esac
+  # Advisory: only after a passing test phase, and never a verdict (#377).
+  if [[ $PYTEST_RC -eq 0 || $PYTEST_RC -eq 5 ]]; then
+    dead_code || echo "WARN: the dead-code check errored (exit $?) — it did not run" >&2
+  fi
 fi
 
 if [[ $COMPOSER -eq 1 ]]; then

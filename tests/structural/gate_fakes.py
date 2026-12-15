@@ -6,7 +6,11 @@ JSON list `[tool, *argv]` (and, when TOOL_CWD_LOG is set, `[cwd, tool,
 *argv]` there), and fails a call whose command line contains a FAKE_FAIL
 substring. Other knobs: FAKE_PYTEST_RC, FAKE_COV, FAKE_XDIST,
 FAKE_COMPOSER_TEST, FAKE_COMPOSER_LIST_FAIL, FAKE_VERSION[_<TOOL>],
-FAKE_PYTHON_VERSION.
+FAKE_PYTHON_VERSION, and for `uv run vulture` (#377) FAKE_VULTURE (the import
+probe succeeds), FAKE_VULTURE_OUT and FAKE_VULTURE_ERR (files whose text it
+prints to stdout and stderr), FAKE_VULTURE_RC, and FAKE_UV_WARNING, which
+prints a uv `warning:` line on stderr unless the call passed `-q`, as a
+mismatched VIRTUAL_ENV does (CR 4466).
 
 PATH is the fakes plus BASE_PATH only, so a real uv, composer or node on the
 host can never answer for a fake that was withheld.
@@ -37,8 +41,17 @@ if argv[:1] == ["--version"]:
     sys.exit(0)
 if tool == "uv":
     rest = argv[1:]
-    i = next(i for i, a in enumerate(rest) if a in ("ruff", "python", "pytest"))
+    i = next(
+        i for i, a in enumerate(rest) if a in ("ruff", "python", "pytest", "vulture")
+    )
     t, targs = rest[i], rest[i + 1:]
+    if t == "vulture":
+        if os.environ.get("FAKE_UV_WARNING") and "-q" not in rest[:i]:
+            sys.stderr.write("warning: `VIRTUAL_ENV=/x/.venv` does not match the project\n")
+        for key, stream in (("FAKE_VULTURE_OUT", sys.stdout), ("FAKE_VULTURE_ERR", sys.stderr)):
+            if os.environ.get(key):
+                stream.write(open(os.environ[key], newline="").read())
+        sys.exit(int(os.environ.get("FAKE_VULTURE_RC", "0")))
     if t == "python" and targs[:1] == ["--version"]:
         print("Python " + os.environ.get("FAKE_PYTHON_VERSION", "3.12.0"))
         sys.exit(0)
@@ -48,6 +61,8 @@ if tool == "uv":
             sys.exit(0 if os.environ.get("FAKE_COV") else 1)
         if code == "import xdist":
             sys.exit(0 if os.environ.get("FAKE_XDIST") else 1)
+        if code == "import vulture":
+            sys.exit(0 if os.environ.get("FAKE_VULTURE") else 1)
         if not code.startswith("import "):
             os.execv(sys.executable, [sys.executable, "-c", code])
     if t == "pytest" and not any(f in line for f in fails):
