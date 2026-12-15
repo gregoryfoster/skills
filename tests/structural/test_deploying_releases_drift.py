@@ -1599,7 +1599,7 @@ def consumer(tmp: Path) -> Path:
     return repo
 
 
-def run_tests(repo: Path) -> subprocess.CompletedProcess:
+def run_tests(repo: Path, *flags: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [
             sys.executable,
@@ -1609,6 +1609,7 @@ def run_tests(repo: Path) -> subprocess.CompletedProcess:
             "-q",
             "-p",
             "no:cacheprovider",
+            *flags,
             str(TEST_DEST),
         ],
         cwd=repo,
@@ -1759,6 +1760,100 @@ def test_each_invariant_fails_when_broken(acme, name):
     result = run_tests(acme)
     assert result.returncode == 1, result.stdout + result.stderr
     assert test in result.stdout, result.stdout
+
+
+def _notify_unit(
+    acme: Path, *exec_lines: str, workdir: str = "/srv/acme/live", name: str = "notify@"
+) -> None:
+    lines = "".join(f"{line}\n" for line in exec_lines)
+    (acme / "deploy" / f"acme-{name}.service").write_text(
+        "[Unit]\nDescription=acme failure notice for %i\n\n[Service]\n"
+        f"Type=oneshot\nWorkingDirectory={workdir}\n{lines}"
+    )
+
+
+def _count(acme: Path, *paths: str) -> None:
+    pyproject = acme / "pyproject.toml"
+    listed = "".join(f', "{p}"' for p in paths)
+    pyproject.write_text(
+        pyproject.read_text().replace(
+            '"scripts/deploy_drift.py"', f'"scripts/deploy_drift.py"{listed}'
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("exec_start", "workdir", "runs"),
+    [
+        ("/bin/bash /srv/acme/live/scripts/notify.sh %i", "", "scripts/notify.sh"),
+        ("/usr/bin/bash /srv/acme/live/scripts/notify.sh %i", "", "scripts/notify.sh"),
+        ("/bin/sh -eu scripts/notify.sh %i", "", "scripts/notify.sh"),
+        ("/bin/dash -o errexit -- scripts/notify.sh", "", "scripts/notify.sh"),
+        ("-/bin/sh /srv/acme/dev/scripts/notify.sh", "", "scripts/notify.sh"),
+        # CR 4316: each -o in a cluster takes a word, and the rest is still read.
+        ("/bin/bash -oe pipefail scripts/notify.sh", "", "scripts/notify.sh"),
+        # CR 4317: a shell reads a lone - as --.
+        ("/bin/sh - scripts/notify.sh", "", "scripts/notify.sh"),
+        # CR 4318: ./ and .. are resolved, from the unit's own WorkingDirectory=.
+        ("/bin/bash ./scripts/notify.sh", "", "scripts/notify.sh"),
+        (
+            "/bin/bash scripts/notify.sh",
+            "-/srv/acme/live/reporter",
+            "reporter/scripts/notify.sh",
+        ),
+        (
+            "/bin/bash ../scripts/notify.sh",
+            "/srv/acme/live/src",
+            "scripts/notify.sh",
+        ),
+        # CR 4319: a long option's value is no script.
+        ("/bin/bash --rcfile /etc/acme/rc scripts/notify.sh", "", "scripts/notify.sh"),
+        ("/usr/bin/python3 -W ignore scripts/notify.py", "", "scripts/notify.py"),
+    ],
+)
+def test_a_script_a_unit_runs_through_a_shell_counts(acme, exec_start, workdir, runs):
+    """#750: argv[0] is the shell (or python), so its script is the first word
+    past its options, from either target or relative to WorkingDirectory=."""
+    _notify_unit(
+        acme,
+        "ExecStartPre=/bin/bash /srv/acme/live/scripts/check.sh",
+        f"ExecStart={exec_start}",
+        workdir=workdir or "/srv/acme/live",
+    )
+    for listed, missing in (((), "scripts/check.sh"), (("scripts/check.sh",), runs)):
+        _count(acme, *listed)
+        result = run_tests(acme, "-vv")  # the whole list, not its first item
+        assert result.returncode == 1, f"{missing} is not counted: " + result.stdout
+        assert "test_every_path_a_unit_runs_from_the_release_counts" in result.stdout
+        assert f"'{missing}'" in result.stdout, result.stdout
+    _count(acme, runs)
+    result = run_tests(acme)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_a_shell_that_runs_no_release_script_counts_nothing(acme):
+    """A -c string, in an option cluster too (replicator's `bash -ec`), runs no
+    file; a script outside the release never changes with it; and a word
+    systemd or the shell expands is not read. Passes on the old rule too: it
+    holds the fix's shape."""
+    _notify_unit(
+        acme,
+        "ExecStartPre=+/bin/bash -c 'mkdir -p /run/acme && chown acme /run/acme'",
+        "ExecStartPre=+/bin/bash -ec 'rm -f /run/acme/build-id; echo $(cat REVISION)'",
+        "ExecStartPre=/bin/sh -o errexit -c 'true' scripts/not-a-script.sh",
+        "ExecStartPre=/bin/bash -oc pipefail 'true' scripts/not-a-script.sh",
+        "ExecStartPre=/bin/bash %h/bin/acme-hook.sh",
+        "ExecStartPre=/bin/bash $ACME_HOOK",
+        "ExecStart=/bin/bash /usr/local/sbin/acme-notify.sh %i",
+    )
+    _notify_unit(
+        acme,
+        "ExecStart=/bin/bash scripts/state.sh",
+        workdir="/var/lib/acme",
+        name="state",
+    )
+    result = run_tests(acme)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_a_repo_off_the_core_needs_no_hooks_file(acme):
