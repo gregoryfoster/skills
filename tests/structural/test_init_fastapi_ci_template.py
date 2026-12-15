@@ -82,7 +82,13 @@ def test_triggers_concurrency_timeouts_and_cache(deploy, mode):
     on = doc.get("on", doc.get(True))  # PyYAML reads a bare `on:` as True
     assert on["push"] == {"branches": ["main"]} and "pull_request" in on
     conc = doc["concurrency"]
-    assert "github.head_ref || github.ref" in conc["group"]
+    # CR 4369: GitHub cancels a group's pending run whatever cancel-in-progress
+    # says, so a group shared by main's pushes drops the middle one of three.
+    # A pull request groups on its branch; anything else on its own commit.
+    assert conc["group"] == (
+        "${{ github.workflow }}-"
+        "${{ github.event_name == 'pull_request' && github.head_ref || github.sha }}"
+    )
     # Cancel on a pull request only: a cancelled main commit has no verdict,
     # and deploy.sh refuses it.
     assert conc["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
