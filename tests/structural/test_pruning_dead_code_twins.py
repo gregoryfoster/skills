@@ -115,14 +115,14 @@ def _gate_kept(result: subprocess.CompletedProcess) -> list[str] | None:
         return []
     lines = result.stderr.splitlines()
     start = next(i for i, ln in enumerate(lines) if "new dead-code candidate" in ln)
-    return [ln.strip() for ln in lines[start + 1 :] if "% confidence)" in ln]
+    return [ln.strip() for ln in lines[start + 1 :] if "% confidence" in ln]
 
 
 def _scan_kept(result: subprocess.CompletedProcess) -> list[str] | None:
     if result.returncode == 2:
         return None
     assert result.returncode in (0, 1), result.stdout + result.stderr
-    return [ln.strip() for ln in result.stdout.splitlines() if "% confidence)" in ln]
+    return [ln.strip() for ln in result.stdout.splitlines() if "% confidence" in ln]
 
 
 def _stream(lines: list[str]) -> str:

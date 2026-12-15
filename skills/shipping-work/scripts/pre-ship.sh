@@ -411,7 +411,8 @@ uv_run() { uv run ${UV_ARGS[@]+"${UV_ARGS[@]}"} "$@"; }
 # state of it touches FAILED or an exit code (D5). Its allowlist holds every
 # finding already known, so whatever it reports came from this branch.
 #
-# The kind filter: a finding is `<path>:<line>: <message> (<NN>% confidence)`.
+# The kind filter: a finding is `<path>:<line>: <message> (<NN>% confidence)`,
+# with `, <N> lines` before the `)` under sort_by_size (CR 4467).
 # Variables, attributes and imports are dropped: a field's deadness is a
 # schema question, and imports are ruff F401's. Every other finding is
 # printed. Any other non-blank line means the scan failed, since vulture 2.16
@@ -420,7 +421,7 @@ uv_run() { uv run ${UV_ARGS[@]+"${UV_ARGS[@]}"} "$@"; }
 # held together by tests/structural/test_pruning_dead_code_twins.py.
 dead_code_filter() {
   local line bad=0
-  local finding='^(.+):([0-9]+): (.+) \(([0-9]+)% confidence\)$'
+  local finding='^(.+):([0-9]+): (.+) \(([0-9]+)% confidence(, [0-9]+ lines?)?\)$'
   while IFS= read -r line || [[ -n "$line" ]]; do
     line=${line%$'\r'}
     [[ -n "${line//[[:space:]]/}" ]] || continue
@@ -445,8 +446,10 @@ dead_code() {
     echo "WARN: [tool.vulture] configured but vulture is not installed — dead-code check did not run" >&2
     return 0
   fi
-  # Both streams: the syntax-error line is on stderr.
-  uv_run vulture >"$TMP/vulture" 2>&1 || rc=$?
+  # Both streams: the syntax-error line is on stderr. `-q` keeps uv's own
+# `warning:` lines (a mismatched VIRTUAL_ENV, a deprecated setting) out of
+# them, or every scan would read as failed (CR 4466).
+  uv_run -q vulture >"$TMP/vulture" 2>&1 || rc=$?
   if [[ $rc -ne 0 && $rc -ne 3 ]] || ! dead_code_filter <"$TMP/vulture" >"$TMP/vulture.kept"; then
     echo "WARN: dead-code scan failed — check did not run (vulture exit $rc):" >&2
     cat "$TMP/vulture" >&2

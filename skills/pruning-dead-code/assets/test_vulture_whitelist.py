@@ -14,7 +14,8 @@ An entry fails when it:
 
 - has no trailing `# <reason>`;
 - keeps vulture's generated reason, `unused <kind> (<file>:<line>)`;
-- uses `_.name`, which keeps every attribute of that name alive, everywhere;
+- uses `_.name`, which nothing can check for staleness (vulture matches
+  names, so neither form is narrower: `A.hook` keeps `B.hook` alive too);
 - is stale: running the file raises ImportError, AttributeError or NameError,
   so the symbol it keeps is gone and the entry can go too.
 """
@@ -32,6 +33,8 @@ from pathlib import Path
 import pytest
 
 GENERATED = re.compile(r"^unused \w+ \(.+:\d+\)$")
+# A lint or type pragma alone says nothing about why the entry stays.
+PRAGMA = re.compile(r"^(noqa\b|type:|pyright:|fmt:)")
 
 
 def _config() -> tuple[Path, dict] | None:
@@ -57,10 +60,13 @@ ALLOWLISTS = _allowlists()
 
 
 def _comments(source: str) -> dict[int, str]:
+    """Each line's comment, with any leading pragma comments dropped."""
     comments = {}
     for tok in tokenize.generate_tokens(io.StringIO(source).readline):
         if tok.type == tokenize.COMMENT:
-            comments[tok.start[0]] = tok.string[1:].strip()
+            parts = [c.strip() for c in tok.string[1:].split("#")]
+            reasons = [c for c in parts if c and not PRAGMA.match(c)]
+            comments[tok.start[0]] = " # ".join(reasons)
     return comments
 
 
@@ -69,7 +75,10 @@ def _problems(path: Path) -> list[str]:
     tree = ast.parse(source, filename=str(path))
     comments = _comments(source)
     problems = []
-    for stmt in tree.body:
+    body = tree.body
+    if ast.get_docstring(tree) is not None:
+        body = body[1:]  # the module docstring is not an entry
+    for stmt in body:
         where = f"{path.name}:{stmt.lineno}"
         if isinstance(stmt, (ast.Import, ast.ImportFrom)):
             continue
@@ -77,7 +86,7 @@ def _problems(path: Path) -> list[str]:
             problems.append(f"{where}: not an import or an expression")
             continue
         if any(isinstance(n, ast.Name) and n.id == "_" for n in ast.walk(stmt)):
-            problems.append(f"{where}: a _.name entry; import the owner instead")
+            problems.append(f"{where}: _.name cannot go stale; import the owner")
         reason = comments.get(stmt.end_lineno, "")
         if not reason:
             problems.append(f"{where}: no reason; add a trailing '# <why it stays>'")

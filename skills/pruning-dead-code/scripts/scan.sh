@@ -27,7 +27,8 @@ usage() {
   echo "  0  no candidates"
   echo "  1  candidates found (listed on stdout)"
   echo "  2  tooling failure: not a git repo, no [tool.vulture] table, uv or vulture"
-  echo "     missing, vulture exit 1 or 2, or a line that is not a finding"
+  echo "     missing, vulture exit 1 or 2, a line that is not a finding (verbose ="
+  echo "     true prints them), or --attribute where git log fails (no commits yet)"
 }
 
 JSON=0
@@ -71,7 +72,8 @@ if ! uv run python -c "import vulture" >/dev/null 2>"$TMP/probe.err"; then
   exit 2
 fi
 
-# The kind filter: a finding is `<path>:<line>: <message> (<NN>% confidence)`.
+# The kind filter: a finding is `<path>:<line>: <message> (<NN>% confidence)`,
+# with `, <N> lines` before the `)` under sort_by_size (CR 4467).
 # Variables, attributes and imports are dropped: a field's deadness is a
 # schema question, and imports are ruff F401's. Every other finding is
 # printed. Any other non-blank line means the scan failed, since vulture 2.16
@@ -81,7 +83,7 @@ fi
 # skills repo.
 dead_code_filter() {
   local line bad=0
-  local finding='^(.+):([0-9]+): (.+) \(([0-9]+)% confidence\)$'
+  local finding='^(.+):([0-9]+): (.+) \(([0-9]+)% confidence(, [0-9]+ lines?)?\)$'
   while IFS= read -r line || [[ -n "$line" ]]; do
     line=${line%$'\r'}
     [[ -n "${line//[[:space:]]/}" ]] || continue
@@ -97,9 +99,11 @@ dead_code_filter() {
   return "$bad"
 }
 
-# Both streams: the syntax-error line is on stderr.
+# Both streams: the syntax-error line is on stderr. `-q` keeps uv's own
+# `warning:` lines (a mismatched VIRTUAL_ENV, a deprecated setting) out of
+# them, or every scan would read as failed (CR 4466).
 RC=0
-uv run vulture >"$TMP/raw" 2>&1 || RC=$?
+uv run -q vulture >"$TMP/raw" 2>&1 || RC=$?
 if [[ $RC -ne 0 && $RC -ne 3 ]] || ! dead_code_filter <"$TMP/raw" >"$TMP/kept"; then
   echo "ERROR: the dead-code scan failed (vulture exit $RC):" >&2
   cat "$TMP/raw" >&2
@@ -114,7 +118,7 @@ if [[ $ATTRIBUTE -eq 1 ]]; then
     sha=""
     if [[ "$line" =~ $named ]]; then
       file=${BASH_REMATCH[1]} name=${BASH_REMATCH[2]}
-      sha=$(GIT_LITERAL_PATHSPECS=0 git log -S"$name" -1 --format=%h -- . ":(exclude)$file") || {
+      sha=$(GIT_LITERAL_PATHSPECS=0 git log -S"$name" -1 --format=%h -- . ":(exclude,literal)$file") || {
         echo "ERROR: git log failed attributing '$name' ($file)" >&2
         exit 2
       }
@@ -133,10 +137,14 @@ import re
 import sys
 
 kept_path, attr_path, attribute = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
-FINDING = re.compile(r"^(.+):([0-9]+): (.+) \(([0-9]+)% confidence\)$")
+FINDING = re.compile(r"^(.+):([0-9]+): (.+) \(([0-9]+)% confidence(?:, [0-9]+ lines?)?\)$")
 UNUSED = re.compile(r"^unused (\w+) '(.+)'$")
-UNREACHABLE = re.compile(r"^unreachable code after '.+'$")
-UNSATISFIABLE = re.compile(r"^unsatisfiable '.+' condition$")
+# vulture 2.16's reachability messages (reachability.py), by their first word.
+KINDS = {
+    "unreachable": "unreachable code",
+    "unsatisfiable": "unsatisfiable condition",
+    "redundant": "redundant condition",
+}
 
 kept = [ln for ln in open(kept_path).read().splitlines() if ln]
 shas = open(attr_path).read().splitlines()
@@ -146,12 +154,8 @@ for i, line in enumerate(kept):
     unused = UNUSED.match(message)
     if unused:
         kind, name = unused.groups()
-    elif UNREACHABLE.match(message):
-        kind, name = "unreachable code", None
-    elif UNSATISFIABLE.match(message):
-        kind, name = "unsatisfiable condition", None
     else:
-        kind, name = message, None
+        kind, name = KINDS.get(message.split()[0], message), None
     row = {
         "kind": kind,
         "name": name,
