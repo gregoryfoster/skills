@@ -241,3 +241,57 @@ class TestCli:
 
     def test_a_bad_argument_is_exit_2(self):
         assert _cli("select").returncode == 2
+
+
+CONTRACT = "tests/structural/test_plans_dir_contract.py"
+TWIN = "skills/using-git-worktrees/scripts/resolve-worktree-root.sh"
+
+
+def _traced_root(tmp_path: Path) -> tuple[Path, Path]:
+    """A root whose contract test was traced at its first version, reading
+    writing-plans alone, with the map built from the root as the hook builds
+    it (cwd = the repo root)."""
+    root = tmp_path / "root"
+    (root / "tests/structural").mkdir(parents=True)
+    (root / CONTRACT).write_text("# runs resolve-plans-dir.sh\n")
+    (root / "trace.gw0.jsonl").write_text(
+        json.dumps({"file": CONTRACT, "exec": ["skills/writing-plans/scripts/x.sh"]})
+        + "\n"
+    )
+    out = tmp_path / "map.json"
+    r = subprocess.run(
+        [sys.executable, str(SCRIPT), "build", "--trace", "trace", "--out", str(out)],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    return root, out
+
+
+class Test618StaleTrace:
+    """#618: a test file's dependencies are only as current as the version
+    traced. CR 1994's commit (c719013d) changed resolve-worktree-root.sh
+    alone; the map was last built on another worktree's tree, where
+    test_plans_dir_contract.py was the version before the parity test ran
+    the twin, so the parity test, red, was not selected."""
+
+    def test_618_a_test_traced_at_another_version_is_selected(self, tmp_path):
+        root, out = _traced_root(tmp_path)
+        (root / CONTRACT).write_text("# runs resolve-plans-dir.sh and the twin\n")
+        r = _cli("select", "--map", str(out), "--root", str(root), stdin=TWIN + "\n")
+        assert r.returncode == 0, r.stderr
+        assert CONTRACT in r.stdout.split()
+
+    def test_the_traced_version_is_not_selected_for_another_skill(self, tmp_path):
+        root, out = _traced_root(tmp_path)
+        r = _cli("select", "--map", str(out), "--root", str(root), stdin=TWIN + "\n")
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.split() == []
+
+    def test_a_map_that_records_no_versions_runs_the_full_suite(self, tmp_path):
+        path = tmp_path / "map.json"
+        path.write_text(json.dumps({"version": gs.VERSION, "tests": MAP_TESTS}))
+        rc, out = gs.select(str(path), ["AGENTS.md"], ON_DISK)
+        assert rc == 3 and "version" in out[0]
