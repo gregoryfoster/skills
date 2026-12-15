@@ -106,6 +106,7 @@ PUBLISHERS = sorted(
         "deploying-releases",
         "maintaining-host-disk",
         "patching-hosts",
+        "pruning-dead-code",
         "using-git-worktrees",
         "using-github-cli",
         "using-mayfly-chat",

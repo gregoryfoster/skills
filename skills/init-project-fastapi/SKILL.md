@@ -272,6 +272,10 @@ Create `.github/workflows/ci.yml` from [`references/github-ci.md`](references/gi
 
 When `PRIVATE_INDEX=co-pypi`: give the job that runs `uv sync` (`test`) `id-token: write`, `prune-cache: true`, the `GCP_WIF_PROVIDER` assert, the WIF auth step minting `co-pypi-reader`'s access token, and the pair on the `uv sync` step alone, per (d) in [`references/private-index.md`](references/private-index.md).
 
+### Phase 7d — Dead-code check
+
+Run [`pruning-dead-code`](../pruning-dead-code/SKILL.md)'s install mode from `<SKILL_DIR>/../pruning-dead-code/`. Allowlist `ColorMessageFilter`: only `log_config.json` names it.
+
 ### Phase 8 — `.claude/` settings and hooks
 
 Copy `managing-skills`' `skills-submodule-update.sh` into `.claude/hooks/`, then write `.claude/settings.json` with its `SessionStart` wiring — commands and literal JSON in [`references/claude-settings.md`](references/claude-settings.md).
