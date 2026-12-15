@@ -515,22 +515,31 @@ function sessionPinFinding({ observed, specVariable, value }) {
   };
 }
 
-// Two servers launched as one spec are two processes writing one store, and
-// every pin agrees with them, so nothing above says so (#746). sessionServer()
-// names both pids in its basis; this is the verdict. Independent of the pin
-// variable: two on @latest are as much two writers. An `npm exec` wrapper's
-// `node` child is the wrapper's, not claude's, so it never counts here.
-function sessionDuplicateFinding(observed) {
+// Two servers launched as one spec, or from one root, are two processes
+// writing one store, and every pin agrees with them, so nothing above says so
+// (#746). sessionServer() names the pids in its basis; this is the verdict.
+// Independent of the pin variable: two on @latest are as much two writers.
+// Path launches are counted by root, as preflight's CR 3871 line does (CR
+// 4519). Beside a pinned server, sessionPinFinding() already names every
+// unpinned one with this remedy, so only the pinned spec's duplicates are
+// left to say (CR 4518). An `npm exec` wrapper's `node` child is the
+// wrapper's, not claude's, so it never counts here.
+function sessionDuplicateFinding(observed, { value = null } = {}) {
   if (!observed?.observed) return null;
-  const bySpec = new Map();
-  for (const s of observed.servers) bySpec.set(s.spec, [...(bySpec.get(s.spec) ?? []), s.pid]);
-  const twice = [...bySpec].filter(([, pids]) => pids.length > 1);
+  const servers = observed.servers ?? [];
+  const beside = Boolean(exactSpecVersion(value))
+    && servers.some((s) => s.spec === value) && servers.some((s) => s.spec !== value);
+  const groups = new Map();
+  const add = (key, pid) => groups.set(key, [...(groups.get(key) ?? []), pid]);
+  for (const s of servers) if (!beside || s.spec === value) add(`as '${s.spec}'`, s.pid);
+  for (const p of observed.paths ?? []) add(`from ${p.root}`, p.pid);
+  const twice = [...groups].filter(([, pids]) => pids.length > 1);
   if (!twice.length) return null;
-  const named = twice.map(([spec, pids]) => `'${spec}' (${pids.map((p) => `pid ${p}`).join(', ')})`).join('; ');
+  const named = twice.map(([how, pids]) => `${how} (${pids.map((p) => `pid ${p}`).join(', ')})`).join('; ');
   return {
     severity: SEVERITY.defect,
     message:
-      `the session's claude launched socraticode more than once as ${named} — two servers writing one store; `
+      `the session's claude launched socraticode more than once ${named} — two servers writing one store; `
       + 'a standalone MCP entry beside the plugin\'s is the usual source: claude mcp remove socraticode, '
       + 'then restart the session',
   };
@@ -3904,7 +3913,9 @@ async function cmdHealthCheck(projectPath, probePath) {
     value: sessionPlugin?.specVariable ? process.env[sessionPlugin.specVariable] : undefined,
   });
   if (missed) findings.push(missed);
-  const twice = sessionDuplicateFinding(session?.observed);
+  const twice = sessionDuplicateFinding(session?.observed, {
+    value: sessionPlugin?.specVariable ? process.env[sessionPlugin.specVariable] : null,
+  });
   if (twice) findings.push(twice);
 
   // ── pinned driver vs floating session (#295) ─────────────────────────────
