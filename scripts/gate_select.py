@@ -32,14 +32,19 @@ Selection, for each changed path:
   .pre-commit-config.yaml, .github/  import is attributed to one file only
   anything else                      every test that opened or listed it
 
-Plus, always: every test depending on `*`, and every test file on disk the
-map has never seen. Exit codes: 0 selection printed, 3 full suite needed (the
+Plus, always: every test depending on `*`, every test file on disk the map
+has never seen, and every test file whose content differs from the version
+the map traced (#618): the map is shared by every worktree, so it may come
+from another branch's tree, and a test's dependencies are only as current as
+the version traced. A map that records no versions runs the full suite.
+Exit codes: 0 selection printed, 3 full suite needed (the
 reason follows FULL), 2 could not run (bad arguments, unreadable map).
 """
 
 import argparse
 import fnmatch
 import glob
+import hashlib
 import json
 import os
 import re
@@ -114,7 +119,19 @@ def proc_reads_tree(record: list[str]) -> bool:
     return prog in INTERPRETERS or "/" in argv[0] or argv[0] == "<outside>"
 
 
-def build(prefix: str, out: str, tree: str) -> int:
+def blob_of(root: str, rel: str) -> "str | None":
+    """The file's git blob id, as `git hash-object` gives it, or None when it
+    isn't there. Hashed here, not by git: the map's build and select must
+    agree, and neither needs a repo to do it."""
+    try:
+        with open(os.path.join(root, rel), "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return None
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def build(prefix: str, out: str, tree: str, root: str = ".") -> int:
     paths = sorted(glob.glob(f"{glob.escape(prefix)}.*.jsonl"))
     if not paths:
         print(f"ERROR: no trace files at {prefix}.*.jsonl", file=sys.stderr)
@@ -141,6 +158,8 @@ def build(prefix: str, out: str, tree: str) -> int:
         "tree": tree,
         "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "tests": {f: sorted(u) for f, u in sorted(tests.items())},
+        # The version of each test file the trace came from (#618).
+        "blobs": {f: blob_of(root, f) for f in sorted(tests)},
     }
     tmp = f"{out}.tmp.{os.getpid()}"
     with open(tmp, "w") as fh:
@@ -163,15 +182,19 @@ def _matches(path: str, unit: str) -> bool:
 
 
 def select(
-    map_path: str, changed: list[str], on_disk: list[str]
+    map_path: str, changed: list[str], on_disk: list[str], root: str = "."
 ) -> tuple[int, list[str]]:
     with open(map_path) as fh:
         doc = json.load(fh)
     if doc.get("version") != VERSION:
         return 3, [f"the map is version {doc.get('version')}, not {VERSION}"]
+    blobs = doc.get("blobs")
+    if not isinstance(blobs, dict):
+        return 3, ["the map records no test-file versions (built before #618)"]
     tests: dict[str, list[str]] = doc["tests"]
     chosen = {f for f, units in tests.items() if WHOLE in units}
     chosen |= {f for f in on_disk if f not in tests}
+    chosen |= {f for f in on_disk if f in tests and blobs.get(f) != blob_of(root, f)}
     for path in changed:
         if TEST_FILE.fullmatch(path):
             chosen.add(path)
@@ -220,7 +243,10 @@ def main(argv: list[str]) -> int:
             for p in glob.glob(os.path.join(args.root, "tests/structural/test_*.py"))
         )
         rc, lines = select(
-            args.map, [ln.strip() for ln in sys.stdin if ln.strip()], on_disk
+            args.map,
+            [ln.strip() for ln in sys.stdin if ln.strip()],
+            on_disk,
+            args.root,
         )
     except (OSError, ValueError, KeyError) as exc:
         print(f"ERROR: cannot read the map {args.map}: {exc}", file=sys.stderr)

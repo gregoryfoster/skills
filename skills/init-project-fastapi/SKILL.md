@@ -256,7 +256,7 @@ Create empty `__init__.py` files (`tests/`, `tests/api/`, `tests/core/`), then c
 
 Delegate to [`deploying-releases`](../deploying-releases/SKILL.md) in **fresh mode**, following `<SKILL_DIR>/../deploying-releases/references/fresh.md` with its installer resolved there. Its inputs:
 
-- `PROJECT=<PROJECT_NAME>`, `GITHUB_REPO=<GITHUB_ORG>/<PROJECT_NAME>`, and `CI_JOBS=(lint test)`, `(gate test)` when `GITHUB_CI=pre-commit`, or `CI=none` when `GITHUB_CI=no`.
+- `PROJECT=<PROJECT_NAME>`, `GITHUB_REPO=<GITHUB_ORG>/<PROJECT_NAME>`, and `CI_JOBS=(test)`, or `CI=none` when `GITHUB_CI=no`.
 - One long-running unit, `<PROJECT_NAME>-api`, with `EXEC_START` `uvicorn src.api.main:app --host 127.0.0.1 --port <API_PORT> --log-config src/core/log_config.json`. `IMPORT_MODULES=(src.api.main)`, and its `verify` is `verify_http_health http://127.0.0.1:<API_PORT>/health "$2"`.
 - No dev unit: the dev server stays a manual uvicorn on `<API_PORT_DEV>`.
 - `DB=alembic` when `DB_BACKED=yes`. The deploy user can't read the DSN credential below, so `migrate` takes hook-contract's oneshot form: `deploy/<PROJECT_NAME>-migrate@.service` from `migrate@.tmpl`, in `/srv/<PROJECT_NAME>/releases/%i` with the API unit's `LoadCredential=`, upgrading only when `src.core.schema_state` exits 3; add the API unit's opt-in.
@@ -268,9 +268,9 @@ That gives the installed core and hooks, `deploy/<PROJECT_NAME>-api.service`, `t
 
 > Skip this entire phase when `GITHUB_CI=no` (default).
 
-Create `.github/workflows/ci.yml` from [`references/github-ci.md`](references/github-ci.md) — lint job (ruff check + format), test job with a Postgres 16 service, `alembic upgrade` + `alembic check` drift tripwire, pytest. The convergent archiver/observo shape. Under `pre-commit`, a `gate` job running the hooks replaces `lint`, with its guard test, per the same reference.
+Create `.github/workflows/ci.yml` from [`references/github-ci.md`](references/github-ci.md) — one `test` job (ruff check + format, `alembic upgrade` + `alembic check` drift tripwire, pytest) beside a Postgres 16 service, and, under `DEPLOY_TARGET=none`, a `merge-check` job that skips a merge commit a PR run already tested. Under `pre-commit`, the hooks replace the ruff steps, with their guard test, per the same reference.
 
-When `PRIVATE_INDEX=co-pypi`: give **every** job that runs `uv sync` (lint or gate, and test) `id-token: write`, `prune-cache: true`, the `GCP_WIF_PROVIDER` assert, the WIF auth step minting `co-pypi-reader`'s access token, and the pair on the `uv sync` step alone, per (d) in [`references/private-index.md`](references/private-index.md).
+When `PRIVATE_INDEX=co-pypi`: give the job that runs `uv sync` (`test`) `id-token: write`, `prune-cache: true`, the `GCP_WIF_PROVIDER` assert, the WIF auth step minting `co-pypi-reader`'s access token, and the pair on the `uv sync` step alone, per (d) in [`references/private-index.md`](references/private-index.md).
 
 ### Phase 8 — `.claude/` settings and hooks
 
