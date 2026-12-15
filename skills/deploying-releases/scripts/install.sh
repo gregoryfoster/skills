@@ -4,8 +4,9 @@
 #
 # The core: this skill's assets/deploy.sh to <repo>/scripts/deploy.sh, and the
 # hooks template to <repo>/scripts/deploy_hooks.sh when the repo has none.
-# --co-pypi: assets/co-pypi/co-pypi.sh and co_pypi_token.py to <repo>/scripts/
-# (#632), and their test to <repo>/tests/test_co_pypi.py when the repo has none.
+# --co-pypi: assets/co-pypi/co-pypi.sh, co_pypi_token.py (#632) and the wheel
+# fetcher co_pypi_wheels.py (#652) to <repo>/scripts/, and their tests to
+# <repo>/tests/test_co_pypi.py and test_co_pypi_wheels.py, each when absent.
 # --drift: assets/drift/deploy_drift.py to <repo>/scripts/deploy_drift.py (#641),
 # and its test to <repo>/tests/deploy/test_deploy_drift.py when the repo has none.
 # The drift check runs from the release, so <repo> is the release's root: a repo
@@ -29,8 +30,9 @@ Usage: bash <skill>/scripts/install.sh [--co-pypi | --drift | --harness] [--chec
 
 Installs the deploying-releases core as <repo>/scripts/deploy.sh, and the hooks
 template as <repo>/scripts/deploy_hooks.sh when there is none. With --co-pypi,
-installs the co-pypi wrapper instead: scripts/co-pypi.sh and
-scripts/co_pypi_token.py, and tests/test_co_pypi.py when there is none. With
+installs the co-pypi wrapper instead: scripts/co-pypi.sh,
+scripts/co_pypi_token.py and the wheel fetcher scripts/co_pypi_wheels.py, and
+tests/test_co_pypi.py and tests/test_co_pypi_wheels.py, each when absent. With
 --drift, installs the drift check: scripts/deploy_drift.py, and
 tests/deploy/test_deploy_drift.py when there is none. With --harness, installs
 the hook harness: tests/deploy/deploy_harness.py, and
@@ -47,8 +49,8 @@ tests/deploy/test_deploy_hooks.py when there is none. One mode per run.
 Prints one TSV line on stdout: <state> <installed version> <vendored version>.
 States: installed, updated, current, drift, edited (an installed file no longer
 matches its own sha256 marker: a hand edit), missing, foreign (not ours).
-For --co-pypi the state is the pair's: foreign or edited if either file is,
-missing if both are, current if both are, otherwise drift.
+For --co-pypi the state is the set's: foreign or edited if any file is,
+missing if all are, current if all are, otherwise drift.
 
 Exit codes:
   0  installed, updated or current
@@ -97,17 +99,17 @@ fi
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ASSETS="$HERE/../assets"
-# Each copy: <asset> <path in the repo> <mode>. The once-only file (the hooks
-# template, the test) is written when absent and never overwritten.
+# Each copy: <asset> <path in the repo> <mode>. Each once-only file (the hooks
+# template, a test) is written when absent and never overwritten, with its note.
 if ((CO_PYPI)); then
   NAME="co-pypi wrapper"
   MARK='deploying-releases-co-pypi'
-  SRCS=("$ASSETS/co-pypi/co-pypi.sh" "$ASSETS/co-pypi/co_pypi_token.py")
-  DESTS=(scripts/co-pypi.sh scripts/co_pypi_token.py)
-  MODES=(755 644)
-  ONCE_SRC="$ASSETS/co-pypi/test_co_pypi.py"
-  ONCE_DEST=tests/test_co_pypi.py
-  ONCE_NOTE="the co-pypi index's invariants"
+  SRCS=("$ASSETS/co-pypi/co-pypi.sh" "$ASSETS/co-pypi/co_pypi_token.py" "$ASSETS/co-pypi/co_pypi_wheels.py")
+  DESTS=(scripts/co-pypi.sh scripts/co_pypi_token.py scripts/co_pypi_wheels.py)
+  MODES=(755 644 644)
+  ONCE_SRCS=("$ASSETS/co-pypi/test_co_pypi.py" "$ASSETS/co-pypi/test_co_pypi_wheels.py")
+  ONCE_DESTS=(tests/test_co_pypi.py tests/test_co_pypi_wheels.py)
+  ONCE_NOTES=("the co-pypi index's invariants" "the wheel fetcher's contract")
   EDIT_ADVICE="raise the change upstream, restore the file, then install"
 elif ((DRIFT)); then
   NAME="drift check"
@@ -115,9 +117,9 @@ elif ((DRIFT)); then
   SRCS=("$ASSETS/drift/deploy_drift.py")
   DESTS=(scripts/deploy_drift.py)
   MODES=(644)
-  ONCE_SRC="$ASSETS/drift/test_deploy_drift.py"
-  ONCE_DEST=tests/deploy/test_deploy_drift.py
-  ONCE_NOTE="render deploy/<project>-drift.service and .timer from the skill's assets/units/"
+  ONCE_SRCS=("$ASSETS/drift/test_deploy_drift.py")
+  ONCE_DESTS=(tests/deploy/test_deploy_drift.py)
+  ONCE_NOTES=("render deploy/<project>-drift.service and .timer from the skill's assets/units/")
   EDIT_ADVICE="raise the change upstream, restore the file, then install"
 elif ((HARNESS)); then
   NAME="hook harness"
@@ -125,9 +127,9 @@ elif ((HARNESS)); then
   SRCS=("$ASSETS/harness/deploy_harness.py")
   DESTS=(tests/deploy/deploy_harness.py)
   MODES=(644)
-  ONCE_SRC="$ASSETS/harness/test_deploy_hooks.py"
-  ONCE_DEST=tests/deploy/test_deploy_hooks.py
-  ONCE_NOTE="register a fake per verify helper, then add a case per hook"
+  ONCE_SRCS=("$ASSETS/harness/test_deploy_hooks.py")
+  ONCE_DESTS=(tests/deploy/test_deploy_hooks.py)
+  ONCE_NOTES=("register a fake per verify helper, then add a case per hook")
   EDIT_ADVICE="raise the change upstream, restore the file, then install"
 else
   NAME="core"
@@ -135,12 +137,12 @@ else
   SRCS=("$ASSETS/deploy.sh")
   DESTS=(scripts/deploy.sh)
   MODES=(755)
-  ONCE_SRC="$ASSETS/deploy_hooks.sh.tmpl"
-  ONCE_DEST=scripts/deploy_hooks.sh
-  ONCE_NOTE="fill in PROJECT and GITHUB_REPO"
+  ONCE_SRCS=("$ASSETS/deploy_hooks.sh.tmpl")
+  ONCE_DESTS=(scripts/deploy_hooks.sh)
+  ONCE_NOTES=("fill in PROJECT and GITHUB_REPO")
   EDIT_ADVICE="Move the change into deploy_hooks.sh (or raise it upstream), restore the file, then install"
 fi
-for f in "${SRCS[@]}" "$ONCE_SRC"; do
+for f in "${SRCS[@]}" "${ONCE_SRCS[@]}"; do
   [[ -f "$f" ]] || {
     echo "install.sh: the skill's assets are missing ($f)" >&2
     exit 2
@@ -193,17 +195,21 @@ done
 
 report() { printf '%s\t%s\t%s\n' "$1" "${2:--}" "$vendored"; }
 
-# The once-only file: never over a repo's own. On every path that leaves the
-# copy in place, so a repo with the copy and no hooks (or test) gets one.
+# The once-only files: never over a repo's own. On every path that leaves the
+# copy in place, so a repo with the copy and no hooks (or test) gets one, and a
+# repo updating the set gets a test the set has gained.
 ensure_once() {
-  local dest="$REPO/$ONCE_DEST"
-  [[ ! -e "$dest" ]] || return 0
-  if mkdir -p "$(dirname "$dest")" && cp "$ONCE_SRC" "$dest"; then
-    echo "install.sh: wrote $dest; $ONCE_NOTE" >&2
-  else
-    echo "install.sh: could not write $dest" >&2
-    exit 2
-  fi
+  local i dest
+  for i in "${!ONCE_SRCS[@]}"; do
+    dest="$REPO/${ONCE_DESTS[$i]}"
+    [[ ! -e "$dest" ]] || continue
+    if mkdir -p "$(dirname "$dest")" && cp "${ONCE_SRCS[$i]}" "$dest"; then
+      echo "install.sh: wrote $dest; ${ONCE_NOTES[$i]}" >&2
+    else
+      echo "install.sh: could not write $dest" >&2
+      exit 2
+    fi
+  done
 }
 
 # Whether pyproject.toml's [tool.ruff] reaches <path>: it has the table and no
@@ -251,6 +257,10 @@ warn_setup() {
   if ruff_reaches scripts/co_pypi_token.py; then
     echo "install.sh: a ruff --fix or format pass would edit the installed minter:" \
       "add \"scripts/co_pypi_token.py\" to [tool.ruff] extend-exclude" >&2
+  fi
+  if ruff_reaches scripts/co_pypi_wheels.py; then
+    echo "install.sh: a ruff --fix or format pass would edit the installed wheel fetcher:" \
+      "add \"scripts/co_pypi_wheels.py\" to [tool.ruff] extend-exclude" >&2
   fi
 }
 

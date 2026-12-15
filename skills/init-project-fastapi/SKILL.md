@@ -154,7 +154,7 @@ When `PRIVATE_INDEX=co-pypi`: splice `<PRIVATE_DEPS>` into `dependencies`, then 
 
 > Skip this entire phase when `PRIVATE_INDEX=no` (the default).
 
-Per (b) in [`references/private-index.md`](references/private-index.md): install the wrapper with `deploying-releases`' installer, `bash "<SKILL_DIR>/../deploying-releases/scripts/install.sh" --co-pypi`, never by copying it. That writes `scripts/co-pypi.sh`, `scripts/co_pypi_token.py` and `tests/test_co_pypi.py`. Emit the dev recipe (`scripts/co-pypi.sh uv sync --locked`, and `uv lock` the same way) into the README Setup block and AGENTS.md **regardless of `DEPLOY_TARGET`**.
+Per (b) in [`references/private-index.md`](references/private-index.md): install the wrapper with `deploying-releases`' installer, `bash "<SKILL_DIR>/../deploying-releases/scripts/install.sh" --co-pypi`, never by copying it. That writes `scripts/co-pypi.sh`, `scripts/co_pypi_token.py`, `scripts/co_pypi_wheels.py` and their two tests. Emit the dev recipe (`scripts/co-pypi.sh uv sync --locked`, and `uv lock` the same way) into the README Setup block and AGENTS.md **regardless of `DEPLOY_TARGET`**.
 
 ### Phase 4 — AGENTS.md
 
