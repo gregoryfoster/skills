@@ -1,6 +1,6 @@
 # scripts/deploy_drift.py — the release deploy's drift check (deploying-releases).
 # deploying-releases-drift: version 2
-# deploying-releases-drift-sha256: 393e6c07c7e648fbb1810542f40947109947ebbb587b5484a2ac6af6057e795f
+# deploying-releases-drift-sha256: af2bdf298e7b8065eb1eb190870f5449dae5e9e0c83df6deb41f58af1c9d2b3b
 """Does live lag origin/main in code that runs, or the host the live release?
 The drift check (gregoryfoster/skills#641, #741).
 
@@ -1048,7 +1048,7 @@ def _host_drift(
             )
         findings.append(("unit", said))
     for rel, dest in config.host_configs:
-        if not (units / rel).is_file():
+        if not _file(units / rel):
             continue
         state, why = compare_file(units / rel, HOST / dest.lstrip("/"))
         said = {
