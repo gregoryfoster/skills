@@ -11,8 +11,10 @@ of the core's rules (decision 1). This file holds:
   one copy and not the other fails here. The core needs bash 4.4 (``[-1]``, empty arrays under ``-u``), so
   on macOS's 3.2 this skips loudly, and ``GNUBIN_REQUIRED=1`` fails it;
 - **the findings**: a live unit missing, differing or carrying a drop-in the
-  release doesn't own is a ``unit`` fault (decision 3, in all four drop-in
-  directories); a dev unit is never compared (4); a ``host_configs`` file
+  release doesn't own is a ``unit`` fault (decision 3: the four directories it
+  named, the administrator's ``/usr/local/lib/systemd/system`` and each dash
+  prefix's, CR 4323, one finding per drop-in, CR 4329); a dev unit is never
+  compared (4); a ``host_configs`` file
   missing, differing or unreadable is a ``host_config`` fault (5); a unit in no
   release is named, never a fault;
 - **the verdict**: one fault key by precedence, ``unstamped`` > ``off_main`` >
