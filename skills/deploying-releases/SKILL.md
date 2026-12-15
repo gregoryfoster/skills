@@ -60,7 +60,7 @@ done
 | `scripts/deploy_hooks.sh` | the repo's | `PROJECT`, `GITHUB_REPO`, the other variables, and up to six hooks. Written once from the template, never overwritten. |
 | `deploy/<project>-*.{service,timer}` | the repo's | The units, each on `WorkingDirectory=/srv/<project>/live` (or `/dev`): a unit's target **is** its working directory. |
 | `.skills/deploy_command` | the repo's | `scripts/deploy.sh`, so `shipping-work` deploys through it (#345). |
-| `scripts/co-pypi.sh`, `scripts/co_pypi_token.py` | installed, under a private index | Never edited; markers as the core's, `install.sh --co-pypi`. |
+| `scripts/co-pypi.sh`, `scripts/co_pypi_token.py`, `scripts/co_pypi_wheels.py` | installed, under a private index | Never edited; markers as the core's, `install.sh --co-pypi`. |
 | `scripts/deploy_drift.py` | installed, with a drift monitor | Never edited; markers as the core's, `install.sh --drift`. Reads `pyproject.toml`'s `[tool.deploying-releases.drift]`. |
 | `tests/deploy/deploy_harness.py` | installed, optional | Never edited; runs the repo's hooks through its core on a throwaway world, `install.sh --harness` ([references/hook-harness.md](references/hook-harness.md)). |
 
@@ -89,7 +89,7 @@ Fill in `scripts/deploy_hooks.sh`: `PROJECT` and `GITHUB_REPO` at least. Delete 
 - **`ENABLE_NEW`** is empty unless a unit should start the moment a deploy verifies (D3).
 - **`CI=none`** for a repo whose gate is local; `CI_AUTH=gh` for a private repo.
 - **The drift check** reports a merge never deployed, and a host whose units or host configs differ from the live release, hourly, to a co-status monitor: `bash "<install.sh>" --drift`, a table in `pyproject.toml`, and two units. Inputs, verdicts and the operator's prerequisites: [references/drift.md](references/drift.md).
-- **`UV_WRAPPER=scripts/co-pypi.sh`** when a dependency is private ([#632](https://github.com/gregoryfoster/skills/issues/632)). `bash "<install.sh>" --co-pypi` installs the wrapper and its minter under the same markers and `--check`, and `tests/test_co_pypi.py` once. The key is `/etc/<[project].name>/co-pypi-reader.json`, or `CO_PYPI_KEY`; the minter's `google-auth` is `pyproject.toml`'s locked `co-pypi` group. A lock that resolves from `./.wheelhouse` is refused.
+- **`UV_WRAPPER=scripts/co-pypi.sh`** when a dependency is private ([#632](https://github.com/gregoryfoster/skills/issues/632)). `bash "<install.sh>" --co-pypi` installs the wrapper, its minter and the wheel fetcher ([#652](https://github.com/gregoryfoster/skills/issues/652)) under the same markers and `--check`, and `tests/test_co_pypi.py` and `tests/test_co_pypi_wheels.py` once. The fetcher puts a version's wheel files on disk, sha256-checked, for a pin move's closure diff: `scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py --dest DIR --version OLD --version NEW <package>...`. A version-1 install reads `drift`, and an install updates it; one beside a fetcher of the repo's own reads `foreign` and takes `--replace` ([references/retrofit.md](references/retrofit.md)). The repo's ruff excludes the minter and the fetcher. The key is `/etc/<[project].name>/co-pypi-reader.json`, or `CO_PYPI_KEY`; the minter's `google-auth` is `pyproject.toml`'s locked `co-pypi` group. A lock that resolves from `./.wheelhouse` is refused.
 
 ### Deploy
 
