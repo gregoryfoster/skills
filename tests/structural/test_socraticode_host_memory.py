@@ -875,8 +875,7 @@ class TestTheOomPremiseIsConditional:
         The templated-slice clamp was measured on address-validator and
         nowhere else, and a reader weighing it needs to know that. So was the
         -1000 reading with no `exe-init`, until exe.dev replaced that build on
-        2026-12-08 (#752): §1's 0 row carries the host now, so the intro no
-        longer does.
+        2026-12-08 (#752): §1's table carries the host now, below.
         """
         text = " ".join(HOST_MEMORY.read_text().split())
         start = text.index("## A production service on the same host")
@@ -888,9 +887,21 @@ class TestTheOomPremiseIsConditional:
         assert "templated-slice clamp" in on_av, (
             f"address-validator's own finding must be attributed to it: {intro}"
         )
-        assert "-1000" not in on_av, (
-            f"address-validator's sessions have read 0 since 2026-12-08: {intro}"
-        )
+
+    def test_address_validator_reads_0_since_its_build_was_replaced(self) -> None:
+        """#752: exe.dev replaced its `exe-init` on 2026-12-08, unasked, and its
+        sessions have read 0 since. The host is in §1's 0 row, not the -1000."""
+        rows = {
+            marker: next(
+                ln
+                for ln in HOST_MEMORY.read_text().splitlines()
+                if ln.startswith(marker)
+            )
+            for marker in ("| **-1000**", "| **0**")
+        }
+        measured_on = {marker: row.split("|")[2] for marker, row in rows.items()}
+        assert "address-validator" not in measured_on["| **-1000**"], rows
+        assert "address-validator since 2026-12-08" in measured_on["| **0**"], rows
 
     def test_no_killer_is_promised_a_minus_1000_session(self) -> None:
         """earlyoom skips oom_score_adj -1000 exactly as the kernel does.
