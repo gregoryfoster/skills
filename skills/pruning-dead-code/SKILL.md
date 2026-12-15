@@ -1,7 +1,7 @@
 ---
 name: pruning-dead-code
 description: Installs a vulture-based dead-code check in a Python uv project, for a new project or as a retrofit, and runs triage sweeps over what it finds. Install mode adds vulture as a dev dependency, writes [tool.vulture], drafts an import-form allowlist in which every entry has a reason, and copies in the test that keeps that allowlist honest. With the config in place, the shipping-work gate's advisory dead-code block turns on. Sweep mode scans, triages each candidate against a checklist, deletes and re-runs until nothing new appears, and keeps one tracking issue current. Use when the user says "dead code", "prune dead code", "vulture", "unused functions", "install the dead-code check", or "dead-code sweep".
-compatibility: Python projects managed by uv, in a git repository. vulture 2.16 (pinned by install mode). scan.sh needs bash and git; its --json needs python3.
+compatibility: Python projects managed by uv, in a git repository. vulture 2.16 (pinned by install mode). The allowlist test needs Python 3.11 or later (tomllib). scan.sh needs bash and git; its --json needs python3.
 metadata:
   author: gregoryfoster
   version: "1.0"
@@ -21,7 +21,7 @@ Finds code that nothing calls, and removes it with evidence.
 Measured with vulture 2.16:
 
 - **It matches names, not references.** Any use of a name counts for every definition with that name, so a name collision hides dead code. A cascade shows up one level per run: a function reachable only through a dead function is reported only once that function is deleted.
-- **Its confidence is fixed per kind**, not measured: 60% for definitions, 90% for imports, 100% for unreachable code. `min_confidence` filters by kind, not by certainty.
+- **Its confidence is fixed per kind**, not measured: 60% for most definitions, 90% for imports, 100% for unreachable code and unused function arguments. `min_confidence` filters by kind, not by certainty.
 - **It's blind to** decorator registration, framework callbacks, `getattr`, and names written as strings in config ([false-positives.md](references/false-positives.md)).
 - **Its exit code can't prove the scan covered every file.** A syntax error prints a line on stderr, and the run still exits 3 when another file has findings. `scan.sh` and the gate both treat any line that isn't a finding as a failed scan.
 - **Most raw findings are field noise.** On usa-wa, 99 of 155 were unused variables and attributes: Pydantic, SQLAlchemy `Mapped` and settings fields. `scan.sh` and the gate drop `unused variable`, `unused attribute` and `unused import`. Field deadness is a schema question, not a caller question, and imports are ruff F401's job.
@@ -64,7 +64,7 @@ done
 |---|---|
 | 0 | No candidates |
 | 1 | Candidates, listed on stdout |
-| 2 | Tooling failure: not a git repo, no `[tool.vulture]` table, uv or vulture missing, vulture exit 1 or 2, or a line that isn't a finding. Fix this before reading anything into the result. |
+| 2 | Tooling failure: not a git repo, no `[tool.vulture]` table, uv or vulture missing, vulture exit 1 or 2, a line that isn't a finding, or `--attribute` in a repo with no commits. Fix this before reading anything into the result. |
 | 127 | The script never ran (a wrong path). This is no verdict, and certainly not a clean scan. |
 
 ## The gate's dead-code block
@@ -83,7 +83,7 @@ The allowlist holds everything already known, so every candidate the gate report
 
 Show every change below to the user as a diff for review. Never apply wiring silently.
 
-1. **Preflight.** The project needs a `pyproject.toml` with `uv.lock` (or `[tool.uv]`), in git. If `[tool.vulture]` already exists, this is a review of that config, not a rewrite.
+1. **Preflight.** The project needs a `pyproject.toml` with `uv.lock` (or `[tool.uv]`), in git. If `[tool.vulture]` already exists, this is a review of that config, not a rewrite. Either way, drop `verbose = true`: its `Scanning:` lines aren't findings, so every scan would read as failed.
 2. **Add the dev dependency:** `uv add --dev vulture==2.16`.
 3. **Write `[tool.vulture]`** in the root `pyproject.toml`, as a table header on its own line. The gate looks for exactly that line, so dotted keys or an inline table read as unconfigured.
 
@@ -100,7 +100,7 @@ Show every change below to the user as a diff for review. Never apply wiring sil
 4. **Draft the allowlist.**
    - Leave `vulture_whitelist.py` out of `paths` for this step; vulture exits 1 on a path that doesn't exist yet. Run `uv run vulture --make-whitelist > vulture_whitelist.py`, then put the entry back.
    - Convert every entry to **import form with a reason**: `from mypkg.db import ULIDType`, then `ULIDType.process_bind_param  # SQLAlchemy TypeDecorator hook, called by the ORM`.
-   - vulture's `_.name` form is refused, because it keeps every attribute of that name alive everywhere.
+   - vulture's `_.name` form is refused because nothing can check it for staleness. An import-form entry fails the allowlist test once its symbol is gone. Neither form is narrower: vulture matches names, so `A.hook` keeps `B.hook` alive too.
    - Delete variable, attribute and import entries: they're filtered already.
    - The generated `# unreachable code` and `# unsatisfiable` comments aren't entries. Fix that code, or leave it for the first sweep.
    - **A retrofit with a backlog** allowlists each untriaged finding with the reason `seed backlog #<tracking issue> — untriaged`. The first sweep works through them.

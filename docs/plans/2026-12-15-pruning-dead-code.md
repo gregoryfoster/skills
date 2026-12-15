@@ -101,7 +101,7 @@ there, and `test_gate_topology_table.py`'s expected range moves to 25.
   table header line. The other spellings, such as dotted keys or an inline
   `tool = {vulture = …}`, read as not configured. Asking Python would cost a
   `uv run` on every uv repo's gate, including the many with no config.
-  Install mode writes the header form, and `false-positives.md` says so.
+  Install mode writes the header form, and `SKILL.md` says so (CR 4477).
 - **`uv_run vulture`, after an import probe.** Without the probe, a missing
   console script reads as uv's spawn failure, which can't be told apart from
   vulture's own exit 2.
