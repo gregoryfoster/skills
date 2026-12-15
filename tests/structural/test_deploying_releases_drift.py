@@ -40,6 +40,8 @@ DRIFT = SKILL / "assets" / "drift" / "deploy_drift.py"
 CONSUMER_TEST = SKILL / "assets" / "drift" / "test_deploy_drift.py"
 UNITS = SKILL / "assets" / "units"
 MARK_SHA = "# deploying-releases-drift-sha256: "
+#: The module's version, as its marker line names it and install.sh reports it.
+VERSION = "2"
 
 
 def _load():
@@ -333,6 +335,8 @@ class TestVerdict:
             ("lag", "alert"),
             ("off_main", "alert"),
             ("unstamped", "alert"),
+            ("unit", "alert"),
+            ("host_config", "alert"),
             ("test", "alert"),
             ("silent", None),
         ],
@@ -347,9 +351,12 @@ class TestVerdict:
             "live": LIVE,
             "main": "unknown",
             "body": "b",
+            "host": "",
         }
 
-    @pytest.mark.parametrize("kind", ["lag", "off_main", "unstamped", "test"])
+    @pytest.mark.parametrize(
+        "kind", ["lag", "off_main", "unstamped", "unit", "host_config", "test"]
+    )
     def test_every_alerts_fault_is_its_kind(self, kind):
         assert drift.Verdict(kind, "b", LIVE).metadata() == {"fault": kind}
 
@@ -1010,6 +1017,17 @@ class World:
         self.revision = self.release / "REVISION"
         self.revision.write_text(f"{LIVE}\n")
         self.table()
+        # Version 2's host half: the drift unit in the release, installed as is.
+        self.host = tmp / "host"
+        self.unit_dir = self.host / "etc" / "systemd" / "system"
+        self.unit_dir.mkdir(parents=True)
+        (self.release / "deploy").mkdir()
+        self.ship(
+            "acme-drift.service",
+            "[Service]\nWorkingDirectory=/srv/acme/live\n"
+            "ExecStart=/usr/bin/python3 scripts/deploy_drift.py\n",
+        )
+        monkeypatch.setattr(drift, "HOST", self.host)
         self.credentials = tmp / "credentials"
         self.credentials.mkdir()
         (self.credentials / "status-checkin-key").write_text(f"{KEY}\n")
@@ -1022,6 +1040,11 @@ class World:
         base = table.pop("checkin_url", f"{self.status.url}/api/v1/monitors")
         text = pyproject(base, **table)
         (self.release / "pyproject.toml").write_text(text)
+
+    def ship(self, name: str, text: str, installed: str | None = None) -> None:
+        """A unit or host config in the release; on the host as *installed*, or as is."""
+        (self.release / "deploy" / name).write_text(text)
+        (self.unit_dir / name).write_text(text if installed is None else installed)
 
     def lag(self, *, hours: float, files=("src/acme/api.py",)) -> None:
         """main one push ahead of live, *hours* ago, touching *files*."""
@@ -1065,6 +1088,7 @@ class TestTheCommand:
                 "live": LIVE,
                 "main": LIVE,
                 "body": f"live {LIVE} is main",
+                "host": "",
             },
         }
         logged = outcome(capsys)
@@ -1238,7 +1262,13 @@ class TestTheCommand:
         (checkin_body,) = world.checkins()
         assert checkin_body["status"] == "alert"
         assert checkin_body["metadata"] == {"fault": "test"}
-        assert set(checkin_body["variables"]) == {"kind", "live", "main", "body"}
+        assert set(checkin_body["variables"]) == {
+            "kind",
+            "live",
+            "main",
+            "body",
+            "host",
+        }
         assert checkin_body["variables"]["live"] == LIVE
         assert "sent by hand" in checkin_body["variables"]["body"]
         assert outcome(capsys)["kind"] == "test"
@@ -1297,6 +1327,106 @@ class TestAPrivateRepo:
         assert drift.main([]) == 1
         assert world.status.requests == []
         assert outcome(capsys)["kind"] == "silent"
+
+
+class TestTheHostHalf:
+    """#741: one run, one check-in, the host's finding by precedence (decision 2)."""
+
+    def in_sync(self, world) -> None:
+        world.github.route(
+            "GET",
+            f"{BASE}/compare/{LIVE}...main",
+            body=compare(status="identical", files=[]),
+        )
+
+    def test_a_unit_differing_from_live_alerts_while_github_is_in_sync(
+        self, world, capsys
+    ):
+        self.in_sync(world)
+        world.ship("acme-api.service", "[Service]\n", installed="[Service]\nNice=5\n")
+        assert drift.main([]) == 0
+        (checkin_body,) = world.checkins()
+        assert checkin_body["metadata"] == {"fault": "unit"}
+        assert checkin_body["variables"]["body"].startswith(
+            "installed acme-api.service differs"
+        )
+        assert checkin_body["variables"]["main"] == LIVE
+        logged = outcome(capsys)
+        assert (logged["kind"], logged["checkin"]) == ("unit", 202)
+        assert logged["host"] == [checkin_body["variables"]["host"]]
+
+    def test_a_host_config_alone_is_its_own_fault(self, world):
+        self.in_sync(world)
+        world.ship("60-acme.conf", "a\n", installed="b\n")
+        world.table(host_configs=["60-acme.conf=/etc/systemd/system/60-acme.conf"])
+        assert drift.main([]) == 0
+        assert world.checkins()[0]["metadata"] == {"fault": "host_config"}
+
+    def test_lag_outranks_a_host_config_and_the_body_names_both(self, world):
+        world.lag(hours=9)
+        world.ship("60-acme.conf", "a\n", installed="b\n")
+        world.table(host_configs=["60-acme.conf=/etc/systemd/system/60-acme.conf"])
+        assert drift.main([]) == 0
+        (checkin_body,) = world.checkins()
+        assert checkin_body["metadata"] == {"fault": "lag"}
+        assert (
+            "host config deploy/60-acme.conf differs"
+            in checkin_body["variables"]["body"]
+        )
+
+    def test_a_host_finding_is_sent_when_github_is_silent(self, world, capsys):
+        """v1 sent nothing then; a local finding needs no GitHub."""
+        world.github.route(
+            "GET", f"{BASE}/compare/{LIVE}...main", 403, {"message": "limited"}
+        )
+        world.ship("acme-api.service", "[Service]\n", installed="[Service]\nNice=5\n")
+        assert drift.main([]) == 0
+        (checkin_body,) = world.checkins()
+        assert checkin_body["metadata"] == {"fault": "unit"}
+        assert "GitHub did not answer: 403 limited" in checkin_body["variables"]["body"]
+
+    def test_a_drop_in_is_a_unit_fault(self, world):
+        self.in_sync(world)
+        drop_in = world.unit_dir / "acme-drift.service.d" / "override.conf"
+        drop_in.parent.mkdir()
+        drop_in.write_text("[Service]\nEnvironment=X=1\n")
+        assert drift.main([]) == 0
+        assert world.checkins()[0]["metadata"] == {"fault": "unit"}
+
+    def test_a_bug_in_the_host_half_keeps_githubs_alert(self, world, monkeypatch):
+        """CR 4325: a fault already in hand is never lost to silence."""
+        world.github.route(
+            "GET",
+            f"{BASE}/compare/{LIVE}...main",
+            body=compare(1, status="diverged"),
+        )
+
+        def broken(*_):
+            raise KeyError("x")
+
+        monkeypatch.setattr(drift, "host_drift", broken)
+        assert drift.main([]) == 0
+        (checkin_body,) = world.checkins()
+        assert checkin_body["metadata"] == {"fault": "off_main"}
+        assert "the host check failed" in checkin_body["variables"]["body"]
+
+    def test_a_bug_in_the_host_half_is_silence(self, world, capsys, monkeypatch):
+        """Never a false ok: the traceback, then no check-in, which the grace reads."""
+        self.in_sync(world)
+
+        def broken(*_):
+            raise KeyError("x")
+
+        monkeypatch.setattr(drift, "host_drift", broken)
+        assert drift.main([]) == 1
+        assert world.status.requests == []
+        found = records(capsys)
+        assert found[0]["message"] == "unexpected host check"
+        assert "KeyError" in found[0]["traceback"]
+
+    def test_a_test_alert_reads_no_host(self, world, monkeypatch):
+        monkeypatch.setattr(drift, "host_drift", None)
+        assert drift.main(["--test-alert"]) == 0
 
 
 def test_run_as_the_unit_runs_it_from_a_release(tmp_path, status_stub):
@@ -1365,7 +1495,8 @@ def test_the_module_imports_only_the_stdlib():
 class TestTheMarker:
     def test_line_two_names_the_version(self):
         assert (
-            DRIFT.read_text().splitlines()[1] == "# deploying-releases-drift: version 1"
+            DRIFT.read_text().splitlines()[1]
+            == f"# deploying-releases-drift: version {VERSION}"
         )
 
     def test_the_recorded_sha256_is_the_files_own(self):
@@ -1409,7 +1540,7 @@ class TestInstall:
     def test_installs_the_module_and_the_test(self, repo):
         result = install(repo, "--drift")
         assert result.returncode == 0, result.stderr
-        assert result.stdout == "installed\t-\t1\n"
+        assert result.stdout == f"installed\t-\t{VERSION}\n"
         assert (repo / MODULE_DEST).read_bytes() == DRIFT.read_bytes()
         assert (repo / MODULE_DEST).stat().st_mode & 0o777 == 0o644
         assert (repo / TEST_DEST).read_bytes() == CONSUMER_TEST.read_bytes()
@@ -1446,7 +1577,7 @@ class TestInstall:
     def test_a_rerun_that_changes_nothing_still_names_the_setup(self, repo):
         install(repo, "--drift")
         result = install(repo, "--drift")
-        assert result.stdout == "current\t1\t1\n"
+        assert result.stdout == f"current\t{VERSION}\t{VERSION}\n"
         assert "[tool.deploying-releases.drift]" in result.stderr
 
     def test_a_set_up_repo_is_told_nothing(self, repo):
@@ -1462,11 +1593,11 @@ class TestInstall:
     def test_the_repos_own_test_is_kept(self, repo):
         install(repo, "--drift")
         (repo / TEST_DEST).write_text("# mine\n")
-        assert install(repo, "--drift").stdout == "current\t1\t1\n"
+        assert install(repo, "--drift").stdout == f"current\t{VERSION}\t{VERSION}\n"
         assert (repo / TEST_DEST).read_text() == "# mine\n"
 
     def test_an_older_module_is_updated(self, repo):
-        older = DRIFT.read_text().replace("version 1", "version 0", 1)
+        older = DRIFT.read_text().replace(f"version {VERSION}", "version 1", 1)
         older = re.sub(
             rf"^{re.escape(MARK_SHA)}.*$", MARK_SHA + "0" * 64, older, flags=re.M
         )
@@ -1476,9 +1607,9 @@ class TestInstall:
         older = older.replace(MARK_SHA + "0" * 64, MARK_SHA + digest, 1)
         (repo / "scripts").mkdir()
         (repo / MODULE_DEST).write_text(older)
-        assert install(repo, "--drift", "--check").stdout == "drift\t0\t1\n"
+        assert install(repo, "--drift", "--check").stdout == f"drift\t1\t{VERSION}\n"
         result = install(repo, "--drift")
-        assert result.returncode == 0 and result.stdout == "updated\t0\t1\n"
+        assert result.returncode == 0 and result.stdout == f"updated\t1\t{VERSION}\n"
         assert (repo / MODULE_DEST).read_bytes() == DRIFT.read_bytes()
 
     def test_a_repos_own_drift_check_is_refused_without_replace(self, repo):
@@ -1494,14 +1625,18 @@ class TestInstall:
         install(repo, "--drift")
         (repo / MODULE_DEST).write_text((repo / MODULE_DEST).read_text() + "# local\n")
         result = install(repo, "--drift")
-        assert result.returncode == 2 and result.stdout.startswith("edited\t1\t")
+        assert result.returncode == 2 and result.stdout.startswith(
+            f"edited\t{VERSION}\t"
+        )
         assert "scripts/deploy_drift.py" in result.stderr
 
     def test_the_core_and_the_drift_check_install_apart(self, repo):
         assert install(repo).returncode == 0
         assert install(repo, "--drift").returncode == 0
         assert install(repo, "--check").stdout == "current\t1\t1\n"
-        assert install(repo, "--drift", "--check").stdout == "current\t1\t1\n"
+        assert install(repo, "--drift", "--check").stdout == (
+            f"current\t{VERSION}\t{VERSION}\n"
+        )
 
     @pytest.mark.parametrize(
         "modes",
@@ -1650,6 +1785,9 @@ def test_a_private_repos_units_render_with_the_token(acme):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+HOST_CONFIG = "sysctl.d/60-acme.conf=/etc/sysctl.d/60-acme.conf"
+
+
 def _sub(pattern: str, new: str):
     return lambda t: re.sub(pattern, new, t, flags=re.M)
 
@@ -1749,6 +1887,26 @@ BREAKS = {
         lambda t: t + 'workflow = "test.yml"\n',
         "test_the_table_agrees_with_the_hooks",
     ),
+    "a units_dir other than the core's": (
+        "pyproject.toml",
+        lambda t: t + 'units_dir = "units"\n',
+        "test_the_table_agrees_with_the_hooks",
+    ),
+    "host_configs other than the core's": (
+        "pyproject.toml",
+        lambda t: t + f"host_configs = [{json.dumps(HOST_CONFIG)}]\n",
+        "test_the_table_agrees_with_the_hooks",
+    ),
+    "a second unit that runs the check": (
+        "deploy/acme-old-drift.service",
+        lambda _: render(UNITS / "drift.service.tmpl", PROJECT="acme"),
+        "test_the_drift_unit_names_the_project",
+    ),
+    "a drift unit off live": (
+        "deploy/acme-drift.service",
+        _sub(r"^WorkingDirectory=/srv/acme/live$", "WorkingDirectory=/srv/acme/dev"),
+        "test_the_drift_unit_is_on_live_as_the_core_reads_it",
+    ),
 }
 
 
@@ -1756,10 +1914,50 @@ BREAKS = {
 def test_each_invariant_fails_when_broken(acme, name):
     rel, change, test = BREAKS[name]
     path = acme / rel
-    path.write_text(change(path.read_text()))
+    path.write_text(change(path.read_text() if path.exists() else ""))
     result = run_tests(acme)
     assert result.returncode == 1, result.stdout + result.stderr
     assert test in result.stdout, result.stdout
+
+
+def _host_configs(acme: Path, *, table: bool = True, hooks: bool = True) -> None:
+    if table:
+        pyproject = acme / "pyproject.toml"
+        pyproject.write_text(
+            pyproject.read_text() + f"host_configs = [{json.dumps(HOST_CONFIG)}]\n"
+        )
+    if hooks:
+        path = acme / "scripts" / "deploy_hooks.sh"
+        path.write_text(
+            path.read_text().replace(
+                "HOST_CONFIGS=()", f'HOST_CONFIGS=("{HOST_CONFIG}")'
+            )
+        )
+
+
+def test_host_configs_the_hooks_agree_with_pass_once_in_the_release(acme):
+    """#741: the table's host_configs are the hooks', and each file is shipped:
+    one that isn't is skipped by the core and the check alike, never an alert."""
+    _host_configs(acme)
+    result = run_tests(acme)
+    assert result.returncode == 1, result.stdout
+    assert "test_every_host_config_is_in_the_release" in result.stdout
+    (acme / "deploy" / "sysctl.d").mkdir()
+    (acme / "deploy" / "sysctl.d" / "60-acme.conf").write_text("vm.swappiness = 10\n")
+    result = run_tests(acme)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_a_repo_off_the_core_reads_its_units_from_units_dir(acme):
+    (acme / "scripts" / "deploy_hooks.sh").unlink()
+    shutil.move(acme / "deploy", acme / "units")
+    pyproject = acme / "pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text().replace('"deploy/acme-*"', '"units/acme-*"')
+        + 'units_dir = "units"\n'
+    )
+    result = run_tests(acme)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def _notify_unit(

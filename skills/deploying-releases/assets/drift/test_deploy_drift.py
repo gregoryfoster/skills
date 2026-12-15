@@ -1,11 +1,14 @@
-"""The drift check, held to its invariants (deploying-releases, gregoryfoster/skills#641).
+"""The drift check, held to its invariants (deploying-releases).
+
+From gregoryfoster/skills#641 and, for the host half, #741.
 
 Written once by deploying-releases' ``install.sh --drift``; the repo owns it
 after. It needs no editing: it reads ``[tool.deploying-releases.drift]``
 through the installed module's own loader, and PROJECT, SERVICE_DIR,
-UNITS_DIR, GITHUB_REPO and CI_WORKFLOW from ``scripts/deploy_hooks.sh`` when
-the repo deploys through the core. Without one, the units are under
-``deploy/`` and their prefix is the drift unit's.
+UNITS_DIR, GITHUB_REPO, CI_WORKFLOW and HOST_CONFIGS from
+``scripts/deploy_hooks.sh`` when the repo deploys through the core. Without
+one, the units are under the table's ``units_dir`` (``deploy``) and their
+prefix is the drift unit's.
 
 - ``scripts/deploy_drift.py`` is the installed module, unedited.
 - The table loads.
@@ -21,8 +24,12 @@ the repo deploys through the core. Without one, the units are under
 - ``service_dir`` is where this release root is in the repo: GitHub names
   files from the repo's root, and a wrong prefix would count nothing, an ok
   forever.
-- With the core, ``repo``, ``service_dir`` and ``workflow`` are the hooks'
-  GITHUB_REPO, SERVICE_DIR and CI_WORKFLOW (``workflow = ""`` under CI=none).
+- With the core, ``repo``, ``service_dir``, ``workflow``, ``units_dir`` and
+  ``host_configs`` are the hooks' GITHUB_REPO, SERVICE_DIR, CI_WORKFLOW
+  (``workflow = ""`` under CI=none), UNITS_DIR and HOST_CONFIGS.
+- The host half reads the units as the core does: the drift unit names the
+  project, it is on live, and every ``host_configs`` file is in the release
+  (one that isn't is skipped, as the core skips it, so a typo never alerts).
 """
 
 from __future__ import annotations
@@ -73,7 +80,8 @@ def _hooks_file() -> Path | None:
 def _hooks(path: Path) -> dict[str, str]:
     script = (
         'source "$1"; printf "%s\\n" "$PROJECT" "${SERVICE_DIR:-.}" "${UNITS_DIR:-deploy}" '
-        '"${GITHUB_REPO:-}" "${CI_WORKFLOW:-ci.yml}" "${CI:-github}"'
+        '"${GITHUB_REPO:-}" "${CI_WORKFLOW:-ci.yml}" "${CI:-github}" '
+        '"${HOST_CONFIGS[@]}"'
     )
     lines = subprocess.run(
         ["bash", "-c", script, "_", str(path)],
@@ -82,13 +90,22 @@ def _hooks(path: Path) -> dict[str, str]:
         check=True,
     ).stdout.splitlines()
     keys = ("project", "service_dir", "units_dir", "github_repo", "workflow", "ci")
-    return dict(zip(keys, lines, strict=True))
+    hooks = dict(zip(keys, lines[: len(keys)], strict=True))
+    return {**hooks, "host_configs": lines[len(keys) :]}
+
+
+def _units_dir() -> str:
+    """The table's units_dir, for a repo off the core; refused tables fail below."""
+    try:
+        return drift.load_config(ROOT / "pyproject.toml").units_dir
+    except drift.ConfigError:
+        return "deploy"
 
 
 drift = _load()
 HOOKS_FILE = _hooks_file()
 HOOKS = _hooks(HOOKS_FILE) if HOOKS_FILE else None
-UNITS = ROOT / (HOOKS["units_dir"] if HOOKS else "deploy")
+UNITS = ROOT / (HOOKS["units_dir"] if HOOKS else _units_dir())
 if HOOKS:
     PROJECT = HOOKS["project"]
 else:
@@ -318,3 +335,22 @@ def test_the_table_agrees_with_the_hooks():
     assert config().workflow == want, (
         'workflow and CI_WORKFLOW differ (workflow = "" under CI=none)'
     )
+    assert config().units_dir == HOOKS["units_dir"], "units_dir and UNITS_DIR differ"
+    configs = ["=".join(pair) for pair in config().host_configs]
+    assert configs == HOOKS["host_configs"], "host_configs and HOST_CONFIGS differ"
+
+
+def test_the_drift_unit_names_the_project():
+    """The host half takes the units' prefix from the one <project>-drift.service."""
+    assert drift.project_of(UNITS) == PROJECT
+
+
+def test_the_drift_unit_is_on_live_as_the_core_reads_it():
+    live = drift.live_units(UNITS, PROJECT, f"/srv/{PROJECT}") or []
+    assert SERVICE.name in live, "the host half would compare no unit"
+
+
+def test_every_host_config_is_in_the_release():
+    """The core skips an entry whose file is missing, and so does the check."""
+    missing = [rel for rel, _ in config().host_configs if not (UNITS / rel).is_file()]
+    assert missing == [], f"not under {UNITS.relative_to(ROOT).as_posix()}/"

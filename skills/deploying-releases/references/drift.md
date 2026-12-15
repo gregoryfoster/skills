@@ -1,6 +1,6 @@
-# The drift check: does live lag main in code that runs?
+# The drift check: does live lag main, or the host live?
 
-Once units run releases, a merge changes nothing production runs until `scripts/deploy.sh` does, and nothing else reports a merge that was never deployed. The drift check is one stdlib-only module that `install.sh --drift` copies in under the core's markers ([#641](https://github.com/gregoryfoster/skills/issues/641), decisions C1–C3). It's seeded from CannObserv/broker's `src/broker/drift.py` at `ed8d138eb627`, with broker's `checkin` and `revision` folded in, and archiver's units tests ported into the consumer's copy.
+Once units run releases, a merge changes nothing production runs until `scripts/deploy.sh` does, and nothing else reports a merge that was never deployed. Nor does anything report a host that has drifted from the live release: a unit edited in place, a `systemctl edit` drop-in, or a host config never installed. The drift check is one stdlib-only module that `install.sh --drift` copies in under the core's markers ([#641](https://github.com/gregoryfoster/skills/issues/641), decisions C1–C3; the host half from version 2, [#741](https://github.com/gregoryfoster/skills/issues/741)). It's seeded from CannObserv/broker's `src/broker/drift.py` at `ed8d138eb627`, with broker's `checkin` and `revision` folded in, and archiver's units tests ported into the consumer's copy.
 
 ## What it says
 
@@ -8,14 +8,29 @@ Hourly, from `<p>-drift.timer`, it asks GitHub how far the live release's `REVIS
 
 | Verdict | When | Check-in | Exit |
 |---|---|---|---|
-| ok | live is `main`; behind only in paths that never run; behind in code within the grace | `ok` | 0 |
-| alert, `fault` its kind | `lag`: code has waited past the grace since the push that brought it (names `main`'s CI); `off_main`; `unstamped` (`dev`, `unknown`, not a commit id); `test` | `alert` | 0 |
-| nothing | GitHub can't say: a refusal, a timeout, an unexpected answer, or a repo GitHub won't show | none, so the monitor's grace reads `missing` | 1 |
+| ok | live is `main`; behind only in paths that never run; behind in code within the grace; and the host matches | `ok` | 0 |
+| alert, `fault` its kind | `lag`: code has waited past the grace since the push that brought it (names `main`'s CI); `off_main`; `unstamped` (`dev`, `unknown`, not a commit id); `unit` and `host_config` (below); `test` | `alert` | 0 |
+| nothing | GitHub can't say (a refusal, a timeout, an unexpected answer, or a repo GitHub won't show) and the host matches; or the host half hit a bug, with its traceback, and GitHub had no alert (one it had is sent, saying the host check failed) | none, so the monitor's grace reads `missing` | 1 |
 | refused | the table is missing or wrong, Python is older than 3.11, or `auth = "token"` has no `github-token` credential | none, and nothing asked | 2 |
 
-No monitor, no key, or co-status refusing the check-in is also exit 1. One `drift check` record per run on stdout, a JSON line with `revision`, `kind`, `body` and `checkin`. An answer of an unexpected shape adds an `unexpected answer` record before it, with the traceback.
+No monitor, no key, or co-status refusing the check-in is also exit 1. One `drift check` record per run on stdout, a JSON line with `revision`, `kind`, `body`, `host` and `checkin`. An answer of an unexpected shape adds an `unexpected answer` record before it, with the traceback.
 
 **A 404 is checked against the repo.** Every earlier copy read a 404 on live's commit as `off_main`, an alert. But GitHub answers 404 everywhere for a private repo read anonymously, or by a token without access, which would alert every hour. The module asks for the repo itself first: a repo GitHub won't show is silence.
+
+## The host half
+
+Each run also compares the host with the live release. It reads files only: no GitHub request, no D-Bus. The rules are a copy of the core's (`is_unit_name`, `target_of`, `units_for`, the unit `cmp`, the `HOST_CONFIGS` half of `compare_host_configs`), and this repo's differential test runs the core's bash and the module over the same unit sets, so neither copy changes alone.
+
+- **`unit`:** a live unit that isn't installed, differs from the release's, or carries a drop-in the release doesn't own. Drop-ins are read from `<unit>.d/*.conf` and each dash prefix's (`acme-.service.d/` reaches every `acme-*.service`), under `/etc/systemd/system`, `/etc/systemd/system.control`, `/run/systemd/system`, `/run/systemd/system.control` and `/usr/local/lib/systemd/system` (a template's and every instance's), since `systemctl edit` leaves the unit byte-identical. The remedy is removing the drop-in and `systemctl daemon-reload`, or putting it in the release; a deploy of the live build puts the release's units back.
+- **`host_config`:** a `host_configs` file that isn't installed, differs, or can't be read at its destination. It's installed by hand, in a window, as the core notes it. A file the release doesn't have is skipped, as the core skips it.
+- **Live units only,** by the core's `target_of`: dev runs another build. A unit installed but in no release is named in the body, never a fault.
+- **Never mid-deploy.** The core switches the link before it installs the units, and holds `flock` on `/srv/<p>` throughout. The check takes that lock shared for the milliseconds it reads the host, and while a deploy holds it, reads the host next run instead. A deploy starting in those milliseconds is refused as "another deploy is running"; run it again.
+
+**One check-in carries one fault,** so the kinds rank: `unstamped` > `off_main` > `unit` > `lag` > `host_config`. The fault's own findings lead the body, which names every finding, and `variables.host` lists the host's. A host finding is sent even when GitHub is silent, and the body says GitHub didn't answer. co-status reports a fault once and then only per the monitor's `renotify_seconds`, so a `host_config` alert is one notice, then quiet until it clears. When a higher fault clears and a lower one stays, the key changes, and co-status reports the lower one as a new fault.
+
+**What the unit's sandbox can read** [measured, systemd 255 container]: units and drop-ins (root 0644), and a `postgres:postgres 0644` file. A root 0600 file is `Permission denied`, which is a `host_config` fault that says so: drop it from `host_configs`, or make it world-readable. A destination under `/home`, `/root` or `/run/user` is refused in the table, since `ProtectHome=yes` hides it whatever its mode. No cohort host was measured.
+
+**Not seen:** a unit file restored by hand without `daemon-reload` reads as the release's while systemd still runs the old one, and type-wide drop-ins (`service.d/`) and `/usr/lib`'s are never the project's.
 
 ## Install
 
@@ -39,6 +54,8 @@ No monitor, no key, or co-status refusing the check-in is also exit 1. One `drif
    | `checkin_url` | `http://status:9000/api/v1/monitors` | co-status's monitors base. A wrong one inverts the monitor (healthy reads dead), so it lives in the committed table, never on a host |
    | `auth` | `"anonymous"` | `"token"` for a private repo |
    | `workflow` | `"ci.yml"` | The CI workflow whose push runs date each push; with the core, its `CI_WORKFLOW`. `""` under `CI=none`: each commit is dated by its own commit date, an alert sooner, never later |
+   | `units_dir` | `"deploy"` | Where the units are, under the release root; with the core, its `UNITS_DIR`. The units' prefix is that of the one `<p>-drift.service` there that runs `scripts/deploy_drift.py` |
+   | `host_configs` | `[]` | Files the operator installs by hand, `"<file>=<installed path>"`, the file under `units_dir` and the path absolute; with the core, its `HOST_CONFIGS` |
 
    An unknown key is refused, so a typo can't go unnoticed.
 3. **Render the units** from `assets/units/drift.service.tmpl` and `drift.timer.tmpl`, substituting `<PROJECT>`. Under `auth = "token"`, uncomment the `github-token` pair.
@@ -50,7 +67,8 @@ No monitor, no key, or co-status refusing the check-in is also exit 1. One `drif
    - every unit the deploy installs counting;
    - the drift unit's shape;
    - `service_dir` being where the release root is in the checkout;
-   - with the core, `repo` and `workflow` agreeing with the hooks.
+   - with the core, `repo`, `workflow`, `units_dir` and `host_configs` agreeing with the hooks;
+   - the drift unit naming the project and running live, and every `host_configs` file in the release.
 
    A new runtime directory that's missing from `runtime_paths` fails here, not silently on the host.
 
@@ -58,6 +76,8 @@ No monitor, no key, or co-status refusing the check-in is also exit 1. One `drif
 6. **With the core, in the hooks:**
    - `verify` returns 2 for `<p>-drift.service`: its exit code is GitHub's state, not the build's.
    - `ENABLE_NEW` names `<p>-drift.timer` only once the monitor exists.
+
+**From version 1:** `install.sh --drift` (a reviewable diff), then delete `tests/deploy/test_deploy_drift.py` and run it again for the new test, then add `host_configs` (and `units_dir`, if it isn't `deploy`). Nothing changes on the host or in the units.
 
 ## The operator's prerequisites
 
@@ -87,4 +107,4 @@ A deploy's CI gate spends 2 to about 22, so a host's worst hour is about 32–35
 ## Who keeps their own
 
 - **CannObserv/status keeps its own copy.** It *is* co-status, and it watches itself from outside on purpose (healthchecks.io). A pluggable check-in target for one repo isn't worth v1.
-- **Host drift** (units or host configs that differ from the live release) is [#741](https://github.com/gregoryfoster/skills/issues/741), not this check.
+- **`DERIVED_CONFIGS` stay out of the host half:** the core compares them with the previous release, not the host.
