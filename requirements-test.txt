@@ -8,3 +8,5 @@ anthropic>=0.40
 pre-commit>=3.0
 ruff==0.16.6
 shellcheck-py==0.11.0.1
+# pruning-dead-code's scan.sh tests run real vulture (#377); install mode pins the same.
+vulture==2.16

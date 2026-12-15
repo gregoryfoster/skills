@@ -20,7 +20,7 @@ TABLE = (
     / "gate-topology.md"
 )
 
-EXPECTED_ROWS = ["1", "1b"] + [str(n) for n in range(2, 25)]
+EXPECTED_ROWS = ["1", "1b"] + [str(n) for n in range(2, 26)]
 
 
 def _rows() -> list[str]:
