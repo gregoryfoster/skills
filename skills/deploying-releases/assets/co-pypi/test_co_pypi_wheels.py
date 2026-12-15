@@ -146,7 +146,8 @@ def test_a_link_without_a_digest_is_refused(fw, tmp_path):
 
 def test_a_version_the_index_lacks_names_the_file(fw, tmp_path):
     opener, _, _ = _index(CO_CORE, ["0.2.0"])
-    with pytest.raises(fw.FetchError, match="co_core-0.1.0-py3-none-any.whl"):
+    wanted = re.escape("co_core-0.1.0-py3-none-any.whl")
+    with pytest.raises(fw.FetchError, match=wanted):
         _fetch(fw, tmp_path, opener)
 
 
@@ -174,7 +175,7 @@ def test_names_are_normalized(fw, tmp_path, package, page, prefix):
 
 def test_the_token_never_goes_to_another_host(fw, tmp_path):
     opener, requests, _ = _index(CO_CORE, ["0.1.0"], host="evil.example")
-    with pytest.raises(fw.FetchError, match="evil.example"):
+    with pytest.raises(fw.FetchError, match=re.escape("evil.example")):
         _fetch(fw, tmp_path, opener, versions=["0.1.0"])
     assert all(r.host == HOST for r in requests)
 
@@ -249,7 +250,7 @@ def test_a_pyproject_without_the_index_is_a_lookup_error(fw, tmp_path):
 
 
 def test_the_default_pyproject_is_the_checkouts_own(fw):
-    assert fw.PYPROJECT == SCRIPT.resolve().parent.parent / "pyproject.toml"
+    assert SCRIPT.resolve().parent.parent / "pyproject.toml" == fw.PYPROJECT
 
 
 # --- the command -------------------------------------------------------------
@@ -354,9 +355,10 @@ def test_end_to_end_through_main_with_a_fake_index(fw, tmp_path, capsys):
 def test_the_script_runs_as_a_command_and_refuses_without_the_pair(tmp_path):
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
     script = [sys.executable, "-I", str(SCRIPT)]
-    helped = subprocess.run([*script, "--help"], env=env, capture_output=True)
+    run = {"env": env, "capture_output": True, "text": True}
+    helped = subprocess.run([*script, "--help"], check=False, **run)
     assert helped.returncode == 0
-    result = subprocess.run([*script, *ARGV], env=env, capture_output=True, text=True)
+    result = subprocess.run([*script, *ARGV], check=False, **run)
     assert result.returncode == 2
     assert "co-pypi.sh" in result.stderr
 

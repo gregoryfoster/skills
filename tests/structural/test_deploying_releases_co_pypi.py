@@ -4,9 +4,11 @@ The wrapper (``assets/co-pypi/co-pypi.sh``) and its minter (``co_pypi_token.py``
 are extracted from CannObserv/broker at ``bbf1c72f``, made byte-identical across
 repos: the key is ``CO_PYPI_KEY``, else ``/etc/<[project].name>/co-pypi-reader.json``.
 Version 2 adds the wheel fetcher (``co_pypi_wheels.py``, #652), lifted from
-CannObserv/replicator at ``a8900f5``. The three are installed with ``install.sh
---co-pypi`` as one set under the core's marker scheme, so a hand edit and an
-old copy are told apart without the vendor checkout.
+CannObserv/replicator at ``a8900f5``, and version 3 the import-closure diff
+(``co_pypi_closure_diff.py``, #454) that reads the fetched wheels. All four are
+installed with ``install.sh --co-pypi`` as one set under the core's marker
+scheme, so a hand edit and an old copy are told apart without the vendor
+checkout.
 
 The minter imports google-auth only to mint, so everything else here runs
 without it; the mint itself runs against a stand-in ``google`` package.
@@ -36,9 +38,11 @@ MINTER = ASSETS / "co_pypi_token.py"
 CONSUMER_TEST = ASSETS / "test_co_pypi.py"
 FETCHER = ASSETS / "co_pypi_wheels.py"
 FETCHER_TEST = ASSETS / "test_co_pypi_wheels.py"
-SET = [WRAPPER, MINTER, FETCHER]
+DIFF = ASSETS / "co_pypi_closure_diff.py"
+DIFF_TEST = ASSETS / "test_co_pypi_closure_diff.py"
+SET = [WRAPPER, MINTER, FETCHER, DIFF]
 #: The set's version, as each file's marker line names it and install.sh reports it.
-VERSION = 2
+VERSION = 3
 MARK = "# deploying-releases-co-pypi"
 URL = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/"
 TOKEN = "ya29.sentinel-never-printed"
@@ -420,8 +424,11 @@ class TestInstall:
         assert (scripts / "co-pypi.sh").read_bytes() == WRAPPER.read_bytes()
         assert (scripts / "co_pypi_token.py").read_bytes() == MINTER.read_bytes()
         assert (scripts / "co_pypi_wheels.py").read_bytes() == FETCHER.read_bytes()
+        assert (scripts / DIFF.name).read_bytes() == DIFF.read_bytes()
         assert (scripts / "co-pypi.sh").stat().st_mode & 0o111
         assert not (scripts / "co_pypi_wheels.py").stat().st_mode & 0o111
+        assert not (scripts / DIFF.name).stat().st_mode & 0o111
+        assert (tests / DIFF_TEST.name).read_bytes() == DIFF_TEST.read_bytes()
         assert (tests / "test_co_pypi.py").read_bytes() == CONSUMER_TEST.read_bytes()
         assert (
             tests / "test_co_pypi_wheels.py"
@@ -446,10 +453,40 @@ class TestInstall:
         assert (
             tests / "test_co_pypi_wheels.py"
         ).read_bytes() == FETCHER_TEST.read_bytes()
+        assert (tests / DIFF_TEST.name).read_bytes() == DIFF_TEST.read_bytes()
         assert (
             tests / "test_co_pypi.py"
         ).read_text() == "# the repo's version-1 copy\n"
         assert install(repo, "--check").stdout == f"current\t{V}\t{V}\n"
+
+    def test_a_version_2_install_is_drift_and_an_update_takes_the_diff(self, repo):
+        """The set #652 shipped: three files re-marked, their tests kept."""
+        scripts, tests = repo / "scripts", repo / "tests"
+        scripts.mkdir()
+        tests.mkdir()
+        for src in (WRAPPER, MINTER, FETCHER):
+            (scripts / src.name).write_text(as_version(src.read_text(), 2))
+        (scripts / "co-pypi.sh").chmod(0o755)
+        (tests / "test_co_pypi_wheels.py").write_text("# the repo's version-2 copy\n")
+        check = install(repo, "--check")
+        assert check.returncode == 1 and check.stdout == f"drift\t2\t{V}\n"
+        result = install(repo)
+        assert result.returncode == 0 and result.stdout == f"updated\t2\t{V}\n"
+        for src in SET:
+            assert (scripts / src.name).read_bytes() == src.read_bytes()
+        assert (tests / DIFF_TEST.name).read_bytes() == DIFF_TEST.read_bytes()
+        assert (tests / "test_co_pypi_wheels.py").read_text() == (
+            "# the repo's version-2 copy\n"
+        )
+
+    def test_a_repos_own_closure_diff_under_another_name_is_left_alone(self, repo):
+        """Replicator's diff is scripts/co_core_closure_diff.py: not the set's."""
+        (repo / "scripts").mkdir()
+        own = repo / "scripts" / "co_core_closure_diff.py"
+        own.write_text("# replicator's own\n")
+        result = install(repo)
+        assert result.returncode == 0, result.stderr
+        assert own.read_text() == "# replicator's own\n"
 
     def test_a_repos_own_fetcher_beside_the_pair_is_foreign(self, repo):
         """Replicator's shape: version 1 installed, its own unmarked fetcher and test."""
@@ -499,6 +536,17 @@ class TestInstall:
         (repo / "pyproject.toml").write_text(
             "[tool.ruff]\nextend-exclude = [\n"
             '  "scripts/co_pypi_token.py",\n  "scripts/co_pypi_wheels.py",\n]\n'
+        )
+        assert "scripts/co_pypi_wheels.py" not in install(repo).stderr
+
+    def test_a_ruff_that_reaches_the_diff_is_named(self, repo):
+        excluded = '"scripts/co_pypi_token.py", "scripts/co_pypi_wheels.py"'
+        (repo / "pyproject.toml").write_text(
+            f"[tool.ruff]\nextend-exclude = [{excluded}]\n"
+        )
+        assert f'add "scripts/{DIFF.name}"' in install(repo).stderr
+        (repo / "pyproject.toml").write_text(
+            f'[tool.ruff]\nextend-exclude = [{excluded}, "scripts/{DIFF.name}"]\n'
         )
         assert "extend-exclude" not in install(repo).stderr
 
@@ -622,7 +670,12 @@ co-core = {{ index = "co-pypi" }}
 
 [tool.ruff]
 line-length = 100
-extend-exclude = ["skills-vendor/", "scripts/co_pypi_token.py", "scripts/co_pypi_wheels.py"]
+extend-exclude = [
+    "skills-vendor/",
+    "scripts/co_pypi_token.py",
+    "scripts/co_pypi_wheels.py",
+    "scripts/co_pypi_closure_diff.py",
+]
 """
 WHEEL = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/co-core/co_core-0.37.1-py3-none-any.whl"
 LOCK = f"""version = 1
@@ -700,10 +753,10 @@ def test_the_consumer_passes_its_own_test(consumer):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def run_fetcher_tests(where: Path) -> subprocess.CompletedProcess:
+def run_fetcher_tests(where: Path, test: Path = FETCHER_TEST):
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider"]
-        + [FETCHER_TEST.name],
+        + [test.name],
         cwd=where,
         capture_output=True,
         text=True,
@@ -728,6 +781,28 @@ def test_the_fetchers_tests_pass_beside_it_in_the_skill(tmp_path):
     for src in (FETCHER, FETCHER_TEST):
         shutil.copy(src, where / src.name)
     result = run_fetcher_tests(where)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert "1 skipped" in out and "beside its test" in out, out
+
+
+def test_the_installed_diffs_tests_run_in_full(consumer):
+    """Installed, the diff's own test reads the repo, and the fetch-then-diff
+    case finds the fetcher beside the diff: nothing skips."""
+    result = run_fetcher_tests(consumer / "tests", DIFF_TEST)
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    assert " passed" in out and "skipped" not in out, out
+
+
+def test_the_diffs_tests_pass_beside_it_in_the_skill(tmp_path):
+    """In assets/co-pypi/ the diff's test finds the diff and the fetcher beside
+    itself; only the consumer's ruff check skips."""
+    where = tmp_path / "co-pypi"
+    where.mkdir()
+    for src in (FETCHER, DIFF, DIFF_TEST):
+        shutil.copy(src, where / src.name)
+    result = run_fetcher_tests(where, DIFF_TEST)
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
     assert "1 skipped" in out and "beside its test" in out, out
@@ -782,9 +857,11 @@ def test_a_workspace_members_private_package_is_declared(consumer):
             f'name = "rsa"\nversion = "4.9"\nsource = {{ registry = "{URL}" }}\nwheels = [{{ url = "https://us-west1-python.pkg.dev/r.whl", hash = "sha256:{"b" * 64}" }}]',
         ),
         ("scripts/co_pypi_token.py", "KEY_VAR = ", "KEY_VAR =  "),
-        ("pyproject.toml", '"scripts/co_pypi_token.py", ', ""),
+        ("pyproject.toml", '    "scripts/co_pypi_token.py",\n', ""),
         ("scripts/co_pypi_wheels.py", "TIMEOUT = 60", "TIMEOUT = 61"),
-        ("pyproject.toml", ', "scripts/co_pypi_wheels.py"]', "]"),
+        ("pyproject.toml", '    "scripts/co_pypi_wheels.py",\n', ""),
+        ("scripts/co_pypi_closure_diff.py", "LIMITS = ", "LIMITS =  "),
+        ("pyproject.toml", '    "scripts/co_pypi_closure_diff.py",\n', ""),
     ],
     ids=[
         "implicit",
@@ -799,6 +876,8 @@ def test_a_workspace_members_private_package_is_declared(consumer):
         "ruff-reaches-the-minter",
         "fetcher-edited",
         "ruff-reaches-the-fetcher",
+        "diff-edited",
+        "ruff-reaches-the-diff",
     ],
 )
 def test_each_invariant_fails_when_broken(consumer, file, old, new):
@@ -825,6 +904,6 @@ def test_nothing_in_the_set_is_one_repos():
 
 def test_the_wrapper_parses_and_its_python_compiles():
     assert subprocess.run(["bash", "-n", str(WRAPPER)]).returncode == 0
-    for path in (MINTER, FETCHER):
+    for path in (MINTER, FETCHER, DIFF):
         compile(path.read_text(), str(path), "exec")
     assert os.access(WRAPPER, os.X_OK)
