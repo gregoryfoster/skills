@@ -161,6 +161,24 @@ From the census: `by_job`, `by_workflow`, `by_event`. Then ask what each run
 *validated* — re-push frequency, duplicate coverage across workflows, jobs
 whose only output is a status check nothing reads.
 
+**A merged PR tested twice.** A workflow on both `push` and `pull_request`
+re-runs each merged PR's tree on its merge commit: 37% of archiver's spend
+(skills#537). That holds in either shape. The lever is a `merge-check` job
+that skips the push run's jobs when a passing pull_request run stated the
+same tree, written in the terms `coordinating-epics`' `verify-ci.sh` reads:
+[`init-project-fastapi`'s template](../init-project-fastapi/references/github-ci.md#the-merge-commit-skip)
+and its reader, [`ci_tested.sh`](../init-project-fastapi/assets/ci_tested.sh).
+Measure it by running that reader over the window's push commits (archiver's
+replay: 53 of 56 merges skipped in 30 days). Before prescribing it, check
+whatever gates on the push run:
+
+- **A deploy gate** that refuses a skipped job refuses the merge commit.
+  `deploying-releases`' core does that until skills#776, so a core repo
+  doesn't take the skip yet. A repo with its own gate applies the same reader
+  there, as archiver's `deploy.sh` does.
+- **`concurrency`** may cancel superseded runs on pull requests only: a
+  cancelled main commit has no verdict.
+
 ### Phase 4 — Findings
 
 Numbered, severity-tiered, and each carrying:
