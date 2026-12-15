@@ -177,7 +177,9 @@ whatever gates on the push run:
   doesn't take the skip yet. A repo with its own gate applies the same reader
   there, as archiver's `deploy.sh` does.
 - **`concurrency`** may cancel superseded runs on pull requests only: a
-  cancelled main commit has no verdict.
+  cancelled main commit has no verdict. Key a push's group on its commit, not
+  its ref: GitHub cancels a group's pending run even without
+  `cancel-in-progress`.
 
 ### Phase 4 — Findings
 

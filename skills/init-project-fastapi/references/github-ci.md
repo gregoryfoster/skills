@@ -24,9 +24,11 @@ permissions:
   contents: read
 
 # A newer push to a pull request cancels its older run. Never on main: every
-# commit there keeps a verdict, which deploy.sh and the coordinator read.
+# commit there keeps a verdict, which deploy.sh and the coordinator read. A
+# group's pending run is cancelled even without cancel-in-progress, so a
+# commit on main is a group of its own.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.head_ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -129,7 +131,7 @@ Every repo running CI on both `push` and `pull_request` tests each merged PR twi
 - `!cancelled()` lets `test` run when `merge-check` is skipped (every pull request) or failed (it fails open).
 - The step named exactly `tested tree <sha>` is the evidence a later push reads. `ci_tested.sh` accepts a pull_request run of the same workflow, from the repo and not a fork, with `head_sha` equal to the merge's second parent. The run must have concluded `success`, with every job `success` except `merge-check`, and a `tested tree` equal to the merge's own tree. A base that moved after the run began is another tree, so it runs in full.
 
-`concurrency` cancels a superseded run on a pull request only. On `main` a cancelled run leaves its commit with no verdict, and the deploy gate refuses it.
+`concurrency` cancels a superseded run on a pull request only. On `main` a cancelled run leaves its commit with no verdict, and the deploy gate refuses it. A push therefore groups on its own commit, not on the ref: GitHub cancels a group's *pending* run even without `cancel-in-progress`, so three quick pushes to one ref-keyed group lose the middle one's verdict. Archiver's `ci.yml:15–17` keys on the ref.
 
 Path filters are not part of this template. Add them only through [`auditing-ci-cost`](../../auditing-ci-cost/SKILL.md)'s zero-false-skip replay.
 
