@@ -148,7 +148,7 @@ Create these files, substituting parameters throughout:
 - **`.python-version`**, **`.gitignore`**, **`.pre-commit-config.yaml`**, **`CLAUDE.md`** (`@AGENTS.md`), **`README.md`** — literal contents in [`references/core-config-files.md`](references/core-config-files.md).
 - **`pyproject.toml`** — assemble from [`references/pyproject-toml.md`](references/pyproject-toml.md): the `[project]` table (with `DB_BACKED` and `SETTINGS_STYLE` conditional deps spliced in via prose instructions), pytest + coverage + uv_build blocks (always present), and both ruff profiles (`minimal` default vs `strict` opt-in). When `LAYOUT=workspace`, apply the deltas in [`references/workspace-layout.md`](references/workspace-layout.md) instead of the single-package `[project]` shape.
 
-When `PRIVATE_INDEX=co-pypi`: splice `<PRIVATE_DEPS>` into `dependencies`, then add the `co-pypi` dependency group, the explicit `[[tool.uv.index]]` and a `[tool.uv.sources]` line per private name, and append `scripts/co_pypi_token.py` to ruff's `extend-exclude`, per (a) in [`references/private-index.md`](references/private-index.md).
+When `PRIVATE_INDEX=co-pypi`: splice `<PRIVATE_DEPS>` into `dependencies`, then add the `co-pypi` dependency group, the explicit `[[tool.uv.index]]` and a `[tool.uv.sources]` line per private name, and append `scripts/co_pypi_token.py` and `scripts/co_pypi_wheels.py` to ruff's `extend-exclude`, per (a) in [`references/private-index.md`](references/private-index.md).
 
 ### Phase 3b — The co-pypi wrapper
 
