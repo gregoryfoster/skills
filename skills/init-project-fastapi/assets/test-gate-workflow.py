@@ -1,4 +1,4 @@
-"""Pin ci.yml's `gate` job to the repo's own pre-commit definition.
+"""Pin ci.yml's hooks step to the repo's own pre-commit definition.
 
 Written by init-project-fastapi under GITHUB_CI=pre-commit (skills#598, from
 CannObserv/power-map#761). CI runs `pre-commit run --all-files`, the definition
@@ -6,12 +6,18 @@ every commit runs, never a hand-copied job list: a list that drifts from
 .pre-commit-config.yaml checks something other than what a commit checked, and
 still shows green. Derived from the repo, so these fail when the two drift:
 
-- a local `system` hook whose tool no step in the gate job provisions;
-- a second gate command, a check run beside it, or a `SKIP=`;
+- a local `system` hook whose tool no step in the job running it provisions;
+- a second gate command, a check run before it, or a `SKIP=`;
 - a job that lets uv re-resolve a stale uv.lock;
-- a job with no timeout, or write permissions beyond co-pypi's `id-token`;
+- a job with no timeout, or write permissions beyond co-pypi's `id-token`
+  (merge-check may also read `actions`);
 - job names that differ from scripts/deploy_hooks.sh's CI_JOBS, which makes
-  deploy.sh refuse every deploy with "<name> (not in the run)".
+  deploy.sh refuse every deploy with "<name> (not in the run)", or a
+  merge-check, whose skipped merge commits the deploy core refuses
+  (skills#776).
+
+The hooks run first in their job; the drift tripwire and pytest follow them
+(skills#537 step 11).
 
 `yaml` is pre-commit's own dependency, so the dev group already carries it.
 """
@@ -40,9 +46,12 @@ PROVIDERS = {
 # pre-commit 4.4 renamed `system` to `unsupported`; both mean "on the PATH".
 SYSTEM = {"system", "unsupported"}
 # What may run before the gate: installs, never a check. The WIF assert is
-# PRIVATE_INDEX=co-pypi's step.
+# PRIVATE_INDEX=co-pypi's step; the tree steps state what the run tests, for
+# merge-check's rule (scripts/ci_tested.sh).
 PROVISIONING = re.compile(r"^(uv sync( --[\w-]+( [\w.-]+)?)*|npm ci)$")
-PROVISIONING_NAMES = {"Assert WIF is configured"}
+PROVISIONING_NAMES = {"Assert WIF is configured", "read the tested tree"}
+TREE_STEP = "tested tree "
+MERGE_CHECK = "merge-check"
 
 
 def _workflow() -> dict:
@@ -76,14 +85,15 @@ def test_ci_runs_the_local_definition_after_provisioning_only() -> None:
         if "pre-commit" in _run(step)
     ]
     assert gate_runs == [GATE], f"expected exactly one `{GATE}`, found {gate_runs}"
-    *before, last = _gate()["steps"]
-    assert _run(last) == GATE, "the gate command is the job's last step"
+    steps = _gate()["steps"]
+    before = steps[: [_run(step) for step in steps].index(GATE)]
     checks = [
         _run(step)
         for step in before
         if "run" in step
         and not PROVISIONING.match(_run(step))
         and step.get("name") not in PROVISIONING_NAMES
+        and not str(step.get("name", "")).startswith(TREE_STEP)
     ]
     assert not checks, f"not provisioning, so a second gate: {checks}"
 
@@ -129,6 +139,8 @@ def test_jobs_are_bounded_and_read_only() -> None:
     for job_id, job in _jobs().items():
         assert job.get("timeout-minutes"), f"{job_id}: no timeout-minutes"
         granted = set((job.get("permissions") or {}).items())
+        if job.get("name", job_id) == MERGE_CHECK:
+            granted -= {("actions", "read")}  # it reads the PR run's jobs
         assert granted <= allowed, f"{job_id}: grants {sorted(granted - allowed)}"
 
 
@@ -151,4 +163,8 @@ def test_job_names_are_the_deploy_gates_ci_jobs() -> None:
         pytest.skip("CI=none in deploy_hooks.sh: deploys don't ask CI")
     assert workflow == WORKFLOW.name, f"CI_WORKFLOW is {workflow}, not {WORKFLOW.name}"
     names = {job.get("name", job_id) for job_id, job in _jobs().items()}
+    assert MERGE_CHECK not in names, (
+        "deploy.sh refuses a merge commit whose jobs merge-check skipped: drop"
+        " merge-check until the deploy core reads the tested tree (skills#776)"
+    )
     assert set(ci_jobs) == names, f"CI_JOBS {sorted(ci_jobs)}, jobs {sorted(names)}"

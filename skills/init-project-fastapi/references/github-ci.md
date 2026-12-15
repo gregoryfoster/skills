@@ -1,12 +1,16 @@
 # GitHub Actions CI (`GITHUB_CI=yes` or `pre-commit`)
 
-Workflow template for the `init-project-fastapi` skill's CI branch point. The shape is the convergent form archiver and observo independently arrived at: one lint job, one test job with a Postgres service, and the alembic drift tripwire.
+Workflow template for the `init-project-fastapi` skill's CI branch point. One `test` job runs lint, the alembic drift tripwire and pytest beside a Postgres service. Before it, a `merge-check` job skips a merge commit whose tree a pull request's run already tested (skills#537 step 11, from CannObserv/archiver#460).
 
 Default is `GITHUB_CI=no` — the org's single-VM model gates locally (pre-commit + `pre-ship.sh`) and treats main-on-the-VM as the deployed truth. Choose `yes` when the repo will take PRs from more than one working copy, or when you want the `alembic check` tripwire to run somewhere a developer can't skip.
 
 ## `.github/workflows/ci.yml`
 
-Splice per the branch points: drop the `services:`/migration/`alembic check` pieces when `DB_BACKED=no`; the pytest env vars come from the service container.
+Splice per the branch points:
+- `DB_BACKED=no`: drop the `services:`, migration and `alembic check` pieces. The pytest env vars come from the service container.
+- `DEPLOY_TARGET=releases` (the default): drop the `merge-check` job, and `test`'s `needs:` and `if:`. The deploy core refuses a skipped job until its CI gate reads the same evidence (skills#776), so a core repo's merge commit runs in full. The tree steps stay: they cost nothing, and a later skip reads them.
+- `DEPLOY_TARGET=none`: copy [`assets/ci_tested.sh`](../assets/ci_tested.sh) to `scripts/ci_tested.sh`, executable.
+- `GITHUB_CI=pre-commit`: see below.
 
 ```yaml
 name: CI
@@ -16,23 +20,59 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run. Never on main: every
+# commit there keeps a verdict, which deploy.sh and the coordinator read.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   # Every uv call asserts uv.lock matches pyproject.toml: a stale lock fails
   # here, never re-resolved by a later `uv run`.
   UV_LOCKED: "1"
 
 jobs:
-  lint:
+  # A merged PR's merge commit is not tested twice. On a push, when a passing
+  # pull_request run already tested this commit's tree, `test` skips; a direct
+  # push, a base that moved, a red PR run or GitHub not answering runs it in
+  # full. On a pull request this job is skipped and `test` runs.
+  merge-check:
+    name: merge-check
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tested: ${{ steps.rule.outputs.tested }}
     steps:
+      # The commit and both its parents: all the rule reads from git.
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - run: uv sync
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
+        with:
+          fetch-depth: 2
+      # Fails open: only a clean "tested" skips anything.
+      - name: apply the tested-tree rule
+        id: rule
+        env:
+          CI_TESTED_TOKEN: ${{ github.token }}
+        run: |
+          if evidence="$(bash "$GITHUB_WORKSPACE/scripts/ci_tested.sh" "$GITHUB_SHA")"; then
+            echo "tested=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=merge-check::tested by $(jq -r .html_url <<<"$evidence"); test skips"
+          else
+            echo "tested=false" >> "$GITHUB_OUTPUT"
+          fi
 
   test:
+    name: test
+    needs: merge-check
+    if: ${{ !cancelled() && needs.merge-check.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16
@@ -48,8 +88,23 @@ jobs:
       TEST_DATABASE_URL: postgresql+asyncpg://ci:ci@localhost:5432/<PROJECT_UNDERSCORE>_test
     steps:
       - uses: actions/checkout@v4
+      # What this run tests, where ci_tested.sh reads it: the next step's
+      # name. On a pull request it is GitHub's merge of the head into the base.
+      - name: read the tested tree
+        id: tree
+        run: echo "sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+      - name: tested tree ${{ steps.tree.outputs.sha }}
+        env:
+          TREE: ${{ steps.tree.outputs.sha }}
+        run: echo "$TREE"
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          # Keep the downloaded wheels: pruning re-downloads them every run.
+          prune-cache: false
       - run: uv sync
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
       # Migration replay + autogenerate-drift tripwire (observo #202): upgrade
       # must apply cleanly from empty, and `alembic check` fails if models
       # changed without a generated migration.
@@ -65,39 +120,42 @@ jobs:
       - run: uv run pytest
 ```
 
-## `GITHUB_CI=pre-commit`: a `gate` job runs the hooks
+Phase 7b passes `CI_JOBS=(test)`: the jobs `deploy.sh` requires on a push to `main`.
 
-The workflow above with `lint` replaced by `gate`, which runs the commit-time definition itself, `pre-commit run --all-files`, so CI checks what a commit checked and a hook added later reaches CI with no edit here (skills#598, from CannObserv/power-map#761). `test` stays: the scaffold's hooks are the two remote ruff hooks and don't run pytest, and the DB tier needs the Postgres service. The hooks don't change, so pytest stays out of commit time. Add the top-level `permissions:`, give `test` a `timeout-minutes: 20`, and replace `lint` with:
+## The merge-commit skip
+
+Every repo running CI on both `push` and `pull_request` tests each merged PR twice: once as GitHub's synthetic merge, then again as the merge commit, whose tree is usually the same. That second run was 37% of archiver's spend (skills#537's census). `merge-check` skips it on evidence. It's written in the terms `coordinating-epics`' `verify-ci.sh` recognises (skills#724), so a coordinator reads the skipped run as green, not as a gap:
+- `test` reads the gate's output **negated**, `needs.merge-check.outputs.tested != 'true'`, with `merge-check` in its `needs`. A skip spelled positively (`untested == 'true'`), or put in a step, reads as an ordinary pass.
+- `!cancelled()` lets `test` run when `merge-check` is skipped (every pull request) or failed (it fails open).
+- The step named exactly `tested tree <sha>` is the evidence a later push reads. `ci_tested.sh` accepts a pull_request run of the same workflow, from the repo and not a fork, with `head_sha` equal to the merge's second parent. The run must have concluded `success`, with every job `success` except `merge-check`, and a `tested tree` equal to the merge's own tree. A base that moved after the run began is another tree, so it runs in full.
+
+`concurrency` cancels a superseded run on a pull request only. On `main` a cancelled run leaves its commit with no verdict, and the deploy gate refuses it.
+
+Path filters are not part of this template. Add them only through [`auditing-ci-cost`](../../auditing-ci-cost/SKILL.md)'s zero-false-skip replay.
+
+## `GITHUB_CI=pre-commit`: the hooks run in `test`
+
+The workflow above with `test`'s two ruff steps replaced by the commit-time definition itself, `pre-commit run --all-files`, so CI checks what a commit checked and a hook added later reaches CI with no edit here (skills#598, from CannObserv/power-map#761). The hooks run first, then the drift tripwire and pytest, in the same job: the scaffold's hooks are the two remote ruff hooks and don't run pytest, so pytest stays out of commit time. One job, not a `gate` beside `test`: a second job pays its own checkout, uv sync and per-job rounding for seconds of work. Measured over 30 runs, the split billed 108 minutes against 82 merged in replicator, and 74 against 54 in notifier, for +4–5 s of wall clock (skills#537, comment 7739188172). Replace the two ruff steps with:
 
 ```yaml
-permissions:
-  contents: read
-
-jobs:
-  gate:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - run: uv sync
       - run: uv run pre-commit run --all-files --show-diff-on-failure
 ```
 
-Phase 7b passes `CI_JOBS=(gate test)` in the same render. Under `PRIVATE_INDEX=co-pypi`, (d) applies to `gate` and `test`.
+`CI_JOBS` stays `(test)`. Under `PRIVATE_INDEX=co-pypi`, (d) applies to `test`.
 
 **The guard.** Copy [`assets/test-gate-workflow.py`](../assets/test-gate-workflow.py) to `tests/ci/test_gate_workflow.py`, with an empty `tests/ci/__init__.py`. It reads `ci.yml`, `.pre-commit-config.yaml` and `scripts/deploy_hooks.sh`, and fails when:
-- a local `system` hook's first entry word has no setup step in `gate` (`uv` → `astral-sh/setup-uv`, `npm`/`npx` → `actions/setup-node`). A remote hook is pre-commit's to install, so it's not checked;
-- there's a second pre-commit command, a non-install step before it, or a `SKIP=`;
+- a local `system` hook's first entry word has no setup step in the job running the hooks (`uv` → `astral-sh/setup-uv`, `npm`/`npx` → `actions/setup-node`). A remote hook is pre-commit's to install, so it's not checked;
+- there's a second pre-commit command, a step before it that neither installs nor states the tested tree, or a `SKIP=`;
 - a job runs uv with neither `UV_LOCKED: "1"` nor `uv sync --locked`;
-- a job has no `timeout-minutes`, or permissions beyond `contents: read` and co-pypi's `id-token: write`;
-- the job names (`name:`, else the id) differ from `CI_JOBS`. A missing name makes `deploy.sh` refuse every deploy with `<name> (not in the run)`. It's skipped without the hooks file or under `CI=none`.
+- a job has no `timeout-minutes`, or permissions beyond `contents: read`, co-pypi's `id-token: write` and `merge-check`'s `actions: read`;
+- the job names (`name:`, else the id) differ from `CI_JOBS`. A missing name makes `deploy.sh` refuse every deploy with `<name> (not in the run)`, and a `merge-check` makes it refuse every skipped merge commit (skills#776). It's skipped without the hooks file or under `CI=none`.
 
-A hook that needs another tool gets its setup step in `gate` and an entry in the test's `PROVIDERS`.
+A hook that needs another tool gets its setup step in that job and an entry in the test's `PROVIDERS`.
 
 ## Notes
 
 - **`UV_LOCKED: "1"`, not `--frozen`** — every uv call asserts the committed `uv.lock` matches `pyproject.toml`, so a stale lock fails CI as the release build's `uv sync --locked` would. `uv sync --frozen` installs a stale lock without complaint, and the next `uv run` silently re-locks and tests the re-resolved environment (measured, uv 0.11.8). The check needs no network once the lock is current, so the token-less `uv run`s under co-pypi pass. uv refuses `UV_LOCKED` with `--frozen`.
 - **Coverage gate skew.** `pyproject.toml`'s `fail_under` measures all of `src/`; if CI installs a different extras set than dev machines, the percentages diverge (observo #214 lowered its gate to reconcile a 78.6% CI vs 80.2% local split). Keep the CI install set identical to the local one, or pin the gate to the CI number.
+- **The wheelhouse cache.** An uncached sync was 40–77% of job time in four cohort repos (skills#537's census). `enable-cache` keys uv's cache on `uv.lock`, and `prune-cache: false` keeps the downloaded wheels in it. Under `PRIVATE_INDEX=co-pypi`, (d) sets `prune-cache: true` instead, because the cache would hold the private wheels where a fork's PR can restore it.
 - **No deploy from CI.** The VM deploys with `scripts/deploy.sh`, which waits for this workflow to pass on the commit (`CI_JOBS`); CI is a gate, not a pipeline. Don't add deploy steps here without revisiting that model.
 - **Submodules.** The checkout above skips `skills-vendor/` submodules deliberately — nothing in lint/test needs them, and cloning them costs time. Add `with: {submodules: recursive}` only if a test reads vendored skill content.

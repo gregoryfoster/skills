@@ -1,0 +1,236 @@
+"""init-project-fastapi's CI template, rendered, held to the readers it feeds
+(#537 step 11).
+
+`references/github-ci.md` carries the workflow and its splices. Each branch
+point's render is checked against:
+
+- `coordinating-epics`' `verify-ci.sh` (#724), which reads a skipped push run
+  as green only when the skip is a gate output read negated, with the gate in
+  `needs` (`_verify_ci.gates`), and the evidence a step named `tested tree
+  <sha>`. Held here, so the template and the coordinator can't drift;
+- the deploy core, which refuses a skipped job (#776): a `DEPLOY_TARGET`
+  `releases` render has no `merge-check`, and its job names are `CI_JOBS`;
+- the guard asset `test-gate-workflow.py`, run on the `pre-commit` render in a
+  scratch repo, as a scaffolded repo runs it.
+
+No API calls.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from tests.utils.nested_pytest import nested_pytest_env
+
+yaml = pytest.importorskip("yaml")
+
+REPO = Path(__file__).resolve().parents[2]
+SKILL = REPO / "skills" / "init-project-fastapi"
+DOC = SKILL / "references" / "github-ci.md"
+GUARD = SKILL / "assets" / "test-gate-workflow.py"
+READER = SKILL / "assets" / "ci_tested.sh"
+VERIFY_CI = REPO / "skills" / "coordinating-epics" / "scripts" / "_verify_ci.py"
+
+_spec = importlib.util.spec_from_file_location("_verify_ci_for_template", VERIFY_CI)
+vc = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(vc)
+
+GATE = "merge-check"
+HOOKS_STEP = "uv run pre-commit run --all-files --show-diff-on-failure"
+DEPLOYS = ["none", "releases"]
+MODES = ["yes", "pre-commit"]
+
+
+def _blocks() -> list[str]:
+    return re.findall(r"```yaml\n(.*?)```", DOC.read_text(encoding="utf-8"), re.S)
+
+
+def render(deploy: str, mode: str) -> dict:
+    """The splices github-ci.md names, applied as written."""
+    workflow, *rest = _blocks()
+    doc = yaml.safe_load(workflow.replace("<PROJECT_UNDERSCORE>", "demo"))
+    test = doc["jobs"]["test"]
+    if mode == "pre-commit":
+        (hooks,) = [b for b in rest if "pre-commit run" in b]
+        (step,) = yaml.safe_load(hooks)
+        ruff = [i for i, s in enumerate(test["steps"]) if "ruff" in str(s.get("run"))]
+        assert len(ruff) == 2 and ruff[1] == ruff[0] + 1, "the two ruff steps"
+        test["steps"][ruff[0] : ruff[1] + 1] = [step]
+    if deploy == "releases":
+        del doc["jobs"][GATE]
+        del test["needs"], test["if"]
+    return doc
+
+
+def _runs(job: dict) -> list[str]:
+    return [" ".join(str(s.get("run", "")).split()) for s in job.get("steps", [])]
+
+
+ALL = [(d, m) for d in DEPLOYS for m in MODES]
+
+
+@pytest.mark.parametrize("deploy,mode", ALL)
+def test_triggers_concurrency_timeouts_and_cache(deploy, mode):
+    doc = render(deploy, mode)
+    on = doc.get("on", doc.get(True))  # PyYAML reads a bare `on:` as True
+    assert on["push"] == {"branches": ["main"]} and "pull_request" in on
+    conc = doc["concurrency"]
+    assert "github.head_ref || github.ref" in conc["group"]
+    # Cancel on a pull request only: a cancelled main commit has no verdict,
+    # and deploy.sh refuses it.
+    assert conc["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    assert doc["permissions"] == {"contents": "read"}
+    for job_id, job in doc["jobs"].items():
+        assert job.get("timeout-minutes"), f"{job_id}: no timeout-minutes"
+        for step in job.get("steps", []):
+            if str(step.get("uses", "")).startswith("astral-sh/setup-uv"):
+                assert step["with"]["enable-cache"] is True
+                assert step["with"]["prune-cache"] is False
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_the_skip_is_the_form_verify_ci_reads(mode):
+    """#724: the gate's output read negated, the gate in needs."""
+    doc = render("none", mode)
+    gated, readers, inner = vc.gates(doc)
+    assert gated == {"test": {GATE}} and readers == {"test"} and not inner
+    gate = doc["jobs"][GATE]
+    assert gate["if"] == "github.event_name == 'push'"
+    assert "!cancelled()" in doc["jobs"]["test"]["if"]  # runs when the gate skips
+    assert gate["outputs"]["tested"] == "${{ steps.rule.outputs.tested }}"
+    assert gate["permissions"] == {"contents": "read", "actions": "read"}
+    assert gate["steps"][0]["with"]["fetch-depth"] == 2
+    (rule,) = [s for s in gate["steps"] if s.get("id") == "rule"]
+    assert 'bash "$GITHUB_WORKSPACE/scripts/ci_tested.sh" "$GITHUB_SHA"' in rule["run"]
+    assert 'tested=true" >> "$GITHUB_OUTPUT"' in rule["run"]
+
+
+@pytest.mark.parametrize("deploy,mode", ALL)
+def test_the_run_states_its_tree_where_both_readers_look(deploy, mode):
+    test = render(deploy, mode)["jobs"]["test"]
+    (read,) = [s for s in test["steps"] if s.get("id") == "tree"]
+    assert "git rev-parse 'HEAD^{tree}'" in read["run"]
+    named = [s for s in test["steps"] if str(s.get("name", "")).startswith("tested")]
+    assert [s["name"] for s in named] == [
+        vc.TREE_STEP + "${{ steps.tree.outputs.sha }}"
+    ]
+    assert 'TREE_STEP="tested tree"' in READER.read_text(encoding="utf-8")
+    assert vc.TREE_STEP == "tested tree "
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_core_repo_renders_no_skip(mode):
+    """#776: the deploy core refuses a skipped job, so `releases` runs every
+    merge commit in full, and its jobs are CI_JOBS."""
+    doc = render("releases", mode)
+    assert vc.gates(doc) == ({}, set(), {})
+    names = {job.get("name", k) for k, job in doc["jobs"].items()}
+    assert names == {"test"}
+    assert "`CI_JOBS=(test)`" in (SKILL / "SKILL.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("deploy", DEPLOYS)
+def test_one_job_runs_lint_the_tripwire_and_pytest(deploy):
+    doc = render(deploy, "yes")
+    assert set(doc["jobs"]) - {GATE} == {"test"}
+    runs = _runs(doc["jobs"]["test"])
+    order = [
+        "uv run ruff check .",
+        "uv run alembic upgrade head",
+        "uv run alembic check",
+        "uv run pytest",
+    ]
+    assert [r for r in runs if r in order] == order
+    hooks = _runs(render(deploy, "pre-commit")["jobs"]["test"])
+    assert not any("ruff" in r for r in hooks)
+    assert hooks.index(HOOKS_STEP) < hooks.index("uv run pytest")
+
+
+PRE_COMMIT_CONFIG = """\
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      - id: ruff
+      - id: ruff-format
+  - repo: local
+    hooks:
+      - id: lock
+        name: lock
+        entry: uv lock --check
+        language: system
+        pass_filenames: false
+"""
+
+
+def _guard(
+    tmp_path: Path, doc: dict, ci_jobs: str | None
+) -> subprocess.CompletedProcess:
+    root = tmp_path / "repo"
+    (root / ".github" / "workflows").mkdir(parents=True)
+    (root / ".github" / "workflows" / "ci.yml").write_text(yaml.safe_dump(doc))
+    (root / ".pre-commit-config.yaml").write_text(PRE_COMMIT_CONFIG)
+    (root / "tests" / "ci").mkdir(parents=True)
+    (root / "tests" / "ci" / "__init__.py").write_text("")
+    (root / "tests" / "__init__.py").write_text("")
+    (root / "tests" / "ci" / "test_gate_workflow.py").write_text(
+        GUARD.read_text(encoding="utf-8")
+    )
+    if ci_jobs is not None:
+        (root / "scripts").mkdir()
+        (root / "scripts" / "deploy_hooks.sh").write_text(
+            f"PROJECT=demo\nGITHUB_REPO=acme/demo\nCI_JOBS=({ci_jobs})\n"
+        )
+    env = nested_pytest_env(
+        tmp_path,
+        {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GATE_"))},
+    )
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "no:randomly",
+            "--rootdir",
+            str(root),
+            "tests/ci",
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+
+@pytest.mark.parametrize("deploy,ci_jobs", [("none", None), ("releases", "test")])
+def test_the_guard_passes_the_pre_commit_render(tmp_path, deploy, ci_jobs):
+    """The guard ships with the template: a scaffold's first CI run must pass
+    it, which nothing checked before #537 step 11."""
+    r = _guard(tmp_path, render(deploy, "pre-commit"), ci_jobs)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_guard_refuses_a_merge_check_the_deploy_core_would_refuse(tmp_path):
+    r = _guard(tmp_path, render("none", "pre-commit"), "test")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "skills#776" in r.stdout
+
+
+def test_the_guard_refuses_a_check_before_the_hooks(tmp_path):
+    doc = render("releases", "pre-commit")
+    steps = doc["jobs"]["test"]["steps"]
+    steps.insert(_runs(doc["jobs"]["test"]).index(HOOKS_STEP), {"run": "uv run mypy ."})
+    r = _guard(tmp_path, doc, "test")
+    assert r.returncode == 1 and "a second gate" in r.stdout
