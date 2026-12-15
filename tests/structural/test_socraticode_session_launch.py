@@ -519,6 +519,53 @@ class TestPreflightNeverPassesAnUnobservedPin:
         assert "two servers writing one store" in lines[0], lines
         assert "claude mcp remove socraticode" in lines[1], lines
 
+    def test_two_servers_under_a_floating_definition_are_named(self) -> None:
+        """CR 4516: a standalone `npx -y socraticode@latest` beside a floating
+        plugin, the likeliest duplicate, printed nothing at all."""
+        lines = _launch_pins(
+            SC_PLUGIN_FLOATS="socraticode@latest",
+            SC_SPEC_VAR="SOCRATICODE_SPEC",
+            SC_SEEN_SPEC="socraticode@latest",
+            SC_SEEN_PIDS="11 12",
+            SC_SEEN_WHY="",
+        )
+        assert lines, "a floating session with two servers printed nothing"
+        assert "'socraticode@latest' more than once (pids 11 12)" in lines[0], lines
+        assert "claude mcp remove socraticode" in lines[1], lines
+
+    @pytest.mark.parametrize(
+        ("state", "also"),
+        [
+            ({"SC_PIN_VER": "1.13.2", "SC_SEEN_SPEC": PINNED}, "disagree"),
+            ({"SC_SEEN_SPEC": "socraticode@latest"}, "reached this shell"),
+        ],
+        ids=["pin-disagreement", "missed-pin"],
+    )
+    def test_a_duplicate_is_named_beside_what_the_pins_say(
+        self, state: dict, also: str
+    ) -> None:
+        """CR 4517: re-pinning, or setting the variable, leaves both running."""
+        lines = _launch_pins(
+            **{**PINNED_STATE, **state},
+            SC_SEEN_PIDS="11 12",
+            session={"CLAUDECODE": "1", "SOCRATICODE_SPEC": PINNED},
+        )
+        assert "more than once (pids 11 12)" in lines[0], lines
+        assert any(also in ln for ln in lines[2:]), lines
+        assert "✓" not in "\n".join(lines), lines
+
+    def test_npx_twice_beside_a_path_launch_is_said_once(self) -> None:
+        """#744's line names every pid with the same remedy: no second line."""
+        lines = _launch_pins(
+            SC_SEEN_SPEC="socraticode@latest",
+            SC_SEEN_PIDS="11 12",
+            SC_SEEN_PATH="13",
+            SC_SEEN_WHY="",
+            **PATH_DEF,
+        )
+        assert "beside the definition's path launch" in lines[0], lines
+        assert not any("more than once" in ln for ln in lines), lines
+
     def test_an_unobserved_disagreement_says_so(self) -> None:
         lines = _launch_pins(**PINNED_STATE, SC_PIN_VER="1.13.2")
         assert "disagree" in lines[0], lines
