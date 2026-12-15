@@ -1,6 +1,6 @@
 # scripts/co_pypi_wheels.py — the co-pypi wheel fetcher (deploying-releases).
-# deploying-releases-co-pypi: version 2
-# deploying-releases-co-pypi-sha256: b2aa98e625580b715775580c73b41efc1417eb33bdee7fc32fbee37381608320
+# deploying-releases-co-pypi: version 3
+# deploying-releases-co-pypi-sha256: b075bac4937411ff65e59a9fd1c41efe2aae8738861f80d1d9a06f127f4a7a2f
 """Download each package's ``py3-none-any`` wheel at each version from co-pypi.
 
     bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py \\

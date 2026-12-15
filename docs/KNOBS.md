@@ -87,6 +87,7 @@ still needs to know what put it there and whether it is safe to delete.
 | `context-token-counts` | calibration rows: an anchored path and its last exact count | `curating-context` under `--exact` | estimates fall back to the repo-wide ratio |
 | `context-token-ratio` | a single number, bytes per token | `curating-context` under `--exact` | estimates fall back to the built-in ratio |
 | `experiments/` | a directory of `NN-<slug>.yml` pre-registrations | `curating-context`'s experiment log | unregisters the experiment; scoring refuses to guess |
+| `closure_roots` | one path per line from the repo root; blank lines and whole-line `#`-comments ignored, and surrounding whitespace trimmed | `deploying-releases`' installed `scripts/co_pypi_closure_diff.py`, at each pin move ([#454](https://github.com/gregoryfoster/skills/issues/454)); read from the repo the script sits in | replaces the default; no env var, and `--root` flags outrank the file. A root it names that is absent is exit 2 | `src` and `scripts`, each skipped with a note when absent; neither present is exit 2 |
 
 ## Adding a knob
 

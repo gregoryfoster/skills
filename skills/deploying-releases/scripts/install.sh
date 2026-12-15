@@ -4,9 +4,10 @@
 #
 # The core: this skill's assets/deploy.sh to <repo>/scripts/deploy.sh, and the
 # hooks template to <repo>/scripts/deploy_hooks.sh when the repo has none.
-# --co-pypi: assets/co-pypi/co-pypi.sh, co_pypi_token.py (#632) and the wheel
-# fetcher co_pypi_wheels.py (#652) to <repo>/scripts/, and their tests to
-# <repo>/tests/test_co_pypi.py and test_co_pypi_wheels.py, each when absent.
+# --co-pypi: assets/co-pypi/co-pypi.sh, co_pypi_token.py (#632), the wheel
+# fetcher co_pypi_wheels.py (#652) and the closure diff co_pypi_closure_diff.py
+# (#454) to <repo>/scripts/, and their tests to <repo>/tests/test_co_pypi.py,
+# test_co_pypi_wheels.py and test_co_pypi_closure_diff.py, each when absent.
 # --drift: assets/drift/deploy_drift.py to <repo>/scripts/deploy_drift.py (#641),
 # and its test to <repo>/tests/deploy/test_deploy_drift.py when the repo has none.
 # The drift check runs from the release, so <repo> is the release's root: a repo
@@ -30,10 +31,10 @@ Usage: bash <skill>/scripts/install.sh [--co-pypi | --drift | --harness] [--chec
 
 Installs the deploying-releases core as <repo>/scripts/deploy.sh, and the hooks
 template as <repo>/scripts/deploy_hooks.sh when there is none. With --co-pypi,
-installs the co-pypi wrapper instead: scripts/co-pypi.sh,
-scripts/co_pypi_token.py and the wheel fetcher scripts/co_pypi_wheels.py, and
-tests/test_co_pypi.py and tests/test_co_pypi_wheels.py, each when absent. With
---drift, installs the drift check: scripts/deploy_drift.py, and
+installs the co-pypi set instead: scripts/co-pypi.sh,
+scripts/co_pypi_token.py, the wheel fetcher scripts/co_pypi_wheels.py and the
+closure diff scripts/co_pypi_closure_diff.py, and their three tests under
+tests/, each when absent. With --drift, installs the drift check: scripts/deploy_drift.py, and
 tests/deploy/test_deploy_drift.py when there is none. With --harness, installs
 the hook harness: tests/deploy/deploy_harness.py, and
 tests/deploy/test_deploy_hooks.py when there is none. One mode per run.
@@ -104,12 +105,17 @@ ASSETS="$HERE/../assets"
 if ((CO_PYPI)); then
   NAME="co-pypi set"
   MARK='deploying-releases-co-pypi'
-  SRCS=("$ASSETS/co-pypi/co-pypi.sh" "$ASSETS/co-pypi/co_pypi_token.py" "$ASSETS/co-pypi/co_pypi_wheels.py")
-  DESTS=(scripts/co-pypi.sh scripts/co_pypi_token.py scripts/co_pypi_wheels.py)
-  MODES=(755 644 644)
-  ONCE_SRCS=("$ASSETS/co-pypi/test_co_pypi.py" "$ASSETS/co-pypi/test_co_pypi_wheels.py")
-  ONCE_DESTS=(tests/test_co_pypi.py tests/test_co_pypi_wheels.py)
-  ONCE_NOTES=("the co-pypi index's invariants" "the wheel fetcher's contract")
+  SRCS=("$ASSETS/co-pypi/co-pypi.sh" "$ASSETS/co-pypi/co_pypi_token.py"
+    "$ASSETS/co-pypi/co_pypi_wheels.py" "$ASSETS/co-pypi/co_pypi_closure_diff.py")
+  DESTS=(scripts/co-pypi.sh scripts/co_pypi_token.py scripts/co_pypi_wheels.py
+    scripts/co_pypi_closure_diff.py)
+  MODES=(755 644 644 644)
+  ONCE_SRCS=("$ASSETS/co-pypi/test_co_pypi.py" "$ASSETS/co-pypi/test_co_pypi_wheels.py"
+    "$ASSETS/co-pypi/test_co_pypi_closure_diff.py")
+  ONCE_DESTS=(tests/test_co_pypi.py tests/test_co_pypi_wheels.py
+    tests/test_co_pypi_closure_diff.py)
+  ONCE_NOTES=("the co-pypi index's invariants" "the wheel fetcher's contract"
+    "the closure diff's walk; name the roots in .skills/closure_roots unless src and scripts")
   EDIT_ADVICE="raise the change upstream, restore the file, then install"
 elif ((DRIFT)); then
   NAME="drift check"
@@ -261,6 +267,10 @@ warn_setup() {
   if ruff_reaches scripts/co_pypi_wheels.py; then
     echo "install.sh: a ruff --fix or format pass would edit the installed wheel fetcher:" \
       "add \"scripts/co_pypi_wheels.py\" to [tool.ruff] extend-exclude" >&2
+  fi
+  if ruff_reaches scripts/co_pypi_closure_diff.py; then
+    echo "install.sh: a ruff --fix or format pass would edit the installed closure diff:" \
+      "add \"scripts/co_pypi_closure_diff.py\" to [tool.ruff] extend-exclude" >&2
   fi
 }
 

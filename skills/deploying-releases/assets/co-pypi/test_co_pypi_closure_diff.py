@@ -57,6 +57,8 @@ FETCH = "bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_whee
 def _load(path: Path, name: str):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
+    # Registered first: a dataclass resolves its string annotations through it.
+    sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -159,13 +161,21 @@ def _aio(version: str) -> dict:
     }
 
 
+def _specs() -> list[tuple]:
+    """``(dist, version, files, requires)`` for the two-version wheel directory."""
+    core = ["pydantic>=2"]
+    return [
+        ("co-core", "1.0.0", _core("1.0.0", v2=False), core),
+        ("co-core", "1.1.0", _core("1.1.0", v2=True), [*core, "httpx<1"]),
+        ("co-core-aio", "1.0.0", _aio("1.0.0"), ["co-core<1.1,>=1.0"]),
+        ("co-core-aio", "1.1.0", _aio("1.1.0"), ["co-core<1.2,>=1.1"]),
+    ]
+
+
 def _two_versions(wheels: Path) -> None:
     wheels.mkdir(exist_ok=True)
-    _wheel(wheels, "co-core", "1.0.0", _core("1.0.0", v2=False), ["pydantic>=2"])
-    new = _core("1.1.0", v2=True)
-    _wheel(wheels, "co-core", "1.1.0", new, ["pydantic>=2", "httpx<1"])
-    _wheel(wheels, "co-core-aio", "1.0.0", _aio("1.0.0"), ["co-core<1.1,>=1.0"])
-    _wheel(wheels, "co-core-aio", "1.1.0", _aio("1.1.0"), ["co-core<1.2,>=1.1"])
+    for dist, version, files, requires in _specs():
+        _wheel(wheels, dist, version, files, requires)
 
 
 @pytest.fixture
@@ -612,7 +622,7 @@ def test_main_exits_two_on_a_corrupt_wheel(cd, repo, capsys):
 
 
 def test_main_exits_two_on_a_missing_root(cd, repo, capsys):
-    argv = ["1.0.0", "1.1.0", "--root", str(repo / "nope")]
+    argv = ["1.0.0", "1.1.0", "--root", str(repo / "nope"), "--package", "co-core"]
     assert cd.main([*argv, "--wheels", str(repo / "wheels")], repo=repo) == 2
     assert "nope" in capsys.readouterr().err
 
@@ -644,18 +654,12 @@ def test_the_diff_reads_what_the_fetcher_writes(cd, repo):
     fetcher = _load(_script(FETCHER), "co_pypi_wheels_beside_the_diff")
     index = "https://pkg.example/acme/co-pypi/simple/"
     pages, blobs = {}, {}
-    for dist, files, requires in (
-        ("co-core", _core, ["pydantic>=2"]),
-        ("co-core-aio", lambda v, **_: _aio(v), []),
-    ):
-        links = []
-        for version, v2 in (("1.0.0", False), ("1.1.0", True)):
-            stem = re.sub(r"[-_.]+", "_", dist).lower()
-            name = f"{stem}-{version}-py3-none-any.whl"
-            blobs[name] = _wheel_bytes(dist, version, files(version, v2=v2), requires)
-            digest = hashlib.sha256(blobs[name]).hexdigest()
-            links.append(f'<a href="{index}{dist}/{name}#sha256={digest}">{name}</a>')
-        pages[f"{index}{dist}/"] = "".join(links).encode()
+    for dist, version, files, requires in _specs():
+        name = cd.wheel_name(dist, version)
+        blobs[name] = _wheel_bytes(dist, version, files, requires)
+        digest = hashlib.sha256(blobs[name]).hexdigest()
+        link = f'<a href="{index}{dist}/{name}#sha256={digest}">{name}</a>'
+        pages[f"{index}{dist}/"] = pages.get(f"{index}{dist}/", b"") + link.encode()
 
     def opener(request):
         url = request.full_url

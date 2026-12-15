@@ -16,7 +16,7 @@ What `init-project-fastapi` delegates when `DEPLOY_TARGET=releases`, and what a 
 
 ## Steps
 
-1. **Install the core and the hooks template:** `bash "<install.sh>"` (resolved as SKILL.md shows). Under `PRIVATE_INDEX=co-pypi`, also `bash "<install.sh>" --co-pypi`: the wrapper, its minter, the wheel fetcher, `tests/test_co_pypi.py` and `tests/test_co_pypi_wheels.py`.
+1. **Install the core and the hooks template:** `bash "<install.sh>"` (resolved as SKILL.md shows). Under `PRIVATE_INDEX=co-pypi`, also `bash "<install.sh>" --co-pypi`: the wrapper, its minter, the wheel fetcher and the closure diff, with a test for each tool ([pin-moves.md](pin-moves.md)).
 2. **Fill in `scripts/deploy_hooks.sh`.** `PROJECT`, `GITHUB_REPO`, `CI_JOBS` (the job names `ci.yml` runs on a push to `main`), `IMPORT_MODULES` (the app's entry modules), `UV_WRAPPER` when the index is private. Delete each hook the repo doesn't need. Write `verify` for each unit:
    - an HTTP service: `verify_http_health http://127.0.0.1:<port>/health "$2"`, where `/health` reports `revision` read from `REVISION` (`dev` when absent);
    - a oneshot on a timer: `verify_next_tick "$1" "$2" "<its summary message>"`, or `verify_forced_run` when a forced run is safe;
