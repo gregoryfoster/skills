@@ -355,10 +355,10 @@ def test_end_to_end_through_main_with_a_fake_index(fw, tmp_path, capsys):
 def test_the_script_runs_as_a_command_and_refuses_without_the_pair(tmp_path):
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
     script = [sys.executable, "-I", str(SCRIPT)]
-    run = {"env": env, "capture_output": True, "text": True, "check": False}
-    helped = subprocess.run([*script, "--help"], **run)
+    run = {"env": env, "capture_output": True, "text": True}
+    helped = subprocess.run([*script, "--help"], check=False, **run)
     assert helped.returncode == 0
-    result = subprocess.run([*script, *ARGV], **run)
+    result = subprocess.run([*script, *ARGV], check=False, **run)
     assert result.returncode == 2
     assert "co-pypi.sh" in result.stderr
 

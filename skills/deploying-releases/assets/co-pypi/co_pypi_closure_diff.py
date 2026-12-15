@@ -1,6 +1,6 @@
 # scripts/co_pypi_closure_diff.py — the co-pypi import-closure diff (deploying-releases).
 # deploying-releases-co-pypi: version 3
-# deploying-releases-co-pypi-sha256: b8fca7f0e4e5b883700d6072e111d1f398a2a76bdb7991b26ea08d6ae7f0a779
+# deploying-releases-co-pypi-sha256: 965b4646c076dc41b5fc1540678dc27eeffad2b9da8c3bc97a04e060a797009d
 """Diff the import closure of a pin move: what the service loads, at two versions.
 
     bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py \\
@@ -26,6 +26,8 @@ leaves the closure shows as ``added`` or ``removed``, not ``changed``. Every
 parent package is in. ``from pkg import name`` is a module edge when
 ``pkg/name`` is a module in the wheel. Every static import counts: under
 ``TYPE_CHECKING``, inside ``try/except ImportError``, in a function body.
+``from pkg import *``, a root's or a package file's, also loads each name a
+literal ``__all__`` in ``pkg`` lists, so those are followed as module edges.
 Over-including is cheap and missing a module isn't.
 
 **The verdicts.** ``identical`` (bytes), ``docstrings-only`` (ASTs equal with
@@ -41,7 +43,8 @@ underscore), and the import names it holds are read from its ``RECORD``.
 **The roots** are ``--root`` flags, else ``.skills/closure_roots`` (one path per
 line from the repo root; blank lines and ``#`` comments ignored), else ``src``
 and ``scripts``, each skipped when absent. A root a flag or the knob names
-must exist.
+must exist. The report names each root, and each root's star import, relative
+to the repo.
 
 **The limits** print with every report (``LIMITS``), and each one lists the
 places it applies: dynamic imports, ``from pkg import *``, files that aren't
@@ -52,8 +55,8 @@ library only, so ``uv run --no-project`` works. The wheel is what the venv
 installs, so it's the wheel that's read, never the sdist.
 
 Exit codes: ``0`` a report was written, whatever it found · ``2`` a usage error,
-no package to diff, a missing root, or a wheel missing from the directory or
-unreadable in it.
+a ``pyproject.toml`` that does not parse, no package to diff, a missing root,
+or a wheel missing from the directory or unreadable in it.
 """
 
 from __future__ import annotations
@@ -76,14 +79,18 @@ ROOTS_KNOB = ".skills/closure_roots"
 # What the error messages tell you to run: the wheel fetcher, under the wrapper.
 FETCH = "bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py"
 LIMITS = (
-    "_Limits: dynamic imports are listed, never followed; `import *` is not"
-    " expanded; only `.py` files are compared as code; namespace packages count"
-    " as resolved._"
+    "_Limits: dynamic imports are listed, never followed; `import *` is followed"
+    " through a literal `__all__` only; only `.py` files are compared as code;"
+    " namespace packages count as resolved._"
 )
 
 
 class MissingWheelError(Exception):
     """A wheel the diff needs isn't in the wheel directory, or can't be read."""
+
+
+class PyprojectError(Exception):
+    """pyproject.toml is there and does not parse."""
 
 
 class RootError(Exception):
@@ -107,11 +114,13 @@ class Edge:
 
     ``definite`` is False for ``pkg.name`` out of ``from pkg import name``: a
     module only if the wheel has one, an attribute otherwise. A definite name
-    with no file in the wheel is an import that fails.
+    with no file in the wheel is an import that fails. ``star`` marks
+    ``from name import *``, which loads each name a literal ``__all__`` lists.
     """
 
     name: str
     definite: bool = True
+    star: bool = False
 
 
 @dataclass(frozen=True)
@@ -196,9 +205,13 @@ def load_wheels(wheels: Path, packages: Sequence[str], version: str) -> Wheels:
 def index_packages(pyproject: Path) -> list[str]:
     """The names ``[tool.uv.sources]`` pins to the co-pypi index, in order."""
     try:
-        data = tomllib.loads(pyproject.read_text())
-    except (OSError, tomllib.TOMLDecodeError):
+        text = pyproject.read_text()
+    except OSError:
         return []
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        raise PyprojectError(f"{pyproject} does not parse: {exc}") from exc
     sources = data.get("tool", {}).get("uv", {}).get("sources", {})
     pinned = []
     for name, source in sources.items():
@@ -247,9 +260,10 @@ def _parse(source: bytes) -> ast.Module | None:
 
 def _from_import(target: str, node: ast.ImportFrom) -> list[Edge]:
     """``from target import a, b``: ``target`` for sure, each name maybe."""
-    return [Edge(target)] + [
-        Edge(f"{target}.{a.name}", definite=False) for a in node.names if a.name != "*"
-    ]
+    star = any(a.name == "*" for a in node.names)
+    names = [a.name for a in node.names if a.name != "*"]
+    maybe = [Edge(f"{target}.{name}", definite=False) for name in names]
+    return [Edge(target, star=star), *maybe]
 
 
 def _import_target(node: ast.ImportFrom, module: str, is_package: bool) -> str | None:
@@ -285,6 +299,40 @@ def _star_imports(tree: ast.AST, path: str, module: str, is_package: bool) -> li
             target = _import_target(node, module, is_package)
             if target:
                 found.append((path, node.lineno, target))
+    return found
+
+
+def _literal_all(tree: ast.Module) -> list[str]:
+    """The names a module-level ``__all__`` of literal strings lists; else none."""
+    names: list[str] = []
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else []
+        if isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+            targets = [node.target]
+        if not any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
+            continue
+        value = node.value
+        if not isinstance(value, (ast.List, ast.Tuple)):
+            return []
+        literal = [e for e in value.elts if isinstance(e, ast.Constant)]
+        strings = [e.value for e in literal if isinstance(e.value, str)]
+        if len(strings) < len(value.elts):
+            return []
+        names = names + strings if isinstance(node, ast.AugAssign) else strings
+    return names
+
+
+def root_stars(roots: Iterable[Path]) -> list:
+    """Each absolute ``from pkg import *`` under the roots: path, line, module."""
+    found = []
+    for root in roots:
+        for path in sorted(Path(root).rglob("*.py")):
+            tree = _parse(path.read_bytes())
+            for node in ast.walk(tree) if tree else ():
+                if not isinstance(node, ast.ImportFrom) or node.level:
+                    continue
+                if node.module and any(a.name == "*" for a in node.names):
+                    found.append((path, node.lineno, node.module))
     return found
 
 
@@ -353,9 +401,14 @@ def closure(files: dict[str, bytes], tops: Iterable[str], seeds: Iterable[Edge])
         edge = todo.pop()
         if edge.name.split(".")[0] not in tops:
             continue
-        if edge.definite and _module_file(files, edge.name) is None:
+        target = _module_file(files, edge.name)
+        if edge.definite and target is None:
             if not _is_directory(files, edge.name):
                 unresolved.add(edge.name)
+        tree = _parse(files[target]) if edge.star and target else None
+        if tree is not None:
+            names = _literal_all(tree)
+            todo.extend(Edge(f"{edge.name}.{n}", definite=False) for n in names)
         parts = edge.name.split(".")
         for depth in range(1, len(parts) + 1):
             module = ".".join(parts[:depth])
@@ -482,11 +535,18 @@ def build_report(
     packages: Sequence[str],
     wheels: Path,
     show_diff: bool = False,
+    repo: Path | None = None,
 ) -> str:
-    """The Markdown report for one pin move."""
+    """The Markdown report for one pin move; paths under ``repo`` print relative."""
     old = load_wheels(wheels, packages, old_version)
     new = load_wheels(wheels, packages, new_version)
     seeds = root_imports(roots)
+
+    def shown(path: Path) -> str:
+        if repo is not None and path.is_relative_to(repo):
+            return str(path.relative_to(repo))
+        return str(path)
+
     old_c = closure(old.files, old.tops, seeds)
     new_c = closure(new.files, new.tops, seeds)
     versions = (old_version, new_version)
@@ -503,7 +563,7 @@ def build_report(
     out = [
         f"## Import closure, {old_version} → {new_version}",
         "",
-        f"Roots {', '.join(f'`{r}`' for r in roots)};"
+        f"Roots {', '.join(f'`{shown(Path(r))}`' for r in roots)};"
         f" packages {', '.join(f'`{p}`' for p in packages)} (imports {imports}).",
         "",
         f"{len(old_c.files)} files at {old_version}, {len(new_c.files)} at"
@@ -538,9 +598,13 @@ def build_report(
     dynamic = _sites(old_c.dynamic, new_c.dynamic, versions, lambda call: call)
     if dynamic:
         out += ["", "**Dynamic imports, not followed:**", ""] + dynamic
-    stars = _sites(old_c.stars, new_c.stars, versions, lambda m: f"from {m} import *")
+    rooted = [(shown(p), line, m) for p, line, m in root_stars(roots)]
+    old_stars = [s for s in rooted if s[2].split(".")[0] in old.tops] + [*old_c.stars]
+    new_stars = [s for s in rooted if s[2].split(".")[0] in new.tops] + [*new_c.stars]
+    stars = _sites(old_stars, new_stars, versions, lambda m: f"from {m} import *")
     if stars:
-        out += ["", "**`import *`, not expanded:**", ""] + stars
+        out += ["", "**`import *`, followed through a literal `__all__` only:**", ""]
+        out += stars
 
     other = {}
     for path in sorted(old.other.keys() | new.other.keys()):
@@ -589,7 +653,11 @@ def main(argv: Sequence[str] | None = None, *, repo: Path = REPO) -> int:
     )
     args = parser.parse_args(argv)
 
-    packages = args.package or index_packages(repo / "pyproject.toml")
+    try:
+        packages = args.package or index_packages(repo / "pyproject.toml")
+    except PyprojectError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     if not packages:
         print(
             "no package to diff: pass --package, or pin one to the co-pypi index"
@@ -612,6 +680,7 @@ def main(argv: Sequence[str] | None = None, *, repo: Path = REPO) -> int:
             packages=packages,
             wheels=Path(args.wheels),
             show_diff=args.diff,
+            repo=repo,
         )
     except MissingWheelError as exc:
         print(exc, file=sys.stderr)

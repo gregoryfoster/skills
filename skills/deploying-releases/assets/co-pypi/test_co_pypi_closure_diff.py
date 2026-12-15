@@ -420,13 +420,14 @@ def test_a_file_at_one_version_only_is_added_or_removed(cd):
 # --- the report ---------------------------------------------------------------
 
 
-def _report(cd, repo: Path, **kw) -> str:
+def _report(cd, where: Path, **kw) -> str:
+    """1.0.0 → 1.1.0 from both roots; ``kw`` may pass build_report's ``repo``."""
     return cd.build_report(
         "1.0.0",
         "1.1.0",
-        roots=[repo / "src", repo / "scripts"],
+        roots=[where / "src", where / "scripts"],
         packages=PACKAGES,
-        wheels=repo / "wheels",
+        wheels=where / "wheels",
         **kw,
     )
 
@@ -587,7 +588,7 @@ def test_no_pyproject_pins_nothing(cd, tmp_path):
 
 def test_a_pyproject_that_does_not_parse_is_an_error_not_no_pins(cd, tmp_path):
     (tmp_path / "pyproject.toml").write_text("[tool.uv.sources\n")
-    with pytest.raises(cd.PyprojectError, match="pyproject.toml"):
+    with pytest.raises(cd.PyprojectError, match=r"pyproject\.toml"):
         cd.index_packages(tmp_path / "pyproject.toml")
 
 
@@ -713,8 +714,8 @@ def test_the_wheel_directory_is_required(cd, repo, capsys):
 
 def test_the_script_runs_as_a_command(tmp_path):
     script = [sys.executable, "-I", str(SCRIPT)]
-    run = {"capture_output": True, "text": True, "check": False}
-    helped = subprocess.run([*script, "--help"], **run)
+    run = {"capture_output": True, "text": True}
+    helped = subprocess.run([*script, "--help"], check=False, **run)
     assert helped.returncode == 0 and "--wheels" in helped.stdout
 
 
