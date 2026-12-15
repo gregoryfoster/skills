@@ -1,6 +1,6 @@
 # GitHub Actions CI (`GITHUB_CI=yes` or `pre-commit`)
 
-Workflow template for the `init-project-fastapi` skill's CI branch point. One `test` job runs lint, the alembic drift tripwire and pytest beside a Postgres service. Before it, a `merge-check` job skips a merge commit whose tree a pull request's run already tested (skills#537 step 11, from CannObserv/archiver#460).
+Workflow template for the `init-project-fastapi` skill's CI branch point. One `test` job runs lint, the alembic drift tripwire and pytest beside a Postgres service. Under `DEPLOY_TARGET=none`, a `merge-check` job before it skips a merge commit whose tree a pull request's run already tested (skills#537 step 11, from CannObserv/archiver#460).
 
 Default is `GITHUB_CI=no` — the org's single-VM model gates locally (pre-commit + `pre-ship.sh`) and treats main-on-the-VM as the deployed truth. Choose `yes` when the repo will take PRs from more than one working copy, or when you want the `alembic check` tripwire to run somewhere a developer can't skip.
 
@@ -9,7 +9,7 @@ Default is `GITHUB_CI=no` — the org's single-VM model gates locally (pre-commi
 Splice per the branch points:
 - `DB_BACKED=no`: drop the `services:`, migration and `alembic check` pieces. The pytest env vars come from the service container.
 - `DEPLOY_TARGET=releases` (the default): drop the `merge-check` job, and `test`'s `needs:` and `if:`. The deploy core refuses a skipped job until its CI gate reads the same evidence (skills#776), so a core repo's merge commit runs in full. The tree steps stay: they cost nothing, and a later skip reads them.
-- `DEPLOY_TARGET=none`: copy [`assets/ci_tested.sh`](../assets/ci_tested.sh) to `scripts/ci_tested.sh`, executable.
+- `DEPLOY_TARGET=none`: copy [`assets/ci_tested.sh`](../assets/ci_tested.sh) to `scripts/ci_tested.sh`.
 - `GITHUB_CI=pre-commit`: see below.
 
 ```yaml
