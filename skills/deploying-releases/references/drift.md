@@ -19,7 +19,7 @@ No monitor, no key, or co-status refusing the check-in is also exit 1. One `drif
 
 ## Install
 
-1. **From the release root**, `bash "<install.sh>" --drift`. That's the repo root, or `--repo <repo>/<SERVICE_DIR>` when `SERVICE_DIR` isn't `.` (provisioner), since the module reads `REVISION` and `pyproject.toml` beside itself. It writes `scripts/deploy_drift.py` and, once, `tests/deploy/test_deploy_drift.py`.
+1. **From the release root**, `bash "<install.sh>" --drift`. That's the repo root, or `--repo <repo>/<SERVICE_DIR>` when `SERVICE_DIR` isn't `.` (provisioner), since the module reads `REVISION` and `pyproject.toml` beside itself. It writes `scripts/deploy_drift.py` and, once, `tests/deploy/test_deploy_drift.py`, which is the repo's from then on: to take a newer one, delete it and run this again, or apply its diff by hand.
 2. **Fill in the table** in `pyproject.toml`:
 
    ```toml
@@ -46,7 +46,7 @@ No monitor, no key, or co-status refusing the check-in is also exit 1. One `drif
 5. **Run the copied test**, which holds:
    - the module unedited;
    - the table loading;
-   - every path, script and module a unit runs counting, a script run through `bash` or `sh` too;
+   - every path, script and module a unit runs counting, a script run through python or a shell (`sh`, `bash`, `dash`) too;
    - every unit the deploy installs counting;
    - the drift unit's shape;
    - `service_dir` being where the release root is in the checkout;
