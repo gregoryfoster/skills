@@ -9,9 +9,11 @@ the repo deploys through the core. Without one, the units are under
 
 - ``scripts/deploy_drift.py`` is the installed module, unedited.
 - The table loads.
-- Every path a unit runs from the release counts, and every module it runs
-  (ported from CannObserv/archiver's ``tests/core/test_drift.py``): a runtime
-  directory missing from ``runtime_paths`` would otherwise never alert.
+- Every path a unit runs from the release counts, a script it runs through
+  python or a shell too, and every module it runs (ported from
+  CannObserv/archiver's ``tests/core/test_drift.py``): a runtime directory
+  missing from ``runtime_paths`` would otherwise never alert. A script the
+  service's own process runs is no unit's: ``runtime_paths`` names it by hand.
 - Every unit the deploy installs counts: a unit change not yet deployed is drift.
 - ``<project>-drift.service`` runs the module from live as no one, reads only
   its credentials (``github-token`` too under ``auth = "token"``), is bounded,
@@ -27,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import posixpath
 import re
 import shlex
 import subprocess
@@ -114,21 +117,71 @@ def directive(path: Path, key: str) -> list[str]:
     return re.findall(rf"^{key}=(.*)$", path.read_text(), flags=re.M)
 
 
-def commands() -> list[list[str]]:
-    """Each service's Exec*= argv, past systemd's prefixes and the #649 wrapper."""
+def execs() -> list[tuple[str, list[str]]]:
+    """Each service's Exec*= argv, past systemd's prefixes and the #649 wrapper,
+    with the unit's WorkingDirectory= ("" for none)."""
     found = []
     for path in units():
+        workdirs = directive(path, "WorkingDirectory")  # the last one wins
+        workdir = workdirs[-1].strip().removeprefix("-") if workdirs else ""
         for line in re.findall(r"^Exec[A-Za-z]*=(.*)$", path.read_text(), flags=re.M):
             argv = shlex.split(line.lstrip("-@:+!|"))
             if argv[:2] == ["/bin/sh", "-c"]:
                 argv = argv[3:]  # the script is argv[2]; the command is its $0 and $@
             if argv:
-                found.append(argv)
+                found.append((workdir, argv))
     return found
 
 
-def _python(word: str) -> bool:
-    return re.fullmatch(r"python[0-9.]*", Path(word).name) is not None
+def commands() -> list[list[str]]:
+    return [argv for _, argv in execs()]
+
+
+#: Per interpreter: the short options that run no file (a -c string, a -m
+#: module, a shell's -s stdin), the short ones that take a value, and the long
+#: ones that take the next word.
+INTERPRETERS = {
+    "python": ("cm", "WX", ("--check-hash-based-pycs",)),
+    "shell": ("cs", "oO", ("--rcfile", "--init-file")),
+}
+
+
+def _interpreter(word: str) -> str | None:
+    name = Path(word).name
+    if re.fullmatch(r"python[0-9.]*", name):
+        return "python"
+    return "shell" if name in ("sh", "bash", "dash") else None
+
+
+def _script(argv: list[str]) -> str | None:
+    """The file python or a shell runs: the first word past its options, read
+    cluster by cluster (replicator's `bash -ec` runs a string, no file)."""
+    kind = _interpreter(argv[0])
+    if kind is None:
+        return None
+    stops, takes_value, long_values = INTERPRETERS[kind]
+    words = iter(argv[1:])
+    for word in words:
+        if word == "--" or (word == "-" and kind == "shell"):
+            return next(words, None)  # a shell reads a lone - as --
+        if word.startswith("--"):
+            if word in long_values:
+                next(words, None)
+            continue
+        if len(word) < 2 or word[0] not in "-+":
+            return None if word == "-" else word  # python's - is stdin
+        for i, flag in enumerate(word[1:], 2):
+            if flag in stops:
+                return None
+            if flag not in takes_value:
+                continue
+            if kind == "shell":
+                next(words, None)  # each -o takes a word, wherever it sits
+                continue
+            if i == len(word):
+                next(words, None)  # -W value; -Wvalue holds its own
+            break
+    return None
 
 
 def test_the_module_is_unedited():
@@ -147,18 +200,23 @@ def test_the_table_loads():
 
 
 def test_every_path_a_unit_runs_from_the_release_counts():
-    """A unit's executable or script under the release runs from it: a change
-    there that was never deployed is drift. .venv/ is built from pyproject.toml
-    and uv.lock, which always count."""
+    """A unit's executable under the release runs from it, and so does a script
+    python or a shell runs from it (#750): a change there that was never
+    deployed is drift. .venv/ is built from pyproject.toml and uv.lock, which
+    always count. A relative script is the unit's WorkingDirectory='s; one
+    outside the release never changes with it, and one systemd or the shell
+    expands (% or $) is not read."""
     executed = set()
-    for argv in commands():
+    for workdir, argv in execs():
         under = argv[0].startswith((f"{LIVE}/", f"/srv/{PROJECT}/dev/"))
         if under and "/.venv/" not in argv[0]:
             executed.add(argv[0].split("/", 4)[4])
-        if _python(argv[0]) and not {"-m", "-c"} & set(argv):
-            script = next((a for a in argv[1:] if not a.startswith("-")), None)
-            if script:
-                executed.add(TARGET.sub("", script))
+        script = _script(argv)
+        if not script or "%" in script or "$" in script:
+            continue
+        path = posixpath.normpath(posixpath.join(workdir or "/", script))
+        if TARGET.match(path):
+            executed.add(TARGET.sub("", path))
     assert "scripts/deploy_drift.py" in executed, "the scan found nothing"
     assert [p for p in sorted(executed) if not config().counts(p)] == []
 
