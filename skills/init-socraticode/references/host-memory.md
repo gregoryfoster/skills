@@ -192,8 +192,8 @@ re-run removes it silently, which is why the cap lives in the script.
 Measure, pin, reserve, and keep the kernel ahead of exhaustion — all four,
 whatever the first step finds. The first step decides only what an early
 killer is worth (§4). Five CannObserv VMs — broker, notifier,
-wslcb-licensing-tracker, address-validator (the templated-slice clamp, and
--1000 with no `exe-init`, both measured there alone) and replicator — and most
+wslcb-licensing-tracker, address-validator (the templated-slice clamp,
+measured there alone) and replicator — and most
 findings rest on one of them, named where it is stated; where they disagreed, the
 disagreement is stated rather than resolved
 ([#295](https://github.com/gregoryfoster/skills/issues/295),
@@ -216,17 +216,18 @@ done
 
 | Sessions at | Measured on | What follows |
 |---|---|---|
-| **-1000** | broker; address-validator; notifier after its 2026-09-28 reboot | An `exe-init` build bug (below): inherited from `sshd` and `exe-init` on broker, and on address-validator, which has no resident `exe-init`, all the same. **No killer can pick a session** — not the kernel's, and not earlyoom, which skips a -1000 process exactly as the kernel does, `--prefer` or not (`kill.c`, v1.7 and since), so its `--prefer` reaches only a `choom`'d launch (§4). VSCode Server, Claude Code and any server they launch are never the victim, so under real exhaustion something else goes, the production service included, and a cgroup cap on a session **stalls** it rather than killing it. The service's `OOMScoreAdjust=` only reorders what *is* killable. The lever that works here is the session's own score: launch it under `choom -n 500 --` (raising is unprivileged), or inside [row U](troubleshooting.md)'s capped scope, which applies the same `choom` and bounds what it can take. |
-| **0** | notifier, 09-18 and 09-24, with the session root under `sshd` → `sshd-session`; replicator since its `exe-init` was replaced (2026-09-29), with the session root directly under `exe-init` | Only `sshd` and `exe-init` at -1000; every `claude`, `MainThread` and `npm exec socrat` at 0. The kernel's killer *can* pick a session, and so can earlyoom, so the production unit's `OOMScoreAdjust=` is what creates the gap, and a cap on a session **kills** rather than stalls. |
+| **-1000** | broker; notifier after its 2026-09-28 reboot | An `exe-init` build bug (below): inherited from `sshd` and `exe-init` on broker. **No killer can pick a session** — not the kernel's, and not earlyoom, which skips a -1000 process exactly as the kernel does, `--prefer` or not (`kill.c`, v1.7 and since), so its `--prefer` reaches only a `choom`'d launch (§4). No session process is ever the victim, so under real exhaustion something else goes, the production service included, and a cgroup cap on a session **stalls** it rather than killing it. The service's `OOMScoreAdjust=` only reorders what *is* killable. The lever that works here is the session's own score: launch it under `choom -n 500 --` (raising is unprivileged), or inside [row U](troubleshooting.md)'s capped scope, which applies the same `choom` and bounds what it can take. |
+| **0** | notifier, 09-18 and 09-24, with the session root under `sshd` → `sshd-session`; replicator since its `exe-init` was replaced (2026-09-29), with the session root directly under `exe-init`; address-validator since 2026-12-08, under a resident `exe-init guestd` (`82ea4a7`, per #752) | Only `sshd` and `exe-init` at -1000; every `claude`, `MainThread` and `npm exec socrat` at 0. The kernel's killer *can* pick a session, and so can earlyoom, so the production unit's `OOMScoreAdjust=` is what creates the gap, and a cap on a session **kills** rather than stalls. |
 
 **On exe.dev the class is the `exe-init` build, not the path in**
 ([#339](https://github.com/gregoryfoster/skills/issues/339)). The platform
 confirmed (2026-09-29) that some builds start sessions at -1000, a bug fixed
-in new VMs: replicator's sessions, directly under `exe-init`, read 0 once it
-was replaced. notifier has been in both rows — at 0 under `sshd-session`, at
--1000 after the reboot for CannObserv/notifier#91 started its editor's server
-under `exe-init` (CannObserv/notifier#88) — and neither that flip nor
-address-validator's -1000 has been re-read against its build. Which builds,
+in new VMs and by a replaced build: replicator's sessions read 0 once its
+build was replaced, and address-validator's once exe.dev replaced its build
+unasked (CannObserv/address-validator#465). notifier has been in both rows —
+at 0 under `sshd-session`, at -1000 after the reboot for CannObserv/notifier#91
+started its editor's server under `exe-init` (CannObserv/notifier#88) — a
+flip not re-read against its build. Which builds,
 how to read one, and the fix: [patching-hosts' exe.dev profile](../../patching-hosts/references/environments/exe-dev-exeuntu.md#sessions-and-oom).
 **The service-side actions below are the same either way.** Do not skip them
 after measuring a 0: the reservation keeps reclaim off the service on any host,

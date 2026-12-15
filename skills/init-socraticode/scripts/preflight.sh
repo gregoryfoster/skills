@@ -1453,6 +1453,21 @@ if [ -n "$SC_SPEC" ] && [ -z "${SOCRATICODE_SPEC:-}" ] && [ -n "${CLAUDECODE:-}"
   warn "SOCRATICODE_SPEC is declared in $SC_SPEC_SRC, but this session does not carry it — its server launched from the plugin's default"
   hint "Restart Claude Code in this folder, trusting it if asked; if the restarted session's server still launches the default, set it $SPEC_WHERE"
 fi
+# One spec, several pids: two servers on one build, which plugin-launch
+# dedupes to one spec and keeps every pid (#746). Its own line, ahead of the
+# pins and whatever they say, since re-pinning or setting the variable leaves
+# both running (CR 4517), and for a floating definition too (CR 4516). Several
+# specs are CR 9's second server, and npx beside a path launch is #744's: each
+# has a line below naming every pid, with this remedy.
+SC_SEEN_TWICE=""
+case "$SC_SEEN_SPEC" in
+  '' | *", "*) ;;
+  *) [ -n "${SC_SEEN_PATH:-}" ] || [ "${SC_SEEN_PIDS% *}" = "$SC_SEEN_PIDS" ] || SC_SEEN_TWICE=1 ;;
+esac
+if [ -n "$SC_SEEN_TWICE" ]; then
+  warn "The session's claude launched '$SC_SEEN_SPEC' more than once (pids $SC_SEEN_PIDS) — two servers writing one store"
+  hint "A standalone MCP entry beside the plugin's is the usual source: claude mcp remove socraticode, then restart the session"
+fi
 if [ -n "$SC_PLUGIN_FIXED" ]; then
   # The definition fixes a version once the variable is expanded into it, in
   # THIS process. Whether the session's launch saw it is the process table's
@@ -1513,6 +1528,8 @@ if [ -n "$SC_PLUGIN_FIXED" ]; then
     else
       hint "Pin both to one version: $SPEC_NAME=socraticode@$SC_PIN_VER, or re-pin the driver with 'npm install --save-exact --prefix \"$SC_PIN_DIR\" socraticode@$SC_PLUGIN_FIXED'"
     fi
+  elif [ -n "$SC_SEEN_TWICE" ]; then
+    : # Never a pass: the duplicate has its own line above (#746).
   elif [ -n "$SC_SEEN_SPEC" ]; then
     pass "Plugin session launched socraticode $SC_PLUGIN_FIXED — observed: its server (pid $SC_SEEN_PIDS) was launched as socraticode@$SC_PLUGIN_FIXED${SC_PIN_VER:+, matching the driver pin} — no launch installs"
   elif [ -n "${SC_SEEN_PATH:-}" ] && [ "${SC_SEEN_PATH% *}" != "$SC_SEEN_PATH" ]; then

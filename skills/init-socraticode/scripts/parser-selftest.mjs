@@ -45,7 +45,7 @@ import {
   GRAPH_UNRESOLVED_WARN_PCT,
   parseContextArtifacts, parseIndexedAt,
   sessionLaunchFromProcesses, isClaudeProcess, launchedSpecOf, exactSpecVersion,
-  specDefaultOf, sessionServer, sessionPinFinding,
+  specDefaultOf, sessionServer, sessionPinFinding, sessionDuplicateFinding,
   storeParity,
 } from './mcp-driver.mjs';
 
@@ -1093,6 +1093,40 @@ console.log('— the session\'s launch, off the process table (#332) —');
     sessionPinFinding({ observed: { observed: false, reason: 'x' }, specVariable: 'SOCRATICODE_SPEC', value: 'socraticode@1.14.0' }), null);
   eq('a floating value pins nothing to miss',
     sessionPinFinding({ observed: seen, specVariable: 'SOCRATICODE_SPEC', value: 'socraticode@latest' }), null);
+  // #746: one spec, two pids — two processes writing one store, which every
+  // pin agrees with. The CR 9 shape (two specs, one pid each) is not this.
+  const twice = sessionLaunchFromProcesses(`${PS}\n28593 28287 npm exec socraticode@latest`, 76700);
+  const dup = sessionDuplicateFinding(twice);
+  eq('two servers launched as one spec are a defect naming both pids',
+    [twice.spec, dup?.severity, /two servers writing one store/.test(dup?.message),
+      /'socraticode@latest' \(pid 28592, pid 28593\)/.test(dup?.message), /claude mcp remove socraticode/.test(dup?.message)],
+    ['socraticode@latest', SEVERITY.defect, true, true, true]);
+  eq('one server, or one each on two specs, is no duplicate',
+    [sessionDuplicateFinding(seen), sessionDuplicateFinding(beside)], [null, null]);
+  eq('nothing observed is no duplicate',
+    sessionDuplicateFinding({ observed: false, reason: 'x' }), null);
+  // CR 4518: beside a pinned server, sessionPinFinding names the unpinned
+  // ones already; only the pinned spec's own duplicates are left to say.
+  const besideTwice = sessionLaunchFromProcesses(
+    `${PS}\n28593 28287 npm exec socraticode@latest\n28594 28287 npm exec socraticode@1.14.0`, 76700);
+  eq('two unpinned servers beside the pinned one are the beside finding\'s alone',
+    sessionDuplicateFinding(besideTwice, { value: 'socraticode@1.14.0' }), null);
+  eq('with no pin to be beside, the same table is a duplicate',
+    /as 'socraticode@latest' \(pid 28592, pid 28593\)/.test(sessionDuplicateFinding(besideTwice)?.message), true);
+  const pinnedTwice = sessionLaunchFromProcesses(
+    `${PS}\n28593 28287 npm exec socraticode@1.14.0\n28594 28287 npm exec socraticode@1.14.0`, 76700);
+  const pinnedDup = sessionDuplicateFinding(pinnedTwice, { value: 'socraticode@1.14.0' });
+  eq('the pinned spec launched twice beside a floating one is still named',
+    [/as 'socraticode@1\.14\.0' \(pid 28593, pid 28594\)/.test(pinnedDup?.message), /@latest/.test(pinnedDup?.message)],
+    [true, false]);
+  // CR 4519: two path launches from one root are two servers too, as
+  // preflight's CR 3871 line says.
+  const twoPaths = { observed: true, servers: [], paths: [{ pid: 41, root: '/opt/sc' }, { pid: 42, root: '/opt/sc' }] };
+  eq('two path launches from one root are a duplicate',
+    [sessionDuplicateFinding(twoPaths)?.severity, /from \/opt\/sc \(pid 41, pid 42\)/.test(sessionDuplicateFinding(twoPaths)?.message)],
+    [SEVERITY.defect, true]);
+  eq('one path launch is no duplicate',
+    sessionDuplicateFinding({ ...twoPaths, paths: twoPaths.paths.slice(0, 1) }), null);
 
   const unseen = pinDriftFinding({
     running: '1.13.2', floatingSpec: 'socraticode@latest', resolves: '1.14.0', pinPath: '/PIN',

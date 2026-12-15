@@ -109,7 +109,7 @@
 2765 1109 skills/init-socraticode/references/embedding-backends.md
 12041 4396 skills/init-socraticode/references/external-store.md
 9064 3157 skills/init-socraticode/references/graph-health.md
-25435 9975 skills/init-socraticode/references/host-memory.md
+25417 9975 skills/init-socraticode/references/host-memory.md
 5790 2135 skills/init-socraticode/references/linked-projects.md
 9493 3835 skills/init-socraticode/references/loopback-containers.md
 11188 4182 skills/init-socraticode/references/socraticode-doc.md
@@ -211,7 +211,7 @@
 14158 5186 skills/patching-hosts/SKILL.md
 12707 4881 skills/patching-hosts/references/datastores.md
 7856 2994 skills/patching-hosts/references/due.md
-22904 9190 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
+23495 9416 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
 4496 1769 skills/patching-hosts/references/environments/exe-dev-tailscale.md
 15660 5568 skills/patching-hosts/references/executor.md
 8667 3104 skills/patching-hosts/references/impact.md
@@ -294,7 +294,7 @@
 4224 1460 skills/using-git-worktrees/references/destroy-flags.md
 3094 1241 skills/using-git-worktrees/references/main-checkout.md
 3748 1440 skills/using-git-worktrees/references/pr-mode.md
-11603 4711 skills/using-github-cli/SKILL.md
+12064 4862 skills/using-github-cli/SKILL.md
 16397 5914 skills/using-mayfly-chat/SKILL.md
 7935 2500 skills/using-mayfly-chat/references/exchange-discipline.md
 7058 2450 skills/using-mayfly-chat/references/failure-modes.md

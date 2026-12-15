@@ -48,11 +48,11 @@ Options:
   --gate             Exit 4 when the policy file is over budget, after the full
                      measurement has printed — a red gate that discards its
                      numbers leaves the committer diagnosing blind. This is the
-                     fitness-function reading (#88): the budget resolves through
-                     the same chain as everything else, and the default offline
-                     estimate needs no credential, so it can sit on a pre-commit
-                     hook. Without this flag the script stays a measurement and
-                     exits 0 whatever the verdict.
+                     fitness-function reading (gregoryfoster/skills#88): the
+                     budget resolves through the same chain as everything else,
+                     and the default offline estimate needs no credential, so it
+                     can sit on a pre-commit hook. Without this flag the script
+                     stays a measurement and exits 0 whatever the verdict.
   --exact            Count tokens via the Anthropic count_tokens endpoint
                      instead of the calibrated offline estimate. The endpoint is FREE — it
                      is rate-limited per usage tier but consumes no tokens and
@@ -87,20 +87,20 @@ Options:
                      Use when the key must come only from the environment.
   --env-file NAMES   Space-separated secrets-file names to search, relative to
                      the repo root. Default: ".env env" (bare `env` is the name
-                     this cohort used before 2026-08-05). Only
-                     ANTHROPIC_API_KEY is read, by parsing — never by sourcing.
-                     The root is `git rev-parse --show-toplevel`, which in a
-                     linked worktree is the worktree, not the main checkout, so
-                     the DEFAULT names are then tried in the primary checkout
-                     too, and a WARN names every path tried (#525). Names
-                     passed here mean those files only; one may climb out of
-                     the root (../../.env). An absolute path is
-                     refused, since it can never match, and the error names the
-                     relative spelling that reaches the same file. When no
-                     credential resolves, or only an `ant auth` profile does,
-                     the WARN names each file passed here that was missing or
-                     held no usable key (#296). An empty value is refused;
-                     --no-env-file searches no file.
+                     this cohort used before 2026-08-05). Only ANTHROPIC_API_KEY
+                     is read, by parsing — never by sourcing. The root is
+                     `git rev-parse --show-toplevel`, which in a linked worktree
+                     is the worktree, not the main checkout, so the DEFAULT
+                     names are then tried in the primary checkout too, and a
+                     WARN names every path tried (gregoryfoster/skills#525).
+                     Names passed here mean those files only; one may climb out
+                     of the root (../../.env). An absolute path is refused,
+                     since it can never match, and the error names the relative
+                     spelling that reaches the same file. When no credential
+                     resolves, or only an `ant auth` profile does, the WARN
+                     names each file passed here that was missing or held no
+                     usable key (gregoryfoster/skills#296). An empty value is
+                     refused; --no-env-file searches no file.
   --no-write         Touch nothing. Suppresses the side effects an --exact run
                      otherwise has: writing the observed bytes-per-token ratio to
                      .skills/context-token-ratio, and the per-file calibration
@@ -110,28 +110,28 @@ Options:
                      repos.
   --calibrate        Persist the calibration from a SCOPED --exact run — one
                      that passed --file or --docs-dir. Without it a scoped run
-                     reads both calibration files and writes neither (#263):
-                     the ratio is repo-wide, so fitting it to one corner
-                     re-prices every file the run never looked at; and a
-                     per-file row anchors that file's offline estimate to its
-                     own count, which changes what any gate reading the
-                     estimate measures. Both are decisions, and this flag is
-                     how they are made. A whole-surface --exact run (no --file,
-                     no --docs-dir) persists both without it, and says so.
-                     Refused with --no-write, and without --exact. A run in
-                     which any count fell back persists nothing and exits 2;
-                     so does one whose write fails.
+                     reads both calibration files and writes neither
+                     (gregoryfoster/skills#263): the ratio is repo-wide, so
+                     fitting it to one corner re-prices every file the run never
+                     looked at; and a per-file row anchors that file's offline
+                     estimate to its own count, which changes what any gate
+                     reading the estimate measures. Both are decisions, and this
+                     flag is how they are made. A whole-surface --exact run (no
+                     --file, no --docs-dir) persists both without it, and says
+                     so. Refused with --no-write, and without --exact. A run in
+                     which any count fell back persists nothing and exits 2; so
+                     does one whose write fails.
   --anchor           Persist the per-file anchors from an --exact run and never
                      the ratio: every file counted exactly gets its row in
                      .skills/context-token-counts, merged as for --calibrate,
                      and .skills/context-token-ratio is left as it stands,
                      scoped run or not. Anchoring every SKILL.md of a skill
                      library is one run per skill, and --calibrate there would
-                     refit the repo-wide ratio to each skill in turn, leaving
-                     it at whichever ran last (#294). Refused with --no-write,
-                     with --calibrate, and without --exact. Exits 2 as
-                     --calibrate does when a count fell back or a write
-                     failed, so a loop of runs can `|| break` on it.
+                     refit the repo-wide ratio to each skill in turn, leaving it
+                     at whichever ran last (gregoryfoster/skills#294). Refused
+                     with --no-write, with --calibrate, and without --exact.
+                     Exits 2 as --calibrate does when a count fell back or a
+                     write failed, so a loop of runs can `|| break` on it.
   -h, --help         Show this help and exit 0.
 
 Output (stdout, JSON):
@@ -149,7 +149,7 @@ Output (stdout, JSON):
                 linked, budget, over_budget, near_budget } ]
               live only, and never the policy file: one under --docs-dir, or
               reached there through a symlink, is measured once, as `policy`
-              (#277).
+              (gregoryfoster/skills#277).
               `tokens_exact` is PER ROW: one transient count_tokens
               failure no longer disowns the rows that were counted exactly.
               policy.tokens_exact stays run-wide — true only when every count in
@@ -157,9 +157,9 @@ Output (stdout, JSON):
               `tokens_source` says which estimator produced the number: "exact"
               from count_tokens, "file" from that file's own cached measurement
               in .skills/context-token-counts, "repo" from the repo-wide ratio.
-              A number quoted without it is a number nobody downstream can
-              weigh — which is how #145's over-estimate reached a plan document,
-              an issue comment and several status reports.
+              A number quoted without it is a number nobody downstream can weigh
+              — which is how gregoryfoster/skills#145's over-estimate reached a
+              plan document, an issue comment and several status reports.
               `budget` is on the row rather than once at the top level so a row
               is self-describing, the way `policy` already was: a consumer
               warning about one doc has the number it must quote without having
@@ -167,13 +167,13 @@ Output (stdout, JSON):
               `over_budget` and `near_budget` are DISJOINT — under, near, over —
               so a breach is never also reported as approaching one, and a
               consumer may branch on them in either order. The band runs from
-              --proximity-pct of the budget up to it (#273).
+              --proximity-pct of the budget up to it (gregoryfoster/skills#273).
   links     { refs, dead, dead_anchors, orphans, unindexed }
               `orphans` are live docs no chain of links reaches from the policy
               file. `unindexed` are live docs a chain reaches but the policy
               file itself never links — reached only through another doc, so
               not orphans, and rarely found by an agent routing by the policy
-              file's words (#274). The two are disjoint.
+              file's words (gregoryfoster/skills#274). The two are disjoint.
               `dead` is a link whose FILE does not exist. `dead_anchors` is a
               link whose file exists and whose #fragment names no heading or
               `<a id>`/`<a name>` in it — reported as its own class so `dead`
@@ -2118,7 +2118,7 @@ if [ "$exact_flag" = true ] && [ "$PERSIST_ANCHORS" -eq 1 ]; then
 elif [ "$exact_flag" = true ] && [ "$NO_WRITE" -eq 1 ]; then
   echo "INFO --no-write: not persisting the per-file calibration" >&2
 elif [ "$exact_flag" = true ] && [ "$SCOPED" -eq 1 ]; then
-  echo "INFO scoped run: not anchoring the $COUNTED counted file(s) in .skills/$CTX_COUNTS_BASENAME; an anchor prices a file's offline estimate from its own count. Pass --calibrate to persist the ratio and the anchors from this corner (#263), or --anchor for the anchors alone (#294)" >&2
+  echo "INFO scoped run: not anchoring the $COUNTED counted file(s) in .skills/$CTX_COUNTS_BASENAME; an anchor prices a file's offline estimate from its own count. Pass --calibrate to persist the ratio and the anchors from this corner (gregoryfoster/skills#263), or --anchor for the anchors alone (gregoryfoster/skills#294)" >&2
 fi
 
 # A write that was ASKED for and did not happen (#294 CR 22). --anchor and

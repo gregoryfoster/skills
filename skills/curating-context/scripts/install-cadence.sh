@@ -1075,9 +1075,10 @@ if [ "$MODE" = "check" ]; then
     echo "                    which conflict on the same race the ledger is"
     echo "                    protected against. Re-run install-cadence.sh."
     if has_attr "$ATTR_COUNTS_STALE"; then
-      echo "                    ($COUNTS_PATH still carries the pre-#237"
-      echo "                    \`merge=ours\` line, which silently reverts the"
-      echo "                    cadence's measurements; re-running migrates it.)"
+      echo "                    ($COUNTS_PATH still carries the \`merge=ours\`"
+      echo "                    line from before gregoryfoster/skills#237, which"
+      echo "                    silently reverts the cadence's measurements;"
+      echo "                    re-running migrates it.)"
     fi
     rc=3
   fi

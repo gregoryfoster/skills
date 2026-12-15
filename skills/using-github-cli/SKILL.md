@@ -134,7 +134,8 @@ The refresh hook in `pr` mode brings its own credential ([#576](https://github.c
 
 ## Not here
 
-- **Rotating a token that leaked:** that's the repo's job. `/proc` `hidepid` is the provisioner's.
+- **Rotating a token that leaked:** that's the repo's job.
+- **`/proc` `hidepid`** hides a process only from other UIDs, never from its own user or root. Where one user runs the sessions and the services, it adds nothing this hook doesn't: that user can read `.env` anyway. Where several UIDs share a host, it's the provisioner's hardening, with two caveats: daemons that read other users' processes (polkit, logind) need `gid=`, and a patching-hosts `inflight` line that counts another user's processes, run as its non-root user, needs it absent or exempted.
 
 **Self-budget:** held to a **6,000-token ratchet (estimate and exact)** by
 `tests/structural/test_skill_self_budget.py`. Both readings must clear it, so

@@ -209,14 +209,15 @@ def test_no_line_the_installer_prints_cites_a_bare_ref():
     workflow is test_cadence_rendered_refs.py's; every other line of the
     script can reach the adopter's terminal. An `*_OLD=` assignment is the
     text an old install wrote, kept to be matched and rewritten, never
-    printed."""
+    printed. `_foreign` as well as `BARE_REF`: a `-` before the `#` is not a
+    bare ref to `BARE_REF`, so `pre-#237` passed it (#775)."""
     lines = INSTALL_CADENCE.read_text().splitlines()
     bad = [
         f"{i}: {ln.strip()}"
         for i, ln in enumerate(lines, 1)
         if not ln.lstrip().startswith("#")
         and not re.match(r"[A-Z0-9_]+_OLD=", ln.lstrip())
-        and (BARE_REF.search(ln) or BARE_CR.search(ln))
+        and (BARE_REF.search(ln) or _foreign(ln) or BARE_CR.search(ln))
     ]
     assert not bad, (
         f"{len(bad)} line(s) of install-cadence.sh print a bare #N or CR "
