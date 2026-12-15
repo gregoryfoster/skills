@@ -276,6 +276,49 @@ class TestHealthCheckReadsTheLaunch:
             f"{report['pinDrift']}"
         )
 
+    @requires_tree
+    def test_two_servers_on_one_spec_are_a_defect(self, tmp_path: Path) -> None:
+        """#746: one spec, two pids, two processes writing one store.
+
+        Every pin agrees, so no other finding fires: before #746 the report
+        read healthy, naming both pids in a basis nobody judged.
+        """
+        report = _health_check(
+            tmp_path,
+            server_spec=PINNED,
+            pinned="1.14.0",
+            SOCRATICODE_SPEC=PINNED,
+            FAKE_SECOND_SPEC=PINNED,
+        )
+        assert report["sessionServer"]["version"] == "1.14.0", report["sessionServer"]
+        two = [f for f in report["findings"] if "two servers writing one store" in f]
+        assert two and not two[0].startswith("note: "), report["findings"]
+        assert f"'{PINNED}'" in two[0] and two[0].count("pid ") == 2, two
+        assert "claude mcp remove socraticode" in two[0], two
+        assert report["healthy"] is False, report
+        assert report["pinDrift"] is None, report["pinDrift"]
+
+    @requires_tree
+    def test_two_floating_servers_drift_as_one_spec(self, tmp_path: Path) -> None:
+        """#746: the pin drift reads the one spec, never a joined list."""
+        report = _health_check(
+            tmp_path,
+            server_spec="socraticode@latest",
+            pinned="1.13.2",
+            SOCRATICODE_SPEC="socraticode@1.13.2",
+            FAKE_SECOND_SPEC="socraticode@latest",
+            PATH=_npm_stub(tmp_path, "1.14.0"),
+        )
+        assert report["pinDrift"] == {
+            "pinned": "1.13.2",
+            "floatingSpec": "socraticode@latest",
+            "resolves": "1.14.0",
+            "observed": True,
+        }, report["pinDrift"]
+        assert any("two servers writing one store" in f for f in report["findings"]), (
+            report["findings"]
+        )
+
 
 def _plugin_launch(tmp_path: Path, *, server_spec: str | None, spec: str) -> dict:
     """preflight's plugin-launch block, run under a session or outside one."""
@@ -309,7 +352,78 @@ def _plugin_launch(tmp_path: Path, *, server_spec: str | None, spec: str) -> dic
     return {"fixed": fixed, "seen": seen, "seen_fixed": seen_fixed, "why": why}
 
 
+def _npx_session(
+    tmp_path: Path, *, first: str, second: str
+) -> tuple[dict, list[str], list[str]]:
+    """plugin-launch, then launch-pins, under a stand-in session whose npx
+    definition is pinned by the variable, with two npx children.
+
+    Returns plugin-launch's fields, launch-pins' lines, and the children's
+    pids in launch order.
+    """
+    pids_file = tmp_path / "pids.tsv"
+    program = (
+        "set -euo pipefail\n"
+        + _helpers()
+        + '\nresolve() { R_VAL="${!1:-}" R_SRC="the environment"; }\n'
+        + f"ROOT={json.dumps(str(tmp_path))}\n"
+        + f"SC_DRIVER_PATH={json.dumps(str(DRIVER))}\n"
+        + _block("plugin-launch")
+        + 'printf "%s\\t%s\\n" "$SC_SEEN_SPEC" "$SC_SEEN_PIDS"\n'
+        + 'SC_PIN_VER="" SC_PIN_DIR=/nonexistent MEM_KB=37748736\n'
+        + _block("launch-pins")
+    )
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("SOCRATICODE_SPEC", "CLAUDECODE", "FAKE_PATH_ARGS")
+        and not k.startswith("GIT_")
+    }
+    env.update(
+        CLAUDE_CONFIG_DIR=str(_plugin_config(tmp_path, LIVE, "1.14.0")),
+        CLAUDECODE="1",
+        SOCRATICODE_SPEC=PINNED,
+        FAKE_SERVER_SPEC=first,
+        FAKE_SECOND_SPEC=second,
+        FAKE_PIDS=str(pids_file),
+        npm_config_cache=str(tmp_path / "npm-cache"),
+    )
+    result = subprocess.run(
+        [str(_claude(tmp_path)), "bash", "-c", program],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=env,
+    )
+    assert result.returncode == 0, result.stderr
+    head, *lines = result.stdout.splitlines()
+    seen, pids = head.split("\t")
+    launched = [row.split("\t")[1] for row in pids_file.read_text().splitlines()]
+    return {"seen": seen, "pids": pids}, lines, launched
+
+
 class TestPreflightReadsTheLaunch:
+    @requires_tree
+    def test_two_npx_children_on_one_spec_are_two_servers(self, tmp_path: Path) -> None:
+        """#746's red test: a standalone entry pinned beside the plugin's."""
+        got, lines, launched = _npx_session(tmp_path, first=PINNED, second=PINNED)
+        assert got["seen"] == PINNED and got["pids"] == " ".join(launched), (
+            f"one spec, every pid: {got} {launched}"
+        )
+        assert not any("✓" in ln for ln in lines), (
+            f"two servers on one spec passed as one\n{lines}"
+        )
+        assert "two servers writing one store" in lines[0], lines
+        assert all(pid in lines[0] for pid in launched), lines
+        assert "claude mcp remove socraticode" in lines[1], lines
+
+    @requires_tree
+    def test_one_npx_child_still_passes(self, tmp_path: Path) -> None:
+        """The harness's control: the same session with one server passes."""
+        got, lines, launched = _npx_session(tmp_path, first=PINNED, second="")
+        assert got["pids"] == launched[0], got
+        assert "✓" in lines[0], lines
+
     @requires_tree
     def test_the_launch_is_read_not_the_expansion(self, tmp_path: Path) -> None:
         got = _plugin_launch(tmp_path, server_spec="socraticode@latest", spec=PINNED)
@@ -390,6 +504,19 @@ class TestPreflightNeverPassesAnUnobservedPin:
         assert "✓" not in "\n".join(lines), lines
         assert not any("reached this shell" in ln for ln in lines), lines
         assert "second socraticode server beside the pinned" in lines[0], lines
+        assert "claude mcp remove socraticode" in lines[1], lines
+
+    def test_two_servers_on_one_spec_are_never_a_pass(self) -> None:
+        """#746: plugin-launch dedupes the specs and keeps every pid."""
+        lines = _launch_pins(
+            **PINNED_STATE,
+            SC_SEEN_SPEC=PINNED,
+            SC_SEEN_PIDS="42284 42290",
+            session={"CLAUDECODE": "1", "SOCRATICODE_SPEC": PINNED},
+        )
+        assert "✓" not in "\n".join(lines), lines
+        assert "more than once (pids 42284 42290)" in lines[0], lines
+        assert "two servers writing one store" in lines[0], lines
         assert "claude mcp remove socraticode" in lines[1], lines
 
     def test_an_unobserved_disagreement_says_so(self) -> None:
