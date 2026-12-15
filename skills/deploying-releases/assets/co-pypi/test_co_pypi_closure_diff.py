@@ -254,6 +254,13 @@ def test_root_imports_are_absolute_names_only(cd, repo):
     assert not any(e.name.startswith(("sibling", ".")) for e in seeds)
 
 
+def test_a_roots_star_import_is_a_star_edge_and_a_listed_site(cd, repo):
+    (repo / "src" / "star.py").write_text("x = 1\nfrom co_core.extract import *\n")
+    assert cd.Edge("co_core.extract", star=True) in cd.root_imports([repo / "src"])
+    sites = cd.root_stars([repo / "src"])
+    assert sites == [(repo / "src" / "star.py", 2, "co_core.extract")]
+
+
 def test_every_parent_init_is_in_the_closure(cd, repo):
     files = _closure(cd, repo, "1.0.0").files
     assert {"co_core/__init__.py", "co_core/models/__init__.py"} <= files
@@ -314,6 +321,30 @@ def test_star_imports_are_listed_not_expanded(cd):
     c = cd.closure(files, TOPS, [cd.Edge("co_core.models")])
     assert c.stars == (("co_core/models/__init__.py", 1, "co_core.util.hashing"),)
     assert "co_core/util/hashing.py" in c.files  # the module itself is reached
+
+
+def test_a_star_import_follows_the_literal_all_of_the_module_it_names(cd):
+    files = _files()
+    files["co_core/extract/__init__.py"] = b'__all__ = ["unused", "canon"]\n'
+    c = cd.closure(files, TOPS, [cd.Edge("co_core.extract", star=True)])
+    assert "co_core/extract/unused.py" in c.files  # a submodule `*` imports
+    assert "co_core/extract/config.py" not in c.files  # not in __all__
+    assert c.unresolved == frozenset()  # `canon`: an attribute, not a module
+
+
+def test_a_package_files_star_import_follows_all_too(cd):
+    files = _files()
+    files["co_core/extract/__init__.py"] = b"__all__ = ('unused',)\n"
+    files["co_core/models/__init__.py"] = b"from co_core.extract import *\n"
+    c = cd.closure(files, TOPS, [cd.Edge("co_core.models")])
+    assert "co_core/extract/unused.py" in c.files
+
+
+def test_a_star_import_with_no_literal_all_follows_nothing_more(cd):
+    files = _files()
+    files["co_core/extract/__init__.py"] = b"__all__ = [n for n in ('unused',)]\n"
+    c = cd.closure(files, TOPS, [cd.Edge("co_core.extract", star=True)])
+    assert "co_core/extract/unused.py" not in c.files
 
 
 def test_a_file_that_does_not_parse_is_listed(cd, repo):
@@ -481,6 +512,21 @@ def test_the_report_lists_star_imports_and_namespace_packages(cd, repo):
     assert f"{namespaces} (at 1.2.0): `co_core.ns`." in report
 
 
+def test_the_report_lists_a_roots_star_import_and_follows_its_all(cd, repo):
+    (repo / "src" / "star.py").write_text("from co_core.extract import *\n")
+    wh = repo / "wheels"
+    for version in ("1.2.0", "1.3.0"):
+        files = _core(version, v2=True)
+        files["co_core/extract/__init__.py"] = '__all__ = ["unused"]\n'
+        files["co_core/extract/unused.py"] = f"W = {version!r}\n"
+        _wheel(wh, "co-core", version, files)
+        _wheel(wh, "co-core-aio", version, _aio(version))
+    kw = {"roots": [repo / "src"], "packages": PACKAGES, "wheels": wh, "repo": repo}
+    report = cd.build_report("1.2.0", "1.3.0", **kw)
+    assert "- src/star.py:1 `from co_core.extract import *`" in report
+    assert "- `changed` co_core/extract/unused.py" in report
+
+
 def test_the_report_lists_non_python_files_that_differ(cd, repo):
     report = _report(cd, repo)
     assert "- `changed` co_core/schema.json" in report
@@ -496,6 +542,12 @@ def test_every_report_states_its_limits(cd, repo):
 def test_roots_are_reported_in_the_order_given(cd, repo):
     report = _report(cd, repo)
     assert report.index(str(repo / "src")) < report.index(str(repo / "scripts"))
+
+
+def test_roots_are_reported_relative_to_the_repo(cd, repo):
+    report = _report(cd, repo, repo=repo)
+    assert "Roots `src`, `scripts`;" in report
+    assert str(repo) not in report
 
 
 def test_diff_adds_a_code_level_diff_of_each_changed_file_only(cd, repo):
@@ -531,6 +583,12 @@ def test_the_packages_default_to_the_names_pinned_to_the_index(cd, tmp_path):
 
 def test_no_pyproject_pins_nothing(cd, tmp_path):
     assert cd.index_packages(tmp_path / "absent.toml") == []
+
+
+def test_a_pyproject_that_does_not_parse_is_an_error_not_no_pins(cd, tmp_path):
+    (tmp_path / "pyproject.toml").write_text("[tool.uv.sources\n")
+    with pytest.raises(cd.PyprojectError, match="pyproject.toml"):
+        cd.index_packages(tmp_path / "pyproject.toml")
 
 
 def test_the_roots_default_to_src_and_scripts_that_exist(cd, tmp_path):
@@ -577,10 +635,10 @@ def test_no_root_at_all_is_an_error(cd, tmp_path):
 
 
 def _main(cd, repo, *args):
+    roots = ["--root", str(repo / "src"), "--root", str(repo / "scripts")]
+    packages = ["--package", "co-core", "--package", "co_core_aio"]
     return cd.main(
-        [*args, "--root", str(repo / "src"), "--root", str(repo / "scripts")]
-        + ["--package", "co-core", "--package", "co_core_aio"]
-        + ["--wheels", str(repo / "wheels")],
+        [*args, *roots, *packages, "--wheels", str(repo / "wheels")],
         repo=repo,
     )
 
@@ -603,6 +661,19 @@ def test_main_exits_two_with_no_package_to_diff(cd, repo, capsys):
     argv = ["1.0.0", "1.1.0", "--wheels", str(repo / "wheels")]
     assert cd.main(argv, repo=repo) == 2
     assert "--package" in capsys.readouterr().err
+
+
+def test_main_exits_two_on_a_pyproject_that_does_not_parse(cd, repo, capsys):
+    (repo / "pyproject.toml").write_text("[tool.uv.sources\n")
+    argv = ["1.0.0", "1.1.0", "--wheels", str(repo / "wheels")]
+    assert cd.main(argv, repo=repo) == 2
+    err = capsys.readouterr().err
+    assert "does not parse" in err and "--package" not in err
+
+
+def test_main_reports_its_roots_relative_to_the_repo(cd, repo, capsys):
+    assert _main(cd, repo, "1.0.0", "1.1.0") == 0
+    assert "Roots `src`, `scripts`;" in capsys.readouterr().out
 
 
 def test_main_exits_two_on_a_missing_wheel(cd, repo, capsys):
@@ -642,7 +713,8 @@ def test_the_wheel_directory_is_required(cd, repo, capsys):
 
 def test_the_script_runs_as_a_command(tmp_path):
     script = [sys.executable, "-I", str(SCRIPT)]
-    helped = subprocess.run([*script, "--help"], capture_output=True, text=True)
+    run = {"capture_output": True, "text": True, "check": False}
+    helped = subprocess.run([*script, "--help"], **run)
     assert helped.returncode == 0 and "--wheels" in helped.stdout
 
 
