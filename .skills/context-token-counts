@@ -80,8 +80,8 @@
 4764 2056 skills/deploying-releases/references/fresh.md
 11215 4639 skills/deploying-releases/references/hook-contract.md
 5291 2229 skills/deploying-releases/references/hook-harness.md
-3404 1235 skills/deploying-releases/references/pin-moves.md
-7211 2779 skills/deploying-releases/references/retrofit.md
+3497 1264 skills/deploying-releases/references/pin-moves.md
+7228 2785 skills/deploying-releases/references/retrofit.md
 6925 2578 skills/enforcing-architecture/SKILL.md
 7945 3165 skills/enforcing-architecture/references/fitness-functions.md
 34179 14390 skills/init-project-fastapi/SKILL.md
@@ -94,7 +94,7 @@
 9610 3871 skills/init-project-fastapi/references/database-scaffolding.md
 11237 4569 skills/init-project-fastapi/references/github-ci.md
 4032 1900 skills/init-project-fastapi/references/postgres-provisioning.md
-8482 3578 skills/init-project-fastapi/references/private-index.md
+8711 3666 skills/init-project-fastapi/references/private-index.md
 7259 3150 skills/init-project-fastapi/references/pyproject-toml.md
 5464 2291 skills/init-project-fastapi/references/settings-scaffolding.md
 5935 2337 skills/init-project-fastapi/references/skill-symlinks.md

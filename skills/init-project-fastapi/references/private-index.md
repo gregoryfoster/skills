@@ -42,7 +42,7 @@ If the project has a `dev` group, the `co-pypi` group stays separate: the wrappe
 bash "<SKILL_DIR>/../deploying-releases/scripts/install.sh" --co-pypi
 ```
 
-This writes `scripts/co-pypi.sh`, `scripts/co_pypi_token.py`, the wheel fetcher `scripts/co_pypi_wheels.py` and the closure diff `scripts/co_pypi_closure_diff.py`, all marked, plus `tests/test_co_pypi.py`, which pins the rules in (a) and the markers, and a test for the fetcher and for the diff. A pin move runs the two: deploying-releases' `references/pin-moves.md`. It warns about a missing `co-pypi` group or ruff exclude.
+This writes `scripts/co-pypi.sh`, `scripts/co_pypi_token.py`, the wheel fetcher `scripts/co_pypi_wheels.py` and the closure diff `scripts/co_pypi_closure_diff.py`, all marked, plus `tests/test_co_pypi.py`, which pins the rules in (a) and the markers, and a test for the fetcher and for the diff. A pin move runs the two: deploying-releases' `references/pin-moves.md`. It warns about a missing `co-pypi` group or ruff exclude. Under `LAYOUT=workspace` the code sits in `packages/<member>/src`, not a root `src`, so write `.skills/closure_roots` with each member's `packages/<member>/src` and `scripts`: the diff's default roots would find `scripts` alone.
 
 **The key:** the `co-pypi-reader` service account's JSON key (`roles/artifactregistry.reader` on co-pypi alone), at `/etc/<PROJECT_NAME>/co-pypi-reader.json`, `root:<deploy user> 640`. `CO_PYPI_KEY` overrides the path. Under `LAYOUT=workspace` the root has no `[project].name`, so `CO_PYPI_KEY` is required, in the developer's shell and the deploy user's environment. It's never `GOOGLE_APPLICATION_CREDENTIALS`, which would hand an identity to every Google client in the shell, and it never sits in the repo or a `.env`.
 

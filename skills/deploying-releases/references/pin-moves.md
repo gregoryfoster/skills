@@ -40,7 +40,7 @@ The report is Markdown, written to paste into the pin comment.
 - **Requires-Dist:** the delta per package. A new or narrowed requirement can move the lock.
 - **The limits:** each lists its sites, and the report's last line names all four.
   - **Dynamic imports:** listed, never followed.
-  - **`import *`:** not expanded.
+  - **`import *`:** a root's or a package file's, followed through a literal `__all__` only. A computed `__all__` is not read.
   - **Non-`.py` files:** schemas, templates, stubs. Compared by bytes only, outside the walk.
   - **Namespace packages:** counted as resolved.
 
