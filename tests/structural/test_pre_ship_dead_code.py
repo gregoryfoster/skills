@@ -138,7 +138,7 @@ class TestStates:
         assert len(_vulture_calls(repo)) == 1
         assert CLEAN in result.stdout
 
-    def test_a_vulture_subtable_alone_is_not_the_table(self, repo):
+    def test_a_similarly_named_table_is_not_the_table(self, repo):
         _uv_repo(repo, UNCONFIGURED + '\n[tool.vulturex]\npaths = ["src"]\n')
         result = _gate(repo, out=KEPT, FAKE_VULTURE="1")
         assert result.returncode == 0, _all(result)
@@ -205,6 +205,26 @@ class TestStates:
         assert CLEAN in result.stdout
         assert "WARN" not in result.stderr
 
+    def test_a_uv_warning_is_not_a_failed_scan(self, repo):
+        """CR 4466: uv's own `warning:` lines share vulture's stderr; `-q`
+        keeps them out, and a vulture syntax error still comes through."""
+        _uv_repo(repo)
+        result = _gate(repo, out=[], FAKE_VULTURE="1", FAKE_UV_WARNING="1")
+        assert result.returncode == 0, _all(result)
+        assert CLEAN in result.stdout
+
+    def test_sort_by_size_findings_are_findings(self, repo):
+        """CR 4467: `sort_by_size = true` appends `, N lines` inside the
+        parentheses."""
+        _uv_repo(repo)
+        out = [
+            "src/app.py:3: unused function 'orphan' (60% confidence, 3 lines)",
+            "src/app.py:4: unused variable 'field' (60% confidence, 1 line)",
+        ]
+        result = _gate(repo, out=out, FAKE_VULTURE="1", FAKE_VULTURE_RC="3")
+        assert "WARN: 1 new dead-code candidate(s)" in result.stderr
+        assert out[0] in result.stderr
+
     def test_clean(self, repo):
         _uv_repo(repo)
         result = _gate(repo, out=[], FAKE_VULTURE="1")
@@ -257,7 +277,7 @@ class TestUvArgs:
         (scan,) = _vulture_calls(repo)
         assert probe[:3] == ["run", "--group", "seed"]
         assert scan[:3] == ["run", "--group", "seed"]
-        assert scan[3:] == ["vulture"]
+        assert scan[3:] == ["-q", "vulture"]
 
 
 class TestTheStampDoesNotHideIt:

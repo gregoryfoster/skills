@@ -11,6 +11,7 @@ and requires them to classify every line the same way. That is the stronger pin
 Both run under the same fake `uv` (`gate_fakes.py`). No API calls.
 """
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -23,7 +24,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GATE = REPO_ROOT / "skills" / "shipping-work" / "scripts" / "pre-ship.sh"
 SCAN = REPO_ROOT / "skills" / "pruning-dead-code" / "scripts" / "scan.sh"
 
-# Every kind vulture 2.16 reports, two paths with awkward characters, a blank
+# Every kind vulture 2.16 reports (core.py, reachability.py), `sort_by_size`'s
+# `, N lines` suffix (CR 4467), two paths with awkward characters, a blank
 # line and a CRLF line. Kept: everything but variables, attributes and imports.
 STREAM = [
     ("pkg/a.py:3: unused function 'f' (60% confidence)", True),
@@ -35,6 +37,12 @@ STREAM = [
     ("pkg/a.py:11: unused property 'p' (60% confidence)", True),
     ("pkg/a.py:12: unreachable code after 'return' (100% confidence)", True),
     ("pkg/a.py:13: unsatisfiable 'if' condition (100% confidence)", True),
+    ("pkg/a.py:14: unsatisfiable 'ternary' condition (100% confidence)", True),
+    ("pkg/a.py:15: unreachable 'else' block (100% confidence)", True),
+    ("pkg/a.py:16: unreachable 'else' expression (100% confidence)", True),
+    ("pkg/a.py:17: redundant if-condition (100% confidence)", True),
+    ("pkg/a.py:18: unused function 'big' (60% confidence, 12 lines)", True),
+    ("pkg/a.py:19: unused variable 'v' (100% confidence, 1 line)", False),
     ("pkg/sub dir/b.py:2: unused function 'g' (60% confidence)", True),
     ("pkg/c:d.py:7: unused variable 'z' (60% confidence)", False),
     ("", None),
@@ -49,6 +57,8 @@ NOT_FINDINGS = [
     "pkg/a.py:3: unused function 'f'",
     "pkg/a.py: unused function 'f' (60% confidence)",
     "pkg/a.py:3: unused function 'f' (sixty% confidence)",
+    "pkg/a.py:3: unused function 'f' (60% confidence, many lines)",
+    "Scanning: pkg/a.py",
 ]
 
 
@@ -73,7 +83,7 @@ def repo(tmp_path: Path) -> Path:
     return repo
 
 
-def _run(script: Path, repo: Path, out: str, err: str, rc: str):
+def _run(script: Path, repo: Path, out: str, err: str, rc: str, *args: str):
     (repo.parent / "out").write_text(out, newline="")
     (repo.parent / "err").write_text(err, newline="")
     env = fake_env(
@@ -84,9 +94,10 @@ def _run(script: Path, repo: Path, out: str, err: str, rc: str):
         FAKE_VULTURE_ERR=str(repo.parent / "err"),
         FAKE_VULTURE_RC=rc,
         GATE_STAMP="off",
+        FAKE_UV_WARNING="1",
     )
     return subprocess.run(
-        ["bash", str(script)],
+        ["bash", str(script), *args],
         cwd=repo,
         capture_output=True,
         text=True,
@@ -141,6 +152,23 @@ def test_an_exit_other_than_0_or_3_fails_both(repo, rc):
     out = _stream([STREAM[0][0]])
     assert _gate_kept(_run(GATE, repo, out, "", rc)) is None
     assert _scan_kept(_run(SCAN, repo, out, "", rc)) is None
+
+
+def test_json_normalises_every_kind(repo):
+    """CR 4475: every message vulture 2.16 prints gets a short kind."""
+    out = _stream([line for line, keep in STREAM if keep])
+    result = _run(SCAN, repo, out, "", "3", "--json")
+    assert result.returncode == 1, result.stdout + result.stderr
+    kinds = {row["kind"] for row in json.loads(result.stdout)}
+    assert kinds == {
+        "function",
+        "class",
+        "method",
+        "property",
+        "unreachable code",
+        "unsatisfiable condition",
+        "redundant condition",
+    }
 
 
 def test_the_two_copies_are_still_two():

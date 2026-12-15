@@ -140,6 +140,16 @@ def test_a_reason_may_follow_a_multi_line_expression(tmp_path):
             id="stale-attribute",
         ),
         pytest.param(
+            VALID + "ULIDType  # noqa: B018\n",
+            "no reason",
+            id="noqa-only",
+        ),
+        pytest.param(
+            VALID + "ULIDType  # type: ignore\n",
+            "no reason",
+            id="type-comment-only",
+        ),
+        pytest.param(
             VALID + "x = ULIDType  # an assignment is not an entry\n",
             "import or an expression",
             id="assignment",
@@ -150,6 +160,18 @@ def test_a_bad_allowlist_fails(tmp_path, allowlist, needle):
     result = _pytest(_project(tmp_path, allowlist))
     assert result.returncode == 1, _out(result)
     assert needle in _out(result)
+
+
+def test_a_module_docstring_is_not_an_entry(tmp_path):
+    """CR 4469."""
+    result = _pytest(_project(tmp_path, '"""Kept on purpose."""\n\n' + VALID))
+    assert result.returncode == 0, _out(result)
+
+
+def test_a_reason_beside_a_noqa_is_still_a_reason(tmp_path):
+    allowlist = VALID + "ULIDType  # noqa: B018  # ORM hook\n"
+    result = _pytest(_project(tmp_path, allowlist))
+    assert result.returncode == 0, _out(result)
 
 
 def test_every_failure_is_reported_at_once(tmp_path):

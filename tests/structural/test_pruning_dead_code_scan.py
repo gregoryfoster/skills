@@ -39,6 +39,8 @@ if argv[:1] == ["--version"]:
 assert argv[0] == "run", argv
 i = next(i for i, a in enumerate(argv) if a in ("python", "vulture"))
 tool, rest = argv[i], argv[i + 1:]
+if os.environ.get("UV_WARNING") and "-q" not in argv[:i]:
+    sys.stderr.write("warning: `VIRTUAL_ENV=/x/.venv` does not match the project\n")
 if os.environ.get("NO_VULTURE") and (tool == "vulture" or rest == ["-c", "import vulture"]):
     sys.exit(1)
 if tool == "vulture":
@@ -183,6 +185,23 @@ class TestExitCodes:
         assert result.returncode == 2
         assert "not installed" in result.stderr
 
+    def test_a_uv_warning_is_not_a_failed_scan(self, repo):
+        """CR 4466: uv's warnings share vulture's stderr unless `-q`."""
+        (repo / "pkg" / "__init__.py").write_text(DEAD)
+        _commit(repo, "dead")
+        result = _scan(repo, UV_WARNING="1")
+        assert result.returncode == 1, _out(result)
+
+    def test_sort_by_size_is_still_read(self, repo):
+        """CR 4467: `sort_by_size` appends `, N lines` to each finding."""
+        (repo / "pyproject.toml").write_text(CONFIG + "sort_by_size = true\n")
+        (repo / "pkg" / "__init__.py").write_text(DEAD)
+        _commit(repo, "dead")
+        result = _scan(repo, "--json")
+        assert result.returncode == 1, _out(result)
+        (row,) = json.loads(result.stdout)
+        assert (row["name"], row["confidence"]) == ("orphan", 60)
+
     def test_an_unknown_flag_is_2(self, repo):
         assert _scan(repo, "--bogus").returncode == 2
 
@@ -254,6 +273,20 @@ class TestAttribute:
         assert result.returncode == 1, _out(result)
         line = next(ln for ln in result.stdout.splitlines() if "'helper'" in ln)
         assert f"likely orphaned by {removed}" in line
+
+    def test_a_glob_character_in_the_path_excludes_only_that_file(self, repo):
+        """CR 4471: the defining file is excluded literally, not as a glob:
+        `[x].py` must not also exclude `x.py`."""
+        (repo / "pkg" / "__init__.py").write_text("")
+        (repo / "pkg" / "[x].py").write_text("def helper():\n    return 1\n")
+        (repo / "pkg" / "x.py").write_text("print(helper)\n")
+        _commit(repo, "a caller in x.py")
+        (repo / "pkg" / "x.py").write_text("print(2)\n")
+        removed = _commit(repo, "the caller goes")
+        result = _scan(repo, "--json", "--attribute")
+        assert result.returncode == 1, _out(result)
+        (row,) = [r for r in json.loads(result.stdout) if r["name"] == "helper"]
+        assert row["likely_orphaned_by"] == removed
 
     def test_no_attribution_without_the_flag(self, repo):
         (repo / "pkg" / "__init__.py").write_text(DEAD)
