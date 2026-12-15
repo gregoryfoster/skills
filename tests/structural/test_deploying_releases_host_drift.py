@@ -322,12 +322,9 @@ def test_a_dash_prefix_drop_in_is_a_fault_on_every_live_unit_it_reaches(box):
     box.put(
         "/etc/systemd/system/acme-.service.d/env.conf", "[Service]\nEnvironment=X=1\n"
     )
-    found = box.faults()
-    assert {k for k, _ in found} == {"unit"}
-    assert sorted(text.split()[0] for _, text in found) == [
-        "acme-api.service",
-        "acme-drift.service",
-    ]
+    assert only(box.faults(), "unit").startswith(
+        "acme-api.service, acme-drift.service carry /etc/systemd/system/acme-.service.d/env.conf"
+    )
 
 
 class TestTheProject:

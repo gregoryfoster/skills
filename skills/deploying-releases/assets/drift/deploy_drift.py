@@ -1,6 +1,6 @@
 # scripts/deploy_drift.py — the release deploy's drift check (deploying-releases).
 # deploying-releases-drift: version 2
-# deploying-releases-drift-sha256: 8802fdc970f028706e5ea8afc97c70ce59ca57800bececde0651a683549af14a
+# deploying-releases-drift-sha256: 393e6c07c7e648fbb1810542f40947109947ebbb587b5484a2ac6af6057e795f
 """Does live lag origin/main in code that runs, or the host the live release?
 The drift check (gregoryfoster/skills#641, #741).
 
@@ -1016,6 +1016,9 @@ def _host_drift(
     deploy = f"scripts/deploy.sh {live if unstamped(live) is None else '<sha12>'}"
     owned = {dest for _, dest in config.host_configs}
     findings: list[tuple[Literal["unit", "host_config"], str]] = []
+    #: Each drop-in once, with every live unit it reaches: a dash prefix's
+    #: (acme-.service.d/) reaches them all. Its "why" when it can't be listed.
+    reach: dict[str, tuple[str, list[str]]] = {}
     for name in names:
         state, why = compare_file(units / name, HOST / UNIT_DIR / name)
         if state == "missing":
@@ -1031,18 +1034,19 @@ def _host_drift(
         elif state == "unreadable":
             findings.append(("unit", f"cannot read installed {name} ({why})"))
         for path, why in drop_ins(name):
-            if why:
-                said = f"cannot list {_host_path(path)} ({why}): {name}'s drop-ins"
-                findings.append(("unit", said))
-            elif _host_path(path) not in owned:
-                findings.append(
-                    (
-                        "unit",
-                        f"{name} carries {_host_path(path)}, which the release "
-                        "doesn't: remove it and systemctl daemon-reload, or put it "
-                        "in the release",
-                    )
-                )
+            if why or _host_path(path) not in owned:
+                reach.setdefault(_host_path(path), (why, []))[1].append(name)
+    for path, (why, reached) in reach.items():
+        units_named = ", ".join(reached)
+        if why:
+            said = f"cannot list {path} ({why}): the drop-ins of {units_named}"
+        else:
+            said = (
+                f"{units_named} {'carry' if len(reached) > 1 else 'carries'} {path}, "
+                "which the release doesn't: remove it and systemctl daemon-reload, "
+                "or put it in the release"
+            )
+        findings.append(("unit", said))
     for rel, dest in config.host_configs:
         if not (units / rel).is_file():
             continue
