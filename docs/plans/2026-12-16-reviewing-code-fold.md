@@ -1,7 +1,7 @@
 ---
 title: Fold reviewing-code-* into one stack-detecting reviewing-code (#536)
 date: 2026-12-16
-status: draft
+status: accepted
 ---
 
 # Fold `reviewing-code-*` into one stack-detecting `reviewing-code`
@@ -47,9 +47,9 @@ the baseline and fastapi.
 - Migration follows #537: release 1 ships the fold and three `retired-skills`
   lines, keeping the variants deprecated. Release 2 deletes them.
 
-## Decisions for the operator
+## Decisions (settled 2026-12-16: all six as recommended)
 
-Each has a recommendation. Steps assume it.
+The operator took every recommendation on 2026-12-16. The steps assume them.
 
 1. **Detection: copy `detect-stack.sh` byte-equal into `reviewing-code/scripts/`,
    held by a test** (recommended). The alternative is a cwd probe of
