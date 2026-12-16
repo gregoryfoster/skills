@@ -690,7 +690,19 @@ class TestAssess:
         verdict = assess(github)
         assert verdict.kind == "ok"
         assert "1.0 h ago" in verdict.body
-        assert verdict.clock == "within_grace", "unwalked"
+        assert verdict.clock == "measured", "main's own push, which counts (CR 4767)"
+        assert len(github.calls) == 2
+
+    def test_an_older_push_within_grace_is_not_shown_to_count(self, github):
+        """Unwalked, the oldest push may be docs only: ok either way (CR 4)."""
+        _route_compare(github, "main", compare(1, 2))
+        github.route(
+            RUNS_PATH,
+            runs(run(1, NOW - timedelta(hours=2)), run(2, NOW - timedelta(hours=1))),
+        )
+        verdict = assess(github)
+        assert (verdict.kind, verdict.clock) == ("ok", "within_grace")
+        assert "2.0 h ago" in verdict.body
         assert len(github.calls) == 2
 
     def test_code_past_grace_is_a_lag(self, github):

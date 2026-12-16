@@ -1,6 +1,6 @@
 # scripts/deploy_drift.py — the release deploy's drift check (deploying-releases).
 # deploying-releases-drift: version 3
-# deploying-releases-drift-sha256: edc29aaa838ded3402dfed61ba4148c53651f05d65b6b16f0b5fdc2ca0d4b1aa
+# deploying-releases-drift-sha256: add269fcdf8745d1bd006b7147711936b3cee7d6cc58e9fe95f49d8a1fa2d236
 """Does live lag origin/main in code that runs, or the host the live release?
 The drift check (gregoryfoster/skills#641, #741).
 
@@ -584,7 +584,8 @@ def _assess(get: Get, live: str, now: datetime, config: Config) -> Verdict:
         return verdict
     runs = get(config.runs_path) if config.workflow else None
     found = pushes(compare, runs)
-    since, clock = found[0], "within_grace"
+    # One push is main's own, which first_look found to count.
+    since, clock = found[0], "measured" if len(found) == 1 else "within_grace"
     if now - since.at > config.grace:
         since, clock = _first_counting(get, live, found, now, config)
     ci = tip_ci(runs, compare["commits"][-1]["sha"])
