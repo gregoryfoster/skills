@@ -11,10 +11,10 @@ still shows green. Derived from the repo, so these fail when the two drift:
 - a job that lets uv re-resolve a stale uv.lock;
 - a job with no timeout, or write permissions beyond co-pypi's `id-token`
   (merge-check may also read `actions`);
-- job names that differ from scripts/deploy_hooks.sh's CI_JOBS, which makes
-  deploy.sh refuse every deploy with "<name> (not in the run)", or a
-  merge-check, whose skipped merge commits the deploy core refuses
-  (skills#776).
+- job names besides merge-check that differ from scripts/deploy_hooks.sh's
+  CI_JOBS, which makes deploy.sh refuse every deploy with "<name> (not in
+  the run)". The deploy core accepts a merge commit merge-check skipped on
+  its tested tree since version 2 (skills#776).
 
 The hooks run first in their job; the drift tripwire and pytest follow them
 (skills#537 step 11).
@@ -145,7 +145,8 @@ def test_jobs_are_bounded_and_read_only() -> None:
 
 
 def test_job_names_are_the_deploy_gates_ci_jobs() -> None:
-    """deploy.sh's ci_gate refuses a run missing any CI_JOBS name."""
+    """deploy.sh's ci_gate refuses a run missing any CI_JOBS name. merge-check
+    may be named or not: core version 2 reads its skip (skills#776)."""
     if not HOOKS.is_file():
         pytest.skip("no scripts/deploy_hooks.sh: nothing deploys on CI's verdict")
     # GitHub Actions exports CI=true: unset it, or a hooks file without CI= reads it.
@@ -163,8 +164,5 @@ def test_job_names_are_the_deploy_gates_ci_jobs() -> None:
         pytest.skip("CI=none in deploy_hooks.sh: deploys don't ask CI")
     assert workflow == WORKFLOW.name, f"CI_WORKFLOW is {workflow}, not {WORKFLOW.name}"
     names = {job.get("name", job_id) for job_id, job in _jobs().items()}
-    assert MERGE_CHECK not in names, (
-        "deploy.sh refuses a merge commit whose jobs merge-check skipped: drop"
-        " merge-check until the deploy core reads the tested tree (skills#776)"
-    )
-    assert set(ci_jobs) == names, f"CI_JOBS {sorted(ci_jobs)}, jobs {sorted(names)}"
+    work, named = names - {MERGE_CHECK}, set(ci_jobs) - {MERGE_CHECK}
+    assert named == work, f"CI_JOBS {sorted(ci_jobs)}, jobs {sorted(names)}"

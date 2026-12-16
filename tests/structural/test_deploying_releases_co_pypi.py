@@ -630,7 +630,9 @@ class TestInstall:
             text=True,
             env=clean_env(),
         )
-        assert core.returncode == 0 and core.stdout == "installed\t-\t1\n"
+        assert (
+            core.returncode == 0 and core.stdout == "installed\t-\t2\n"
+        )  # core v2 (#776)
         assert install(repo, "--check").stdout == f"current\t{V}\t{V}\n"
 
     @pytest.mark.parametrize("state", ["missing", "foreign", "edited"])

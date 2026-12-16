@@ -161,7 +161,7 @@ class TestInstall:
         assert install(repo).returncode == 0
         assert install(repo, "--harness", "--check").stdout.startswith("missing\t")
         assert install(repo, "--harness").returncode == 0
-        assert install(repo, "--check").stdout == "current\t1\t1\n"
+        assert install(repo, "--check").stdout == "current\t2\t2\n"  # core v2 (#776)
         assert install(repo, "--harness", "--check").stdout == "current\t1\t1\n"
 
 

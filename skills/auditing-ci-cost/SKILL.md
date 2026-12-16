@@ -173,9 +173,9 @@ replay: 53 of 56 merges skipped in 30 days). Before prescribing it, check
 whatever gates on the push run:
 
 - **A deploy gate** that refuses a skipped job refuses the merge commit.
-  `deploying-releases`' core does that until skills#776, so a core repo
-  doesn't take the skip yet. A repo with its own gate applies the same reader
-  there, as archiver's `deploy.sh` does.
+  `deploying-releases`' core reads the same evidence from version 2
+  (skills#776), so a core repo on version 1 upgrades first. A repo with its
+  own gate applies the same reader there, as archiver's `deploy.sh` does.
 - **`concurrency`** may cancel superseded runs on pull requests only: a
   cancelled main commit has no verdict. Key a push's group on its commit, not
   its ref: GitHub cancels a group's pending run even without

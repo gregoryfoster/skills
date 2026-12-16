@@ -284,8 +284,10 @@ printf '{"level": "INFO", "message": "Probe summary", "revision": "%s"}\n' "$bui
 """
 
 # GitHub's Actions API from <tmp>/ci (runs-<n>.json in turn, the last repeating;
-# jobs-<id>.json), else one green push run on main; and the API's /health,
-# which reports the build acme-api.service's installed unit serves.
+# jobs-<id>.json; pr-runs.json for a pull_request query, else none), else one
+# green push run on main; and the API's /health, which reports the build
+# acme-api.service's installed unit serves. FAKE_CI_PR_ERROR refuses the
+# pull_request query alone, FAKE_CI_JOBS_ERROR_ID one run's jobs (#776).
 STUB_CURL = r"""#!/usr/bin/env bash
 url="${@: -1}"
 echo "curl $url" >> "$FAKE_LOG"
@@ -314,8 +316,18 @@ fi
 case "$url" in
   */jobs*)
     id="${url#*/actions/runs/}"; id="${id%%/*}"
+    if [[ "$id" == "${FAKE_CI_JOBS_ERROR_ID:-none}" ]]; then
+      [[ " $* " == *" --fail-with-body "* ]] && echo '{"message":"API rate limit exceeded"}'
+      exit 22
+    fi
     cat "$ci/jobs-$id.json" 2>/dev/null ||
       echo '{"jobs":[{"name":"lint + test","status":"completed","conclusion":"success"}]}' ;;
+  *event=pull_request*)
+    if [[ -n "${FAKE_CI_PR_ERROR:-}" ]]; then
+      [[ " $* " == *" --fail-with-body "* ]] && echo "{\"message\":\"$FAKE_CI_PR_ERROR\"}"
+      exit 22
+    fi
+    cat "$ci/pr-runs.json" 2>/dev/null || echo '{"workflow_runs":[]}' ;;
   *)
     sha="${url#*head_sha=}"; sha="${sha%%&*}"
     n="$(cat "$ci/polls")"; echo $((n + 1)) > "$ci/polls"
@@ -589,12 +601,7 @@ class World:
     ) -> str:
         """Commit on top of origin's branch and push it, from a clone of its own
         (the checkout's main holds an unpushed commit)."""
-        pusher = self.tmp / "pusher"
-        if not pusher.exists():
-            git(self.tmp, "clone", "-q", str(self.origin), str(pusher))
-            git(pusher, "config", "user.email", "t@example.com")
-            git(pusher, "config", "user.name", "t")
-        git(pusher, "fetch", "-q", "origin")
+        pusher = self._pusher()
         git(pusher, "switch", "-q", "-C", branch, f"origin/{branch}")
         self.write_tree(pusher, units or {})
         for name, body in (top or {}).items():
@@ -609,6 +616,33 @@ class World:
         if branch == "main":
             self.main.append(sha)
         return sha
+
+    def _pusher(self) -> Path:
+        pusher = self.tmp / "pusher"
+        if not pusher.exists():
+            git(self.tmp, "clone", "-q", str(self.origin), str(pusher))
+            git(pusher, "config", "user.email", "t@example.com")
+            git(pusher, "config", "user.name", "t")
+        git(pusher, "fetch", "-q", "origin")
+        return pusher
+
+    def push_merge(self) -> tuple[str, str, str]:
+        """A pull request's merge commit on main, pushed: (merge, head, tree),
+        head being its second parent, the PR's head (#776)."""
+        pusher = self._pusher()
+        git(pusher, "switch", "-q", "-C", "main", "origin/main")
+        git(pusher, "switch", "-q", "-C", "topic")
+        (pusher / "topic.txt").write_text(f"{len(self.main)}\n")
+        git(pusher, "add", "-A")
+        git(pusher, "commit", "-q", "-m", "the pull request's head")
+        head = git(pusher, "rev-parse", "HEAD")
+        git(pusher, "switch", "-q", "main")
+        git(pusher, "merge", "-q", "--no-ff", "-m", "merge the pull request", "topic")
+        git(pusher, "push", "-q", "origin", "main")
+        git(self.checkout, "fetch", "-q", "origin")
+        merge = git(pusher, "rev-parse", "HEAD")
+        self.main.append(merge)
+        return merge, head, git(pusher, "rev-parse", "HEAD^{tree}")
 
     def go_live(self, units: dict[str, str] | None = None) -> str:
         """The units run the release live names; returns the commit that put them there."""
@@ -640,6 +674,13 @@ class World:
             if c != "absent"
         ]
         (self.ci / f"jobs-{run_id}.json").write_text(json.dumps({"jobs": body}))
+
+    def serve_jobs(self, run_id: int, jobs: list[dict]) -> None:
+        """A run's jobs as given, steps and all."""
+        (self.ci / f"jobs-{run_id}.json").write_text(json.dumps({"jobs": jobs}))
+
+    def serve_pr_runs(self, runs: list[dict]) -> None:
+        (self.ci / "pr-runs.json").write_text(json.dumps({"workflow_runs": runs}))
 
     def calls(self) -> list[str]:
         return self.log.read_text().splitlines()

@@ -3,9 +3,11 @@ scaffold's merge-check job applies (#537 step 11, from archiver#460).
 
 A real git repo holds a merge commit; a fake `curl` on PATH answers GitHub's
 runs and jobs lists from files. Each job shape is also put to
-`coordinating-epics`' `_verify_ci.tree_verdict` (#724): the two readers must
-agree, or a coordinator reads a skipped push run differently from the job
-that skipped it.
+`coordinating-epics`' `_verify_ci.tree_verdict` (#724) and to the deploy
+core's `TREE_VERDICT` (#776): the three readers must agree, or a coordinator
+or a deploy reads a skipped push run differently from the job that skipped
+it. The core's verdict is a jq program in `deploying-releases/assets/deploy.sh`,
+run here as the core runs it.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -22,6 +25,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 READER = REPO / "skills" / "init-project-fastapi" / "assets" / "ci_tested.sh"
 VERIFY_CI = REPO / "skills" / "coordinating-epics" / "scripts" / "_verify_ci.py"
+CORE = REPO / "skills" / "deploying-releases" / "assets" / "deploy.sh"
 SLUG = "acme/demo"
 TOKEN = "ghs_not_a_real_token"
 
@@ -311,8 +315,38 @@ SHAPES = {
 }
 
 
+def core_verdict(jobs: list[dict], skipped: list[str], tree: str) -> str:
+    """The deploy core's TREE_VERDICT, read out of deploy.sh and run with the
+    arguments its ci_gate passes: "ok", or why the run isn't the evidence."""
+    m = re.search(
+        r"^TREE_VERDICT='(.*?)'$", CORE.read_text(encoding="utf-8"), re.S | re.M
+    )
+    assert m, "deploy.sh has no TREE_VERDICT='...' (#776)"
+    r = subprocess.run(
+        [
+            "jq",
+            "-r",
+            "--arg",
+            "gate",
+            "merge-check",
+            "--argjson",
+            "skipped",
+            json.dumps(skipped),
+            "--arg",
+            "tree",
+            tree,
+            m.group(1),
+        ],
+        input=json.dumps({"jobs": jobs}),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return r.stdout.strip()
+
+
 @pytest.mark.parametrize("shape", sorted(SHAPES))
-def test_the_reader_and_verify_ci_agree(rig, shape):
+def test_the_reader_verify_ci_and_the_deploy_core_agree(rig, shape):
     spec, tested = SHAPES[shape]
     jobs = [_job(n, c, rig["tree"] if t == "T" else t) for n, c, t in spec]
     _serve(rig, [_pr_run(rig)], {7: jobs})
@@ -322,6 +356,28 @@ def test_the_reader_and_verify_ci_agree(rig, shape):
         jobs, {"gate": "merge-check", "skipped": ["test"]}, rig["tree"]
     )
     assert (verdict is None) == tested, verdict
+    core = core_verdict(jobs, ["test"], rig["tree"])
+    assert (core == "ok") == tested, core
+
+
+def test_the_core_needs_a_job_besides_the_gate_as_the_reader_does(rig):
+    """CR 4569: ci_tested.sh's "no job besides merge-check ran", which the
+    core's skipped list doesn't otherwise imply when it's empty."""
+    jobs = [_job("merge-check", "success", rig["tree"])]
+    assert core_verdict(jobs, [], rig["tree"]) == "no job besides merge-check ran"
+
+
+@pytest.mark.parametrize(
+    "name,matched",
+    [("test", True), ("test (3.12)", True), ("test / unit", True), ("tests", False)],
+)
+def test_the_core_finds_a_skipped_job_as_verify_ci_does(rig, name, matched):
+    """verify-ci's runs_as: the job's name, a matrix leg or a reusable
+    workflow's inner job."""
+    jobs = [_job("merge-check", "skipped"), _job(name, tree=rig["tree"])]
+    core = core_verdict(jobs, ["test"], rig["tree"])
+    assert (core == "ok") == matched, core
+    assert _verify_ci().runs_as(name, "test", True) == matched
 
 
 def test_the_newest_three_passing_runs_are_read(rig):

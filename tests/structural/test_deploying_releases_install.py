@@ -47,11 +47,19 @@ def repo(tmp_path) -> Path:
     return tmp_path
 
 
+# Version 2 accepts a merge commit merge-check skipped, on the tested tree (#776).
+VERSION = 2
+
+
 class TestTheCoresOwnMarker:
     def test_line_two_names_the_version(self):
-        assert (
-            CORE.read_text().splitlines()[1] == "# deploying-releases-core: version 1"
+        assert CORE.read_text().splitlines()[1] == (
+            f"# deploying-releases-core: version {VERSION}"
         )
+
+    def test_help_says_the_markers_version(self):
+        """--help prints CORE_VERSION: a bump that misses it names the wrong one."""
+        assert f"\nCORE_VERSION={VERSION}\n" in CORE.read_text()
 
     def test_the_recorded_sha256_is_the_files_own(self):
         text = CORE.read_text()
@@ -68,7 +76,7 @@ class TestInstall:
     def test_installs_the_core_and_the_hooks_template(self, repo):
         result = install(repo)
         assert result.returncode == 0, result.stderr
-        assert result.stdout == "installed\t-\t1\n"
+        assert result.stdout == f"installed\t-\t{VERSION}\n"
         assert (repo / "scripts" / "deploy.sh").read_bytes() == CORE.read_bytes()
         assert (repo / "scripts" / "deploy.sh").stat().st_mode & 0o111
         assert (
@@ -80,26 +88,33 @@ class TestInstall:
         hooks = repo / "scripts" / "deploy_hooks.sh"
         hooks.write_text("PROJECT=mine\n")
         result = install(repo)
-        assert result.returncode == 0 and result.stdout == "current\t1\t1\n"
+        assert (
+            result.returncode == 0
+            and result.stdout == f"current\t{VERSION}\t{VERSION}\n"
+        )
         assert hooks.read_text() == "PROJECT=mine\n"
 
     def test_a_current_core_with_no_hooks_gets_the_template(self, repo):
         install(repo)
         (repo / "scripts" / "deploy_hooks.sh").unlink()
         result = install(repo)
-        assert result.returncode == 0 and result.stdout == "current\t1\t1\n"
+        assert (
+            result.returncode == 0
+            and result.stdout == f"current\t{VERSION}\t{VERSION}\n"
+        )
         assert (
             repo / "scripts" / "deploy_hooks.sh"
         ).read_text() == TEMPLATE.read_text()
 
     def test_an_older_core_is_updated(self, repo):
-        older = CORE.read_text().replace("version 1", "version 0", 1)
+        """A version-1 repo reads drift 1 2: the upgrade is a reviewable diff."""
+        older = CORE.read_text().replace(f"version {VERSION}", "version 1", 1)
         older = older.replace(recorded_sha(older), body_sha(older), 1)
         (repo / "scripts").mkdir()
         (repo / "scripts" / "deploy.sh").write_text(older)
-        assert install(repo, "--check").stdout == "drift\t0\t1\n"
+        assert install(repo, "--check").stdout == f"drift\t1\t{VERSION}\n"
         result = install(repo)
-        assert result.returncode == 0 and result.stdout == "updated\t0\t1\n"
+        assert result.returncode == 0 and result.stdout == f"updated\t1\t{VERSION}\n"
         assert (repo / "scripts" / "deploy.sh").read_bytes() == CORE.read_bytes()
 
     def test_a_repos_own_deploy_is_refused_without_replace(self, repo):
@@ -117,7 +132,9 @@ class TestInstall:
         core = repo / "scripts" / "deploy.sh"
         core.write_text(core.read_text() + "# a local fix\n")
         result = install(repo)
-        assert result.returncode == 2 and result.stdout.startswith("edited\t1\t")
+        assert result.returncode == 2 and result.stdout.startswith(
+            f"edited\t{VERSION}\t"
+        )
         assert core.read_text().endswith("# a local fix\n")
         assert "deploy_hooks.sh" in result.stderr
 
@@ -148,7 +165,10 @@ class TestCheck:
         install(repo)
         before = sorted(p.name for p in (repo / "scripts").iterdir())
         result = install(repo, "--check")
-        assert result.returncode == 0 and result.stdout == "current\t1\t1\n"
+        assert (
+            result.returncode == 0
+            and result.stdout == f"current\t{VERSION}\t{VERSION}\n"
+        )
         assert sorted(p.name for p in (repo / "scripts").iterdir()) == before
 
     def test_check_never_writes_the_template(self, repo):

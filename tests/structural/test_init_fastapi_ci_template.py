@@ -8,8 +8,9 @@ point's render is checked against:
   as green only when the skip is a gate output read negated, with the gate in
   `needs` (`_verify_ci.gates`), and the evidence a step named `tested tree
   <sha>`. Held here, so the template and the coordinator can't drift;
-- the deploy core, which refuses a skipped job (#776): a `DEPLOY_TARGET`
-  `releases` render has no `merge-check`, and its job names are `CI_JOBS`;
+- the deploy core, which since version 2 accepts a skip on the same tested
+  tree (#776): both `DEPLOY_TARGET`s render `merge-check`, and the jobs
+  besides it are `CI_JOBS`;
 - the guard asset `test-gate-workflow.py`, run on the `pre-commit` render in a
   scratch repo, as a scaffolded repo runs it.
 
@@ -63,9 +64,9 @@ def render(deploy: str, mode: str) -> dict:
         ruff = [i for i, s in enumerate(test["steps"]) if "ruff" in str(s.get("run"))]
         assert len(ruff) == 2 and ruff[1] == ruff[0] + 1, "the two ruff steps"
         test["steps"][ruff[0] : ruff[1] + 1] = [step]
-    if deploy == "releases":
-        del doc["jobs"][GATE]
-        del test["needs"], test["if"]
+    # Both DEPLOY_TARGETs render the same workflow: the core reads the tested
+    # tree since version 2 (#776), so `releases` keeps merge-check.
+    assert deploy in DEPLOYS
     return doc
 
 
@@ -101,10 +102,10 @@ def test_triggers_concurrency_timeouts_and_cache(deploy, mode):
                 assert step["with"]["prune-cache"] is False
 
 
-@pytest.mark.parametrize("mode", MODES)
-def test_the_skip_is_the_form_verify_ci_reads(mode):
+@pytest.mark.parametrize("deploy,mode", ALL)
+def test_the_skip_is_the_form_verify_ci_reads(deploy, mode):
     """#724: the gate's output read negated, the gate in needs."""
-    doc = render("none", mode)
+    doc = render(deploy, mode)
     gated, readers, inner = vc.gates(doc)
     assert gated == {"test": {GATE}} and readers == {"test"} and not inner
     gate = doc["jobs"][GATE]
@@ -132,14 +133,27 @@ def test_the_run_states_its_tree_where_both_readers_look(deploy, mode):
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_a_core_repo_renders_no_skip(mode):
-    """#776: the deploy core refuses a skipped job, so `releases` runs every
-    merge commit in full, and its jobs are CI_JOBS."""
+def test_a_core_repo_renders_the_skip(mode):
+    """#776: core version 2 accepts a skip on the tested tree, so `releases`
+    renders merge-check too, and the jobs besides it are CI_JOBS."""
     doc = render("releases", mode)
-    assert vc.gates(doc) == ({}, set(), {})
+    assert vc.gates(doc)[0] == {"test": {GATE}}
     names = {job.get("name", k) for k, job in doc["jobs"].items()}
-    assert names == {"test"}
+    assert names == {GATE, "test"}
     assert "`CI_JOBS=(test)`" in (SKILL / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_no_splice_drops_merge_check():
+    """The splice that dropped merge-check under `releases` is gone, and
+    ci_tested.sh is copied under both targets: merge-check runs it."""
+    text = DOC.read_text(encoding="utf-8")
+    assert "drop the `merge-check` job" not in text
+    assert "until its CI gate reads the same evidence" not in text
+    assert (
+        "copy [`assets/ci_tested.sh`](../assets/ci_tested.sh) to `scripts/ci_tested.sh`"
+        in text
+    )
+    assert "`DEPLOY_TARGET=none`: copy" not in text
 
 
 @pytest.mark.parametrize("deploy", DEPLOYS)
@@ -228,10 +242,18 @@ def test_the_guard_passes_the_pre_commit_render(tmp_path, deploy, ci_jobs):
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-def test_the_guard_refuses_a_merge_check_the_deploy_core_would_refuse(tmp_path):
-    r = _guard(tmp_path, render("none", "pre-commit"), "test")
+@pytest.mark.parametrize("ci_jobs", ["test", 'test "merge-check"'])
+def test_the_guard_accepts_merge_check_beside_ci_jobs(tmp_path, ci_jobs):
+    """Core version 2 deploys a skipped merge commit on the tested tree
+    (#776): merge-check is no refusal, named in CI_JOBS or not."""
+    r = _guard(tmp_path, render("releases", "pre-commit"), ci_jobs)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_guard_still_refuses_ci_jobs_the_workflow_lacks(tmp_path):
+    r = _guard(tmp_path, render("releases", "pre-commit"), 'test "lint"')
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "skills#776" in r.stdout
+    assert "CI_JOBS" in r.stdout
 
 
 def test_the_guard_refuses_a_check_before_the_hooks(tmp_path):
