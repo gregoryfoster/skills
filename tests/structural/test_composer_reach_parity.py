@@ -32,6 +32,10 @@ from tests.utils.skill_loader import SKILLS_DIR
 
 GATE = SKILLS_DIR / "shipping-work" / "scripts" / "pre-ship.sh"
 REVIEW = SKILLS_DIR / "reviewing-code-php" / "scripts" / "gather-context.sh"
+# The folded reviewing-code (#536) carries the same lister; the PHP variant's
+# copy goes with the variant in release 2.
+FOLDED = SKILLS_DIR / "reviewing-code" / "scripts" / "gather-context.sh"
+REVIEWS = [REVIEW, FOLDED]
 WANT = [".", "themes/site"]
 
 
@@ -180,7 +184,7 @@ def _gate_validates(repo: Path, extra: dict) -> list[str]:
     )
 
 
-def _review_validates(repo: Path, extra: dict) -> list[str]:
+def _review_validates(repo: Path, extra: dict, script: Path = REVIEW) -> list[str]:
     log = repo.parent / "review-tools.log"
     cwd_log = repo.parent / "review-cwd.log"
     home = repo.parent / "home"
@@ -194,7 +198,7 @@ def _review_validates(repo: Path, extra: dict) -> list[str]:
     )
     env.update(extra)
     result = subprocess.run(
-        ["bash", str(REVIEW)],
+        ["bash", str(script)],
         cwd=repo,
         capture_output=True,
         text=True,
@@ -211,17 +215,19 @@ def _review_validates(repo: Path, extra: dict) -> list[str]:
     return sorted(dirs)
 
 
-def test_the_gate_and_the_php_review_validate_the_same_composer_dirs(case):
+@pytest.mark.parametrize("script", REVIEWS, ids=lambda p: p.parent.parent.name)
+def test_the_gate_and_the_php_review_validate_the_same_composer_dirs(case, script):
     repo, extra = case
     gate = _gate_validates(repo, extra)
-    review = _review_validates(repo, extra)
+    review = _review_validates(repo, extra, script)
     assert gate == WANT, gate
     assert review == WANT, review
 
 
-def test_the_review_names_its_twin():
+@pytest.mark.parametrize("script", REVIEWS, ids=lambda p: p.parent.parent.name)
+def test_the_review_names_its_twin(script):
     """The copy says where its twin lives, so a fix to one reaches both."""
-    text = REVIEW.read_text()
+    text = script.read_text()
     assert "detect-stack.sh" in text and "test_composer_reach_parity.py" in text
 
 

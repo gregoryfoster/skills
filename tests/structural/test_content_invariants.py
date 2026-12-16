@@ -1176,6 +1176,7 @@ class TestPythonClickHelperIntegration:
     @pytest.fixture(
         params=[
             "reviewing-code-python-click/scripts/gather-context.sh",
+            "reviewing-code/scripts/gather-context.sh",
             "shipping-work/scripts/pre-ship.sh",
         ],
         ids=lambda p: p.split("/")[0] + "/" + p.split("/")[-1],
@@ -1226,6 +1227,19 @@ class TestPythonClickHelperByteEquality:
         assert unified.read_bytes() == review.read_bytes(), (
             f"shipping-work/scripts/{name} differs from reviewing-code-python-click's; "
             "re-sync both"
+        )
+
+    @pytest.mark.parametrize("name", ["detect-import-targets.sh", "detect-stack.sh"])
+    def test_the_folded_reviews_copies_are_byte_equal(self, name):
+        """The folded reviewing-code (#536, decision 1) runs its own copies of
+        the gate's two resolvers, so review and ship detect the same stack
+        and import the same packages without one skill reaching into
+        another's scripts."""
+        unified = SKILLS_DIR / "shipping-work" / "scripts" / name
+        review = SKILLS_DIR / "reviewing-code" / "scripts" / name
+        assert not review.is_symlink()
+        assert unified.read_bytes() == review.read_bytes(), (
+            f"reviewing-code/scripts/{name} differs from shipping-work's; re-sync both"
         )
 
 
