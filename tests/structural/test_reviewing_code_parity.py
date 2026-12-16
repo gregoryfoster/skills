@@ -47,6 +47,7 @@ OLD = {
     "php": "reviewing-code-php",
     "uv-service": "reviewing-code-python-fastapi",
     "uv-workspace": "reviewing-code-python-fastapi",
+    "fastapi-pip": "reviewing-code-python-fastapi",
     "npm-alongside": "reviewing-code-python-fastapi",
     "none": "reviewing-code",
 }
@@ -77,6 +78,14 @@ DECIDED: dict[str, dict[tuple[str, str], str]] = {
         ("section+", "Stack"): STACK,
         ("section+", "import check (informational)"): IMPORT,
         ("call+", "uv run python -c import worker"): IMPORT,
+    },
+    "fastapi-pip": {
+        ("section+", "Stack"): STACK,
+        ("section-", "ruff check (informational)"): (
+            "uv runs only where uv manages the project (#537 row 1b): the "
+            "variant ran `uv run ruff` in a repo uv does not own (CR 4716)"
+        ),
+        ("call-", "uv run ruff check ."): "the same (CR 4716)",
     },
     "uv-workspace": {
         ("section+", "Stack"): STACK,

@@ -1,10 +1,16 @@
-# Stack: Python with uv
+# Stack: Python
 
-Loaded when `gather-context.sh`'s Stack section lists `toolchain uv`.
+Loaded for a Python repo: when `gather-context.sh`'s Stack section lists
+`toolchain uv`, a Python framework (`framework fastapi`, `framework click` or
+`undetermined framework`), or `tracks alembic`.
 These lines add to SKILL.md's, phase by phase. A dimension here that shares a
 name with one in SKILL.md's Phase 2 replaces it; the rest add to the list.
 
 ## Phase 1: what `gather-context.sh` ran
+
+With `toolchain uv` only: uv runs where uv manages the project, so a pip or
+Poetry repo gets neither check, and its own lint and import commands stand in
+for them below.
 
 The script runs `uv run ruff check .` informationally (output captured; lint failures become Phase 3 findings, not gather-context errors) alongside the standard git diff/status output.
 

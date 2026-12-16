@@ -280,7 +280,13 @@ done
 [[ $UNITS -eq 1 ]] && echo "tracks	systemd-units"
 [[ $ALEMBIC -eq 1 ]] && echo "tracks	alembic"
 [[ $KNOB -eq 1 ]] && echo "knob	deploy_command"
-has "toolchain	uv" && LOAD+=("references/stack-python.md")
+# The Python clauses key on a Python repo, not on uv (CR 4716): a pip or
+# Poetry project still has Pydantic models, datetimes and Alembic revisions.
+# The uv checks below run only with uv.
+if has "toolchain	uv" || has "framework	fastapi" || has "framework	click" ||
+  has "undetermined	framework" || [[ $ALEMBIC -eq 1 ]]; then
+  LOAD+=("references/stack-python.md")
+fi
 [[ $UNITS -eq 1 ]] && LOAD+=("references/stack-service.md")
 has "framework	fastapi" && LOAD+=("references/stack-fastapi.md")
 has "framework	click" && LOAD+=("references/stack-click.md")

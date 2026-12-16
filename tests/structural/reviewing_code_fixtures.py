@@ -60,6 +60,12 @@ SHAPES: dict[str, dict[str, str]] = {
         "deploy/worker.service": UNIT,
         "deploy/worker.timer": "[Timer]\nOnCalendar=daily\n",
     },
+    # A Python repo uv does not manage (pip or Poetry): CR 4716.
+    "fastapi-pip": {
+        "pyproject.toml": FASTAPI_PYPROJECT,
+        "requirements.txt": "fastapi>=0.110\n",
+        "src/__init__.py": "",
+    },
     "uv-workspace": {
         "pyproject.toml": (
             '[project]\nname = "ws"\nversion = "0.1.0"\n\n'
@@ -85,6 +91,7 @@ CHANGE = {
     "click": ("clitool/cli.py", "x = 1\n"),
     "php": ("themes/site/functions.php", "<?php\n"),
     "uv-service": ("worker/run.py", "x = 1\n"),
+    "fastapi-pip": ("src/routes.py", "x = 1\n"),
     "uv-workspace": ("README.md", "ws\n"),
     "npm-alongside": ("src/routes.py", "x = 1\n"),
     "none": ("main.go", "package main\n\nfunc main() {}\n"),

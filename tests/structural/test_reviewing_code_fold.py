@@ -56,6 +56,8 @@ LOADS = {
     "php": ["references/stack-php.md"],
     "uv-service": ["references/stack-python.md", "references/stack-service.md"],
     "uv-workspace": ["references/stack-python.md"],
+    # CR 4716: the Python clauses key on a Python repo, not on uv.
+    "fastapi-pip": ["references/stack-python.md", "references/stack-fastapi.md"],
     "npm-alongside": ["references/stack-python.md", "references/stack-fastapi.md"],
     "none": [],
 }
@@ -137,6 +139,14 @@ class TestTheStackSection:
         assert "knob\tdeploy_command" not in stack(r.stdout), r.stdout
 
 
+def test_a_tracked_alembic_ini_loads_the_python_clauses(tmp_path):
+    """Migration safety lives in stack-python.md: an alembic.ini alone
+    reaches it, whatever manages the project (CR 4716)."""
+    repo = make_repo(tmp_path, "none", extra={"db/alembic.ini": "[alembic]\n"})
+    r, _ = run(FOLDED, repo, tmp_path)
+    assert "references/stack-python.md" in _loads(r.stdout), r.stdout
+
+
 class TestDetectionFailsLoudly:
     def test_a_missing_detector_is_exit_2(self, tmp_path):
         lone = tmp_path / "lone"
@@ -215,8 +225,11 @@ class TestTheImportCheck:
         r, calls = run(FOLDED, repo, tmp_path)
         assert "uv run ruff check ." in calls, calls
 
-    def test_no_uv_check_runs_without_the_uv_toolchain(self, tmp_path):
-        repo = make_repo(tmp_path, "none")
+    @pytest.mark.parametrize("shape", ["none", "fastapi-pip"])
+    def test_no_uv_check_runs_without_the_uv_toolchain(self, tmp_path, shape):
+        """uv runs only where uv manages the project (#537 row 1b): a pip or
+        Poetry repo would have `uv run` act on a project uv does not own."""
+        repo = make_repo(tmp_path, shape)
         r, calls = run(FOLDED, repo, tmp_path)
         assert not [c for c in calls if c.startswith("uv ")], calls
 
