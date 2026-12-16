@@ -34,6 +34,7 @@ The knob's grammar ([knob.md](knob.md)): one directive a line, `#` a comment at 
 | `lane security\|maintenance\|origin:<origin>` | once a section, required | the bulk's lane, which its held steps run too |
 | `reboot yes\|no` | once a section, required | whether the plan approves the reboot, 3(b) |
 | `envelope strict\|policy` | at most once a section | the bulk's envelope, [below](#the-envelope-policy): `strict` when absent |
+| `offnode backup-log` | at most once a section | the bulk names each backup unit's object from its run's own log, [below](#an-objects-name-from-its-runs-log) |
 | `package <name> <version> <class>` | a section, repeated | each planned package, at its candidate, of the class `probe.sh` names: `security`, `updates`, `esm`, `ubuntu-other` or `third-party:<origin>` |
 | `held <step>` | a section, repeated | each held step the plan approves, 3(a) |
 
@@ -57,13 +58,21 @@ package postgresql-16 16.11-0ubuntu0.24.04.1 security
 | Script | Refused unless |
 |---|---|
 | `recovery-point.sh --approve --plan FILE` | the plan covers the host, and hasn't passed its `not-after` |
-| `apply.sh --approve --plan FILE --step bulk` | that, the plan's `lane` is the bulk's, and the bulk's reading is inside the envelope. Then again against the lists the bulk refreshes, before it holds anything: each package it will install, its own or one held for a step the plan approves, at the plan's version or a newer one; an unplanned one held for an approved step, or any held for a step the plan doesn't name, stops it |
+| `apply.sh --approve --plan FILE --step bulk` | that, the plan's `lane` is the bulk's, and the bulk's reading is inside the envelope. Then again against the lists the bulk refreshes, before it holds anything: each package it will install, its own or one held for a step the plan approves, at the plan's version or a newer one; an unplanned one held for an approved step, or any held for a step the plan doesn't name, stops it. Where a backup unit stands in for a dump, the section says `offnode backup-log`, [below](#an-objects-name-from-its-runs-log) |
 | `apply.sh --approve --plan FILE --step <held step>` | that, the plan's `lane` is the one its bulk ran in, a `held` line names the step, the run's bulk ran under this plan, and each package the step releases is one the plan lists, at its version or a newer one |
 | `reboot-chain.sh --approve --plan FILE` | that, the plan says `reboot yes`, and the run's bulk ran under it |
 
 The bulk records which approval it ran under in the run's `approval` file, the plan by its sha256, so a held step or a reboot under another plan is refused. **One gap stays:** a package the dry run didn't select and no group holds, published in the lane between the dry run and the bulk, looks like one outside the lane, so the bulk can't hold it to the plan. Count shortly before the run.
 
-Each reports `gate.plan`: the plan's file, id, `sha256`, `not_after`, `lane`, `reboot` and `envelope`, whether it `covers` the step and, if not, `why`, and for the bulk, `inside` and its `differences`, each saying whether the envelope's `policy` took it.
+Each reports `gate.plan`: the plan's file, id, `sha256`, `not_after`, `lane`, `reboot`, `envelope` and `offnode`, whether it `covers` the step and, if not, `why`, and for the bulk, `inside` and its `differences`, each saying whether the envelope's `policy` took it.
+
+## An object's name from its run's log
+
+A backup unit writes off the node itself, and `--offnode-object` is its object's name, typed once the owner confirms it exists (#785). No owner is present under a plan, so a plan names it another way, or the bulk stops:
+- **the name:** the knob's `backup` line carries `object=<ERE>` ([knob.md](knob.md)). `recovery-point.sh` matches it against each redacted line it read from that run's own log, its last 200, and keeps the one name its group captured as `backup[].object` and in the record. No name, or two, is `null`, with `backup[].object_not_found` saying why;
+- **the approval:** the section's `offnode backup-log`. The bulk then takes each unit's recorded name, refuses a unit with none, and refuses a typed `--offnode-object` that isn't one of them. **Without it, the bulk refuses** wherever a backup unit stands in, a typed name or not.
+
+What the plan approves is the unit's own claim: a run that started after the recovery point began, ended `success`, and logged that name. Its `success` is the only sign the upload happened, so `object=` belongs only on a unit that exits non-zero when its upload fails. Nothing here checks the object from off the node. `gate.recovery_point.offnode` records how the names were given: `plan`, `typed`, or `null` with no backup unit. A session and `--standing` type them, as before.
 
 ## The envelope
 

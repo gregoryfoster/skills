@@ -201,7 +201,7 @@ o_owner() { printf '{"component": %s, "repo": %s, "line": %s}' "$(js "$1")" "$(j
 o_backup() {
   local -a d=()
   read -r -a d <<<"$2"
-  printf '{"unit": %s, "datastores": %s, "line": %s}' "$(js "$1")" "$(js_list ${d[@]+"${d[@]}"})" "$3"
+  printf '{"unit": %s, "datastores": %s, "object": %s, "line": %s}' "$(js "$1")" "$(js_list ${d[@]+"${d[@]}"})" "$(js_or_null "${4:-}")" "$3"
 }
 o_origin() { printf '{"origin": %s, "policy": %s, "value": %s, "line": %s}' "$(js "$1")" "$(js "$2")" "$(js_or_null "$3")" "$4"; }
 o_exception() { printf '{"what": %s, "review_by": %s, "reason": %s, "expired": %s, "line": %s}' "$(js "$1")" "$(js "$2")" "$(js "$3")" "$(js_bool "$4")" "$5"; }

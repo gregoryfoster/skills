@@ -28,6 +28,11 @@ name.
   reboot yes|no                             once a section
   envelope strict|policy                    at most once a section; strict
                                             when absent (#753)
+  offnode backup-log                        at most once a section: the
+                                            bulk names each backup unit's
+                                            object from its run's own log,
+                                            as the recovery point recorded
+                                            it (#785)
   package <name> <version> <class>          class: security, updates, esm,
                                             ubuntu-other or
                                             third-party:<origin>
@@ -61,7 +66,7 @@ esac
 
 PLAN_ID="" PLAN_APPROVED_AT="" PLAN_APPROVED_BY="" PLAN_NOT_AFTER="" PLAN_NOT_AFTER_S=""
 PLAN_SHA="" PLAN_WHY="" PLAN_COVERS=0
-PLAN_LANE="" PLAN_REBOOT="" PLAN_HELD="" PLAN_ORIGINS="" PLAN_ENVELOPE=""
+PLAN_LANE="" PLAN_REBOOT="" PLAN_HELD="" PLAN_ORIGINS="" PLAN_ENVELOPE="" PLAN_OFFNODE=""
 PLAN_PKG_NAME=() PLAN_PKG_VERSION=() PLAN_PKG_CLASS=()
 
 # <var> <YYYY-MM-DDTHH:MM:SSZ>: VAR := its seconds since 1970, or empty.
@@ -110,14 +115,14 @@ plan_sha() {  # <var> <file>
 plan_load() {  # <file> <host>
   local f=$1 h=$2 text line s n=0 sec="" seen_secs=" " d nt mine=0 hre copy
   local mine_lane="" mine_reboot="" seen_lane="" seen_reboot="" seen_pkgs=" "
-  local mine_envelope="" seen_envelope=""
+  local mine_envelope="" seen_envelope="" mine_offnode="" seen_offnode=""
   local id_re='^[A-Za-z0-9][A-Za-z0-9._:-]*$' step_re='^[a-z0-9][a-z0-9-]*$'
   local class_re='^(security|updates|esm|ubuntu-other|third-party:[^[:space:]]+)$'
   local -a tok=()
   hre='^\[host[[:space:]]+([^][:space:]]+)[[:space:]]*\]$'
   PLAN_ID="" PLAN_APPROVED_AT="" PLAN_APPROVED_BY="" PLAN_NOT_AFTER="" PLAN_NOT_AFTER_S=""
   PLAN_SHA="" PLAN_WHY="" PLAN_COVERS=0
-  PLAN_LANE="" PLAN_REBOOT="" PLAN_HELD="" PLAN_ORIGINS="" PLAN_ENVELOPE=""
+  PLAN_LANE="" PLAN_REBOOT="" PLAN_HELD="" PLAN_ORIGINS="" PLAN_ENVELOPE="" PLAN_OFFNODE=""
   PLAN_PKG_NAME=() PLAN_PKG_VERSION=() PLAN_PKG_CLASS=()
   # Read once (CR 2529): a regular file, copied whole into P_TMP, and that
   # copy is what's parsed and hashed. A pipe, /dev/stdin or a file rewritten
@@ -166,7 +171,7 @@ plan_load() {  # <file> <host>
         return 1 ;;
       esac
       seen_secs="$seen_secs$sec "
-      seen_lane="" seen_reboot="" seen_envelope="" seen_pkgs=" "
+      seen_lane="" seen_reboot="" seen_envelope="" seen_offnode="" seen_pkgs=" "
       mine=0
       if [ "$sec" = "$h" ]; then mine=1 PLAN_COVERS=1; fi
       continue
@@ -180,13 +185,13 @@ plan_load() {  # <file> <host>
           PLAN_WHY="line $n: $d belongs before any section"
           return 1
         fi ;;
-      lane | reboot | envelope | package | held)
+      lane | reboot | envelope | offnode | package | held)
         if [ -z "$sec" ]; then
           PLAN_WHY="line $n: $d belongs in a [host <name>] section"
           return 1
         fi ;;
       *)
-        PLAN_WHY="line $n: $d isn't a plan directive (plan, approved, not-after, lane, reboot, envelope, package, held)"
+        PLAN_WHY="line $n: $d isn't a plan directive (plan, approved, not-after, lane, reboot, envelope, offnode, package, held)"
         return 1 ;;
     esac
     case $d in
@@ -247,6 +252,16 @@ plan_load() {  # <file> <host>
         if [ -n "$seen_envelope" ]; then PLAN_WHY="line $n: [host $sec] names its envelope twice"; return 1; fi
         seen_envelope=${tok[1]}
         if [ "$mine" -eq 1 ]; then mine_envelope=${tok[1]}; fi ;;
+      offnode)
+        # #785: the plan approves the name the backup run's own log gave,
+        # which no owner types. Absent, a plan names no object.
+        if [ "$nt" -ne 1 ] || [ "${tok[1]}" != backup-log ]; then
+          PLAN_WHY="line $n: offnode takes backup-log"
+          return 1
+        fi
+        if [ -n "$seen_offnode" ]; then PLAN_WHY="line $n: [host $sec] names its offnode twice"; return 1; fi
+        seen_offnode=${tok[1]}
+        if [ "$mine" -eq 1 ]; then mine_offnode=${tok[1]}; fi ;;
       package)
         if [ "$nt" -ne 3 ] || ! [[ ${tok[3]} =~ $class_re ]]; then
           PLAN_WHY="line $n: package takes <name> <version> <class>, the class one of security, updates, esm, ubuntu-other or third-party:<origin>"
@@ -286,7 +301,7 @@ plan_load() {  # <file> <host>
     return 1
   fi
   PLAN_HELD=${PLAN_HELD# } PLAN_ORIGINS=${PLAN_ORIGINS# }
-  if [ "$PLAN_COVERS" -eq 1 ]; then PLAN_ENVELOPE=${mine_envelope:-strict}; fi
+  if [ "$PLAN_COVERS" -eq 1 ]; then PLAN_ENVELOPE=${mine_envelope:-strict} PLAN_OFFNODE=$mine_offnode; fi
   return 0
 }
 
@@ -349,6 +364,7 @@ plan_json_head() {  # <var> <file>
   jaddsn _pj lane "$PLAN_LANE"
   jaddsn _pj reboot "$PLAN_REBOOT"
   jaddsn _pj envelope "$PLAN_ENVELOPE"
+  jaddsn _pj offnode "$PLAN_OFFNODE"
   printf -v "$1" '%s' "$_pj"
 }
 

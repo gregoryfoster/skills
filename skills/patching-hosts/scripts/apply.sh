@@ -92,7 +92,12 @@ Options:
                            dump the recovery point recorded
   --offnode-object NAME    the bulk only: the object a backup unit wrote off
                            the node, typed after the owner confirms it
-                           exists. One per backup unit
+                           exists. One per backup unit. Under a plan whose
+                           section says offnode backup-log, the bulk names
+                           each from the recovery point's record instead,
+                           and a name typed must be one of those; a plan
+                           without it refuses a bulk a backup unit stands
+                           in for (references/executor.md)
   --health-within SECONDS  how long the health checks may take to pass twice
                            in a row after a step (default 300), and how
                            long a Qdrant or Redis the step restarted may
@@ -1617,11 +1622,15 @@ gate_apt() {
 # owner's attestation: each dump's sha256, typed after they check their own
 # copy, and for a backup unit, which writes off the node itself, a run that
 # started after the recovery point began and succeeded, plus the object's
-# name. A recovery point from another day isn't one for this run.
+# name. A recovery point from another day isn't one for this run. Under a
+# plan's offnode backup-log, the name is the one the record kept from the
+# run's own log, and no owner types it (#785).
 RP_MAX_AGE=86400
 gate_recovery() {
   local rec line kind engine unit raw rest db sha path key n=0 i r s x began="" retain="" o="" a="" e iso="" ok u k declared d kc w
+  local by=""
   local -a f=() dbs=() need=() dkeys=() dsums=() dpaths=() backups=() bcovers=()
+  local -a rp_ounits=() rp_onames=() rp_olines=() rp_names=()
   [ "$step" = bulk ] || return 0
   if [ "${#KNOB_DATASTORE[@]}" -eq 0 ]; then
     if [ "${#sums[@]}" -gt 0 ] || [ "${#objects[@]}" -gt 0 ]; then
@@ -1653,6 +1662,17 @@ gate_recovery() {
     [ -n "$line" ] || continue
     kind="" engine="" unit="" rest="" db="" sha="" path=""
     read -r kind engine unit rest <<<"$line"
+    # object <backup unit> <name>: the name its run's log gave (#785),
+    # placed against the backup lines once they're all read.
+    if [ "$kind" = object ]; then
+      if [ -n "$engine" ] && [ -n "$unit" ] && [ -z "$rest" ]; then
+        unit_name u "$engine"
+        rp_ounits+=("$u") rp_onames+=("$unit") rp_olines+=("$n")
+      else
+        refuse "the recovery point's line $n isn't one apply.sh reads (run.md section 2)"
+      fi
+      continue
+    fi
     raw=$unit
     if [ -n "$unit" ]; then unit_name unit "$unit"; fi
     case $kind:$engine in
@@ -1694,6 +1714,16 @@ gate_recovery() {
     fi
     [ "$kind" != bad ] || refuse "the recovery point's line $n isn't one apply.sh reads (run.md section 2)"
   done <<<"$rec"
+  # Each names a backup unit the record names, once.
+  for i in ${rp_ounits[@]+"${!rp_ounits[@]}"}; do
+    s=0
+    for u in ${backups[@]+"${backups[@]}"}; do
+      unit_name u "$u"
+      [ "$u" != "${rp_ounits[$i]}" ] || s=1
+    done
+    for ((x = 0; x < i; x++)); do [ "${rp_ounits[$x]}" != "${rp_ounits[$i]}" ] || s=0; done
+    [ "$s" -eq 1 ] || refuse "the recovery point's line ${rp_olines[$i]} isn't one apply.sh reads (run.md section 2)"
+  done
   if ! is_int "$began"; then
     refuse "the recovery point has no began line, so whether it's this run's is unknown"
   elif [ $((P_NOW - began)) -gt "$RP_MAX_AGE" ]; then
@@ -1797,12 +1827,42 @@ gate_recovery() {
     jpush a "{$e}"
   done
   jadd o backups "[$a]"
-  if [ "${#objects[@]}" -ne "${#backups[@]}" ]; then
-    refuse "${#backups[@]} backup units wrote off the node, and ${#objects[@]} --offnode-object names were given: name each one's object, once the owner confirms it exists"
+  if [ "${#backups[@]}" -gt 0 ] && [ -n "$planf" ]; then
+    # Under a plan no owner is present to type a name: the plan approves
+    # the one the run's log gave, or none (#785).
+    by=plan
+    if [ "$PLAN_OFFNODE" != backup-log ]; then
+      refuse "the plan ${PLAN_ID:-given} doesn't approve naming the object a backup unit wrote off the node, and no owner is present to type it: add offnode backup-log to its [host $host] section, or run the bulk in the host's own session (references/executor.md)"
+    else
+      for i in "${!backups[@]}"; do
+        unit=${backups[$i]}
+        unit_name unit "$unit"
+        k=""
+        for x in ${rp_ounits[@]+"${!rp_ounits[@]}"}; do [ "${rp_ounits[$x]}" != "$unit" ] || k=${rp_onames[$x]}; done
+        if [ -n "$k" ]; then
+          rp_names+=("$k")
+        else
+          refuse "backup unit $unit's recovery point recorded no object name, which the plan's offnode backup-log takes from its run's log: give its backup line an object= pattern (references/knob.md), and take the recovery point again"
+        fi
+      done
+      for s in ${objects[@]+"${objects[@]}"}; do
+        ok=0
+        for k in ${rp_names[@]+"${rp_names[@]}"}; do [ "$k" != "$s" ] || ok=1; done
+        [ "$ok" -eq 1 ] ||
+          refuse "--offnode-object $s isn't the name the recovery point recorded from a backup unit's log: under the plan's offnode backup-log, the bulk names them itself"
+      done
+    fi
+  else
+    [ "${#backups[@]}" -eq 0 ] || by=typed
+    if [ "${#objects[@]}" -ne "${#backups[@]}" ]; then
+      refuse "${#backups[@]} backup units wrote off the node, and ${#objects[@]} --offnode-object names were given: name each one's object, once the owner confirms it exists"
+    fi
+    rp_names=(${objects[@]+"${objects[@]}"})
   fi
   a=""
-  for s in ${objects[@]+"${objects[@]}"}; do jpushs a "$s"; done
+  for s in ${rp_names[@]+"${rp_names[@]}"}; do jpushs a "$s"; done
   jadd o objects "[$a]"
+  jaddsn o offnode "$by"
   jadd J_GATE recovery_point "{$o}"
 }
 

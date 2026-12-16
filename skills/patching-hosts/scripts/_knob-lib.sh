@@ -76,8 +76,9 @@ esac
 #   KNOB_QUIET      weekday-or-empty start end wraps line
 #   KNOB_INFLIGHT, KNOB_HEALTH, KNOB_RECOVERY   command line
 #   KNOB_RESTARTER, KNOB_SERVICE                unit line
-#   KNOB_BACKUP     unit covers line (space-separated, each a datastore unit
-#                   or <unit>:<db>,<db>...; backup_covers reads them)
+#   KNOB_BACKUP     unit covers line object (covers space-separated, each a
+#                   datastore unit or <unit>:<db>,<db>...; backup_covers
+#                   reads them); object, its object= ERE, or empty (#785)
 #   KNOB_CALLER     repo line
 #   KNOB_DEPENDS    datastore-unit unit line
 #   KNOB_DATASTORE  engine unit databases(space-separated) line; for
@@ -348,14 +349,35 @@ _knob_directive() {  # <line> <sec> <text>
     # every datastore's dump, one it never copies included (CR 194). A
     # Postgres unit may carry the databases it takes, as <unit>:<db>,<db>
     # (#480), split at the first colon.
+    # object=<ERE> names the object a run wrote off the node, from its own
+    # log: one capture group, at most one a line (#785). It's taken off
+    # before the covers, whose shape an ERE's ':' or ',' would fail.
     backup)
-      local cover ok=1
+      local cover ok=1 obj="" objs=0 rc ng
+      local -a bcov=()
       [ "$nt" -ge 2 ] || ok=0
       for cover in "${tok[@]:1}"; do
-        [[ $cover =~ ^[^:,]+(:[^:,]+(,[^:,]+)*)?$ ]] || ok=0
+        case $cover in
+          object=*) obj=${cover#object=} objs=$((objs + 1)) ;;
+          *)
+            bcov+=("$cover")
+            [[ $cover =~ ^[^:,]+(:[^:,]+(,[^:,]+)*)?$ ]] || ok=0 ;;
+        esac
       done
+      [ "${#bcov[@]}" -gt 0 ] || ok=0
+      if [ "$ok" -eq 1 ] && [ "$objs" -gt 0 ]; then
+        # Matching "" against (<ERE>)? always succeeds, unless the ERE
+        # doesn't compile (2): BASH_REMATCH holds its groups, plus two.
+        rc=0 ng=0
+        if [ -n "$obj" ]; then [[ "" =~ ($obj)? ]] || rc=2; fi
+        [ "$rc" -ne 0 ] || [ -z "$obj" ] || ng=$((${#BASH_REMATCH[@]} - 2))
+        if [ "$objs" -gt 1 ] || [ "$ng" -ne 1 ]; then
+          _knob_malformed "$n" "backup's object= takes one extended regular expression, once a line, with one capture group: the object's name"
+          return 0
+        fi
+      fi
       if [ "$ok" -eq 1 ]; then
-        _knob_record "$n" "$sec" backup "" "${tok[0]}$u${tok[*]:1}"
+        _knob_record "$n" "$sec" backup "" "${tok[0]}$u${bcov[*]}$u$obj"
       else
         _knob_malformed "$n" "backup takes <unit> and each datastore unit it covers, as datastore lines name them, or <datastore unit>:<database>,... for the databases it takes of a Postgres one"
       fi ;;
@@ -798,7 +820,8 @@ _knob_resolve() {
         recovery) KNOB_RECOVERY+=("$val") ;;
         restarter) KNOB_RESTARTER+=("$val") ;;
         service) KNOB_SERVICE+=("$val") ;;
-        backup) KNOB_BACKUP+=("$val") ;;
+        # The line before the object pattern, where backup_covers reads it.
+        backup) KNOB_BACKUP+=("${_KP_VAL[$i]%"$u"*}$u${_KP_LINE[$i]}$u${_KP_VAL[$i]##*"$u"}") ;;
         caller) KNOB_CALLER+=("$val") ;;
         depends) KNOB_DEPENDS+=("$val") ;;
       esac

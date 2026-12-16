@@ -241,14 +241,14 @@ def test_a_plan_with_offnode_takes_the_recorded_name(bulk):
 def test_under_it_a_typed_name_must_be_the_recorded_one(bulk):
     _record(bulk, f"object app-backup.service {NAME}")
     p = str(_plan(bulk, HEAD + _section() + OFFNODE))
-    out = bulk.run("--plan", p, "--offnode-object", NAME)
-    assert out["refused"] == []
     out = bulk.run("--plan", p, "--offnode-object", "gs://bucket/other.dump", rc=3)
     assert any(
         "--offnode-object gs://bucket/other.dump isn't the name" in r
         for r in out["refused"]
     ), out["refused"]
     assert _changed(bulk) == []
+    out = bulk.run("--plan", p, "--offnode-object", NAME)
+    assert out["refused"] == []
 
 
 def test_under_it_a_unit_with_no_recorded_name_is_refused(bulk):
@@ -256,7 +256,7 @@ def test_under_it_a_unit_with_no_recorded_name_is_refused(bulk):
     p = str(_plan(bulk, HEAD + _section() + OFFNODE))
     out = bulk.run("--plan", p, "--offnode-object", NAME, rc=3)
     [r] = [r for r in out["refused"] if "recorded no object name" in r]
-    assert r.startswith("backup unit app-backup.service ")
+    assert r.startswith("backup unit app-backup.service's ")
     assert "object=" in r
 
 
