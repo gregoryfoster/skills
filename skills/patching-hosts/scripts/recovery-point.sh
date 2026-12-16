@@ -30,7 +30,11 @@ directory. Until every check passes it changes nothing, and prints why.
   log, its last 20 entries by the run's invocation ID, is shown and kept
   under backup[].journal, so the owner can read the object's name there:
   what the unit said it wrote, not proof that it left the node (#682). Its
-  secrets are redacted by name only, as the probe's live_args are.
+  secrets are redacted by name only, as the probe's live_args are. Where its
+  backup line carries object=<ERE>, the one name the ERE's group captures
+  from those lines, the last 200 read, is backup[].object, and the record's
+  object line, which a plan's offnode backup-log lets the bulk take (#785);
+  none, or two, is null, with backup[].object_not_found saying why.
 
   Otherwise a dump of each declared Postgres database (pg_dump -Fc) and of
   each Redis (BGSAVE, then a copy of its RDB file), written as root at mode
@@ -127,6 +131,8 @@ The record, one line each (run.md section 2):
   dump qdrant <unit> <sha256> <path>
   counts qdrant <unit> <path>
   backup <unit> <datastore unit, or <unit>:<database>>...
+  object <unit> <name>     the object its run's log named, by its backup
+                           line's object= (#785)
   persistence redis <unit> <aof, rdb, none or unknown>
   aof-base redis <unit> <base file> <seq>, or aof-base redis <unit> unknown
                            under appendonly yes: the AOF manifest's base,
@@ -300,8 +306,11 @@ NEXT=()
 # The datastores, one entry each: "postgres <unit> <port> <database>" per
 # database, "redis <unit>" per Redis. Sizes in bytes, in the same order.
 DS=() DS_BYTES=() PG_UNITS="" PG_UNIT_PORT=()
-# Each backup unit that stands in, and the datastore units it covers.
-BACKUP_SVCS=() BACKUP_COVERS=()
+# Each backup unit that stands in, the datastore units it covers, and its
+# line's object= ERE, or empty (#785).
+BACKUP_SVCS=() BACKUP_COVERS=() BACKUP_OBJRE=()
+# The ERE of a run two lines give different ones: it names no one object.
+OBJ_CLASH=$'\001'
 
 gate_host() {
   local why t r db u hit pgunit
@@ -424,7 +433,7 @@ journal_last_run() {  # <service>
 # for the dumps of the datastores its backup line names, and no other: a
 # datastore no usable unit covers is dumped (CR 194).
 gate_backup() {
-  local r u svc o="" why e a="" d covers i j from lost
+  local r u svc o="" why e a="" d covers i j from lost obj
   local -a f=()
   for r in ${KNOB_BACKUP[@]+"${KNOB_BACKUP[@]}"}; do
     IFS=$KNOB_US read -r -a f <<<"$r"
@@ -433,6 +442,7 @@ gate_backup() {
     backup_covers "$r"
     for why in ${BC_WHY[@]+"${BC_WHY[@]}"}; do refuse "$why"; done
     covers=$BC_COVERS
+    obj=${f[3]:-}
     svc=$u why="" from=""
     case $u in
       *.timer)
@@ -477,11 +487,17 @@ gate_backup() {
       j=""
       for i in ${BACKUP_SVCS[@]+"${!BACKUP_SVCS[@]}"}; do [ "${BACKUP_SVCS[$i]}" != "$svc" ] || j=$i; done
       if [ -z "$j" ]; then
-        BACKUP_SVCS+=("$svc") BACKUP_COVERS+=("$covers")
+        BACKUP_SVCS+=("$svc") BACKUP_COVERS+=("$covers") BACKUP_OBJRE+=("$obj")
       else
         for d in $covers; do
           in_words "$d" "${BACKUP_COVERS[$j]}" || BACKUP_COVERS[j]="${BACKUP_COVERS[$j]} $d"
         done
+        # Two lines for one run, with two patterns, name no one object.
+        if [ -z "${BACKUP_OBJRE[$j]}" ]; then
+          BACKUP_OBJRE[j]=$obj
+        elif [ -n "$obj" ] && [ "$obj" != "${BACKUP_OBJRE[$j]}" ]; then
+          BACKUP_OBJRE[j]=$OBJ_CLASH
+        fi
       fi
     fi
   done
@@ -871,6 +887,9 @@ fresh_redis() {  # <unit> <user> <key file>
 # failure: the owner's attestation doesn't rest on it.
 # BJ_SAID := why there are no lines.
 BJ_MAX=20 BJ_SCAN=200 BJ_SAID=""
+# Every redacted line read, before the last BJ_MAX are kept: the object=
+# pattern reads them all (#785), unless the read was cut at BJ_SCAN.
+BJ_ALL=() BJ_CAPPED=0
 # Matched wherever MESSAGE falls among the entry's keys, whose order varies
 # (systemd 255, CR 2803). A message holding any control byte or invalid
 # UTF-8 is an array of its bytes, decoded by bytes_text. --all prints a message over 4096
@@ -1072,7 +1091,7 @@ backup_journal() {  # <var> <service> <invocation ID> [<why there's no run to re
   local _bj_v=$1 _bj_out _bj_l _bj_m _bj_a="" _bj_o="" _bj_more=0 _bj_n=0 _bj_id=$3
   local _bj_q _bj_c _bj_i
   local -a _bj_ls=() _bj_ws=() _bj_rs=() _bj_cs=()
-  BJ_SAID=""
+  BJ_SAID="" BJ_ALL=() BJ_CAPPED=0
   if [ -n "${4:-}" ]; then
     BJ_SAID=$4 _bj_id=""
   else
@@ -1113,7 +1132,7 @@ backup_journal() {  # <var> <service> <invocation ID> [<why there's no run to re
         _bj_cs+=("$_bj_c")
       done <<<"$_bj_out"
       _bj_n=${#_bj_ls[@]}
-      [ "$_bj_n" -le "$BJ_SCAN" ] || _bj_more=1
+      [ "$_bj_n" -le "$BJ_SCAN" ] || _bj_more=1 BJ_CAPPED=1
       if [ "$_bj_n" -eq 0 ]; then
         BJ_SAID="the journal holds no line from this run: $2 may log elsewhere, or journald dropped them"
       else
@@ -1136,6 +1155,11 @@ backup_journal() {  # <var> <service> <invocation ID> [<why there's no run to re
           _bj_rs+=("$_bj_l")
         done
         _bj_ls=(${_bj_rs[@]+"${_bj_rs[@]}"})
+        BJ_ALL=(${_bj_rs[@]+"${_bj_rs[@]}"})
+        # The BJ_SCAN+1th entry read only says there are more (CR 4669).
+        if [ "${#BJ_ALL[@]}" -gt "$BJ_SCAN" ]; then
+          BJ_ALL=("${BJ_ALL[@]:$((${#BJ_ALL[@]} - BJ_SCAN))}")
+        fi
         _bj_n=${#_bj_ls[@]}
         if [ "$_bj_n" -gt "$BJ_MAX" ]; then
           _bj_more=1
@@ -1164,8 +1188,54 @@ backup_journal() {  # <var> <service> <invocation ID> [<why there's no run to re
   printf -v "$_bj_v" '{%s}' "$_bj_o"
 }
 
+# The object a run wrote off the node, by its backup line's object= ERE,
+# from every redacted line of its own log BJ_ALL holds (#785): one distinct
+# name its group captured, all printable and no space, so the record keeps
+# it as one word. Redacted first, so a secret the pattern would take reads
+# <redacted>. OBJ := that name, or empty with OBJ_WHY.
+object_from_log() {  # <ERE, or empty>
+  local _ol _om _on _oi
+  local -a _os=()
+  OBJ="" OBJ_WHY=""
+  if [ -z "$1" ]; then
+    OBJ_WHY="its backup line declares no object= pattern"
+    return 0
+  elif [ "$1" = "$OBJ_CLASH" ]; then
+    OBJ_WHY="two backup lines for it declare different object= patterns"
+    return 0
+  elif [ -n "$BJ_SAID" ]; then
+    OBJ_WHY="its log from this run wasn't read: $BJ_SAID"
+    return 0
+  elif [ "$BJ_CAPPED" -eq 1 ]; then
+    # CR 4667: an earlier line could name another object.
+    OBJ_WHY="its log from this run is longer than the $BJ_SCAN entries read, so no one name can be told from it"
+    return 0
+  fi
+  for _ol in ${BJ_ALL[@]+"${BJ_ALL[@]}"}; do
+    [[ $_ol =~ $1 ]] || continue
+    _om=${BASH_REMATCH[1]:-}
+    [ -n "$_om" ] || continue
+    _on=1
+    for _oi in ${_os[@]+"${_os[@]}"}; do [ "$_oi" != "$_om" ] || _on=0; done
+    [ "$_on" -eq 0 ] || _os+=("$_om")
+  done
+  if [ "${#_os[@]}" -eq 0 ]; then
+    OBJ_WHY="its object= pattern matched no line of its log from this run, the last $BJ_SCAN entries at most"
+  elif [ "${#_os[@]}" -gt 1 ]; then
+    OBJ_WHY="its object= pattern matched ${#_os[@]} different names in its log from this run"
+  elif [[ ${_os[0]} == *"<redacted>"* ]]; then
+    # CR 4666: redaction touched it, so it isn't the object's name.
+    OBJ_WHY="the name its object= pattern captured was redacted, wholly or in part: it isn't the object's"
+  elif ! [[ ${_os[0]} =~ ^[[:graph:]]+$ ]] || [ "${#_os[0]}" -gt 1024 ]; then
+    OBJ_WHY="its object= pattern captured a name that isn't all printable ASCII with no space, or is over 1024 bytes"
+  else
+    OBJ=${_os[0]}
+  fi
+}
+
 BACKUP_SAID=()  # per started unit, in BACKUP_SVCS' order: why its log isn't shown, or empty
-take_backup() {  # <service> <datastore units it covers>
+BACKUP_OBJ=()   # per started unit: the object its log named, or empty
+take_backup() {  # <service> <datastore units it covers> <its object= ERE, or empty>
   local o="" s x iso ok=0 w BACKUP_SVC=$1 d r u ru rk
   local -a f=()
   FRESH_A=""
@@ -1212,6 +1282,10 @@ take_backup() {  # <service> <datastore units it covers>
   fi
   jadd o journal "$w"
   BACKUP_SAID+=("$BJ_SAID")
+  object_from_log "$3"
+  jaddsn o object "$OBJ"
+  jaddsn o object_not_found "$OBJ_WHY"
+  BACKUP_OBJ+=("$OBJ")
   if [ "${#FAILED[@]}" -gt 0 ]; then
     :
   elif ! is_int "$s" || [ "$s" -lt "$P_NOW" ]; then
@@ -1226,6 +1300,10 @@ take_backup() {  # <service> <datastore units it covers>
   jaddb o ok "$ok"
   jpush BACKUP_A "{$o}"
   [ "$ok" -eq 0 ] || REC_LINES="${REC_LINES}backup $BACKUP_SVC $2"$'\n'
+  # The bulk takes it under a plan's offnode backup-log (#785).
+  if [ "$ok" -eq 1 ] && [ -n "$OBJ" ]; then
+    REC_LINES="${REC_LINES}object $BACKUP_SVC $OBJ"$'\n'
+  fi
 }
 
 # pg_dump runs as postgres, its output opened by root's own sh at mode 600:
@@ -1513,7 +1591,7 @@ fi
 if [ "${#FAILED[@]}" -eq 0 ]; then
   # Each backup unit for what it covers, then a dump of whatever none does.
   for _i in ${BACKUP_SVCS[@]+"${!BACKUP_SVCS[@]}"}; do
-    take_backup "${BACKUP_SVCS[$_i]}" "${BACKUP_COVERS[$_i]}"
+    take_backup "${BACKUP_SVCS[$_i]}" "${BACKUP_COVERS[$_i]}" "${BACKUP_OBJRE[$_i]}"
   done
   if [ "${#BACKUP_SVCS[@]}" -gt 0 ]; then J_BACKUP="[$BACKUP_A]"; fi
   if [ "${#DS[@]}" -gt 0 ]; then
@@ -1561,6 +1639,10 @@ else
   for _i in ${BACKUP_SVCS[@]+"${!BACKUP_SVCS[@]}"}; do
     # The log is what the unit said it wrote: the attestation stays the
     # owner's (#682).
+    if [ -n "${BACKUP_OBJ[$_i]:-}" ]; then
+      NEXT+=("Its log from this run names the object ${BACKUP_OBJ[$_i]}, by its backup line's object= pattern, and the record keeps that name: under a plan whose section says offnode backup-log, the bulk takes it (references/executor.md). In a session, confirm the object exists, then name it to the bulk: --offnode-object ${BACKUP_OBJ[$_i]}. A name read from the log is what the unit said it wrote, not proof that the object is off the node.")
+      continue
+    fi
     if [ -z "${BACKUP_SAID[$_i]:-}" ]; then
       _w="Its log from this run is above and in backup[$_i].journal, by the run's invocation ID, with secrets redacted by name only, so read it before you copy it anywhere: a name read there is what the unit said it wrote, not proof that the object is off the node."
     else

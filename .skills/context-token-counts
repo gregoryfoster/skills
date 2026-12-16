@@ -210,12 +210,12 @@
 4771 1596 skills/orchestrating-issue-backlog/references/shared-files.md
 14158 5186 skills/patching-hosts/SKILL.md
 12707 4881 skills/patching-hosts/references/datastores.md
-7856 2994 skills/patching-hosts/references/due.md
+8336 3160 skills/patching-hosts/references/due.md
 24142 9668 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
 4496 1769 skills/patching-hosts/references/environments/exe-dev-tailscale.md
-15660 5568 skills/patching-hosts/references/executor.md
+17378 6158 skills/patching-hosts/references/executor.md
 8667 3104 skills/patching-hosts/references/impact.md
-24688 8859 skills/patching-hosts/references/knob.md
+25239 9072 skills/patching-hosts/references/knob.md
 22518 8134 skills/patching-hosts/references/policy.md
 11578 4549 skills/patching-hosts/references/process-log.md
 1415 482 skills/patching-hosts/references/process-log/2026/2026-09-21-broker.md

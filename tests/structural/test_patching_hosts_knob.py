@@ -995,6 +995,8 @@ def test_a_backup_line_names_the_datastores_it_covers(tmp_path):
         {
             "unit": "app-backup.timer",
             "datastores": ["postgresql@16-main", "redis-server"],
+            # #785: no object= pattern.
+            "object": None,
             "line": 4,
         }
     ]

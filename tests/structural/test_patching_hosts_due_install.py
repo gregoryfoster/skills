@@ -12,7 +12,7 @@ What this file pins, under `--root` (no systemctl):
   (#641), the report's sandbox, and two state directories: the quiet
   marker's, on a host with no report too, and the check's own;
 - the timer is processor#118's: hourly at :00:30, on the second, five
-  minutes after a boot, with no catch-up;
+  minutes after a boot, and no catch-up of a missed hour;
 - it's idempotent: a second install writes nothing, and `--check` writes
   nothing and exits 1 only when a unit would change;
 - it never enables the timer, and needs no key file, only says whether
