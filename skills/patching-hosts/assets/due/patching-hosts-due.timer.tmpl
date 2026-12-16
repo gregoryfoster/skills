@@ -6,8 +6,9 @@ Description=patching-hosts: the patch-due check, hourly
 [Timer]
 # Hourly, 30 s past: a window that closes on the hour is read at once
 # (processor#118's schedule). OnCalendar= catches up no missed hour: a
-# boot's first run is OnBootSec's, five minutes in. An enable on a host up
-# longer runs it at once, as OnBootSec= is already past (#783).
+# boot's first run is OnBootSec's, five minutes in, or an :00:30 sooner.
+# An enable on a host up longer runs it at once, as OnBootSec= is past
+# (#783, CR 4672).
 OnCalendar=*-*-* *:00:30
 AccuracySec=1s
 OnBootSec=5min

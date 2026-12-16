@@ -888,8 +888,8 @@ fresh_redis() {  # <unit> <user> <key file>
 # BJ_SAID := why there are no lines.
 BJ_MAX=20 BJ_SCAN=200 BJ_SAID=""
 # Every redacted line read, before the last BJ_MAX are kept: the object=
-# pattern reads them all (#785).
-BJ_ALL=()
+# pattern reads them all (#785), unless the read was cut at BJ_SCAN.
+BJ_ALL=() BJ_CAPPED=0
 # Matched wherever MESSAGE falls among the entry's keys, whose order varies
 # (systemd 255, CR 2803). A message holding any control byte or invalid
 # UTF-8 is an array of its bytes, decoded by bytes_text. --all prints a message over 4096
@@ -1091,7 +1091,7 @@ backup_journal() {  # <var> <service> <invocation ID> [<why there's no run to re
   local _bj_v=$1 _bj_out _bj_l _bj_m _bj_a="" _bj_o="" _bj_more=0 _bj_n=0 _bj_id=$3
   local _bj_q _bj_c _bj_i
   local -a _bj_ls=() _bj_ws=() _bj_rs=() _bj_cs=()
-  BJ_SAID="" BJ_ALL=()
+  BJ_SAID="" BJ_ALL=() BJ_CAPPED=0
   if [ -n "${4:-}" ]; then
     BJ_SAID=$4 _bj_id=""
   else
@@ -1132,7 +1132,7 @@ backup_journal() {  # <var> <service> <invocation ID> [<why there's no run to re
         _bj_cs+=("$_bj_c")
       done <<<"$_bj_out"
       _bj_n=${#_bj_ls[@]}
-      [ "$_bj_n" -le "$BJ_SCAN" ] || _bj_more=1
+      [ "$_bj_n" -le "$BJ_SCAN" ] || _bj_more=1 BJ_CAPPED=1
       if [ "$_bj_n" -eq 0 ]; then
         BJ_SAID="the journal holds no line from this run: $2 may log elsewhere, or journald dropped them"
       else
@@ -1156,6 +1156,10 @@ backup_journal() {  # <var> <service> <invocation ID> [<why there's no run to re
         done
         _bj_ls=(${_bj_rs[@]+"${_bj_rs[@]}"})
         BJ_ALL=(${_bj_rs[@]+"${_bj_rs[@]}"})
+        # The BJ_SCAN+1th entry read only says there are more (CR 4669).
+        if [ "${#BJ_ALL[@]}" -gt "$BJ_SCAN" ]; then
+          BJ_ALL=("${BJ_ALL[@]:$((${#BJ_ALL[@]} - BJ_SCAN))}")
+        fi
         _bj_n=${#_bj_ls[@]}
         if [ "$_bj_n" -gt "$BJ_MAX" ]; then
           _bj_more=1
@@ -1202,6 +1206,10 @@ object_from_log() {  # <ERE, or empty>
   elif [ -n "$BJ_SAID" ]; then
     OBJ_WHY="its log from this run wasn't read: $BJ_SAID"
     return 0
+  elif [ "$BJ_CAPPED" -eq 1 ]; then
+    # CR 4667: an earlier line could name another object.
+    OBJ_WHY="its log from this run is longer than the $BJ_SCAN entries read, so no one name can be told from it"
+    return 0
   fi
   for _ol in ${BJ_ALL[@]+"${BJ_ALL[@]}"}; do
     [[ $_ol =~ $1 ]] || continue
@@ -1215,8 +1223,11 @@ object_from_log() {  # <ERE, or empty>
     OBJ_WHY="its object= pattern matched no line of its log from this run, the last $BJ_SCAN entries at most"
   elif [ "${#_os[@]}" -gt 1 ]; then
     OBJ_WHY="its object= pattern matched ${#_os[@]} different names in its log from this run"
+  elif [[ ${_os[0]} == *"<redacted>"* ]]; then
+    # CR 4666: redaction touched it, so it isn't the object's name.
+    OBJ_WHY="the name its object= pattern captured was redacted, wholly or in part: it isn't the object's"
   elif ! [[ ${_os[0]} =~ ^[[:graph:]]+$ ]] || [ "${#_os[0]}" -gt 1024 ]; then
-    OBJ_WHY="its object= pattern captured a name holding a space or a control character, or over 1024 bytes"
+    OBJ_WHY="its object= pattern captured a name that isn't all printable ASCII with no space, or is over 1024 bytes"
   else
     OBJ=${_os[0]}
   fi

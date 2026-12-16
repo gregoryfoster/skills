@@ -1669,7 +1669,7 @@ gate_recovery() {
         unit_name u "$engine"
         rp_ounits+=("$u") rp_onames+=("$unit") rp_olines+=("$n")
       else
-        refuse "the recovery point's line $n isn't one apply.sh reads (run.md section 2)"
+        refuse "the recovery point's line $n isn't one apply.sh reads (references/executor.md, an object's name)"
       fi
       continue
     fi
@@ -1722,7 +1722,7 @@ gate_recovery() {
       [ "$u" != "${rp_ounits[$i]}" ] || s=1
     done
     for ((x = 0; x < i; x++)); do [ "${rp_ounits[$x]}" != "${rp_ounits[$i]}" ] || s=0; done
-    [ "$s" -eq 1 ] || refuse "the recovery point's line ${rp_olines[$i]} isn't one apply.sh reads (run.md section 2)"
+    [ "$s" -eq 1 ] || refuse "the recovery point's line ${rp_olines[$i]} isn't one apply.sh reads (references/executor.md, an object's name)"
   done
   if ! is_int "$began"; then
     refuse "the recovery point has no began line, so whether it's this run's is unknown"
@@ -1830,10 +1830,10 @@ gate_recovery() {
   if [ "${#backups[@]}" -gt 0 ] && [ -n "$planf" ]; then
     # Under a plan no owner is present to type a name: the plan approves
     # the one the run's log gave, or none (#785).
-    by=plan
     if [ "$PLAN_OFFNODE" != backup-log ]; then
       refuse "the plan ${PLAN_ID:-given} doesn't approve naming the object a backup unit wrote off the node, and no owner is present to type it: add offnode backup-log to its [host $host] section, or run the bulk in the host's own session (references/executor.md)"
     else
+      by=plan
       for i in "${!backups[@]}"; do
         unit=${backups[$i]}
         unit_name unit "$unit"

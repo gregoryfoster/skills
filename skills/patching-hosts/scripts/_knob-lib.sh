@@ -366,10 +366,12 @@ _knob_directive() {  # <line> <sec> <text>
       done
       [ "${#bcov[@]}" -gt 0 ] || ok=0
       if [ "$ok" -eq 1 ] && [ "$objs" -gt 0 ]; then
-        # Matching "" against (<ERE>)? always succeeds, unless the ERE
-        # doesn't compile (2): BASH_REMATCH holds its groups, plus two.
+        # Matching "" against <ERE>|^ succeeds unless the ERE doesn't
+        # compile, as a group around it can hide (CR 4668: ")("). Then
+        # (<ERE>)? always matches: BASH_REMATCH holds its groups, plus two.
         rc=0 ng=0
-        if [ -n "$obj" ]; then [[ "" =~ ($obj)? ]] || rc=2; fi
+        if [ -n "$obj" ]; then [[ "" =~ $obj|^ ]] || rc=2; fi
+        if [ "$rc" -eq 0 ] && [ -n "$obj" ]; then [[ "" =~ ($obj)? ]] || rc=2; fi
         [ "$rc" -ne 0 ] || [ -z "$obj" ] || ng=$((${#BASH_REMATCH[@]} - 2))
         if [ "$objs" -gt 1 ] || [ "$ng" -ne 1 ]; then
           _knob_malformed "$n" "backup's object= takes one extended regular expression, once a line, with one capture group: the object's name"

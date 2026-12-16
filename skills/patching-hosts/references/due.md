@@ -63,7 +63,7 @@ Every step that changes the host needs the owner's approval, given in the host's
    sudo systemctl enable --now patching-hosts-due.timer
    ```
 
-   **On a host up more than five minutes, that runs the check again at once** (#783): `OnBootSec=` is already past, so the timer elapses as it starts, and co-status gets a second check-in within a second. It's harmless, since a check-in is idempotent, but the newer journal line, the timer's run, is the one co-status holds.
+   **On a host up more than five minutes, that runs the check again at once** (#783): `OnBootSec=` is already past, so the timer elapses as it starts, and co-status gets a second check-in within a second of the enable. It's harmless, since a check-in is idempotent, but the newer journal line, the timer's run, is the one co-status holds.
 7. **The rehearsal**, a real page; the next hourly check clears it:
 
    ```bash
