@@ -11,7 +11,9 @@ scheme, so a hand edit and an old copy are told apart without the vendor
 checkout.
 
 The minter imports google-auth only to mint, so everything else here runs
-without it; the mint itself runs against a stand-in ``google`` package.
+without it; the mint itself runs against a stand-in ``google`` package. The
+installed test runs google-auth's own loader where the ``co-pypi`` group is
+installed, and skips by name where it isn't, as in this repo's venv (#788).
 Portable: runs on macOS too.
 """
 
@@ -753,6 +755,41 @@ def run_consumer_tests(repo: Path) -> subprocess.CompletedProcess:
 def test_the_consumer_passes_its_own_test(consumer):
     result = run_consumer_tests(consumer)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _has_google_auth() -> bool:
+    try:
+        return importlib.util.find_spec("google.oauth2.service_account") is not None
+    except ModuleNotFoundError:
+        return False
+
+
+#: The installed test that runs google-auth's own loader (#788).
+REAL_LOADER = "test_the_mint_runs_google_auths_own_loader_on_the_named_key"
+
+
+def test_the_real_loader_test_runs_with_google_auth_and_skips_by_name_without(
+    consumer,
+):
+    """It needs the ``co-pypi`` group, which no default sync installs. Where
+    google-auth is missing, as in this repo's venv, the skip names the run that
+    executes it, so a consumer's green suite doesn't read as covered (#788)."""
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider"]
+        + ["tests/test_co_pypi.py", "-k", REAL_LOADER],
+        cwd=consumer,
+        capture_output=True,
+        text=True,
+        env=nested_pytest_env(consumer, clean_env()),
+        timeout=120,
+    )
+    out = result.stdout + result.stderr
+    assert result.returncode == 0, out
+    if _has_google_auth():
+        assert "1 passed" in out, out
+    else:
+        assert "1 skipped" in out, out
+        assert "uv run --group co-pypi pytest tests/test_co_pypi.py" in out, out
 
 
 def run_fetcher_tests(where: Path, test: Path = FETCHER_TEST):
