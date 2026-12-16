@@ -1633,7 +1633,7 @@ class TestInstall:
     def test_the_core_and_the_drift_check_install_apart(self, repo):
         assert install(repo).returncode == 0
         assert install(repo, "--drift").returncode == 0
-        assert install(repo, "--check").stdout == "current\t1\t1\n"
+        assert install(repo, "--check").stdout == "current\t2\t2\n"  # core v2 (#776)
         assert install(repo, "--drift", "--check").stdout == (
             f"current\t{VERSION}\t{VERSION}\n"
         )
