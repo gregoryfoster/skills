@@ -10,7 +10,7 @@ Per target, dev before live. A unit's target is its `WorkingDirectory=`: `<root>
 |---|---|---|
 | 0 | Preflight: bash 4+, the hooks file, `PROJECT`, whole-number knobs, not root, a checkout, the root and `releases/` `root:root` and not group- or world-writable, `flock` on the root. A path seam that is not the host's default is journaled. | exit 1, nothing done |
 | 1 | Resolve: `git fetch`; live takes a commit on `origin/main`; `--target dev` also takes a commit on any pushed branch | exit 1 |
-| 2 | CI (`CI=github`): the newest push run of `CI_WORKFLOW` for the SHA (on `main` for a main commit), every job `success`, at least `CI_JOBS`; a bounded wait; an immediate refusal for a commit behind the tip or pushed by a workflow | exit 1, nothing built |
+| 2 | CI (`CI=github`): the newest push run of `CI_WORKFLOW` for the SHA (on `main` for a main commit), every job `success`, at least `CI_JOBS`; a bounded wait; an immediate refusal for a commit behind the tip or pushed by a workflow. A merge commit whose jobs `merge-check` skipped passes on the tested tree alone, [below](#a-merge-commit-merge-check-skipped) | exit 1, nothing built |
 | 3 | Build once, or reuse an intact release: `git archive` of `SERVICE_DIR`; refuse a `.wheelhouse` lock; `uv sync --locked --no-dev --compile-bytecode --link-mode copy --python $PYTHON` through `UV_WRAPPER`; the venv's `home` outside `/home`; `compileall` over `SOURCE_DIRS`; **`build_extra`**; `REQUIRED_ARTIFACTS`; the import probe; read-only, `root:root`; `REVISION` last and read back; **`post_build_check`**. A release a link names is never rebuilt. `--build-only` stops here. | exit 1, nothing switched |
 | 4 | Every non-`DynamicUser=` unit's `User=` exists; then **`pre_switch_check <target>`** | exit 1, nothing switched |
 | 5 | **`migrate <target>`** | exit 1, nothing switched for that target |
@@ -20,6 +20,18 @@ Per target, dev before live. A unit's target is its `WorkingDirectory=`: `<root>
 | 9 | Verify each changed service that is meant to run: **`verify <unit> <want>`**; for a restarted unit the hook has no check for, `verify_started_on`. A long-running unit not enabled, or a oneshot whose timer is not active, is named and not verified. | switch back |
 | 10 | Switch back: the link and the units exactly as they were, restart, verify the old build | exit 1 when it answers, 4 when not |
 | 11 | Verified: enable each `ENABLE_NEW` unit this deploy added; **`post_verify <target>`**; name installed units the release lacks; compare `HOST_CONFIGS` (and `DERIVED_CONFIGS` against the previous release); prune to `KEEP` plus every link plus what each target replaced, `REVISION` first | notes only |
+
+### A merge commit merge-check skipped
+
+From version 2 ([#776](https://github.com/gregoryfoster/skills/issues/776)), step 2 accepts the push run `init-project-fastapi`'s CI template leaves when a pull request's run already tested a merge commit's tree. The run concluded `success`, the job named `merge-check` passed, and every other job was skipped. The evidence is read again, never taken on `merge-check`'s word, as [`ci_tested.sh`](../../init-project-fastapi/assets/ci_tested.sh) applies it:
+
+- the commit is a merge;
+- a `pull_request` run of `CI_WORKFLOW` on its second parent is from `GITHUB_REPO` (not a fork), completed and green. The newest three are read;
+- in that run every job passed (`merge-check` may skip), each job the push skipped is there, and a step is named `tested tree <the merge's tree>`.
+
+It's one pass with no wait, under `CI_AUTH`. Anonymously a deploy costs 2 calls of GitHub's 60 an hour, plus 1 for each poll, and a skipped run adds 2–4. A run with some jobs run and others skipped is refused as partly skipped. So is a workflow with a job beside `merge-check` that doesn't read its output, because the core can't read the workflow. The `CI_JOBS` floor still holds. A rollback whose pull request run GitHub no longer lists takes `--skip-ci`.
+
+**From version 1:** `install.sh --check` reads `drift 1 2`. `install.sh` updates the core: review the diff, and nothing changes on the host. Only then render `merge-check` in `ci.yml` and copy `scripts/ci_tested.sh`, both from [`github-ci.md`](../../init-project-fastapi/references/github-ci.md). `CI_JOBS` stays as it is. The core can land with `merge-check` in one PR, but never after it: a version-1 core refuses every merge commit that `merge-check` skipped.
 
 ## The repo's variables
 

@@ -1,6 +1,6 @@
 # GitHub Actions CI (`GITHUB_CI=yes` or `pre-commit`)
 
-Workflow template for the `init-project-fastapi` skill's CI branch point. One `test` job runs lint, the alembic drift tripwire and pytest beside a Postgres service. Under `DEPLOY_TARGET=none`, a `merge-check` job before it skips a merge commit whose tree a pull request's run already tested (skills#537 step 11, from CannObserv/archiver#460).
+Workflow template for the `init-project-fastapi` skill's CI branch point. One `test` job runs lint, the alembic drift tripwire and pytest beside a Postgres service. A `merge-check` job before it skips a merge commit whose tree a pull request's run already tested (skills#537 step 11, from CannObserv/archiver#460).
 
 Default is `GITHUB_CI=no` — the org's single-VM model gates locally (pre-commit + `pre-ship.sh`) and treats main-on-the-VM as the deployed truth. Choose `yes` when the repo will take PRs from more than one working copy, or when you want the `alembic check` tripwire to run somewhere a developer can't skip.
 
@@ -8,8 +8,7 @@ Default is `GITHUB_CI=no` — the org's single-VM model gates locally (pre-commi
 
 Splice per the branch points:
 - `DB_BACKED=no`: drop the `services:`, migration and `alembic check` pieces. The pytest env vars come from the service container.
-- `DEPLOY_TARGET=releases` (the default): drop the `merge-check` job, and `test`'s `needs:` and `if:`. The deploy core refuses a skipped job until its CI gate reads the same evidence (skills#776), so a core repo's merge commit runs in full. The tree steps stay: they cost nothing, and a later skip reads them.
-- `DEPLOY_TARGET=none`: copy [`assets/ci_tested.sh`](../assets/ci_tested.sh) to `scripts/ci_tested.sh`.
+- Either `DEPLOY_TARGET`: copy [`assets/ci_tested.sh`](../assets/ci_tested.sh) to `scripts/ci_tested.sh`. Under `releases`, the deploy core reads the same evidence before it deploys a skipped merge commit (version 2, skills#776).
 - `GITHUB_CI=pre-commit`: see below.
 
 ```yaml
@@ -150,7 +149,7 @@ The workflow above with `test`'s two ruff steps replaced by the commit-time defi
 - there's a second pre-commit command, a step before it that neither installs nor states the tested tree, or a `SKIP=`;
 - a job runs uv with neither `UV_LOCKED: "1"` nor `uv sync --locked`;
 - a job has no `timeout-minutes`, or permissions beyond `contents: read`, co-pypi's `id-token: write` and `merge-check`'s `actions: read`;
-- the job names (`name:`, else the id) differ from `CI_JOBS`. A missing name makes `deploy.sh` refuse every deploy with `<name> (not in the run)`, and a `merge-check` makes it refuse every skipped merge commit (skills#776). It's skipped without the hooks file or under `CI=none`.
+- the job names besides `merge-check` (`name:`, else the id) differ from `CI_JOBS`. A missing name makes `deploy.sh` refuse every deploy with `<name> (not in the run)`. It's skipped without the hooks file or under `CI=none`.
 
 A hook that needs another tool gets its setup step in that job and an entry in the test's `PROVIDERS`.
 

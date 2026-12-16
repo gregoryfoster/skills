@@ -23,7 +23,7 @@
 # This is the rule coordinating-epics' verify-ci.sh reads (skills#724), so a
 # coordinator's verdict on a skipped push run agrees with this one. A deploy
 # gate that accepts the skip must apply it too: the shared deploy core does
-# not yet (skills#776), so a core repo renders no merge-check.
+# from version 2 (skills#776), held to this one by a shared-verdict test.
 #
 # Exits 0 with the evidence, {"id","html_url","tree"}, as one JSON line; 1
 # when not tested, the reason on stderr; 2 when git or GitHub gave no usable

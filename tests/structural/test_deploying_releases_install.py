@@ -57,6 +57,10 @@ class TestTheCoresOwnMarker:
             f"# deploying-releases-core: version {VERSION}"
         )
 
+    def test_help_says_the_markers_version(self):
+        """--help prints CORE_VERSION: a bump that misses it names the wrong one."""
+        assert f"\nCORE_VERSION={VERSION}\n" in CORE.read_text()
+
     def test_the_recorded_sha256_is_the_files_own(self):
         text = CORE.read_text()
         assert recorded_sha(text) == body_sha(text), (

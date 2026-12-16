@@ -97,7 +97,7 @@ class TestTheTestedTreeIsTheEvidence:
     ):
         result = world.run()
         assert_ok(result)
-        assert world.target() == str(world.release(merged["merge"]))
+        assert world.target() == f"releases/{world.build(merged['merge'])}"
         assert "tested by https://github.test/runs/7" in result.stderr
         assert merged["tree"][:12] in result.stderr
         journaled = [c for c in world.calls() if c.startswith("logger")]
