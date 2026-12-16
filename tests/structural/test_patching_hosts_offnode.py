@@ -93,10 +93,22 @@ def test_a_backup_line_without_one_has_a_null_object(tmp_path):
         "postgresql@16-main object=gs://bucket",
         "postgresql@16-main object=(gs)://(bucket)",
         "postgresql@16-main object=(a) object=(b)",
+        # CR 4668: wrapped in a group these compile; alone they don't.
+        "postgresql@16-main object=)(",
+        "postgresql@16-main object=a)|(b",
         # A pattern is no datastore: a line still needs one.
         f"object={PATTERN}",
     ],
-    ids=["empty", "doesnt-compile", "no-group", "two-groups", "twice", "no-cover"],
+    ids=[
+        "empty",
+        "doesnt-compile",
+        "no-group",
+        "two-groups",
+        "twice",
+        "unbalanced",
+        "unbalanced-alternation",
+        "no-cover",
+    ],
 )
 def test_an_object_pattern_that_cant_name_one_object_is_malformed(tmp_path, tokens):
     out = _read(
@@ -182,15 +194,45 @@ def test_without_one_name_the_object_is_null_and_says_why(
     assert "\nobject " not in "\n" + recovery.record("recovery-point")
 
 
-def test_a_secret_the_pattern_would_capture_is_redacted_first(recovery):
-    _named(
-        recovery,
-        ["+ export AWS_SECRET_ACCESS_KEY=abc123SECRET"],
-        pattern="AWS_SECRET_ACCESS_KEY=([^[:space:]]+)",
-    )
-    recovery.recover()
+@pytest.mark.parametrize(
+    "line, pattern",
+    [
+        (
+            "+ export AWS_SECRET_ACCESS_KEY=abc123SECRET",
+            "AWS_SECRET_ACCESS_KEY=([^[:space:]]+)",
+        ),
+        # CR 4666: a name redaction mangled isn't the object's either.
+        (
+            "uploaded https://s3.example/b/o.dump?X-Amz-Signature=abc123SECRET&x=1",
+            "uploaded[[:space:]]+(https://[^[:space:]]+)",
+        ),
+    ],
+    ids=["the-secret-itself", "a-signed-url"],
+)
+def test_a_name_redaction_touched_is_no_name(recovery, line, pattern):
+    _named(recovery, [line], pattern=pattern)
+    out = recovery.recover()
     assert "abc123SECRET" not in recovery.result.stdout
-    assert "abc123SECRET" not in recovery.record("recovery-point")
+    rec = recovery.record("recovery-point")
+    assert "abc123SECRET" not in rec
+    [b] = out["backup"]
+    assert b["object"] is None and "redacted" in b["object_not_found"]
+    assert "\nobject " not in "\n" + rec
+
+
+def test_a_log_longer_than_the_scan_names_no_object(recovery):
+    # CR 4667: an earlier line, past the 200 read, could name another.
+    _named(recovery, [f"chunk {i}" for i in range(210)] + [f"uploaded {NAME}"])
+    b = recovery.recover()["backup"][0]
+    assert b["object"] is None
+    assert "longer than the 200 entries read" in b["object_not_found"]
+
+
+def test_the_scan_is_200_entries(recovery):
+    # CR 4669: the 201st entry read only says there are more.
+    _named(recovery, [f"uploaded {NAME}"] + [f"chunk {i}" for i in range(200)])
+    b = recovery.recover()["backup"][0]
+    assert b["object"] is None
 
 
 # --- the bulk ----------------------------------------------------------------------
@@ -270,6 +312,8 @@ def test_a_plan_without_offnode_refuses_a_bulk_with_a_backup_unit(bulk):
         for r in out["refused"]
     ), out["refused"]
     assert out["gate"]["plan"]["offnode"] is None
+    # CR 4673: no name was given at all.
+    assert out["gate"]["recovery_point"]["offnode"] is None
     assert _changed(bulk) == []
 
 
