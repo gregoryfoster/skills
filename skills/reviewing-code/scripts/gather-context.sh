@@ -3,15 +3,63 @@
 # Prints a structured summary of current repo state for use during code review.
 # Detects the git project root automatically; safe to invoke from any directory.
 #
+# One script for every stack (#536). It detects the stack with its own copy of
+# detect-stack.sh, prints a `=== Stack ===` section naming what it found and
+# each references/stack-*.md the review loads, then runs each stack's checks
+# where its toolchain is, informationally: a failure is a Phase 3 finding,
+# never this script's exit.
+#
+#   uv        ruff check, and an import check through detect-import-targets.sh
+#   composer  composer validate at the root and at each tracked themes/*/ or
+#             plugins/*/ composer.json, and php -l on changed PHP files
+#
+# It runs no test suite (decision 2 of docs/plans/2026-12-16-reviewing-code-
+# fold.md): the ship gate owns the full run.
+#
+# detect-stack.sh and detect-import-targets.sh are byte-equal copies of
+# shipping-work's, held so by test_content_invariants.py: a skill may not
+# reach into another skill's scripts, and review and ship must agree on the
+# stack and the import target.
+#
 # Usage: bash <SKILL_SCRIPTS>/gather-context.sh [--help]
-# Exit codes: 0 = success; 2 = an argument other than --help (#549).
+# Exit codes: 0 = success; 2 = an argument other than --help (#549), or a
+# detection that could not run: detect-stack.sh missing or failing, the
+# tracked-file listing failing, mktemp failing. A review never falls back to
+# the baseline silently.
 set -euo pipefail
+
+# This script's own directory, where its helpers are, through the symlink
+# chain first (CR 1865, as pre-ship.sh does): a consumer's per-script symlink
+# puts this file's link in a directory with no detect-stack.sh beside it,
+# while the target has every helper. `cd -P`, not a logical cd: through a
+# .claude/skills/<dir-link> prefix a relative link's `..` must cross the
+# directory link as the kernel does, not by spelling.
+_self=${BASH_SOURCE[0]}
+_n=0
+while [[ -L $_self && $_n -lt 10 ]]; do
+  _t=$(readlink "$_self") || break
+  case $_t in
+    /*) _self=$_t ;;
+    *) _self=$(dirname "$_self")/$_t ;;
+  esac
+  _n=$((_n + 1))
+done
+SCRIPT_DIR=$(cd -P "$(dirname "$_self")" && pwd -P) || {
+  echo "ERROR: could not resolve this script's directory (from $_self)" >&2
+  exit 2
+}
 
 if [[ "${1:-}" == "--help" ]]; then
   echo "Usage: bash \"$0\""
   echo ""
   echo "Prints git status, staged/unstaged diffs, recent commits, and changed files."
   echo "Automatically resolves the git project root regardless of invocation directory."
+  echo ""
+  echo "Then a Stack section: what detect-stack.sh found, any tracked systemd"
+  echo "unit or alembic.ini, .skills/deploy_command if set, and one 'load' line"
+  echo "per references/stack-*.md the review reads. Then each stack's checks,"
+  echo "informationally: ruff and an import check with uv; composer validate"
+  echo "and php -l on changed PHP files with composer. No test suite runs."
   echo ""
   echo "Changed files run from the merge base with the first of origin/HEAD,"
   echo "origin/main, origin/master, main and master that has one, or with"
@@ -25,7 +73,8 @@ if [[ "${1:-}" == "--help" ]]; then
   echo ""
   echo "Exit codes:"
   echo "  0 = success"
-  echo "  2 = an argument other than --help"
+  echo "  2 = an argument other than --help, or a detection that could not run"
+  echo "      (detect-stack.sh missing or failing, git ls-files failing)"
   exit 0
 fi
 
@@ -98,8 +147,81 @@ if [ "$_ref" = "@{upstream}" ] &&
   fi
 fi
 
+# --- Stack detection (#536) ---------------------------------------------------
+# Before any section prints, so a detection that cannot run stops the script
+# rather than leaving a review that silently lost its stack.
+TMP=$(mktemp -d) || { echo "ERROR: mktemp failed" >&2; exit 2; }
+trap 'rm -rf "$TMP"' EXIT
+
+DETECT="$SCRIPT_DIR/detect-stack.sh"
+if [[ ! -f "$DETECT" ]]; then
+  echo "ERROR: detect-stack.sh is missing beside this script ($SCRIPT_DIR)." >&2
+  echo "       The review cannot tell which references and checks this repo needs." >&2
+  exit 2
+fi
+DETECT_RC=0
+bash "$DETECT" >"$TMP/stack" || DETECT_RC=$?
+if [[ $DETECT_RC -ne 0 ]]; then
+  echo "ERROR: detect-stack.sh failed (exit $DETECT_RC); its error is above." >&2
+  exit 2
+fi
+STACK=()
+while IFS= read -r line; do
+  [[ -n "$line" ]] && STACK+=("$line")
+done <"$TMP/stack"
+has() {
+  local line
+  for line in ${STACK[@]+"${STACK[@]}"}; do
+    [[ "$line" == "$1" ]] && return 0
+  done
+  return 1
+}
+
+# Tracked systemd units and alembic.ini key two clause sets on what the repo
+# has, not on its framework (decision 6): processor runs units with no
+# framework. Tracked, and present in the tree, never through a submodule: a
+# repo reviews only its own code. GIT_LITERAL_PATHSPECS=0 and
+# GIT_ICASE_PATHSPECS=0 for the reasons the composer lister below gives.
+TRACKED_RC=0
+GIT_LITERAL_PATHSPECS=0 GIT_ICASE_PATHSPECS=0 git ls-files -z -- \
+  ':(glob)**/*.service' ':(glob)**/*.timer' ':(glob)**/alembic.ini' \
+  >"$TMP/tracked" 2>"$TMP/tracked.err" || TRACKED_RC=$?
+if [[ $TRACKED_RC -ne 0 ]]; then
+  echo "ERROR: git ls-files for systemd units and alembic.ini failed (exit $TRACKED_RC):" >&2
+  cat "$TMP/tracked.err" >&2
+  exit 2
+fi
+UNITS=0 ALEMBIC=0
+while IFS= read -r -d '' f; do
+  [[ -f "$f" ]] || continue
+  case $f in
+    alembic.ini | */alembic.ini) ALEMBIC=1 ;;
+    *) UNITS=1 ;;
+  esac
+done <"$TMP/tracked"
+
+# .skills/deploy_command turns stack-service.md's Deploy-artifacts clause.
+# Read here, or in the primary checkout, where shipping-work reads it.
+KNOB=0
+if [[ -e .skills/deploy_command ]]; then
+  KNOB=1
+else
+  PRIMARY_RC=0
+  git worktree list --porcelain >"$TMP/worktrees" 2>/dev/null || PRIMARY_RC=$?
+  if [[ $PRIMARY_RC -eq 0 ]]; then
+    PRIMARY=$(sed -n '1s/^worktree //p' "$TMP/worktrees")
+    if [[ -n "$PRIMARY" && -e "$PRIMARY/.skills/deploy_command" ]]; then
+      KNOB=1
+    fi
+  fi
+fi
+
 echo "=== Project root ==="
 echo "$PROJECT_ROOT"
+
+echo ""
+echo "=== Branch ==="
+git branch --show-current 2>/dev/null || true
 
 echo ""
 echo "=== Git status ==="
@@ -146,6 +268,164 @@ elif [ -z "$CHANGED" ] && [ "$_cd_base" = HEAD ]; then
   echo "(none: the working tree is clean, and no commit is listed: $_cd_why$_cd_fix)"
 elif [ -z "$CHANGED" ]; then
   echo "(none: nothing differs from the merge base, and the working tree is clean)"
+fi
+
+# --- Stack: what was found, and what the review loads (#536) ------------------
+echo ""
+echo "=== Stack ==="
+LOAD=()
+for line in ${STACK[@]+"${STACK[@]}"}; do
+  echo "$line"
+done
+[[ $UNITS -eq 1 ]] && echo "tracks	systemd-units"
+[[ $ALEMBIC -eq 1 ]] && echo "tracks	alembic"
+[[ $KNOB -eq 1 ]] && echo "knob	deploy_command"
+# The Python clauses key on a Python repo, not on uv (CR 4716): a pip or
+# Poetry project still has Pydantic models, datetimes and Alembic revisions.
+# The uv checks below run only with uv.
+if has "toolchain	uv" || has "framework	fastapi" || has "framework	click" ||
+  has "undetermined	framework" || [[ $ALEMBIC -eq 1 ]]; then
+  LOAD+=("references/stack-python.md")
+fi
+[[ $UNITS -eq 1 ]] && LOAD+=("references/stack-service.md")
+has "framework	fastapi" && LOAD+=("references/stack-fastapi.md")
+has "framework	click" && LOAD+=("references/stack-click.md")
+has "framework	php" && LOAD+=("references/stack-php.md")
+if [[ ${#STACK[@]} -eq 0 && $UNITS -eq 0 && $ALEMBIC -eq 0 ]]; then
+  echo "(nothing detected: the review uses SKILL.md alone)"
+fi
+for ref in ${LOAD[@]+"${LOAD[@]}"}; do
+  echo "load	$ref"
+done
+
+# --- uv checks (informational) ------------------------------------------------
+# Failures here are NOT gather-context errors: they become Phase 3 findings.
+# Without uv they are skipped, not the rest of the script: the budget block
+# below still runs (CR 1813).
+if has "toolchain	uv"; then
+  if command -v uv >/dev/null 2>&1; then
+    echo ""
+    echo "=== ruff check (informational) ==="
+    uv run ruff check . 2>&1 || true
+
+    # The resolver is detect-import-targets.sh, byte-equal with the ship
+    # gate's, and its exit code is read, not dropped: the Click variant read
+    # it through `done < <(…)`, so a resolver that could not run printed "No
+    # import target detected" (#536's harvested note). A target named in
+    # .skills/import-targets always runs; one guessed from the [project] name
+    # runs only when the tree has it as <name>/ or src/<name>/, as the gate
+    # filters it (#537 row 7), since most services package their code as src.
+    echo ""
+    echo "=== import check (informational) ==="
+    IMPORT_RC=0
+    if [[ -f "$SCRIPT_DIR/detect-import-targets.sh" ]]; then
+      bash "$SCRIPT_DIR/detect-import-targets.sh" >"$TMP/imports" || IMPORT_RC=$?
+    else
+      IMPORT_RC=127
+      echo "detect-import-targets.sh is missing beside this script ($SCRIPT_DIR)." >&2
+    fi
+    if [[ $IMPORT_RC -ne 0 ]]; then
+      echo "(not run: detect-import-targets.sh failed (exit $IMPORT_RC); its error is on stderr)"
+    else
+      IMPORT_TARGETS=()
+      GUESSED_AWAY=()
+      while IFS= read -r pkg; do
+        [[ -n "$pkg" ]] || continue
+        if [[ -e .skills/import-targets || -d "$pkg" || -d "src/$pkg" ]]; then
+          IMPORT_TARGETS+=("$pkg")
+        else
+          GUESSED_AWAY+=("$pkg")
+        fi
+      done <"$TMP/imports"
+      if [[ ${#IMPORT_TARGETS[@]} -gt 0 ]]; then
+        for pkg in "${IMPORT_TARGETS[@]}"; do
+          echo "--- import $pkg ---"
+          uv run python -c "import $pkg" 2>&1 || true
+        done
+      elif [[ ${#GUESSED_AWAY[@]} -gt 0 ]]; then
+        echo "No package named ${GUESSED_AWAY[*]} (from the [project] name) at the root or under src/."
+        echo "Skipping. List what to import in .skills/import-targets (e.g. src) to check it."
+      else
+        echo "No import target detected (no .skills/import-targets and no [project] name in pyproject.toml). Skipping."
+      fi
+    fi
+  else
+    echo ""
+    echo "uv not installed; skipping ruff and the import check."
+  fi
+fi
+
+# --- composer checks (informational) -----------------------------------------
+#
+# Discovery convention: gate-like discovery steps (the `git ls-files` below)
+# harden to ERROR/exit 2 on tool failure so a degraded composer-dir list never
+# silently narrows the review surface. Reporting-only `git ... 2>/dev/null ||
+# true` sites above intentionally degrade-and-continue — a missing diff stat
+# is acceptable context, a missing composer dir is not.
+if has "toolchain	composer"; then
+  # Discover composer dirs: the root's composer.json on the filesystem, then
+  # every themes/<name>/ or plugins/<name>/ whose composer.json git tracks
+  # (#588, CR 2003). A repo reviews only its own code: a plugin composer
+  # installs (gitignored), an untracked theme, a dot-directory and a theme
+  # vendored as a submodule are not listed, nor is anything under a symlinked
+  # theme directory, which git tracks as one link.
+  #
+  # THE TWIN: shipping-work's gate lists the same files the same way
+  # (detect-stack.sh's `nested`, pre-ship.sh's `nested_dirs`). Skills are
+  # self-contained, so this is a copy, and
+  # tests/structural/test_composer_reach_parity.py holds the two to the same
+  # answers. GIT_LITERAL_PATHSPECS=0 (CR 1861) and GIT_ICASE_PATHSPECS=0
+  # (CR 2005): a hook's inherited `--literal-pathspecs` empties a `:(glob)`
+  # listing, and `--icase-pathspecs` widens it to Plugins/X/; the explicit glob
+  # magic holds against the glob and noglob settings.
+  COMPOSER_DIRS=()
+  [[ -f composer.json ]] && COMPOSER_DIRS+=(".")
+
+  # Only where there is something to list: a repo with neither directory has
+  # nothing nested.
+  if [[ -d themes || -d plugins ]]; then
+    for parent in themes plugins; do
+      LS_RC=0
+      GIT_LITERAL_PATHSPECS=0 GIT_ICASE_PATHSPECS=0 git ls-files -z -- ":(glob)$parent/*/composer.json" \
+        >"$TMP/ls" 2>"$TMP/ls.err" || LS_RC=$?
+      if [[ $LS_RC -ne 0 ]]; then
+        echo "ERROR: git ls-files for $parent/*/composer.json failed (exit $LS_RC):" >&2
+        cat "$TMP/ls.err" >&2
+        exit 2
+      fi
+      while IFS= read -r -d '' f; do
+        # A dot-directory is never a theme (CR 1866).
+        case $f in "$parent"/.*) continue ;; esac
+        if [[ -f "$f" ]]; then COMPOSER_DIRS+=("${f%/composer.json}"); fi
+      done <"$TMP/ls"
+    done
+  fi
+
+  echo ""
+  echo "=== composer validate ==="
+  if [[ ${#COMPOSER_DIRS[@]} -eq 0 ]]; then
+    echo "No composer.json found. Skipping."
+  else
+    for dir in "${COMPOSER_DIRS[@]}"; do
+      echo "--- $dir ---"
+      (cd "$dir" && composer validate --no-check-publish) || echo "FAIL: $dir"
+    done
+  fi
+
+  echo ""
+  echo "=== php -l on changed PHP files ==="
+  # Lint only changed PHP files: the changed-files list above, already
+  # deduplicated (since the review base, plus the working tree; #549).
+  PHP_FILES=$(printf '%s\n' "$CHANGED" | grep -E '\.php$' || true)
+  if [[ -z "$PHP_FILES" ]]; then
+    echo "No changed PHP files."
+  else
+    while IFS= read -r file; do
+      [[ -z "$file" ]] && continue
+      [[ ! -f "$file" ]] && continue
+      php -l "$file" || echo "FAIL: $file"
+    done <<<"$PHP_FILES"
+  fi
 fi
 
 # --- Context-budget delta (informational) ------------------------------------

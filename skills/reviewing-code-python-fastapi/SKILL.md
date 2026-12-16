@@ -5,10 +5,13 @@ compatibility: Designed for Python FastAPI projects using uv, ruff, pytest, Pyda
 metadata:
   author: gregoryfoster
   version: "1.3"
+  deprecated: "superseded by reviewing-code (#536); deleted in a later release"
   triggers: CR, code review, perform a review
 ---
 
 # Code & Documentation Review — Python/FastAPI
+
+> **Deprecated — use [`reviewing-code`](../reviewing-code/).** One skill now detects the stack and loads that stack's review checklist ([#536](https://github.com/gregoryfoster/skills/issues/536)); this variant is kept only until every consuming repo is repointed, then deleted. `.skills/doctor.sh` repoints `skills/reviewing-code-python-fastapi` once no tracked file names its path; this variant's checklist lives on in [stack-fastapi.md](../reviewing-code/references/stack-fastapi.md).
 
 A systematic review workflow for Python FastAPI projects (uv + ruff + pytest + Pydantic v2). Produces a numbered findings report, waits for directives, then implements approved changes.
 

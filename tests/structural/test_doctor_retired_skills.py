@@ -403,3 +403,54 @@ class TestADoctorThatPredatesTheMap:
         second = _doctor(repo, doctor=installed)
         assert second.returncode == 0, second.stderr
         assert _repointed(repo), second.stderr
+
+
+class TestTheReviewFoldsBothLinkedConsumers:
+    """#536: processor and provisioner link both `reviewing-code` and
+    `reviewing-code-python-fastapi`. With the fold's map line, the doctor
+    must drop the variant's links rather than repoint them: repointing would
+    leave a `reviewing-code-python-fastapi` directory whose SKILL.md is named
+    `reviewing-code`, a second discovery entry for one skill. The pair comes
+    from this repo's own map, so a line that changed would fail here."""
+
+    OLD_R, NEW_R = "reviewing-code-python-fastapi", "reviewing-code"
+
+    def test_the_variant_links_are_dropped(self, tmp_path):
+        line = next(
+            ln
+            for ln in (REPO_ROOT / "retired-skills").read_text().splitlines()
+            if ln.split("#", 1)[0].split()[:1] == [self.OLD_R]
+        )
+        assert line.split() == [self.OLD_R, self.NEW_R]
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "config", "user.email", "t@example.com")
+        _git(repo, "config", "user.name", "t")
+        vendor = repo / "skills-vendor" / VENDOR
+        for name in (self.OLD_R, self.NEW_R):
+            _vendor_skill(repo, name)
+        (vendor / "retired-skills").write_text(line + "\n")
+        (repo / "skills").mkdir()
+        (repo / ".claude" / "skills").mkdir(parents=True)
+        for name in (self.OLD_R, self.NEW_R):
+            os.symlink(
+                f"../skills-vendor/{VENDOR}/skills/{name}", repo / "skills" / name
+            )
+            os.symlink(f"../../skills/{name}", repo / ".claude" / "skills" / name)
+        (repo / "README.md").write_text("consumer\n")
+        _git(repo, "add", "README.md", "skills", ".claude")
+        _git(repo, "commit", "-q", "-m", "consumer")
+
+        r = _doctor(repo)
+        assert r.returncode == 0, r.stderr
+        for side in ("skills", ".claude/skills"):
+            assert not (repo / side / self.OLD_R).is_symlink(), r.stderr
+            assert not (repo / side / self.OLD_R).exists(), r.stderr
+        assert _link(repo, f"skills/{self.NEW_R}") == (
+            f"../skills-vendor/{VENDOR}/skills/{self.NEW_R}"
+        )
+        assert (
+            _link(repo, f".claude/skills/{self.NEW_R}") == f"../../skills/{self.NEW_R}"
+        )
+        assert "already links" in r.stderr, r.stderr

@@ -5,10 +5,13 @@ compatibility: Designed for Python Click CLI projects using uv, ruff, pytest, an
 metadata:
   author: gregoryfoster
   version: "1.2"
+  deprecated: "superseded by reviewing-code (#536); deleted in a later release"
   triggers: CR, code review, perform a review
 ---
 
 # Code & Documentation Review — Python/Click
+
+> **Deprecated — use [`reviewing-code`](../reviewing-code/).** One skill now detects the stack and loads that stack's review checklist ([#536](https://github.com/gregoryfoster/skills/issues/536)); this variant is kept only until every consuming repo is repointed, then deleted. `.skills/doctor.sh` repoints `skills/reviewing-code-python-click` once no tracked file names its path; this variant's checklist lives on in [stack-click.md](../reviewing-code/references/stack-click.md).
 
 A systematic review workflow for Python Click CLI projects (uv + ruff + pytest + Pydantic v2). Produces a numbered findings report, waits for directives, then implements approved changes.
 
