@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploying-releases-core: version 2
-# deploying-releases-core-sha256: a0f1d59a7c0864bf6f99e2ad3a512deaba3e9269c6b8645b8a06aa660c0f0262
+# deploying-releases-core-sha256: 02c9477efd221b696d6d2978d958219747cdcb1203f9a9901baaea639779d09c
 #
 # The cohort's one release-deploy core (gregoryfoster/skills#372), installed by
 # deploying-releases' install.sh. Do not edit it here: configure it in
@@ -424,7 +424,8 @@ GATE_JOB=merge-check
 TREE_CANDIDATES=3
 
 # A pull_request run's jobs as the evidence: "ok", or why not. Every job passed
-# but $gate, which may skip; each job in $skipped (the push run's) is there, by
+# but $gate, which may skip, and one besides it ran; each job in $skipped (the
+# push run's) is there, by
 # name, a matrix leg "name (...)" or a reusable workflow's "name / ..."; and a
 # step is named "tested tree <$tree>". Held to the other two readers by
 # gregoryfoster/skills' shared-verdict test, which runs this program.
@@ -440,6 +441,7 @@ TREE_VERDICT='
   | [ .jobs[].steps[]?.name | strings | select(startswith("tested tree "))
       | ltrimstr("tested tree ") ] as $stated
   | if ($bad | length) > 0 then "jobs " + ($bad | join(", "))
+    elif ([.jobs[] | select(.name != $gate)] | length) == 0 then "no job besides \($gate) ran"
     elif ($absent | length) > 0 then "no " + ($absent | join(", ")) + " in the run"
     elif ($stated | length) == 0 then "no job states a tested tree"
     elif ($stated | any(. == $tree) | not) then "tested tree \($stated[0][:12]), not \($tree[:12])"
@@ -451,6 +453,18 @@ TREE_VERDICT='
 # fork), completed and green, whose jobs TREE_VERDICT accepts. The newest
 # TREE_CANDIDATES are read. One pass, no wait: merge-check could cite only a
 # run already finished. Anonymously, 1 + up to 3 of the 60 an hour.
+# A jobs answer is one page of 100: a job past it, run or failed, would go
+# unseen, so a longer run is never evidence (CR 4568).
+one_page() { # <jobs answer> <whose> <push run url>
+  local total
+  total="$(jq -r '(.total_count // (.jobs | length)) - (.jobs | length)' <<<"$1")" ||
+    die "GitHub's answer about $2's jobs is not the JSON expected; nothing was built." \
+      "Deploy again later, or pass --skip-ci."
+  ((total <= 0)) ||
+    die "$2 lists $(jq -r .total_count <<<"$1") jobs, more than the one page of 100 read; its" \
+      "$GATE_JOB skip is not read. Nothing was built; pass --skip-ci, saying why. Run: $3"
+}
+
 tested_tree() { # <push run url> <the skipped jobs, a JSON array>
   local parents head tree runs candidates run id jobs verdict reasons=() refused remedy
   refused="CI did not pass for $build: $GATE_JOB skipped $(jq -r 'join(", ")' <<<"$2")"
@@ -461,7 +475,10 @@ tested_tree() { # <push run url> <the skipped jobs, a JSON array>
   ((${#parents[@]} == 3)) ||
     die "$refused, and $build is not a merge, so no pull request's run tested its tree. $remedy"
   head="${parents[2]}"
-  tree="$(git -C "$SRC" rev-parse "$sha^{tree}")"
+  # errexit is off in a command substitution: an empty tree would match a step
+  # named "tested tree " (CR 4566).
+  tree="$(git -C "$SRC" rev-parse "$sha^{tree}")" && [[ "$tree" =~ ^[0-9a-f]{40,64}$ ]] ||
+    die "git could not read $build's tree; nothing was built. Pass --skip-ci, saying why. Run: $1"
   runs="$(github "actions/workflows/$CI_WORKFLOW/runs?head_sha=$head&event=pull_request&per_page=100")" ||
     exit 1
   candidates="$(jq -c --arg head "$head" --arg repo "$GITHUB_REPO" --argjson max "$TREE_CANDIDATES" '
@@ -478,6 +495,7 @@ tested_tree() { # <push run url> <the skipped jobs, a JSON array>
   while read -r run; do
     id="$(jq -r .id <<<"$run")"
     jobs="$(github "actions/runs/$id/jobs?per_page=100")" || exit 1
+    one_page "$jobs" "run $id" "$1" || exit 1
     verdict="$(jq -r --arg gate "$GATE_JOB" --argjson skipped "$2" --arg tree "$tree" \
       "$TREE_VERDICT" <<<"$jobs")" ||
       die "GitHub's answer about run $id's jobs is not the JSON expected; nothing was built." \
@@ -506,11 +524,12 @@ ci_gate() {
   conclusion="$(jq -r '.conclusion // "nothing"' <<<"$run")"
   jobs="$(github "actions/runs/$(jq -r .id <<<"$run")/jobs?per_page=100")" || exit 1
   required="$(jq -cn '$ARGS.positional' --args "${CI_JOBS[@]}")"
-  # The jobs merge-check skipped, when it passed and skipped every other job;
-  # partly, when it passed and some skipped beside some that ran.
+  # The jobs merge-check skipped, when every merge-check job passed and every
+  # other job skipped; partly, when some skipped beside some that ran.
   if ! skipped="$(jq -r --arg gate "$GATE_JOB" '[.jobs[] | select(.name != $gate)] as $rest
     | [$rest[] | select(.conclusion == "skipped") | .name] as $skips
-    | if any(.jobs[]; .name == $gate and .conclusion == "success") and ($skips | length) > 0
+    | [.jobs[] | select(.name == $gate)] as $gates
+    | if ($gates | length) > 0 and all($gates[]; .conclusion == "success") and ($skips | length) > 0
       then (if ($skips | length) == ($rest | length) then "all \($skips | tojson)" else "partly" end)
       else "none" end' <<<"$jobs")" ||
     ! missing="$(jq -r --argjson required "$required" '[$required[] as $name
@@ -522,6 +541,7 @@ ci_gate() {
       "Deploy again later, or pass --skip-ci."
   fi
   if [[ "$conclusion" == success && "$skipped" == all* && -z "$missing" ]]; then
+    one_page "$jobs" "the push run" "$url" || exit 1
     evidence="$(tested_tree "$url" "${skipped#all }")" || exit 1
     say "CI passed for $build: $GATE_JOB skipped $(jq -r 'join(", ")' <<<"${skipped#all }"), tested by" \
       "$evidence. Run: $url"
