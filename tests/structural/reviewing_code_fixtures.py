@@ -174,14 +174,14 @@ def run(
 
 
 def sections(stdout: str) -> dict[str, list[str]]:
-    """`=== X ===` header -> body lines, in order. A header whose text carries
-    a parenthesised detail (Changed files) is keyed by its words before it."""
+    """`=== X ===` header -> body lines, in order. The Changed files header
+    carries the merge base it ran from, so it is keyed as `Changed files`."""
     out: dict[str, list[str]] = {}
     key = None
     for line in stdout.splitlines():
         if line.startswith("=== ") and line.endswith(" ==="):
             title = line[4:-4]
-            key = title.split(" (", 1)[0]
+            key = "Changed files" if title.startswith("Changed files") else title
             out[key] = []
         elif key is not None:
             out[key].append(line)

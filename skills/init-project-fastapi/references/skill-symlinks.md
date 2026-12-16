@@ -1,10 +1,10 @@
 # `skills/` and `.claude/skills/` symlinks (Phases 10–11)
 
-Literal loops, commands, and where former overrides' content goes, for the `init-project-fastapi` skill's Phases 10 and 11. The invariants these encode — relative paths, `ln -sfn` over bare `ln -s`, `-python-fastapi` review variant and the one `shipping-work`, and the load-bearing doctor install — stay in `SKILL.md`.
+Literal loops, commands, and where former overrides' content goes, for the `init-project-fastapi` skill's Phases 10 and 11. The invariants these encode — relative paths, `ln -sfn` over bare `ln -s`, the one `reviewing-code` and the one `shipping-work`, and the load-bearing doctor install — stay in `SKILL.md`.
 
 ## Phase 10 — vendor symlinks
 
-**Vendor symlinks:** Symlink every skill from each submodule, except the review workflow, where only the `-python-fastapi` stack variant belongs in a FastAPI project, and the retired `shipping-work-*` variants, which `shipping-work` replaces ([#537](https://github.com/gregoryfoster/skills/issues/537)). Create from within the repo root — paths must be relative from `skills/`:
+**Vendor symlinks:** Symlink every skill from each submodule, except the retired `reviewing-code-*` and `shipping-work-*` variants, which `reviewing-code` and `shipping-work` replace ([#536](https://github.com/gregoryfoster/skills/issues/536), [#537](https://github.com/gregoryfoster/skills/issues/537)). Create from within the repo root — paths must be relative from `skills/`:
 
 ```bash
 mkdir -p skills
@@ -14,16 +14,11 @@ mkdir -p skills
 for repo in skills-vendor/obra-superpowers skills-vendor/gregoryfoster-skills; do
   for skill_dir in "$repo"/skills/*/; do
     skill_name=$(basename "$skill_dir")
-    # The review workflow ships as stack variants upstream: a FastAPI
-    # project wants ONLY the -python-fastapi one, so skip the stack-neutral
-    # name and any other stack variant. shipping-work is one skill that
-    # detects the stack; its shipping-work-* variants are retired (#537).
-    # Pattern-based so future stack variants get filtered automatically.
+    # reviewing-code and shipping-work are each one skill that detects the
+    # stack; their stack variants are retired (#536, #537). Pattern-based,
+    # so a variant still shipping upstream is never linked.
     case "$skill_name" in
-      reviewing-code|reviewing-code-*)
-        [ "$skill_name" = reviewing-code-python-fastapi ] || continue
-        ;;
-      shipping-work-*) continue ;;
+      reviewing-code-*|shipping-work-*) continue ;;
     esac
     ln -sfn "../$repo/skills/$skill_name" "skills/$skill_name"
   done
@@ -40,7 +35,7 @@ bash skills-vendor/gregoryfoster-skills/skills/managing-skills/scripts/install-d
 
 ## Phase 10 — no local overrides
 
-**No local override.** The scaffold uses symlinks plus configuration, not overrides: an override stops receiving upstream's changes without saying so (#537 step 9, [#540](https://github.com/gregoryfoster/skills/issues/540)). The vendor loop above already links everything a FastAPI project uses, including obra's `brainstorming`, and gregoryfoster's `writing-plans` (the later vendor wins that name), `reviewing-code-python-fastapi` and `shipping-work`, which detects the stack itself.
+**No local override.** The scaffold uses symlinks plus configuration, not overrides: an override stops receiving upstream's changes without saying so (#537 step 9, [#540](https://github.com/gregoryfoster/skills/issues/540)). The vendor loop above already links everything a FastAPI project uses, including obra's `brainstorming`, and gregoryfoster's `writing-plans` (the later vendor wins that name), `reviewing-code` and `shipping-work`, each of which detects the stack itself.
 
 What each former override carried goes here instead:
 

@@ -46,13 +46,13 @@ def test_the_vendor_loop_links_shipping_work_and_no_variant(tmp_path: Path):
             *_retired(),
         ],
     }.items():
-        for name in names:
+        for name in dict.fromkeys(names):
             (tmp_path / "skills-vendor" / vendor / "skills" / name).mkdir(parents=True)
     subprocess.run(["bash", "-c", _vendor_loop()], cwd=tmp_path, check=True)
     linked = sorted(p.name for p in (tmp_path / "skills").iterdir())
     assert linked == [
         "brainstorming",
-        "reviewing-code-python-fastapi",
+        "reviewing-code",
         "shipping-work",
         "writing-plans",
     ]

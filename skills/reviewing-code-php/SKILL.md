@@ -5,10 +5,13 @@ compatibility: Designed for PHP 8.4 WordPress/Bedrock/Sage 11 monorepos with Com
 metadata:
   author: gregoryfoster
   version: "1.2"
+  deprecated: "superseded by reviewing-code (#536); deleted in a later release"
   triggers: CR, code review, perform a review
 ---
 
 # Code & Documentation Review — PHP
+
+> **Deprecated — use [`reviewing-code`](../reviewing-code/).** One skill now detects the stack and loads that stack's review checklist ([#536](https://github.com/gregoryfoster/skills/issues/536)); this variant is kept only until every consuming repo is repointed, then deleted. `.skills/doctor.sh` repoints `skills/reviewing-code-php` once no tracked file names its path; this variant's checklist lives on in [stack-php.md](../reviewing-code/references/stack-php.md).
 
 A systematic review workflow for PHP/WordPress/Bedrock/Sage 11 monorepos. Produces a numbered findings report, waits for directives, then implements approved changes.
 

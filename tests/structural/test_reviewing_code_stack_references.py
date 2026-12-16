@@ -62,6 +62,9 @@ DECIDED: dict[tuple[str, str], str] = {
     ("*", "- Re-run tests if any implementation happened"): D2,
     ("*", "After directives, implement all requested changes."): D2,
     ("*", "3. **Uncommitted work**"): SCOPE,
+    ("*", "> **Deprecated — use [`reviewing-code`]"): (
+        "release 1's deprecation banner, which test_retired_skills_map.py requires"
+    ),
     ("*", "Trigger phrases may include scope inline"): SCOPE,
     ("reviewing-code-php", "# Code & Documentation Review — PHP"): ONE_SKILL,
     ("reviewing-code-php", "A systematic review workflow for PHP"): ONE_SKILL,

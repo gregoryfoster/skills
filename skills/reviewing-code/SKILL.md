@@ -1,16 +1,16 @@
 ---
 name: reviewing-code
 description: Performs a structured code and documentation review using a severity-tiered findings format. Use when the user says "CR", "code review", or "perform a review". Produces a numbered findings report, waits for terse directives (fix/stet/GH), then implements and commits approved changes. Also accepts a blanket "address the findings" directive that applies them all in one pass. This is the fallback of last resort — use it for any stack with no dedicated reviewing-code-* variant (Go, Rust, TypeScript, Java, and anything else unlisted).
-compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires git and gh CLI.
+compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires git and gh CLI; uv, composer and php where the repo uses them.
 metadata:
   author: gregoryfoster
-  version: "1.6"
+  version: "2.0"
   triggers: CR, code review, perform a review
 ---
 
 # Code & Documentation Review
 
-A systematic review workflow that produces a numbered findings report, waits for directives, then implements approved changes.
+A systematic review workflow that produces a numbered findings report, waits for directives, then implements approved changes. One skill for every stack: `gather-context.sh` detects the stack and names the references the review loads.
 
 **Activation triggers:** CR (shorthand for code review), "code review", "perform a review".
 
@@ -41,7 +41,7 @@ A directive given up front is a response that arrived early: it satisfies the wa
 
 ## Parameterized invocation
 
-Trigger phrases may include scope inline — e.g., `CR #14`, `code review src/api/routes/v1.py`, `CR <commit-range>`. Apply the appended context as the explicit scope (step 1 of Scope detection); skip the conversation-context and uncommitted-work fallbacks.
+Trigger phrases may include scope inline — e.g., `CR #14`, `code review src/api/routes/v1.py`, `CR <commit-range>`. Apply the appended context as the explicit scope (step 1 of Scope detection); skip the conversation-context and branch's-changes fallbacks.
 
 Trailing text may also carry a **blanket directive** that pre-authorizes Phase 4 — `CR --fix`, `CR, address the findings`, `code review src/, address the findings, emphasizing technical correctness`. Parse that as a directive, not as scope, and follow **Blanket directives** in Phase 4. The report is still produced in full; only the wait is satisfied in advance.
 
@@ -50,7 +50,7 @@ Trailing text may also carry a **blanket directive** that pre-authorizes Phase 4
 Determine what to review (priority order):
 1. **Explicit scope** — files, branch, commit range, or issue number specified by the user
 2. **Conversation context** — changes implemented in this conversation
-3. **Uncommitted work** — `git diff` and `git diff --staged`
+3. **The branch's changes** — what `gather-context.sh` lists under Changed files: every change since the merge base with the default branch, plus the working tree and untracked files (#549)
 4. **Ask** — if scope is ambiguous, ask before proceeding
 
 ## Procedure
@@ -69,6 +69,10 @@ bash "${SD:?}/$S"
 ```
 
 The first line is a preflight: when `.skills/doctor.sh` is present, it heals any dangling vendor symlinks (or reports an actionable error); when absent, the group is a no-op. `|| exit 1` skips `gather-context.sh` if the doctor reports unrecoverable state so the original "No such file or directory" noise doesn't drown out the doctor's message. The loop then resolves the script against the skill directory rather than the cwd — a bare `scripts/` path resolves relative to the project root, where the script does not exist ([#63](https://github.com/gregoryfoster/skills/issues/63)). A project-local `scripts/` copy still wins if one exists; when no candidate resolves, the block stops, naming the script and the searched paths. Resolution runs *after* the doctor so a freshly healed symlink chain is visible to it.
+
+**Stack.** The script's `=== Stack ===` section lists what it detected (`toolchain`, `framework`, `tracks`, `knob`) and one `load` line per reference the review uses. Read each one before Phase 2, from the `references/` beside this SKILL.md: [stack-python.md](references/stack-python.md) for `toolchain uv`, [stack-service.md](references/stack-service.md) for a tracked systemd unit, and [stack-fastapi.md](references/stack-fastapi.md), [stack-click.md](references/stack-click.md) or [stack-php.md](references/stack-php.md) for the framework. A reference adds lines to the phases it names, and its Phase 2 dimension of the same name as one below replaces that one. With no `load` line, this file is the whole review. A detection that cannot run stops the script with exit 2: report that, and don't review without it.
+
+**Tests during a review: targeted runs only.** The full suite belongs to the ship gate, which keys its pass to the tree. When a finding needs test evidence, run the tests the change reaches, `pytest <paths>` (under `uv run` with uv), with no `-m`, which would replace the project's own `addopts` marker expression rather than narrow it.
 
 Also:
 - Read AGENTS.md conventions relevant to changed files
@@ -110,7 +114,7 @@ All three labels (`What:`, `Why it matters:`, `Suggested fix:`) are required in 
 NO COMPLETION CLAIMS WITHOUT FRESH VERIFICATION
 ```
 
-- Re-run tests if any implementation happened in this conversation
+- Re-run the tests the change reaches if any implementation happened in this conversation
 - If tests fail: report the failure as a 🔴 finding regardless of cause
 - Do NOT claim "tests pass" unless you have output from this session confirming it
 - If the project ships lint and format checks (e.g., `ruff check` + `ruff format --check`, `pint --test`, `eslint --max-warnings 0`), run them against the changed files and report any violations as findings — they're verification, not optional polish
@@ -133,7 +137,7 @@ Accept terse directives referencing item numbers, or a blanket directive coverin
 | `address the findings` | Blanket: apply every finding — see below |
 | `address the findings, emphasizing X` | Blanket, with `X` as the tie-breaker |
 
-After directives, implement all requested changes. Before committing, run the test suite and confirm it passes — report any failures before committing. Then commit and present a summary table:
+After directives, implement all requested changes. Before committing, run the tests the changes reach and confirm they pass — report any failures before committing; the ship gate runs the full suite. Then commit and present a summary table:
 
 | Item | Action | Result |
 |---|---|---|
@@ -171,7 +175,7 @@ Continue numbering from where the previous round ended. Never reset.
 
 ## Documentation sweep
 
-If changes affect schema, new APIs, user-facing behavior, or deployment — flag missing documentation updates as numbered findings.
+If changes affect schema, new APIs, user-facing behavior, or deployment — flag missing documentation updates as numbered findings. A loaded reference's Documentation sweep adds its stack's triggers.
 
 **Self-budget:** held to a **6,000-token ratchet (estimate and exact)** by
 `tests/structural/test_skill_self_budget.py` — both readings must clear it, so

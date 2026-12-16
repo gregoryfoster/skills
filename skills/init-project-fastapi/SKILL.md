@@ -296,7 +296,7 @@ Symlink every vendor skill into `skills/` and install the symlink doctor; no loc
 Rules that reference cannot re-derive:
 
 - Create every link **from the repo root** with **relative** paths, using `ln -sfn` — never bare `ln -s`, which recurses into an existing directory-symlink and deposits a dangling link inside the obra submodule on name collisions (`using-git-worktrees`, `writing-plans`). `-sfn` also makes the loop idempotent on re-runs, and lets the later vendor in the loop override the earlier one.
-- Of the review workflows, a FastAPI project takes **only** the `-python-fastapi` variant, and it takes the one `shipping-work`, which detects the stack; the retired `shipping-work-*` variants are skipped ([#537](https://github.com/gregoryfoster/skills/issues/537)). The loop filters by pattern, so stack variants added upstream later are excluded without an edit here.
+- A FastAPI project takes the one `reviewing-code` and the one `shipping-work`, each of which detects the stack; the retired `reviewing-code-*` and `shipping-work-*` variants are skipped ([#536](https://github.com/gregoryfoster/skills/issues/536), [#537](https://github.com/gregoryfoster/skills/issues/537)). The loop filters by pattern, so stack variants added upstream later are excluded without an edit here.
 - `.skills/doctor.sh` must be installed in this phase. The `reviewing-*` / `shipping-*` skills preflight through it, and without the install that preflight is a silent no-op ([#65](https://github.com/gregoryfoster/skills/issues/65) found it missing in all four consumer repos).
 
 ### Phase 11 — `.claude/skills/` symlinks

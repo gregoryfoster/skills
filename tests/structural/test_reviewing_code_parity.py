@@ -31,6 +31,16 @@ from tests.structural.reviewing_code_fixtures import (
 )
 from tests.utils.skill_loader import SKILLS_DIR
 
+# The baseline before the fold rewrote it in place (tests/fixtures/
+# reviewing-code-fold/README.md): the old side for a repo with no stack.
+FROZEN_BASELINE = (
+    SKILLS_DIR.parent
+    / "tests"
+    / "fixtures"
+    / "reviewing-code-fold"
+    / "baseline-gather-context.sh"
+)
+
 OLD = {
     "fastapi": "reviewing-code-python-fastapi",
     "click": "reviewing-code-python-click",
@@ -108,7 +118,11 @@ def _differences(old_out, old_calls, new_out, new_calls) -> set[tuple[str, str]]
 @pytest.mark.parametrize("shape", sorted(OLD))
 def test_every_difference_is_decided(tmp_path, shape):
     repo = make_repo(tmp_path, shape)
-    old_script = SKILLS_DIR / OLD[shape] / "scripts" / "gather-context.sh"
+    old_script = (
+        FROZEN_BASELINE
+        if OLD[shape] == "reviewing-code"
+        else SKILLS_DIR / OLD[shape] / "scripts" / "gather-context.sh"
+    )
     old, old_calls = run(old_script, repo, tmp_path, tag="old")
     new, new_calls = run(FOLDED, repo, tmp_path, tag="new")
     assert old.returncode == 0, old.stdout + old.stderr
