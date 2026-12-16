@@ -85,7 +85,7 @@ Each run also compares the host with the live release. It reads files only: no G
 
 **From version 1:** `install.sh --drift` (a reviewable diff), then delete `tests/deploy/test_deploy_drift.py` and run it again for the new test, then add `host_configs` (and `units_dir`, if it isn't `deploy`). Nothing changes on the host or in the units.
 
-**From version 2:** `install.sh --drift` reads `drift 2 3`, and an install takes the diff. The repo's test stays as it is.
+**From version 2:** `install.sh --drift --check` reads `drift 2 3`, and `install.sh --drift` takes the diff. The repo's test stays as it is.
 - Within the walk limit, the body is unchanged.
 - Past the limit, it says "or later" after the push's time and "walk limit 8 reached" in the parentheses.
 - A template or match that runs up to `the clock started at the push of <time>` still matches. One that runs on to `<time> (` doesn't, in that case alone.
