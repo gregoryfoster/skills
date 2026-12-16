@@ -151,7 +151,7 @@ So a copy isn't the recovery point: that's the data store's own ([run.md](../run
 ## Other facts
 
 - `docker-clean` empties apt's `.deb` cache after every run, so a rollback fetches the recorded version from snapshot.ubuntu.com.
-- The ingress is exe.dev's own `sshd` in `init.scope`. `ssh.service` is disabled and `ssh.socket` masked, so an openssh-server upgrade touches nothing live (power-map, address-validator, wslcb, 2026-09-29). Since 2026-12-08, address-validator's sessions come in under `exe-init guestd` instead (CannObserv/address-validator#465).
+- The ingress is exe.dev's own `sshd` in `init.scope`. `ssh.service` is disabled and `ssh.socket` masked, so an openssh-server upgrade touches nothing live (power-map, address-validator, wslcb, #313). Since 2026-12-08, address-validator's sessions come in under `exe-init guestd` instead (CannObserv/address-validator#465).
 - **Every exeuntu image read for it so far, Feb-2026 and `may-2026`, deletes `fwupd`'s conffile `/etc/update-motd.d/85-fwupd`,** and masks its three units, `fwupd.service`, `fwupd-refresh.service` and `fwupd-refresh.timer`, at the image's build. When a new `fwupd` changes that conffile, unattended-upgrade passes it over at a conffile prompt and exits 1, though dpkg itself would keep the deletion without asking. Read with the trap:
   - the Feb-2026 image, on wslcb, 2026-10-07: the image's fwupd installed, a major-version upgrade pending in `-updates`, the masks dated 2026-02-06 (CannObserv/wslcb-licensing-tracker#192, CannObserv/wslcb-licensing-tracker#193);
   - `may-2026`, on usa-wa, 2026-10-14: a later build of the same series installed, the same upgrade pending, the masks dated May 23 (CannObserv/usa-wa#497, #392);
