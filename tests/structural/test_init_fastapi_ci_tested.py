@@ -360,6 +360,13 @@ def test_the_reader_verify_ci_and_the_deploy_core_agree(rig, shape):
     assert (core == "ok") == tested, core
 
 
+def test_the_core_needs_a_job_besides_the_gate_as_the_reader_does(rig):
+    """CR 4569: ci_tested.sh's "no job besides merge-check ran", which the
+    core's skipped list doesn't otherwise imply when it's empty."""
+    jobs = [_job("merge-check", "success", rig["tree"])]
+    assert core_verdict(jobs, [], rig["tree"]) == "no job besides merge-check ran"
+
+
 @pytest.mark.parametrize(
     "name,matched",
     [("test", True), ("test (3.12)", True), ("test / unit", True), ("tests", False)],

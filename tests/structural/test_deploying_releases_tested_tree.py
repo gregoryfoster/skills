@@ -20,6 +20,8 @@ Linux only, as the rest of the core's tests are.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from tests.structural.deploying_releases_rig import (
@@ -67,6 +69,19 @@ def pr_run(head: str, run_id: int = 7, **over) -> dict:
     }
     run.update(over)
     return run
+
+
+def push_run(sha: str, conclusion: str) -> dict:
+    return {
+        "id": 1,
+        "head_sha": sha,
+        "event": "push",
+        "head_branch": "main",
+        "status": "completed",
+        "conclusion": conclusion,
+        "created_at": "2026-10-01T00:00:00Z",
+        "html_url": "https://github.test/runs/1",
+    }
 
 
 def skipped_push(world: World, *others: dict) -> None:
@@ -230,21 +245,43 @@ class TestEverythingElseIsRefused:
             world, "API rate limit exceeded", FAKE_CI_PR_ERROR="API rate limit exceeded"
         )
 
+    def test_github_refusing_a_pr_runs_jobs_refuses_with_its_message(
+        self, world, merged
+    ):
+        self.refused(world, "API rate limit exceeded", FAKE_CI_JOBS_ERROR_ID="7")
+
+    def test_a_pr_runs_jobs_that_arent_json_refuse(self, world, merged):
+        (world.ci / "jobs-7.json").write_text("<html>busy</html>")
+        self.refused(world, "not the JSON expected")
+
+    def test_a_second_merge_check_that_failed_is_no_skip(self, world, merged):
+        """CR 4567: every merge-check job passed, not just one."""
+        skipped_push(world, job(GATE, "failure"))
+        self.refused(world, "merge-check (failure)")
+        assert not any("event=pull_request" in c for c in world.calls())
+
+    @pytest.mark.parametrize("run_id", [1, 7])
+    def test_jobs_past_the_first_page_are_never_read_as_absent(
+        self, world, merged, run_id
+    ):
+        """CR 4568: a run of more than 100 jobs lists one page here; a job
+        that ran or failed past it would go unseen, so it is refused."""
+        path = world.ci / f"jobs-{run_id}.json"
+        body = json.loads(path.read_text())
+        body["total_count"] = 150
+        path.write_text(json.dumps(body))
+        self.refused(world, "150 jobs")
+
+    @pytest.mark.parametrize("conclusion", ["failure", "cancelled"])
+    def test_the_skip_shape_in_a_run_that_didnt_conclude_success(
+        self, world, merged, conclusion
+    ):
+        world.ci_answers([push_run(merged["merge"], conclusion)])
+        self.refused(world, f"run concluded {conclusion}")
+        assert not any("event=pull_request" in c for c in world.calls())
+
     def test_a_failed_merge_check_is_refused_as_before(self, world, merged):
         world.serve_jobs(1, [job(GATE, "failure"), job(JOB, "skipped")])
-        world.ci_answers(
-            [
-                {
-                    "id": 1,
-                    "head_sha": merged["merge"],
-                    "event": "push",
-                    "head_branch": "main",
-                    "status": "completed",
-                    "conclusion": "failure",
-                    "created_at": "2026-10-01T00:00:00Z",
-                    "html_url": "https://github.test/runs/1",
-                }
-            ]
-        )
+        world.ci_answers([push_run(merged["merge"], "failure")])
         self.refused(world, "merge-check (failure)")
         assert not any("event=pull_request" in c for c in world.calls())

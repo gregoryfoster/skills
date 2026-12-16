@@ -287,7 +287,7 @@ printf '{"level": "INFO", "message": "Probe summary", "revision": "%s"}\n' "$bui
 # jobs-<id>.json; pr-runs.json for a pull_request query, else none), else one
 # green push run on main; and the API's /health, which reports the build
 # acme-api.service's installed unit serves. FAKE_CI_PR_ERROR refuses the
-# pull_request query alone (#776).
+# pull_request query alone, FAKE_CI_JOBS_ERROR_ID one run's jobs (#776).
 STUB_CURL = r"""#!/usr/bin/env bash
 url="${@: -1}"
 echo "curl $url" >> "$FAKE_LOG"
@@ -316,6 +316,10 @@ fi
 case "$url" in
   */jobs*)
     id="${url#*/actions/runs/}"; id="${id%%/*}"
+    if [[ "$id" == "${FAKE_CI_JOBS_ERROR_ID:-none}" ]]; then
+      [[ " $* " == *" --fail-with-body "* ]] && echo '{"message":"API rate limit exceeded"}'
+      exit 22
+    fi
     cat "$ci/jobs-$id.json" 2>/dev/null ||
       echo '{"jobs":[{"name":"lint + test","status":"completed","conclusion":"success"}]}' ;;
   *event=pull_request*)
