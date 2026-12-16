@@ -13,13 +13,13 @@ Hourly, from `<p>-drift.timer`, it asks GitHub how far the live release's `REVIS
 | nothing | GitHub can't say (a refusal, a timeout, an unexpected answer, or a repo GitHub won't show) and the host matches; or the host half hit a bug, with its traceback, and GitHub had no alert (one it had is sent, saying the host check failed) | none, so the monitor's grace reads `missing` | 1 |
 | refused | the table is missing or wrong, Python is older than 3.11, or `auth = "token"` has no `github-token` credential | none, and nothing asked | 2 |
 
-No monitor, no key, or co-status refusing the check-in is also exit 1. One `drift check` record per run on stdout, a JSON line with `revision`, `main`, `kind`, `body`, `clock`, `host` and `checkin`.
+No monitor, no key, or co-status refusing the check-in is also exit 1. One `drift check` record per run on stdout, a JSON line with `revision`, `main`, `kind`, `body`, `clock`, `host` and `checkin`. An answer of an unexpected shape adds an `unexpected answer` record before it, with the traceback.
 
 **`clock`** (version 3, [#787](https://github.com/gregoryfoster/skills/issues/787)) says how the clock's push was found, in the record and in the check-in's `variables`, so a template need not parse the body. The values:
 - `measured`: the push brought code.
-- `within_grace`: a push inside the grace, never walked, and maybe docs only. The verdict is ok either way.
+- `within_grace`: a push inside the grace, not shown to bring code, so maybe docs only. The verdict is ok either way.
 - `walk_limit`: the first push past the walk ([below](#githubs-budget)).
-- `""`: the verdict has no clock. An answer of an unexpected shape adds an `unexpected answer` record before it, with the traceback.
+- `""`: the verdict has no clock.
 
 **A 404 is checked against the repo.** Every earlier copy read a 404 on live's commit as `off_main`, an alert. But GitHub answers 404 everywhere for a private repo read anonymously, or by a token without access, which would alert every hour. The module asks for the repo itself first: a repo GitHub won't show is silence.
 
