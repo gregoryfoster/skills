@@ -13,7 +13,13 @@ Hourly, from `<p>-drift.timer`, it asks GitHub how far the live release's `REVIS
 | nothing | GitHub can't say (a refusal, a timeout, an unexpected answer, or a repo GitHub won't show) and the host matches; or the host half hit a bug, with its traceback, and GitHub had no alert (one it had is sent, saying the host check failed) | none, so the monitor's grace reads `missing` | 1 |
 | refused | the table is missing or wrong, Python is older than 3.11, or `auth = "token"` has no `github-token` credential | none, and nothing asked | 2 |
 
-No monitor, no key, or co-status refusing the check-in is also exit 1. One `drift check` record per run on stdout, a JSON line with `revision`, `kind`, `body`, `host` and `checkin`. An answer of an unexpected shape adds an `unexpected answer` record before it, with the traceback.
+No monitor, no key, or co-status refusing the check-in is also exit 1. One `drift check` record per run on stdout, a JSON line with `revision`, `main`, `kind`, `body`, `clock`, `host` and `checkin`.
+
+**`clock`** (version 3, [#787](https://github.com/gregoryfoster/skills/issues/787)) says how the clock's push was found, in the record and in the check-in's `variables`, so a template need not parse the body. The values:
+- `measured`: the push brought code.
+- `within_grace`: a push inside the grace, never walked, and maybe docs only. The verdict is ok either way.
+- `walk_limit`: the first push past the walk ([below](#githubs-budget)).
+- `""`: the verdict has no clock. An answer of an unexpected shape adds an `unexpected answer` record before it, with the traceback.
 
 **A 404 is checked against the repo.** Every earlier copy read a 404 on live's commit as `off_main`, an alert. But GitHub answers 404 everywhere for a private repo read anonymously, or by a token without access, which would alert every hour. The module asks for the repo itself first: a repo GitHub won't show is silence.
 
@@ -79,6 +85,12 @@ Each run also compares the host with the live release. It reads files only: no G
 
 **From version 1:** `install.sh --drift` (a reviewable diff), then delete `tests/deploy/test_deploy_drift.py` and run it again for the new test, then add `host_configs` (and `units_dir`, if it isn't `deploy`). Nothing changes on the host or in the units.
 
+**From version 2:** `install.sh --drift` reads `drift 2 3`, and an install takes the diff. The repo's test stays as it is.
+- Within the walk limit, the body is unchanged.
+- Past the limit, it says "or later" after the push's time and "walk limit 8 reached" in the parentheses.
+- A template or match that runs up to `the clock started at the push of <time>` still matches. One that runs on to `<time> (` doesn't, in that case alone.
+- Every check-in carries `variables.clock`. `metadata` and the fault key are unchanged.
+
 ## The operator's prerequisites
 
 In the host's own session:
@@ -101,6 +113,8 @@ Anonymous requests are 60 an hour per address, shared with the deploy's CI gate.
 - 1 request in sync or behind in docs;
 - 2 behind in code;
 - at most 2 + 8 past the grace, walking the pushes.
+
+Past the limit, the clock starts at the first push the walk didn't check, the earliest the code can have come. So its age is the most the code can have waited, and the alert comes sooner, never later. The body says "the push of X **or later** (N h ago; grace G h; walk limit 8 reached)", and `clock` is `walk_limit`. A repo that merges docs often meets this once more than eight undeployed pushes come before `main`'s. Raising the limit would buy a later bound at one request a push, not a measured clock.
 
 A deploy's CI gate spends 2 to about 22, so a host's worst hour is about 32–35. **Not measured:** whether the cohort's VMs share one egress address, and so one budget. A token raises the limit, and a private repo needs one anyway.
 

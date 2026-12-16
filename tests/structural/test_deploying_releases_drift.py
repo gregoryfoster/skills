@@ -1383,7 +1383,8 @@ class TestTheCommand:
             "main",
             "body",
             "host",
-        }
+            "clock",
+        }, "every variable a template may name, so the test alert proves it renders"
         assert checkin_body["variables"]["live"] == LIVE
         assert "sent by hand" in checkin_body["variables"]["body"]
         assert outcome(capsys)["kind"] == "test"

@@ -1,6 +1,6 @@
 # scripts/deploy_drift.py — the release deploy's drift check (deploying-releases).
-# deploying-releases-drift: version 2
-# deploying-releases-drift-sha256: 98512c3b4acff7af6a2ba6e1742c345750684e5a44a4f76978aff298403f30a4
+# deploying-releases-drift: version 3
+# deploying-releases-drift-sha256: edc29aaa838ded3402dfed61ba4148c53651f05d65b6b16f0b5fdc2ca0d4b1aa
 """Does live lag origin/main in code that runs, or the host the live release?
 The drift check (gregoryfoster/skills#641, #741).
 
@@ -70,13 +70,19 @@ through ``LoadCredential=github-token``, or the check refuses to start (exit
 a 404 on live's commit reads as live off ``main``, an alert: so a 404 is
 checked against the repo itself first, and a repo GitHub won't show is silence.
 
+**The clock** (version 3, #787) is named in ``variables.clock`` and the record:
+``measured``, the push known to have brought code; ``within_grace``, a push
+inside the grace, never walked to one that counts, so the verdict is ok either
+way; ``walk_limit``, the first push past :data:`WALK_LIMIT`, which the body
+says brought the code at that push "or later"; ``""``, no clock.
+
 Exit 0 when co-status took the check-in, ok or alert; 1 when there was none
 to send (GitHub silent and the host matching, no monitor, no key) or co-status
 refused it; 2 when it
 refused to start (the table, the interpreter, a missing token). One ``drift
-check`` record per run on stdout, a JSON line with ``revision``, live's, and
-``host``, every host finding; an answer of an unexpected shape adds an
-``unexpected answer`` record before it, with its traceback.
+check`` record per run on stdout, a JSON line with ``revision``, live's,
+``clock``, and ``host``, every host finding; an answer of an unexpected shape
+adds an ``unexpected answer`` record before it, with its traceback.
 """
 
 from __future__ import annotations
@@ -133,7 +139,8 @@ UNKNOWN = "unknown"
 VENV_INPUTS = ("pyproject.toml", "uv.lock")
 #: At most this many extra compares to find the push that brought code. Past
 #: it, the first push left unchecked starts the clock: the earliest the code
-#: can have come, so an alert sooner, never later (status CR 1).
+#: can have come, so an alert sooner, never later (status CR 1). The body says
+#: so, "or later", and ``clock`` is ``walk_limit`` (#787).
 WALK_LIMIT = 8
 #: No call to GitHub starts past this. Each call is bounded per socket operation
 #: by ``REQUEST_TIMEOUT_SECONDS`` (urllib's timeout is per read, not per
@@ -176,6 +183,8 @@ Kind = Literal[
 #: (#741 decision 2).
 PRECEDENCE = ("unstamped", "off_main", "unit", "lag", "host_config")
 Get = Callable[[str], Mapping]
+#: How the clock's push was found (#787); ``""`` for a verdict with no clock.
+Clock = Literal["measured", "within_grace", "walk_limit", ""]
 
 
 class ConfigError(Exception):
@@ -348,6 +357,8 @@ class Verdict:
     main: str = "unknown"
     #: Every host finding, the fault's or not: the body names them too.
     host: tuple[str, ...] = ()
+    #: How the clock's push was found, so a template need not parse the body.
+    clock: Clock = ""
 
     @property
     def status(self) -> Literal["ok", "alert"] | None:
@@ -364,6 +375,7 @@ class Verdict:
             "main": self.main,
             "body": self.body,
             "host": "; ".join(self.host),
+            "clock": self.clock,
         }
 
     def metadata(self) -> dict[str, str] | None:
@@ -489,24 +501,28 @@ def lagging(
     ci: str,
     now: datetime,
     grace: timedelta,
+    clock: Clock,
 ) -> Verdict:
     """The verdict for live behind in code, the clock started at the push *since*.
 
     Within the grace nothing is walked, so *since* is the oldest push since live,
     which may be docs only: the body names the clock, never "the code since"
-    (status CR 4).
+    (status CR 4). Past the walk limit, the code came with *since* or later, and
+    the body says so: its age is the most the code can have waited (#787).
     """
     age = now - since.at
     hour = timedelta(hours=1)
+    bound = clock == "walk_limit"
     body = (
-        f"{_ahead(live, compare)}, the clock started at the push of {_stamp(since.at)} "
-        f"({age / hour:.1f} h ago; grace {grace / hour:g} h)"
+        f"{_ahead(live, compare)}, the clock started at the push of {_stamp(since.at)}"
+        f"{' or later' if bound else ''} ({age / hour:.1f} h ago; grace {grace / hour:g} h"
+        f"{f'; walk limit {WALK_LIMIT} reached' if bound else ''})"
     )
+    main = _main(compare)
     if age <= grace:
-        return Verdict("ok", body, live, _main(compare))
-    return Verdict(
-        "lag", f"{body}. main's CI: {ci} - {_remedy(ci)}", live, _main(compare)
-    )
+        return Verdict("ok", body, live, main, clock=clock)
+    body = f"{body}. main's CI: {ci} - {_remedy(ci)}"
+    return Verdict("lag", body, live, main, clock=clock)
 
 
 def _remedy(ci: str) -> str:
@@ -568,29 +584,34 @@ def _assess(get: Get, live: str, now: datetime, config: Config) -> Verdict:
         return verdict
     runs = get(config.runs_path) if config.workflow else None
     found = pushes(compare, runs)
-    since = found[0]
+    since, clock = found[0], "within_grace"
     if now - since.at > config.grace:
-        since = _first_counting(get, live, found, now, config)
+        since, clock = _first_counting(get, live, found, now, config)
     ci = tip_ci(runs, compare["commits"][-1]["sha"])
-    return lagging(live, compare, since, ci=ci, now=now, grace=config.grace)
+    return lagging(
+        live, compare, since, ci=ci, now=now, grace=config.grace, clock=clock
+    )
 
 
 def _first_counting(
     get: Get, live: str, found: list[Push], now: datetime, config: Config
-) -> Push:
+) -> tuple[Push, Clock]:
     """The oldest push whose diff from *live* counts; ``main``'s (the last) is known to.
 
-    Past :data:`WALK_LIMIT`, the first push not asked about: every one before it
-    is known not to count, so the code came with it at the earliest. A push
-    inside the grace ends the walk too: it, or a newer one, brought the code,
-    and the verdict is ok either way (status CR 14).
+    Past :data:`WALK_LIMIT`, the first push not asked about (``walk_limit``):
+    every one before it is known not to count, so the code came with it at the
+    earliest. A push inside the grace ends the walk too (``within_grace``): it,
+    or a newer one, brought the code, and the verdict is ok either way (status
+    CR 14).
     """
     for push in found[:-1][:WALK_LIMIT]:
         if now - push.at <= config.grace:
-            return push
+            return push, "within_grace"
         if diff_counts(get(f"compare/{live}...{push.sha}"), config):
-            return push
-    return found[min(WALK_LIMIT, len(found) - 1)]
+            return push, "measured"
+    if len(found) - 1 > WALK_LIMIT:
+        return found[WALK_LIMIT], "walk_limit"
+    return found[-1], "measured"
 
 
 def github(config: Config, token: str = "", api: str | None = None) -> Get:
@@ -1080,7 +1101,7 @@ def combine(github: Verdict, host: HostReport) -> Verdict:
     rest = [text for k, text in host.findings if k != kind]
     body = "; ".join([*lead, github.body, *rest, *host.notes])
     texts = tuple(text for _, text in host.findings)
-    return Verdict(kind, body, github.live, github.main, texts)
+    return Verdict(kind, body, github.live, github.main, texts, github.clock)
 
 
 # --- the command: one check, one check-in, one record ------------------------
@@ -1126,7 +1147,11 @@ def main(argv: list[str] | None = None) -> int:
             failed = "the host check failed (its traceback is in the journal)"
             if verdict.status == "alert":
                 verdict = Verdict(
-                    verdict.kind, f"{verdict.body}; {failed}", live, verdict.main
+                    verdict.kind,
+                    f"{verdict.body}; {failed}",
+                    live,
+                    verdict.main,
+                    clock=verdict.clock,
                 )
             else:
                 verdict = Verdict("silent", failed, live, verdict.main)
@@ -1135,6 +1160,7 @@ def main(argv: list[str] | None = None) -> int:
         "main": verdict.main,
         "kind": verdict.kind,
         "body": verdict.body,
+        "clock": verdict.clock,
         "host": list(verdict.host),
     }
     if verdict.status is None:
