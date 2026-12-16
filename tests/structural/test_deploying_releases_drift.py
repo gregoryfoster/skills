@@ -848,8 +848,12 @@ class TestAssess:
         )
         for n in range(1, 11):
             _route_compare(github, sha(n), compare(n, files=["docs/a.md"]))
-        assess(github)
+        verdict = assess(github)
         assert len(github.calls) == 2 + drift.WALK_LIMIT
+        # The shipped limit's own wording, as replicator met it (#787, CR 4768).
+        assert verdict.clock == "walk_limit"
+        assert "or later (" in verdict.body
+        assert "; walk limit 8 reached). main's CI:" in verdict.body
 
 
 class TestAssessWhenGitHubCannotSay:
