@@ -34,7 +34,7 @@ The round met two generations. The probe reports which one it's on, because the 
 | Journal | **volatile**: `systemd-journal-flush.service` is masked, so `/var/log/journal` stays empty despite `Storage=persistent` | persistent |
 | `/tmp` at boot | emptied, by Ubuntu's `D` rule | kept, on every image built from 2026-08-25 the cohort runs ([below](#tmp-and-vartmp)) |
 
-Not every row was read on every host. For the newer images, the unit's presence comes from all five hosts, but its re-run on every boot was counted on replicator and watcher only. notifier's failed on every boot, which is consistent with it. The journal row comes from notifier, replicator and watcher. For the Feb-2026 images, the journal row comes from all three. The `/tmp` row comes from 13 hosts (#346, 2026-10-01).
+Not every row was read on every host. For the newer images, the unit's presence comes from all five hosts, but its re-run on every boot was counted on replicator and watcher only. notifier's failed on every boot, which is consistent with it. The journal row comes from notifier, replicator and watcher. For the Feb-2026 images, the journal row comes from all three. The `/tmp` row comes from 13 hosts (#346, 2026-10-01). No row has been read on address-validator since exe.dev moved it to the guestd layout on 2026-12-08 ([below](#exe-inits-layout-is-a-separate-axis)). Its disk survived, so its markers probably didn't change, but its layout no longer matches its column's.
 
 usa-wa's image (May 2026) sat between the two: it has `exe-setup.service` but no `exeuntu` (CannObserv/usa-wa#430). The probe calls it `may-2026`. Detect each marker on its own rather than inferring one from another.
 
@@ -44,15 +44,15 @@ On a volatile journal the reboot erases everything before it. That's how address
 
 Read across 13 cohort hosts on 2026-10-01 (#346):
 
-| Layout | Images | Resident | A session's parent |
+| Layout | Seen on, 2026-10-01 | Resident | A session's parent |
 |---|---|---|---|
-| init only | Feb and Mar 2026, and one Apr 2026 | nothing: `exe-init` runs as `init=`, execs exeuntu's `/usr/local/bin/init`, which execs systemd | `sshd-session`, under exe.dev's own `/exe.dev/bin/sshd` |
+| init only | the Feb and Mar 2026 images, and one Apr 2026 | nothing: `exe-init` runs as `init=`, execs exeuntu's `/usr/local/bin/init`, which execs systemd | `sshd-session`, under exe.dev's own `/exe.dev/bin/sshd` |
 | op-ssh + memd | usa-wa's, May 2026 | `exe-init op-ssh` and `exe-init memd`; no `exe-scroll` | `sshd-session`, under exe.dev's `sshd` |
-| guestd | every image from 2026-08-25 | `exe-init guestd`, with `exe-scroll` | `exe-init`, until the session is reparented to PID 1 |
+| guestd | the images from 2026-08-25 | `exe-init guestd`, with `exe-scroll` | `exe-init`, until the session is reparented to PID 1 |
 
-The April image has `exe-setup.service`, so its markers date it `may-2026`, but its layout is init-only: the layout doesn't follow the generation. So the probe reads it from what's resident, in `environment.exe_init` (#388): `guestd`, `op-ssh+memd` or `init-only`, with each resident `exe-init`'s role. Resident means root's process running `/exe.dev/bin/exe-init` with a role, so the `exe-init --version` below doesn't count. A role it doesn't know is `unknown`, and so is an `exe` link root can't read, or a `/proc` that hides PID 1, since it would hide `exe-init` too. exe.dev's `sshd` and a resident `exe-init` read adj -1000 on every host. What a session reads is under [Sessions and OOM](#sessions-and-oom).
+The April image has `exe-setup.service`, so its markers date it `may-2026`, but its layout is init-only: the layout doesn't follow the generation. Nor does it stay put: exe.dev can replace the build in place, and on 2026-12-08 it moved address-validator, a Feb-2026 host, from init-only to guestd ([Sessions and OOM](#sessions-and-oom)). So the probe reads it from what's resident, in `environment.exe_init` (#388): `guestd`, `op-ssh+memd` or `init-only`, with each resident `exe-init`'s role. Resident means root's process running `/exe.dev/bin/exe-init` with a role, so the `exe-init --version` below doesn't count. A role it doesn't know is `unknown`, and so is an `exe` link root can't read, or a `/proc` that hides PID 1, since it would hide `exe-init` too. exe.dev's `sshd` and a resident `exe-init` read adj -1000 on every host. What a session reads is under [Sessions and OOM](#sessions-and-oom).
 
-`exe-init --version` prints `exe-init version <build>`. Where it prints `next-dev (HEAD) linux/amd64` (two Feb-2026 hosts) or `unknown` (one guestd host), the version names no build, so hash the binary: `14fd603` is `6403375d…` (#313).
+`exe-init --version` prints `exe-init version <build>`. Where it prints `next-dev (HEAD) linux/amd64` (two Feb-2026 hosts on 2026-10-01, address-validator's since replaced) or `unknown` (one guestd host), the version names no build, so hash the binary: `14fd603` is `6403375d…` (#313).
 
 ## Update channels
 
@@ -151,7 +151,7 @@ So a copy isn't the recovery point: that's the data store's own ([run.md](../run
 ## Other facts
 
 - `docker-clean` empties apt's `.deb` cache after every run, so a rollback fetches the recorded version from snapshot.ubuntu.com.
-- The ingress is exe.dev's own `sshd` in `init.scope`. `ssh.service` is disabled and `ssh.socket` masked, so an openssh-server upgrade touches nothing live (power-map, address-validator, wslcb).
+- The ingress is exe.dev's own `sshd` in `init.scope`. `ssh.service` is disabled and `ssh.socket` masked, so an openssh-server upgrade touches nothing live (power-map, address-validator, wslcb, #313). Since 2026-12-08, address-validator's sessions come in under `exe-init guestd` instead (CannObserv/address-validator#465).
 - **Every exeuntu image read for it so far, Feb-2026 and `may-2026`, deletes `fwupd`'s conffile `/etc/update-motd.d/85-fwupd`,** and masks its three units, `fwupd.service`, `fwupd-refresh.service` and `fwupd-refresh.timer`, at the image's build. When a new `fwupd` changes that conffile, unattended-upgrade passes it over at a conffile prompt and exits 1, though dpkg itself would keep the deletion without asking. Read with the trap:
   - the Feb-2026 image, on wslcb, 2026-10-07: the image's fwupd installed, a major-version upgrade pending in `-updates`, the masks dated 2026-02-06 (CannObserv/wslcb-licensing-tracker#192, CannObserv/wslcb-licensing-tracker#193);
   - `may-2026`, on usa-wa, 2026-10-14: a later build of the same series installed, the same upgrade pending, the masks dated May 23 (CannObserv/usa-wa#497, #392);
