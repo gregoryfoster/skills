@@ -75,13 +75,13 @@
 27827 9871 skills/curating-context/references/telemetry.md
 28230 9889 skills/curating-context/references/validation-gate.md
 16661 6117 skills/curating-context/references/write-guard-hook.md
-10494 4214 skills/deploying-releases/SKILL.md
-10965 4238 skills/deploying-releases/references/drift.md
+10704 4294 skills/deploying-releases/SKILL.md
+12494 4779 skills/deploying-releases/references/drift.md
 4764 2056 skills/deploying-releases/references/fresh.md
-11215 4639 skills/deploying-releases/references/hook-contract.md
+13152 5382 skills/deploying-releases/references/hook-contract.md
 5291 2229 skills/deploying-releases/references/hook-harness.md
 3497 1264 skills/deploying-releases/references/pin-moves.md
-7228 2785 skills/deploying-releases/references/retrofit.md
+7468 2879 skills/deploying-releases/references/retrofit.md
 6925 2578 skills/enforcing-architecture/SKILL.md
 7945 3165 skills/enforcing-architecture/references/fitness-functions.md
 34393 14495 skills/init-project-fastapi/SKILL.md

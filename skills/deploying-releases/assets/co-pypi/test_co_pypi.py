@@ -1,7 +1,8 @@
 """Private dependencies resolve from the co-pypi index, through the installed wrapper.
 
 Copied in with deploying-releases' ``install.sh --co-pypi`` (gregoryfoster/skills#632);
-the repo owns it after. Pure file reads: no network, no key.
+the repo owns it after. No network and no real key: file reads, and one mint
+from a key generated here.
 
 * **The wrapper is the installed one, unedited.** ``scripts/co-pypi.sh`` and
   ``scripts/co_pypi_token.py`` match their own sha256 markers. A change belongs
@@ -19,12 +20,19 @@ the repo owns it after. Pure file reads: no network, no key.
 * **The ``co-pypi`` group needs nothing from the index:** the wrapper syncs it
   before any token exists.
 * **The repo's ruff excludes the minter,** which a ``--fix`` would otherwise edit.
+* **The mint runs google-auth's own loader** on the named key, never ADC, with
+  only the token endpoint faked (gregoryfoster/skills#788). It needs the
+  ``co-pypi`` group, which no default sync installs, so it skips by name
+  without it: ``uv run --group co-pypi pytest tests/test_co_pypi.py`` runs it.
 """
 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
+import json
 import re
+import sys
 import tomllib
 from pathlib import Path
 
@@ -172,3 +180,71 @@ def test_the_wrappers_group_needs_nothing_from_the_index():
     assert "requests" in closure, "the extra the mint's transport needs"
     private = {p["name"] for p in _private()}
     assert not closure & private, f"the {INDEX} group would need a token to sync"
+
+
+#: Why the mint's test skips, and the run that executes it.
+NEEDS_THE_GROUP = (
+    f"google-auth is the {INDEX} group's, which no default sync installs: "
+    f"uv run --group {INDEX} pytest tests/test_co_pypi.py"
+)
+
+
+def _needs(module: str):
+    return pytest.importorskip(module, reason=NEEDS_THE_GROUP)
+
+
+def _service_account_key(path: Path, name: str, rsa, serialization) -> str:
+    """A service-account key file for a key generated here, never a real one."""
+    pem = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    email = f"{name}@test-only.iam.gserviceaccount.com"
+    key = {
+        "type": "service_account",
+        "project_id": "test-only",
+        "private_key_id": f"{name}-0",
+        "private_key": pem.decode(),
+        "client_email": email,
+        "client_id": "0",
+        "token_uri": "https://oauth2.googleapis.com/token",
+    }
+    path.write_text(json.dumps(key))
+    return email
+
+
+def test_the_mint_runs_google_auths_own_loader_on_the_named_key(tmp_path, monkeypatch):
+    """google-auth's ``from_service_account_file`` reads the named key, with the
+    minter's scope; ADC never runs, though ``GOOGLE_APPLICATION_CREDENTIALS``
+    names another key. Only ``refresh``, the call to Google, is faked."""
+    service_account = _needs("google.oauth2.service_account")
+    google_auth = _needs("google.auth")
+    _needs("google.auth.transport.requests")
+    rsa = _needs("cryptography.hazmat.primitives.asymmetric.rsa")
+    serialization = _needs("cryptography.hazmat.primitives.serialization")
+    named = tmp_path / "named.json"
+    email = _service_account_key(named, "named", rsa, serialization)
+    other = tmp_path / "other.json"
+    _service_account_key(other, "other", rsa, serialization)
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(other))
+
+    def adc(*args, **kwargs):
+        raise AssertionError("google.auth.default ran: the mint must name its key")
+
+    monkeypatch.setattr(google_auth, "default", adc)
+    refreshed = []
+
+    def refresh(self, request):
+        refreshed.append((self.service_account_email, list(self.scopes or ())))
+        self.token = f"fake-token-for-{self.service_account_email}"
+
+    monkeypatch.setattr(service_account.Credentials, "refresh", refresh)
+
+    monkeypatch.setattr(sys, "dont_write_bytecode", True)  # no __pycache__ in scripts/
+    spec = importlib.util.spec_from_file_location("co_pypi_token", MINTER)
+    minter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(minter)
+
+    assert minter.mint_token(str(named)) == f"fake-token-for-{email}"
+    assert refreshed == [(email, minter.SCOPES)]

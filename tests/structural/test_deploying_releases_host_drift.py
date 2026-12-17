@@ -489,6 +489,16 @@ class TestCombine:
         verdict = drift.combine(github("silent"), drift.HostReport((), ("a note",)))
         assert verdict.status is None
 
+    @pytest.mark.parametrize("findings", [[], [U], [H]])
+    def test_githubs_clock_is_kept(self, findings):
+        """Whatever the fault, the clock is GitHub's: the host has none (#787)."""
+        lag = drift.Verdict(
+            "lag", "github says lag", LIVE, "c0ffee", clock="walk_limit"
+        )
+        verdict = drift.combine(lag, drift.HostReport(tuple(findings)))
+        assert verdict.clock == "walk_limit"
+        assert verdict.variables()["clock"] == "walk_limit"
+
 
 # --- the copy, held equal to the core (decision 1) ---------------------------
 
