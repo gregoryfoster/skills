@@ -1,6 +1,6 @@
 # scripts/deploy_drift.py — the release deploy's drift check (deploying-releases).
 # deploying-releases-drift: version 4
-# deploying-releases-drift-sha256: 931247f37a9403a8f0e720ea53778638d422fa192a75cab471d5bdc0cda992ec
+# deploying-releases-drift-sha256: 3a1273446b9bff6f12dea9c90923435b86ef0972aff4ebb63b86fe66edb45682
 """Does live lag origin/main in code that runs, or the host the live release?
 The drift check (gregoryfoster/skills#641, #741).
 
@@ -77,11 +77,12 @@ way; ``walk_limit``, the first push past :data:`WALK_LIMIT`, which the body
 says brought the code at that push "or later"; ``""``, no clock.
 
 **A bug in the host half** (version 2, #741) is caught: its traceback goes to
-an ``unexpected host check`` record. GitHub's verdict is kept, its body
-followed by the host failure; one with no alert becomes silence. Since version
+an ``unexpected host check`` record. GitHub's alert is still sent, its body
+followed by the host failure; with no alert, the run is silence. Since version
 4 (#795) the rebuild keeps ``live``, ``main`` and ``clock`` as GitHub settled
-them, so an unstamped alert still sends ``live: unknown``, never the raw
-``REVISION``; the record's ``revision`` stays the raw value.
+them, and a silence keeps GitHub's body before the failure, so an unstamped
+alert still sends ``live: unknown``, never the raw ``REVISION``; the record's
+``revision`` stays the raw value.
 
 Exit 0 when co-status took the check-in, ok or alert; 1 when there was none
 to send (GitHub silent and the host matching, no monitor, no key) or co-status
