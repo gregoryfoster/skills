@@ -289,6 +289,25 @@ def test_the_split_keeps_every_check_once():
     }
 
 
+def _functions(asset: Path) -> dict[str, str]:
+    text = asset.read_text(encoding="utf-8")
+    return {
+        n.name: ast.get_source_segment(text, n)
+        for n in ast.parse(text).body
+        if isinstance(n, ast.FunctionDef)
+    }
+
+
+def test_the_shared_helpers_stay_identical():
+    """CR 4866: each guard copies the helpers it shares with the other, so a
+    pre-commit repo's two files must read a step the same way."""
+    ci, gate = _functions(CI_GUARD), _functions(GUARD)
+    shared = ci.keys() & gate.keys()
+    assert shared == {"_workflow", "_jobs", "_run"}
+    for name in shared:
+        assert ci[name] == gate[name], f"{name} differs between the two guards"
+
+
 def test_the_docs_name_the_copies_per_mode():
     """github-ci.md copies what COPIES says; the report and the SKILL.md row
     name the same files per mode."""
