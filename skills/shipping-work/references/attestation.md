@@ -133,9 +133,10 @@ must also reach the step past two things that narrow it:
   the caller at startup with zero jobs, even when the calling job would be
   skipped.
 
-A workflow that also runs `init-project-fastapi`'s `merge-check` grants it
-on the job, which is the only place its guard allows it. The job then names
-its tested tree from the verdict, so an attested run never counts as tested:
+A workflow held by `init-project-fastapi`'s guard (`test-ci-workflow.py`)
+grants it on the job holding `attest`, the only place that guard allows it.
+One that also runs `merge-check` names its tested tree from the verdict, so
+an attested run never counts as tested:
 [`github-ci.md`](../../init-project-fastapi/references/github-ci.md#with-the-local-gate-attestation)
 (skills#800).
 
