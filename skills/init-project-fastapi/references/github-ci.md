@@ -130,7 +130,7 @@ Phase 7b passes `CI_JOBS=(test)`: the jobs `deploy.sh` requires on a push to `ma
 **The guard, under either mode** (skills#797). Copy [`assets/test-ci-workflow.py`](../assets/test-ci-workflow.py) to `tests/ci/test_ci_workflow.py`, with an empty `tests/ci/__init__.py`. It reads `ci.yml` and `scripts/deploy_hooks.sh`, and fails when:
 - a job runs uv without `UV_LOCKED: "1"` in its own or the workflow's `env`;
 - a job has no `timeout-minutes`, or permissions beyond `contents: read`, co-pypi's `id-token: write` and `merge-check`'s `actions: read`;
-- the job names besides `merge-check` (`name:`, else the id) differ from `CI_JOBS`. A missing name makes `deploy.sh` refuse every deploy with `<name> (not in the run)`. It's skipped without the hooks file or under `CI=none`;
+- the job names besides `merge-check` (`name:`, else the id) differ from `CI_JOBS`. A missing name makes `deploy.sh` refuse every deploy with `<name> (not in the run)`. It's skipped without `scripts/deploy_hooks.sh` or under `CI=none`;
 - a `container`, `services` or `docker://` image resolves to Docker Hub, or is an expression it can't resolve. An image the repo wants from Docker Hub goes in `DOCKER_HUB_ALLOWED`, with the reason.
 
 ## The merge-commit skip
