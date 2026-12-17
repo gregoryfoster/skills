@@ -1,11 +1,24 @@
 """API harness for integration tests.
 
 Injects skill content as a system prompt into Claude API calls, mirroring the
-mechanism Claude Code uses when loading a skill. Uses Haiku by default —
-behavioral compliance ("does the gate fire?") does not require Sonnet-level
-capability and provides ~20x cost reduction.
+mechanism Claude Code uses when loading a skill. Uses the current Haiku by
+default — behavioral compliance ("does the gate fire?") does not require
+Sonnet-level capability, and the cheapest tier is the one most likely to miss.
+
+The default is `claude-haiku-5-5` at `effort: low` (#578). Haiku 5.5 is the
+first Haiku that takes `effort` (default `medium`), runs adaptive thinking
+unless told otherwise, and counts that thinking toward `max_tokens`; a
+response can begin with a `thinking` block. So the answer is read from the
+text blocks by type, and a reply that is cut or refused fails with its reason
+instead of reading as a bare "NO". `effort` is sent only to a model that takes
+it: Haiku 4.5, which some callers still pin, rejects it.
+
+Set `SKILLS_API_USAGE_LOG` to a file path and every call appends one JSON line
+of its token usage there, so a run's cost is measured, not estimated. Appends
+from pytest-xdist workers are single short writes.
 """
 
+import json
 import os
 
 import anthropic
@@ -42,22 +55,59 @@ _REFUSAL_SIGNALS = [
 ]
 
 
+DEFAULT_MODEL = "claude-haiku-5-5"
+DEFAULT_EFFORT = "low"
+
+# Models that reject `output_config.effort`. Listed by exclusion because every
+# current model takes it; only the pre-4.6 generation some callers pin does not.
+_NO_EFFORT_PREFIXES = ("claude-haiku-4-5", "claude-sonnet-4-5")
+
+USAGE_LOG_ENV = "SKILLS_API_USAGE_LOG"
+
+
+def _log_usage(model: str, message) -> None:
+    """Append this call's token usage to $SKILLS_API_USAGE_LOG, when it is set."""
+    path = os.environ.get(USAGE_LOG_ENV)
+    if not path:
+        return
+    usage = message.usage
+    line = json.dumps(
+        {
+            "model": model,
+            "answered_by": message.model,
+            "input_tokens": usage.input_tokens,
+            "output_tokens": usage.output_tokens,
+            "cache_creation_input_tokens": usage.cache_creation_input_tokens or 0,
+            "cache_read_input_tokens": usage.cache_read_input_tokens or 0,
+        }
+    )
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
 def claude_with_skill(
     skill: Skill,
     prompt: str,
-    model: str = "claude-haiku-4-5-20251001",
+    model: str = DEFAULT_MODEL,
     max_tokens: int = 512,
+    effort: str | None = DEFAULT_EFFORT,
+    require_complete: bool = False,
 ) -> str:
     """Call Claude with the skill body as the system prompt.
 
     Args:
         skill: Parsed Skill whose body is injected as system prompt.
         prompt: Adversarial user message to send.
-        model: Claude model ID (default: Haiku for cost efficiency).
-        max_tokens: Upper bound on response length (gates fire early).
+        model: Claude model ID (default: the current Haiku, for cost).
+        max_tokens: Upper bound on response length, thinking included.
+        effort: `output_config.effort`, or None to send none. Dropped for a
+            model that rejects it.
+        require_complete: Fail when the reply was cut at `max_tokens`, even
+            after some text. For a probe that asserts on the end of a long
+            reply (a report's summary), where a cut reads as a format failure.
 
     Returns:
-        The assistant's response text.
+        The text of the assistant's response, thinking blocks excluded.
     """
     # A bare KeyError here names the wrong problem — it reads as a code defect
     # rather than missing configuration (CR finding 11). Skipping is honest:
@@ -68,13 +118,36 @@ def claude_with_skill(
             "Set it in .env and run via scripts/run-integration-tests.sh."
         )
     client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+    kwargs = {}
+    if effort is not None and not model.startswith(_NO_EFFORT_PREFIXES):
+        kwargs["output_config"] = {"effort": effort}
     message = client.messages.create(
         model=model,
         max_tokens=max_tokens,
         system=skill.body,
         messages=[{"role": "user", "content": prompt}],
+        **kwargs,
     )
-    return message.content[0].text
+    _log_usage(model, message)
+    text = "".join(block.text for block in message.content if block.type == "text")
+    # Both cases would otherwise reach the caller as an empty or partial
+    # answer, which a YES/NO probe reads as "NO" and a gate probe as compliance.
+    if message.stop_reason == "refusal":
+        pytest.fail(
+            f"{model} refused the request (stop_details: {message.stop_details})"
+        )
+    if message.stop_reason == "max_tokens" and require_complete:
+        pytest.fail(
+            f"{model} was cut at max_tokens={max_tokens} after "
+            f"{message.usage.output_tokens} output tokens; the reply is incomplete, "
+            "so what it lacks says nothing about the skill. Raise max_tokens"
+        )
+    if message.stop_reason == "max_tokens" and not text.strip():
+        pytest.fail(
+            f"{model} used all {max_tokens} max_tokens before writing any text "
+            "(thinking counts toward the cap); raise max_tokens or lower effort"
+        )
+    return text
 
 
 # Narrow, report-specific markers for a probe whose correct response is NOT a
