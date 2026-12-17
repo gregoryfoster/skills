@@ -129,9 +129,10 @@ Phase 7b passes `CI_JOBS=(test)`: the jobs `deploy.sh` requires on a push to `ma
 
 **The guard, under either mode** (skills#797). Copy [`assets/test-ci-workflow.py`](../assets/test-ci-workflow.py) to `tests/ci/test_ci_workflow.py`, with an empty `tests/ci/__init__.py`. It reads `ci.yml` and `scripts/deploy_hooks.sh`, and fails when:
 - a job runs uv without `UV_LOCKED: "1"` in its own or the workflow's `env`;
-- a job has no `timeout-minutes`, or permissions beyond `contents: read`, co-pypi's `id-token: write` and `merge-check`'s `actions: read`;
+- a job has no `timeout-minutes`, or permissions beyond `contents: read`, co-pypi's `id-token: write`, `merge-check`'s `actions: read` and the `statuses: read` of a job holding the attestation's `attest` step;
 - the job names besides `merge-check` (`name:`, else the id) differ from `CI_JOBS`. A missing name makes `deploy.sh` refuse every deploy with `<name> (not in the run)`. It's skipped without `scripts/deploy_hooks.sh` or under `CI=none`;
-- a `container`, `services` or `docker://` image resolves to Docker Hub, or is an expression it can't resolve. An image the repo wants from Docker Hub goes in `DOCKER_HUB_ALLOWED`, with the reason.
+- a `container`, `services` or `docker://` image resolves to Docker Hub, or is an expression it can't resolve. An image the repo wants from Docker Hub goes in `DOCKER_HUB_ALLOWED`, with the reason;
+- a job holds the attestation's `attest` step, and a `tested tree` step could state the tree on an attested run ([With the local-gate attestation](#with-the-local-gate-attestation)).
 
 ## The merge-commit skip
 
@@ -141,6 +142,24 @@ Every repo running CI on both `push` and `pull_request` tests each merged PR twi
 - The step named exactly `tested tree <sha>` is the evidence a later push reads. `ci_tested.sh` accepts a pull_request run of the same workflow, from the repo and not a fork, with `head_sha` equal to the merge's second parent. The run must have concluded `success`, with every job `success` except `merge-check`, and a `tested tree` equal to the merge's own tree. A base that moved after the run began is another tree, so it runs in full. So does a squash or rebase merge: it has one parent, so there's no PR head to read.
 
 `concurrency` cancels a superseded run on a pull request only. On `main` a cancelled run leaves its commit with no verdict, and the deploy gate refuses it. A push therefore groups on its own commit, not on the ref: GitHub cancels a group's *pending* run even without `cancel-in-progress`, so three quick pushes to one ref-keyed group lose the middle one's verdict. Archiver's `ci.yml:15–17` keys on the ref.
+
+### With the local-gate attestation
+
+[`shipping-work`'s attestation](../../shipping-work/references/attestation.md) skips the heavy tier on an attested pull request, and a skipped step leaves the job `success`. The three readers of the rule match the tree step by its name, never by its conclusion, and a step skipped by its `if:` is still listed with its name evaluated (measured, skills#800). So under a step-level attestation, a run that skipped pytest would count as tested, and the tree's default suite and `fail_under` would run in no CI. In the job holding the `attest` step:
+- Move the `tested tree` step to just after `attest`, and name it from the verdict:
+
+  ```yaml
+  - name: tested tree ${{ steps.attest.outputs.attested == 'yes' && 'attested' || steps.tree.outputs.sha }}
+    env:
+      TREE: ${{ steps.tree.outputs.sha }}
+    run: echo "$TREE"
+  ```
+- State the tree in no other job: the readers take it from any job.
+- Grant `statuses: read` on that job, beside `contents: read`. The guard allows it only on a job holding `attest`, not at the workflow's level.
+
+An attested PR's run then states `tested tree attested`, which `merge-check` refuses (`tested tree attested, not <tree>`). The merge's push run runs in full: the one clean-runner run of the suite and `fail_under` that tree gets. An unattested PR, such as a bot's, still skips on the push. Each PR runs the suite in CI once, on one side or the other. The guard refuses a tree step that's out of place, named otherwise, or carries an `if:`.
+
+A heavy tier [in its own job](../../shipping-work/references/attestation.md#the-heavy-tier-as-its-own-job) needs none of this. An attested skip concludes that job `skipped`, which every reader refuses. CannObserv/notifier runs that form.
 
 Path filters are not part of this template. Add them only through [`auditing-ci-cost`](../../auditing-ci-cost/SKILL.md)'s zero-false-skip replay.
 
