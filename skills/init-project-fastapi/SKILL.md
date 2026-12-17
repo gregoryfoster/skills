@@ -61,7 +61,7 @@ Each has a default the user can accept silently. Defaults come from comparing 7 
 | `ADMIN_UI` | `none` | `none` \| `htmx` | Phase 3 deps (jinja2 + python-multipart), Phase 5 (`/static` mount + admin router include), Phase 5b (admin accessors), Phase 5e (templates + vendored htmx + `src/api/admin/` + `require_admin`), Phase 6 (`tests/api/test_admin.py`) — all per [`references/admin-ui.md`](references/admin-ui.md) |
 | `LINT_PROFILE` | `minimal` | `minimal` \| `strict` | Phase 3 (ruff `select` rules + per-file ignores) |
 | `LAYOUT` | `single` | `single` \| `workspace` | uv workspace monorepo — Phase 3/5 shape per [`references/workspace-layout.md`](references/workspace-layout.md) (`single` is the fully-templated path) |
-| `GITHUB_CI` | `no` | `no` \| `yes` \| `pre-commit` | Phase 7c (`.github/workflows/ci.yml` from [`references/github-ci.md`](references/github-ci.md)) |
+| `GITHUB_CI` | `no` | `no` \| `yes` \| `pre-commit` | Phase 7c (`.github/workflows/ci.yml` and its guard `tests/ci/test_ci_workflow.py`, plus `test_gate_workflow.py` under `pre-commit`, from [`references/github-ci.md`](references/github-ci.md)) |
 | `DEPLOY_TARGET` | `releases` | `releases` \| `none` | Phase 5c (`schema_state`), Phase 7b (`deploying-releases` fresh mode: the deploy core and hooks, units on `/srv/<PROJECT_NAME>/live`, `tests/deploy/`, `DEPLOYMENT.md`), README "Deploy" section |
 | `PRIVATE_INDEX` | `no` | `no` \| `co-pypi` | Phase 3 (index, sources, the `co-pypi` group, ruff exclude), Phase 3b (the wrapper, installed by `deploying-releases`; the dev recipe), Phase 7b (`UV_WRAPPER`), Phase 7c (the WIF token step), Phase 12 (lock and sync through the wrapper), Phase 15 (grants) — all per [`references/private-index.md`](references/private-index.md) |
 
@@ -268,7 +268,7 @@ That gives the installed core and hooks, `deploy/<PROJECT_NAME>-api.service`, `t
 
 > Skip this entire phase when `GITHUB_CI=no` (default).
 
-Create `.github/workflows/ci.yml` from [`references/github-ci.md`](references/github-ci.md) — one `test` job (ruff check + format, `alembic upgrade` + `alembic check` drift tripwire, pytest) beside a Postgres 16 service, and a `merge-check` job that skips a merge commit a PR run already tested. Under `pre-commit`, the hooks replace the ruff steps, with their guard test, per the same reference.
+Create `.github/workflows/ci.yml` from [`references/github-ci.md`](references/github-ci.md) — one `test` job (ruff check + format, `alembic upgrade` + `alembic check` drift tripwire, pytest) beside a Postgres 16 service, and a `merge-check` job that skips a merge commit a PR run already tested. Copy its guard test under either mode. Under `pre-commit`, the hooks replace the ruff steps, with a second guard test, per the same reference.
 
 When `PRIVATE_INDEX=co-pypi`: give the job that runs `uv sync` (`test`) `id-token: write`, `prune-cache: true`, the `GCP_WIF_PROVIDER` assert, the WIF auth step minting `co-pypi-reader`'s access token, and the pair on the `uv sync` step alone, per (d) in [`references/private-index.md`](references/private-index.md).
 
