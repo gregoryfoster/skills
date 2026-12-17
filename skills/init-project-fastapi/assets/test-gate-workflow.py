@@ -56,8 +56,8 @@ MERGE_CHECK = "merge-check"
 # When Docker Hub's token service, auth.docker.io, fails, every pull from Docker
 # Hub fails at "Initialize containers", before any step runs, and the commit
 # has no verdict for deploy.sh to read (skills#793). Credentials don't help:
-# they ask the same service. Pull from another registry, such as
-# public.ecr.aws/docker/library/<name>, the same Official Image.
+# they ask the same service. Pull from another registry: for an Official
+# Image, public.ecr.aws/docker/library/<name> serves the same one.
 DOCKER_HUB = {
     "docker.io",
     "index.docker.io",
