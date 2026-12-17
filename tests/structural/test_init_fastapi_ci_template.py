@@ -12,7 +12,10 @@ point's render is checked against:
   tree (#776): both `DEPLOY_TARGET`s render `merge-check`, and the jobs
   besides it are `CI_JOBS`;
 - the guard asset `test-gate-workflow.py`, run on the `pre-commit` render in a
-  scratch repo, as a scaffolded repo runs it.
+  scratch repo, as a scaffolded repo runs it;
+- Docker Hub's auth outages (#793): the template pulls Postgres from ECR
+  Public, and the guard refuses an image Docker's grammar resolves to Docker
+  Hub.
 
 No API calls.
 """
@@ -311,7 +314,7 @@ def _with_images(services: dict[str, str], *, container, docker_step: str | None
     doc["jobs"]["probe"] = {
         "runs-on": "ubuntu-latest",
         "timeout-minutes": 5,
-        "container": container,
+        **({"container": container} if container else {}),
         "steps": [{"uses": f"docker://{docker_step}"}] if docker_step else [],
     }
     return doc
@@ -350,7 +353,6 @@ def test_the_guard_passes_images_off_docker_hub(tmp_path):
 def test_the_guard_allows_a_docker_hub_image_the_repo_names(tmp_path):
     """A repo that wants Docker Hub says so in its own copy of the guard."""
     doc = _with_images({"pg_bare": "postgres:16"}, container=None, docker_step=None)
-    del doc["jobs"]["probe"]["container"]
     guard = GUARD.read_text(encoding="utf-8")
     assert "DOCKER_HUB_ALLOWED: set[str] = set()" in guard
     r = _guard(
