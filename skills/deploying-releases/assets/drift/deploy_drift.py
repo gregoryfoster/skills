@@ -1,6 +1,6 @@
 # scripts/deploy_drift.py — the release deploy's drift check (deploying-releases).
-# deploying-releases-drift: version 3
-# deploying-releases-drift-sha256: add269fcdf8745d1bd006b7147711936b3cee7d6cc58e9fe95f49d8a1fa2d236
+# deploying-releases-drift: version 4
+# deploying-releases-drift-sha256: 88c8bb2c3a9d3d43b3129b4536142fd22801251e62dc3a61e754cfd40efde070
 """Does live lag origin/main in code that runs, or the host the live release?
 The drift check (gregoryfoster/skills#641, #741).
 
@@ -76,13 +76,22 @@ inside the grace, never walked to one that counts, so the verdict is ok either
 way; ``walk_limit``, the first push past :data:`WALK_LIMIT`, which the body
 says brought the code at that push "or later"; ``""``, no clock.
 
+**A bug in the host half** (version 2, #741) is caught: its traceback goes to
+an ``unexpected host check`` record. GitHub's alert is still sent, its body
+followed by the host failure; with no alert, the run is silence. Since version
+4 (#795) the rebuild keeps ``live``, ``main`` and ``clock`` as GitHub settled
+them, and a silence keeps GitHub's body before the failure, so an unstamped
+alert still sends ``live: unknown``, never the raw ``REVISION``; the record's
+``revision`` stays the raw value.
+
 Exit 0 when co-status took the check-in, ok or alert; 1 when there was none
-to send (GitHub silent and the host matching, no monitor, no key) or co-status
-refused it; 2 when it
+to send (GitHub silent and the host matching, a bug in the host half with no
+alert from GitHub, no monitor, no key) or co-status refused it; 2 when it
 refused to start (the table, the interpreter, a missing token). One ``drift
-check`` record per run on stdout, a JSON line with ``revision``, live's,
-``clock``, and ``host``, every host finding; an answer of an unexpected shape
-adds an ``unexpected answer`` record before it, with its traceback.
+check`` record per run on stdout, a JSON line with ``revision`` (live's, as
+read), ``main``, ``kind``, ``body``, ``clock``, ``host`` (every host finding)
+and ``checkin``; an answer of an unexpected shape adds an ``unexpected answer``
+record before it, with its traceback.
 """
 
 from __future__ import annotations
@@ -101,7 +110,7 @@ import traceback
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -1146,16 +1155,11 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:  # a bug here: never a false ok, never a lost alert
             record("WARNING", "unexpected host check", traceback=traceback.format_exc())
             failed = "the host check failed (its traceback is in the journal)"
-            if verdict.status == "alert":
-                verdict = Verdict(
-                    verdict.kind,
-                    f"{verdict.body}; {failed}",
-                    live,
-                    verdict.main,
-                    clock=verdict.clock,
-                )
-            else:
-                verdict = Verdict("silent", failed, live, verdict.main)
+            # GitHub's verdict as it settled it, its body followed by the
+            # failure: an unstamped release stays ``unknown`` (version 4, #795).
+            verdict = replace(verdict, body=f"{verdict.body}; {failed}")
+            if verdict.status != "alert":
+                verdict = replace(verdict, kind="silent")
     fields = {
         "revision": live,
         "main": verdict.main,

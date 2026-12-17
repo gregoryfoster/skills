@@ -41,7 +41,7 @@ CONSUMER_TEST = SKILL / "assets" / "drift" / "test_deploy_drift.py"
 UNITS = SKILL / "assets" / "units"
 MARK_SHA = "# deploying-releases-drift-sha256: "
 #: The module's version, as its marker line names it and install.sh reports it.
-VERSION = "3"
+VERSION = "4"
 
 
 def _load():
@@ -1569,6 +1569,76 @@ class TestTheHostHalf:
         found = records(capsys)
         assert found[0]["message"] == "unexpected host check"
         assert "KeyError" in found[0]["traceback"]
+
+    @pytest.mark.parametrize(
+        ("content", "which"),
+        [(None, "dev"), ("", "unknown"), ("not-a-sha\n", "not-a-sha")],
+    )
+    def test_a_bug_in_the_host_half_keeps_an_unstamped_live_unknown(
+        self, world, capsys, monkeypatch, content, which
+    ):
+        """#795: the rebuilt alert sends the verdict's ``live``, never the raw REVISION.
+
+        An empty REVISION already reads ``unknown`` raw; ``dev`` and a REVISION
+        that names no commit are the cases version 3 sent as they were."""
+        if content is None:
+            world.revision.unlink()
+        else:
+            world.revision.write_text(content)
+
+        def broken(*_):
+            raise KeyError("x")
+
+        monkeypatch.setattr(drift, "host_drift", broken)
+        assert drift.main([]) == 0
+        (checkin_body,) = world.checkins()
+        assert checkin_body["metadata"] == {"fault": "unstamped"}
+        assert checkin_body["variables"]["live"] == "unknown"
+        assert which in checkin_body["variables"]["body"]
+        assert "the host check failed" in checkin_body["variables"]["body"]
+        assert outcome(capsys)["revision"] == which, "the record keeps the raw value"
+
+    def test_a_bug_in_the_host_half_keeps_githubs_fields_in_silence(
+        self, world, capsys, monkeypatch
+    ):
+        """#795: the silent rebuild keeps what GitHub settled: only the kind
+        changes, and the body adds the host failure (CR 4916)."""
+        world.lag(hours=1)
+
+        def broken(*_):
+            raise KeyError("x")
+
+        monkeypatch.setattr(drift, "host_drift", broken)
+        assert drift.main([]) == 1
+        assert world.status.requests == []
+        logged = outcome(capsys)
+        assert (logged["kind"], logged["main"], logged["clock"]) == (
+            "silent",
+            compare(1)["commits"][-1]["sha"][:12],
+            "measured",
+        )
+        assert logged["body"].startswith(f"live {LIVE}, main ")
+        assert logged["body"].endswith(
+            "; the host check failed (its traceback is in the journal)"
+        )
+
+    def test_a_bug_in_the_host_half_keeps_why_github_was_silent(
+        self, world, capsys, monkeypatch
+    ):
+        """CR 4916: when both halves fail, the one record names both causes."""
+        world.github.route(
+            "GET", f"{BASE}/compare/{LIVE}...main", 403, {"message": "limited"}
+        )
+
+        def broken(*_):
+            raise KeyError("x")
+
+        monkeypatch.setattr(drift, "host_drift", broken)
+        assert drift.main([]) == 1
+        assert world.status.requests == []
+        body = outcome(capsys)["body"]
+        assert "GitHub did not answer: 403 limited" in body
+        assert "the host check failed" in body
 
     def test_a_test_alert_reads_no_host(self, world, monkeypatch):
         monkeypatch.setattr(drift, "host_drift", None)
