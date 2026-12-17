@@ -1,6 +1,6 @@
 # scripts/deploy_drift.py — the release deploy's drift check (deploying-releases).
-# deploying-releases-drift: version 3
-# deploying-releases-drift-sha256: add269fcdf8745d1bd006b7147711936b3cee7d6cc58e9fe95f49d8a1fa2d236
+# deploying-releases-drift: version 4
+# deploying-releases-drift-sha256: 37e7e86bd58d30a055fd50e13153742588b2c3ccb7cd9cbf5f44f8852f24fca8
 """Does live lag origin/main in code that runs, or the host the live release?
 The drift check (gregoryfoster/skills#641, #741).
 
@@ -76,6 +76,12 @@ inside the grace, never walked to one that counts, so the verdict is ok either
 way; ``walk_limit``, the first push past :data:`WALK_LIMIT`, which the body
 says brought the code at that push "or later"; ``""``, no clock.
 
+**A bug in the host half** (version 4, #795) is caught: its traceback goes to
+an ``unexpected host check`` record, and GitHub's verdict is kept as it
+settled it. An alert is still sent, and its body says the host check failed.
+Anything else becomes silence. Either way ``live`` stays the verdict's, so an
+unstamped release sends ``unknown``, never the raw ``REVISION``.
+
 Exit 0 when co-status took the check-in, ok or alert; 1 when there was none
 to send (GitHub silent and the host matching, no monitor, no key) or co-status
 refused it; 2 when it
@@ -101,7 +107,7 @@ import traceback
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -1146,16 +1152,12 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:  # a bug here: never a false ok, never a lost alert
             record("WARNING", "unexpected host check", traceback=traceback.format_exc())
             failed = "the host check failed (its traceback is in the journal)"
+            # GitHub's verdict as it settled it, ``live`` included: an
+            # unstamped release stays ``unknown`` (version 4, #795).
             if verdict.status == "alert":
-                verdict = Verdict(
-                    verdict.kind,
-                    f"{verdict.body}; {failed}",
-                    live,
-                    verdict.main,
-                    clock=verdict.clock,
-                )
+                verdict = replace(verdict, body=f"{verdict.body}; {failed}")
             else:
-                verdict = Verdict("silent", failed, live, verdict.main)
+                verdict = replace(verdict, kind="silent", body=failed)
     fields = {
         "revision": live,
         "main": verdict.main,

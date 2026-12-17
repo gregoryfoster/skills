@@ -85,11 +85,15 @@ Each run also compares the host with the live release. It reads files only: no G
 
 **From version 1:** `install.sh --drift` (a reviewable diff), then delete `tests/deploy/test_deploy_drift.py` and run it again for the new test, then add `host_configs` (and `units_dir`, if it isn't `deploy`). Nothing changes on the host or in the units.
 
-**From version 2:** `install.sh --drift --check` reads `drift 2 3`, and `install.sh --drift` takes the diff. The repo's test stays as it is.
+**From version 2:** `install.sh --drift --check` reads `drift 2 4`, and `install.sh --drift` takes the diff straight to version 4. The repo's test stays as it is. Version 4's change is under **From version 3**. Version 3's:
 - Within the walk limit, the body is unchanged.
 - Past the limit, it says "or later" after the push's time and "walk limit 8 reached" in the parentheses.
 - A template or match that runs up to `the clock started at the push of <time>` still matches. One that runs on to `<time> (` doesn't, in that case alone.
 - Every check-in carries `variables.clock`. `metadata` and the fault key are unchanged.
+
+**From version 3:** `install.sh --drift --check` reads `drift 3 4`, and `install.sh --drift` takes the diff. The repo's test stays as it is. Version 4 ([#795](https://github.com/gregoryfoster/skills/issues/795)) changes one case. When the host half hits a bug, GitHub's verdict is now kept whole:
+- An unstamped alert sends `live: unknown`, as an unstamped release always should. Before, it sent the raw `REVISION`, such as `dev`.
+- The silent run's record keeps GitHub's `clock`. It had dropped it.
 
 ## The operator's prerequisites
 
