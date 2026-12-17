@@ -1598,7 +1598,7 @@ class TestTheHostHalf:
         assert "the host check failed" in checkin_body["variables"]["body"]
         assert outcome(capsys)["revision"] == which, "the record keeps the raw value"
 
-    def test_a_bug_in_the_host_half_silences_githubs_verdict_whole(
+    def test_a_bug_in_the_host_half_keeps_githubs_fields_in_silence(
         self, world, capsys, monkeypatch
     ):
         """#795: the silent rebuild keeps what GitHub settled: only the kind
