@@ -1601,7 +1601,8 @@ class TestTheHostHalf:
     def test_a_bug_in_the_host_half_silences_githubs_verdict_whole(
         self, world, capsys, monkeypatch
     ):
-        """#795: the silent rebuild keeps what GitHub settled; only kind and body change."""
+        """#795: the silent rebuild keeps what GitHub settled: only the kind
+        changes, and the body adds the host failure (CR 4916)."""
         world.lag(hours=1)
 
         def broken(*_):
@@ -1616,6 +1617,28 @@ class TestTheHostHalf:
             compare(1)["commits"][-1]["sha"][:12],
             "measured",
         )
+        assert logged["body"].startswith(f"live {LIVE}, main ")
+        assert logged["body"].endswith(
+            "; the host check failed (its traceback is in the journal)"
+        )
+
+    def test_a_bug_in_the_host_half_keeps_why_github_was_silent(
+        self, world, capsys, monkeypatch
+    ):
+        """CR 4916: when both halves fail, the one record names both causes."""
+        world.github.route(
+            "GET", f"{BASE}/compare/{LIVE}...main", 403, {"message": "limited"}
+        )
+
+        def broken(*_):
+            raise KeyError("x")
+
+        monkeypatch.setattr(drift, "host_drift", broken)
+        assert drift.main([]) == 1
+        assert world.status.requests == []
+        body = outcome(capsys)["body"]
+        assert "GitHub did not answer: 403 limited" in body
+        assert "the host check failed" in body
 
     def test_a_test_alert_reads_no_host(self, world, monkeypatch):
         monkeypatch.setattr(drift, "host_drift", None)
