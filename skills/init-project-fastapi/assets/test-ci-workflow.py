@@ -5,8 +5,8 @@ Written by init-project-fastapi under GITHUB_CI=yes and pre-commit
 step to .pre-commit-config.yaml. These fail on:
 
 - a job that lets uv re-resolve a stale uv.lock;
-- a job with no timeout, or write permissions beyond co-pypi's `id-token`
-  (merge-check may also read `actions`);
+- a job with no timeout, or permissions beyond `contents: read` and co-pypi's
+  `id-token: write` (merge-check may also read `actions`);
 - job names besides merge-check that differ from scripts/deploy_hooks.sh's
   CI_JOBS, which makes deploy.sh refuse every deploy with "<name> (not in
   the run)". The deploy core accepts a merge commit merge-check skipped on
