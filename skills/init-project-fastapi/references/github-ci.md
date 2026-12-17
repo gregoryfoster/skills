@@ -157,7 +157,7 @@ Every repo running CI on both `push` and `pull_request` tests each merged PR twi
 - State the tree in no other job: the readers take it from any job.
 - Grant `statuses: read` on that job, beside `contents: read`. The guard allows it only on a job holding `attest`, not at the workflow's level.
 
-An attested PR's run then states `tested tree attested`, which `merge-check` refuses (`tested tree attested, not <tree>`). The merge's push run runs in full: the one clean-runner run of the suite and `fail_under` that tree gets. An unattested PR, such as a bot's, still skips on the push. Each PR runs the suite in CI once, on one side or the other. The guard refuses a tree step that's out of place, named otherwise, or carries an `if:`.
+An attested PR's run then states `tested tree attested`, which `merge-check` refuses (`tested tree attested, not <tree>`). The merge's push run runs in full: the one clean-runner run of the suite and `fail_under` that tree gets. An unattested PR, such as a bot's, still skips on the push. An attested PR runs the suite in CI once, on the push. The guard refuses a tree step that's out of place, named otherwise, or carries an `if:`.
 
 A heavy tier [in its own job](../../shipping-work/references/attestation.md#the-heavy-tier-as-its-own-job) needs none of this. An attested skip concludes that job `skipped`, which every reader refuses. CannObserv/notifier runs that form.
 
