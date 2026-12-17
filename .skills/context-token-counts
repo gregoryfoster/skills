@@ -78,7 +78,7 @@
 10704 4294 skills/deploying-releases/SKILL.md
 13448 5124 skills/deploying-releases/references/drift.md
 4764 2056 skills/deploying-releases/references/fresh.md
-13152 5382 skills/deploying-releases/references/hook-contract.md
+13594 5529 skills/deploying-releases/references/hook-contract.md
 5291 2229 skills/deploying-releases/references/hook-harness.md
 3497 1264 skills/deploying-releases/references/pin-moves.md
 7468 2879 skills/deploying-releases/references/retrofit.md
@@ -92,7 +92,7 @@
 2198 1132 skills/init-project-fastapi/references/completion-report.md
 1259 585 skills/init-project-fastapi/references/core-config-files.md
 9610 3871 skills/init-project-fastapi/references/database-scaffolding.md
-12863 5190 skills/init-project-fastapi/references/github-ci.md
+14868 5911 skills/init-project-fastapi/references/github-ci.md
 4032 1900 skills/init-project-fastapi/references/postgres-provisioning.md
 8711 3666 skills/init-project-fastapi/references/private-index.md
 7259 3150 skills/init-project-fastapi/references/pyproject-toml.md
@@ -288,7 +288,7 @@
 2909 1087 skills/reviewing-code/references/stack-python.md
 1364 513 skills/reviewing-code/references/stack-service.md
 15899 5992 skills/shipping-work/SKILL.md
-17632 6552 skills/shipping-work/references/attestation.md
+18282 6801 skills/shipping-work/references/attestation.md
 6082 2253 skills/shipping-work/references/deploy-command.md
 10504 4156 skills/shipping-work/references/gate-topology.md
 18382 7122 skills/shipping-work/references/pr-mode.md

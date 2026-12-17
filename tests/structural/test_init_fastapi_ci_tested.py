@@ -312,6 +312,11 @@ SHAPES = {
         False,
     ),
     "only the gate": ([("merge-check", "skipped", None)], False),
+    # #800: the attested form of the tree step states no tree.
+    "an attested run": (
+        [("merge-check", "skipped", None), ("test", "success", "attested")],
+        False,
+    ),
 }
 
 
@@ -352,6 +357,49 @@ def test_the_reader_verify_ci_and_the_deploy_core_agree(rig, shape):
     _serve(rig, [_pr_run(rig)], {7: jobs})
     r = _run(rig, rig["merge"])
     assert r.returncode == (0 if tested else 1), r.stderr
+    verdict = _verify_ci().tree_verdict(
+        jobs, {"gate": "merge-check", "skipped": ["test"]}, rig["tree"]
+    )
+    assert (verdict is None) == tested, verdict
+    core = core_verdict(jobs, ["test"], rig["tree"])
+    assert (core == "ok") == tested, core
+
+
+# #800: the attested job of gregoryfoster/skills run 50095909221 (2026-12-17),
+# as the jobs API listed its steps, the probe's tree replaced by the rig's.
+# A step skipped by its `if:` is still listed, its name evaluated.
+def _probe_steps(tree: str) -> list[dict]:
+    return [
+        {"number": 1, "name": "Set up job", "conclusion": "success"},
+        {"number": 2, "name": "Run actions/checkout@v4", "conclusion": "success"},
+        {"number": 3, "name": "read the tested tree", "conclusion": "success"},
+        {"number": 4, "name": "attest (simulated yes)", "conclusion": "success"},
+        {"number": 5, "name": f"tested tree {tree}", "conclusion": "skipped"},
+        {"number": 6, "name": "tested tree attested", "conclusion": "success"},
+        {"number": 7, "name": "heavy tier", "conclusion": "skipped"},
+        {"number": 19, "name": "Complete job", "conclusion": "success"},
+    ]
+
+
+@pytest.mark.parametrize("kept,tested", [(5, True), (6, False)])
+def test_800_a_skipped_tree_step_counts_so_an_attested_run_renames_it(
+    rig, kept, tested
+):
+    """The readers match the step by name, never by its conclusion: a tree
+    step skipped under the attestation's `if:` (step 5) still counts, in all
+    three. So the writer renames it (step 6), and the readers and core version
+    2 stay as they are."""
+    steps = [
+        s
+        for s in _probe_steps(rig["tree"])
+        if s["number"] == kept or not s["name"].startswith("tested tree")
+    ]
+    test = {"name": "test", "conclusion": "success", "status": "completed"}
+    jobs = [_job("merge-check", "skipped"), {**test, "steps": steps}]
+    _serve(rig, [_pr_run(rig)], {7: jobs})
+    r = _run(rig, rig["merge"])
+    assert r.returncode == (0 if tested else 1), r.stderr
+    assert tested or f"tested tree attested, not {rig['tree'][:12]}" in r.stderr
     verdict = _verify_ci().tree_verdict(
         jobs, {"gate": "merge-check", "skipped": ["test"]}, rig["tree"]
     )

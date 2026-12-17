@@ -6,12 +6,15 @@ step to .pre-commit-config.yaml. These fail on:
 
 - a job that lets uv re-resolve a stale uv.lock;
 - a job with no timeout, or permissions beyond `contents: read` and co-pypi's
-  `id-token: write` (merge-check may also read `actions`);
+  `id-token: write` (merge-check may also read `actions`, and a job holding
+  the local-gate attestation's `attest` step `statuses`);
 - job names besides merge-check that differ from scripts/deploy_hooks.sh's
   CI_JOBS, which makes deploy.sh refuse every deploy with "<name> (not in
   the run)". The deploy core accepts a merge commit merge-check skipped on
   its tested tree since version 2 (skills#776);
-- an image pulled from Docker Hub (skills#793).
+- an image pulled from Docker Hub (skills#793);
+- under a step-level attestation, a `tested tree` step that would state the
+  tree on an attested run (skills#800).
 
 Each guard stands alone: the helpers the two share are copied, not imported,
 because a scaffold's tests have no package to import them from.
@@ -31,6 +34,20 @@ WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
 HOOKS = REPO / "scripts" / "deploy_hooks.sh"
 
 MERGE_CHECK = "merge-check"
+# The local-gate attestation's step (shipping-work's attestation.md). On an
+# attested pull request it skips the heavy tier, and the job still passes.
+# merge-check's readers match the tree step by name, and a step skipped by its
+# `if:` is still listed with its name evaluated (skills#800), so in a job
+# holding it the tree step follows it and states no tree when attested.
+# Keyed on `id: attest`, as attestation.md writes it. The job-level form, a
+# heavy tier in its own job, needs no check: an attested skip concludes that
+# job `skipped`, which every reader refuses. Its reading step has its own id.
+ATTEST = "attest"
+TREE_STEP = "tested tree "
+ATTESTED_TREE = (
+    "tested tree ${{ steps.attest.outputs.attested == 'yes'"
+    " && 'attested' || steps.tree.outputs.sha }}"
+)
 # When Docker Hub's token service, auth.docker.io, fails, every pull from Docker
 # Hub fails at "Initialize containers", before any step runs, and the commit
 # has no verdict for deploy.sh to read (skills#793). Credentials don't help:
@@ -93,6 +110,10 @@ def _run(step: dict) -> str:
     return " ".join(str(step.get("run", "")).split())
 
 
+def _holds_attest(job: dict) -> bool:
+    return any(step.get("id") == ATTEST for step in job.get("steps", []))
+
+
 @pytest.mark.parametrize("job_id", sorted(_jobs()))
 def test_every_job_asserts_the_lock(job_id: str) -> None:
     """UV_LOCKED=1 fails on a stale uv.lock. `uv sync --frozen` doesn't: it
@@ -133,6 +154,8 @@ def test_jobs_are_bounded_and_read_only() -> None:
         granted = set((job.get("permissions") or {}).items())
         if job.get("name", job_id) == MERGE_CHECK:
             granted -= {("actions", "read")}  # it reads the PR run's jobs
+        if _holds_attest(job):
+            granted -= {("statuses", "read")}  # it reads gate/local
         assert granted <= allowed, f"{job_id}: grants {sorted(granted - allowed)}"
 
 
@@ -158,3 +181,31 @@ def test_job_names_are_the_deploy_gates_ci_jobs() -> None:
     names = {job.get("name", job_id) for job_id, job in _jobs().items()}
     work, named = names - {MERGE_CHECK}, set(ci_jobs) - {MERGE_CHECK}
     assert named == work, f"CI_JOBS {sorted(ci_jobs)}, jobs {sorted(names)}"
+
+
+def test_an_attested_run_states_no_tested_tree() -> None:
+    """An attested PR's run that stated its tree would count as tested with
+    pytest skipped: its merge's push run would skip too, and the default suite
+    and fail_under would run in no CI (skills#800)."""
+    if not any(_holds_attest(job) for job in _jobs().values()):
+        pytest.skip("no attest step: no step skips on an attestation")
+    bad = []
+    for job_id, job in _jobs().items():
+        holds, seen = _holds_attest(job), False
+        for step in job.get("steps", []):
+            seen = seen or step.get("id") == ATTEST
+            name = " ".join(str(step.get("name", "")).split())
+            if not name.startswith(TREE_STEP):
+                continue
+            if not holds:
+                bad.append(
+                    f"{job_id}: '{name}' is in a job without the attest step:"
+                    " state the tree only in the job holding it"
+                )
+            elif not seen:
+                bad.append(f"{job_id}: '{name}' has no attest step before it")
+            elif name != ATTESTED_TREE:
+                bad.append(f"{job_id}: '{name}' doesn't state 'attested'")
+            if "if" in step:
+                bad.append(f"{job_id}: '{name}' has an if:, so a skip still states it")
+    assert not bad, f"name it {ATTESTED_TREE}: {'; '.join(bad)}"
