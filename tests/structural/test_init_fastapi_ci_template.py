@@ -12,7 +12,10 @@ point's render is checked against:
   tree (#776): both `DEPLOY_TARGET`s render `merge-check`, and the jobs
   besides it are `CI_JOBS`;
 - the guard asset `test-gate-workflow.py`, run on the `pre-commit` render in a
-  scratch repo, as a scaffolded repo runs it.
+  scratch repo, as a scaffolded repo runs it;
+- Docker Hub's auth outages (#793): the template pulls Postgres from ECR
+  Public, and the guard refuses an image Docker's grammar resolves to Docker
+  Hub.
 
 No API calls.
 """
@@ -191,7 +194,7 @@ repos:
 
 
 def _guard(
-    tmp_path: Path, doc: dict, ci_jobs: str | None
+    tmp_path: Path, doc: dict, ci_jobs: str | None, *, guard: str | None = None
 ) -> subprocess.CompletedProcess:
     root = tmp_path / "repo"
     (root / ".github" / "workflows").mkdir(parents=True)
@@ -201,7 +204,7 @@ def _guard(
     (root / "tests" / "ci" / "__init__.py").write_text("")
     (root / "tests" / "__init__.py").write_text("")
     (root / "tests" / "ci" / "test_gate_workflow.py").write_text(
-        GUARD.read_text(encoding="utf-8")
+        guard if guard is not None else GUARD.read_text(encoding="utf-8")
     )
     if ci_jobs is not None:
         (root / "scripts").mkdir()
@@ -262,3 +265,103 @@ def test_the_guard_refuses_a_check_before_the_hooks(tmp_path):
     steps.insert(_runs(doc["jobs"]["test"]).index(HOOKS_STEP), {"run": "uv run mypy ."})
     r = _guard(tmp_path, doc, "test")
     assert r.returncode == 1 and "a second gate" in r.stdout
+
+
+# #793: Docker Hub's token service (auth.docker.io) failing fails every pull
+# from it at "Initialize containers", before any step runs, so the commit gets
+# no verdict. The template pulls Postgres from ECR Public, and the guard holds
+# a scaffold to an image off Docker Hub.
+ECR_POSTGRES = "public.ecr.aws/docker/library/postgres:16"
+
+# Each resolves to Docker Hub by Docker's reference grammar, or can't be read.
+HUB_IMAGES = {
+    "pg_bare": "postgres:16",
+    "pg_library": "library/postgres:16",
+    "pg_user": "bitnami/postgresql:16",
+    "pg_docker_io": "docker.io/library/postgres:16",
+    "pg_index": "index.docker.io/library/postgres:16",
+    "pg_registry1": "registry-1.docker.io/library/postgres:16",
+    "pg_expr": "${{ matrix.image }}",
+    "pg_expr_registry": "${{ matrix.registry }}/postgres:16",
+}
+OTHER_IMAGES = {
+    "pg_ecr": ECR_POSTGRES,
+    "pg_ghcr": "ghcr.io/acme/postgres:16",
+    "pg_gcr_mirror": "mirror.gcr.io/library/postgres:16",
+    "pg_local": "localhost:5000/postgres:16",
+    "pg_port": "registry.example:5000/postgres",
+    "pg_capital": "Registry/postgres:16",  # CR 4819: a capital names a registry
+    "pg_unused": "",  # GitHub starts no service for an empty image
+    # CR 4816: an expression past the registry leaves the registry readable.
+    "pg_ecr_matrix": "public.ecr.aws/docker/library/postgres:${{ matrix.pg }}",
+}
+
+
+@pytest.mark.parametrize("deploy,mode", ALL)
+def test_the_template_pulls_postgres_off_docker_hub(deploy, mode):
+    test = render(deploy, mode)["jobs"]["test"]
+    assert test["services"]["postgres"]["image"] == ECR_POSTGRES
+    (block, *_) = _blocks()
+    image_line = block.index(f"image: {ECR_POSTGRES}")
+    assert "auth.docker.io" in block[:image_line], "a comment says why"
+    assert "#793" in DOC.read_text(encoding="utf-8")
+
+
+def _with_images(services: dict[str, str], *, container, docker_step: str | None):
+    doc = render("releases", "pre-commit")
+    test = doc["jobs"]["test"]
+    test["services"].update({k: {"image": v} for k, v in services.items()})
+    doc["jobs"]["probe"] = {
+        "runs-on": "ubuntu-latest",
+        "timeout-minutes": 5,
+        **({"container": container} if container else {}),
+        "steps": [{"uses": f"docker://{docker_step}"}] if docker_step else [],
+    }
+    return doc
+
+
+def test_the_guard_refuses_every_image_from_docker_hub(tmp_path):
+    doc = _with_images(HUB_IMAGES, container="node:22", docker_step="alpine:3.20")
+    r = _guard(tmp_path, doc, None)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "Docker Hub" in r.stdout
+    for name, image in HUB_IMAGES.items():
+        assert f"test.services.{name}: {image}" in r.stdout, name
+    assert "test.services.postgres:" not in r.stdout  # the template's own
+    assert "probe.container: node:22" in r.stdout
+    assert "probe.uses: alpine:3.20" in r.stdout
+    for name in ("pg_expr", "pg_expr_registry"):
+        assert f"{HUB_IMAGES[name]} (can't tell from the file)" in r.stdout, name
+
+
+def test_the_guard_reads_a_container_mapping(tmp_path):
+    doc = _with_images({}, container={"image": "python:3.13"}, docker_step=None)
+    r = _guard(tmp_path, doc, None)
+    assert r.returncode == 1 and "probe.container: python:3.13" in r.stdout
+
+
+def test_the_guard_passes_images_off_docker_hub(tmp_path):
+    doc = _with_images(
+        OTHER_IMAGES,
+        container={"image": "ghcr.io/acme/node:22"},
+        docker_step="public.ecr.aws/docker/library/alpine:3.20",
+    )
+    r = _guard(tmp_path, doc, None)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_guard_allows_a_docker_hub_image_the_repo_names(tmp_path):
+    """A repo that wants Docker Hub says so in its own copy of the guard."""
+    doc = _with_images({"pg_bare": "postgres:16"}, container=None, docker_step=None)
+    guard = GUARD.read_text(encoding="utf-8")
+    assert "DOCKER_HUB_ALLOWED: set[str] = set()" in guard
+    r = _guard(
+        tmp_path,
+        doc,
+        None,
+        guard=guard.replace(
+            "DOCKER_HUB_ALLOWED: set[str] = set()",
+            'DOCKER_HUB_ALLOWED: set[str] = {"postgres:16"}',
+        ),
+    )
+    assert r.returncode == 0, r.stdout + r.stderr
