@@ -11,8 +11,9 @@ point's render is checked against:
 - the deploy core, which since version 2 accepts a skip on the same tested
   tree (#776): both `DEPLOY_TARGET`s render `merge-check`, and the jobs
   besides it are `CI_JOBS`;
-- the guard asset `test-gate-workflow.py`, run on the `pre-commit` render in a
-  scratch repo, as a scaffolded repo runs it;
+- the guard assets, run on each render in a scratch repo as a scaffolded repo
+  runs them: `test-ci-workflow.py` under both modes, and `test-gate-workflow.py`
+  beside it under `pre-commit` (#797). A `yes` repo had no guard before;
 - Docker Hub's auth outages (#793): the template pulls Postgres from ECR
   Public, and the guard refuses an image Docker's grammar resolves to Docker
   Hub.
@@ -22,6 +23,7 @@ No API calls.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import os
 import re
@@ -39,6 +41,7 @@ REPO = Path(__file__).resolve().parents[2]
 SKILL = REPO / "skills" / "init-project-fastapi"
 DOC = SKILL / "references" / "github-ci.md"
 GUARD = SKILL / "assets" / "test-gate-workflow.py"
+CI_GUARD = SKILL / "assets" / "test-ci-workflow.py"
 READER = SKILL / "assets" / "ci_tested.sh"
 VERIFY_CI = REPO / "skills" / "coordinating-epics" / "scripts" / "_verify_ci.py"
 
@@ -50,6 +53,11 @@ GATE = "merge-check"
 HOOKS_STEP = "uv run pre-commit run --all-files --show-diff-on-failure"
 DEPLOYS = ["none", "releases"]
 MODES = ["yes", "pre-commit"]
+# What github-ci.md copies into tests/ci/ under each GITHUB_CI (#797).
+COPIES = {
+    "yes": {"test_ci_workflow.py": CI_GUARD},
+    "pre-commit": {"test_ci_workflow.py": CI_GUARD, "test_gate_workflow.py": GUARD},
+}
 
 
 def _blocks() -> list[str]:
@@ -194,18 +202,27 @@ repos:
 
 
 def _guard(
-    tmp_path: Path, doc: dict, ci_jobs: str | None, *, guard: str | None = None
+    tmp_path: Path,
+    doc: dict,
+    ci_jobs: str | None,
+    *,
+    mode: str = "pre-commit",
+    texts: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess:
+    """Run the guards `mode` copies on `doc`. `texts` replaces a copy's text.
+    A `yes` scratch repo has no .pre-commit-config.yaml: its guard must not
+    need one."""
     root = tmp_path / "repo"
     (root / ".github" / "workflows").mkdir(parents=True)
     (root / ".github" / "workflows" / "ci.yml").write_text(yaml.safe_dump(doc))
-    (root / ".pre-commit-config.yaml").write_text(PRE_COMMIT_CONFIG)
+    if mode == "pre-commit":
+        (root / ".pre-commit-config.yaml").write_text(PRE_COMMIT_CONFIG)
     (root / "tests" / "ci").mkdir(parents=True)
     (root / "tests" / "ci" / "__init__.py").write_text("")
     (root / "tests" / "__init__.py").write_text("")
-    (root / "tests" / "ci" / "test_gate_workflow.py").write_text(
-        guard if guard is not None else GUARD.read_text(encoding="utf-8")
-    )
+    for name, asset in COPIES[mode].items():
+        text = (texts or {}).get(name, asset.read_text(encoding="utf-8"))
+        (root / "tests" / "ci" / name).write_text(text)
     if ci_jobs is not None:
         (root / "scripts").mkdir()
         (root / "scripts" / "deploy_hooks.sh").write_text(
@@ -237,12 +254,99 @@ def _guard(
     )
 
 
+@pytest.mark.parametrize("mode", MODES)
 @pytest.mark.parametrize("deploy,ci_jobs", [("none", None), ("releases", "test")])
-def test_the_guard_passes_the_pre_commit_render(tmp_path, deploy, ci_jobs):
-    """The guard ships with the template: a scaffold's first CI run must pass
-    it, which nothing checked before #537 step 11."""
-    r = _guard(tmp_path, render(deploy, "pre-commit"), ci_jobs)
+def test_the_guards_pass_each_render(tmp_path, deploy, ci_jobs, mode):
+    """The guards ship with the template: a scaffold's first CI run must pass
+    them, which nothing checked before #537 step 11, nor under `yes` before
+    #797."""
+    r = _guard(tmp_path, render(deploy, mode), ci_jobs, mode=mode)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def _checks(asset: Path) -> set[str]:
+    tree = ast.parse(asset.read_text(encoding="utf-8"))
+    return {
+        n.name
+        for n in tree.body
+        if isinstance(n, ast.FunctionDef) and n.name.startswith("test_")
+    }
+
+
+def test_the_split_keeps_every_check_once():
+    """#797 split one guard in two; neither file lost or doubled a check. The
+    pre-commit file keeps only what reads the hooks step."""
+    assert _checks(CI_GUARD) == {
+        "test_every_job_asserts_the_lock",
+        "test_no_image_is_pulled_from_docker_hub",
+        "test_jobs_are_bounded_and_read_only",
+        "test_job_names_are_the_deploy_gates_ci_jobs",
+    }
+    assert _checks(GUARD) == {
+        "test_ci_runs_the_local_definition_after_provisioning_only",
+        "test_no_hook_is_skipped",
+        "test_every_local_system_hook_tool_is_provisioned",
+    }
+
+
+def _functions(asset: Path) -> dict[str, str]:
+    text = asset.read_text(encoding="utf-8")
+    return {
+        n.name: ast.get_source_segment(text, n)
+        for n in ast.parse(text).body
+        if isinstance(n, ast.FunctionDef)
+    }
+
+
+def test_the_shared_helpers_stay_identical():
+    """CR 4866: each guard copies the helpers it shares with the other, so a
+    pre-commit repo's two files must read a step the same way."""
+    ci, gate = _functions(CI_GUARD), _functions(GUARD)
+    shared = ci.keys() & gate.keys()
+    assert shared == {"_workflow", "_jobs", "_run"}
+    for name in shared:
+        assert ci[name] == gate[name], f"{name} differs between the two guards"
+
+
+def test_the_docs_name_the_copies_per_mode():
+    """github-ci.md copies what COPIES says; the report and the SKILL.md row
+    name the same files per mode."""
+    text = DOC.read_text(encoding="utf-8")
+    for name, asset in COPIES["pre-commit"].items():
+        link = f"[`assets/{asset.name}`](../assets/{asset.name})"
+        assert f"{link} to `tests/ci/{name}`" in text, name
+    assert "**The guard, under either mode**" in text
+    report = (SKILL / "references" / "completion-report.md").read_text(encoding="utf-8")
+    assert (
+        "when yes: `.github/workflows/ci.yml`, `tests/ci/test_ci_workflow.py`; "
+        "when pre-commit: also `tests/ci/test_gate_workflow.py`"
+    ) in report
+    (row,) = [
+        line
+        for line in (SKILL / "SKILL.md").read_text(encoding="utf-8").splitlines()
+        if line.startswith("| `GITHUB_CI` |")
+    ]
+    assert "`tests/ci/test_ci_workflow.py`" in row
+    assert "`test_gate_workflow.py` under `pre-commit`" in row
+
+
+def test_a_yes_render_with_an_unbounded_job_fails(tmp_path):
+    doc = render("releases", "yes")
+    del doc["jobs"]["test"]["timeout-minutes"]
+    r = _guard(tmp_path, doc, "test", mode="yes")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "test: no timeout-minutes" in r.stdout
+
+
+def test_a_pre_commit_render_without_its_hooks_step_still_fails(tmp_path):
+    """The split keys the hooks checks on the mode, by which file is copied,
+    never on whether the step is there: a missing step fails, not skips."""
+    doc = render("releases", "pre-commit")
+    steps = doc["jobs"]["test"]["steps"]
+    steps.pop(_runs(doc["jobs"]["test"]).index(HOOKS_STEP))
+    r = _guard(tmp_path, doc, "test")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert f"expected exactly one `{HOOKS_STEP}`" in r.stdout
 
 
 @pytest.mark.parametrize("ci_jobs", ["test", 'test "merge-check"'])
@@ -253,8 +357,9 @@ def test_the_guard_accepts_merge_check_beside_ci_jobs(tmp_path, ci_jobs):
     assert r.returncode == 0, r.stdout + r.stderr
 
 
-def test_the_guard_still_refuses_ci_jobs_the_workflow_lacks(tmp_path):
-    r = _guard(tmp_path, render("releases", "pre-commit"), 'test "lint"')
+@pytest.mark.parametrize("mode", MODES)
+def test_the_guard_still_refuses_ci_jobs_the_workflow_lacks(tmp_path, mode):
+    r = _guard(tmp_path, render("releases", mode), 'test "lint"', mode=mode)
     assert r.returncode == 1, r.stdout + r.stderr
     assert "CI_JOBS" in r.stdout
 
@@ -307,8 +412,10 @@ def test_the_template_pulls_postgres_off_docker_hub(deploy, mode):
     assert "#793" in DOC.read_text(encoding="utf-8")
 
 
-def _with_images(services: dict[str, str], *, container, docker_step: str | None):
-    doc = render("releases", "pre-commit")
+def _with_images(
+    services: dict[str, str], *, container, docker_step: str | None, mode="yes"
+):
+    doc = render("releases", mode)
     test = doc["jobs"]["test"]
     test["services"].update({k: {"image": v} for k, v in services.items()})
     doc["jobs"]["probe"] = {
@@ -320,9 +427,12 @@ def _with_images(services: dict[str, str], *, container, docker_step: str | None
     return doc
 
 
-def test_the_guard_refuses_every_image_from_docker_hub(tmp_path):
-    doc = _with_images(HUB_IMAGES, container="node:22", docker_step="alpine:3.20")
-    r = _guard(tmp_path, doc, None)
+@pytest.mark.parametrize("mode", MODES)
+def test_the_guard_refuses_every_image_from_docker_hub(tmp_path, mode):
+    doc = _with_images(
+        HUB_IMAGES, container="node:22", docker_step="alpine:3.20", mode=mode
+    )
+    r = _guard(tmp_path, doc, None, mode=mode)
     assert r.returncode == 1, r.stdout + r.stderr
     assert "Docker Hub" in r.stdout
     for name, image in HUB_IMAGES.items():
@@ -336,7 +446,7 @@ def test_the_guard_refuses_every_image_from_docker_hub(tmp_path):
 
 def test_the_guard_reads_a_container_mapping(tmp_path):
     doc = _with_images({}, container={"image": "python:3.13"}, docker_step=None)
-    r = _guard(tmp_path, doc, None)
+    r = _guard(tmp_path, doc, None, mode="yes")
     assert r.returncode == 1 and "probe.container: python:3.13" in r.stdout
 
 
@@ -346,22 +456,25 @@ def test_the_guard_passes_images_off_docker_hub(tmp_path):
         container={"image": "ghcr.io/acme/node:22"},
         docker_step="public.ecr.aws/docker/library/alpine:3.20",
     )
-    r = _guard(tmp_path, doc, None)
+    r = _guard(tmp_path, doc, None, mode="yes")
     assert r.returncode == 0, r.stdout + r.stderr
 
 
 def test_the_guard_allows_a_docker_hub_image_the_repo_names(tmp_path):
     """A repo that wants Docker Hub says so in its own copy of the guard."""
     doc = _with_images({"pg_bare": "postgres:16"}, container=None, docker_step=None)
-    guard = GUARD.read_text(encoding="utf-8")
+    guard = CI_GUARD.read_text(encoding="utf-8")
     assert "DOCKER_HUB_ALLOWED: set[str] = set()" in guard
+    allowed = 'DOCKER_HUB_ALLOWED: set[str] = {"postgres:16"}'
     r = _guard(
         tmp_path,
         doc,
         None,
-        guard=guard.replace(
-            "DOCKER_HUB_ALLOWED: set[str] = set()",
-            'DOCKER_HUB_ALLOWED: set[str] = {"postgres:16"}',
-        ),
+        mode="yes",
+        texts={
+            "test_ci_workflow.py": guard.replace(
+                "DOCKER_HUB_ALLOWED: set[str] = set()", allowed
+            )
+        },
     )
     assert r.returncode == 0, r.stdout + r.stderr

@@ -10,6 +10,7 @@ Splice per the branch points:
 - `DB_BACKED=no`: drop the `services:`, migration and `alembic check` pieces. The pytest env vars come from the service container.
 - Either `DEPLOY_TARGET`: copy [`assets/ci_tested.sh`](../assets/ci_tested.sh) to `scripts/ci_tested.sh`. Under `releases`, the deploy core reads the same evidence before it deploys a skipped merge commit (version 2, skills#776).
 - `GITHUB_CI=pre-commit`: see below.
+- Either `GITHUB_CI`: copy the guard (below).
 
 ```yaml
 name: CI
@@ -126,6 +127,12 @@ jobs:
 
 Phase 7b passes `CI_JOBS=(test)`: the jobs `deploy.sh` requires on a push to `main`.
 
+**The guard, under either mode** (skills#797). Copy [`assets/test-ci-workflow.py`](../assets/test-ci-workflow.py) to `tests/ci/test_ci_workflow.py`, with an empty `tests/ci/__init__.py`. It reads `ci.yml` and `scripts/deploy_hooks.sh`, and fails when:
+- a job runs uv without `UV_LOCKED: "1"` in its own or the workflow's `env`;
+- a job has no `timeout-minutes`, or permissions beyond `contents: read`, co-pypi's `id-token: write` and `merge-check`'s `actions: read`;
+- the job names besides `merge-check` (`name:`, else the id) differ from `CI_JOBS`. A missing name makes `deploy.sh` refuse every deploy with `<name> (not in the run)`. It's skipped without `scripts/deploy_hooks.sh` or under `CI=none`;
+- a `container`, `services` or `docker://` image resolves to Docker Hub, or is an expression it can't resolve. An image the repo wants from Docker Hub goes in `DOCKER_HUB_ALLOWED`, with the reason.
+
 ## The merge-commit skip
 
 Every repo running CI on both `push` and `pull_request` tests each merged PR twice: once as GitHub's synthetic merge, then again as the merge commit, whose tree is usually the same. That second run was 37% of archiver's spend (skills#537's census). `merge-check` skips it on evidence. It's written in the terms `coordinating-epics`' `verify-ci.sh` recognises (skills#724), so a coordinator reads the skipped run as green, not as a gap:
@@ -147,13 +154,10 @@ The workflow above with `test`'s two ruff steps replaced by the commit-time defi
 
 `CI_JOBS` stays `(test)`. Under `PRIVATE_INDEX=co-pypi`, (d) applies to `test`.
 
-**The guard.** Copy [`assets/test-gate-workflow.py`](../assets/test-gate-workflow.py) to `tests/ci/test_gate_workflow.py`, with an empty `tests/ci/__init__.py`. It reads `ci.yml`, `.pre-commit-config.yaml` and `scripts/deploy_hooks.sh`, and fails when:
+**The hooks guard.** Beside the guard above, copy [`assets/test-gate-workflow.py`](../assets/test-gate-workflow.py) to `tests/ci/test_gate_workflow.py`. It reads `ci.yml` and `.pre-commit-config.yaml`, and fails when:
+- the steps running pre-commit are anything but one `uv run pre-commit run --all-files --show-diff-on-failure`. Copied only under this mode, it fails a missing hooks step rather than skipping it;
 - a local `system` hook's first entry word has no setup step in the job running the hooks (`uv` → `astral-sh/setup-uv`, `npm`/`npx` → `actions/setup-node`). A remote hook is pre-commit's to install, so it's not checked;
-- there's a second pre-commit command, a step before it that neither installs nor states the tested tree, or a `SKIP=`;
-- a job runs uv with neither `UV_LOCKED: "1"` nor `uv sync --locked`;
-- a job has no `timeout-minutes`, or permissions beyond `contents: read`, co-pypi's `id-token: write` and `merge-check`'s `actions: read`;
-- the job names besides `merge-check` (`name:`, else the id) differ from `CI_JOBS`. A missing name makes `deploy.sh` refuse every deploy with `<name> (not in the run)`. It's skipped without the hooks file or under `CI=none`;
-- a `container`, `services` or `docker://` image resolves to Docker Hub, or is an expression it can't resolve. An image the repo wants from Docker Hub goes in `DOCKER_HUB_ALLOWED`, with the reason.
+- a step before the hooks neither installs nor states the tested tree, or the workflow has a `SKIP=`.
 
 A hook that needs another tool gets its setup step in that job and an entry in the test's `PROVIDERS`.
 
@@ -162,6 +166,6 @@ A hook that needs another tool gets its setup step in that job and an entry in t
 - **`UV_LOCKED: "1"`, not `--frozen`** — every uv call asserts the committed `uv.lock` matches `pyproject.toml`, so a stale lock fails CI as the release build's `uv sync --locked` would. `uv sync --frozen` installs a stale lock without complaint, and the next `uv run` silently re-locks and tests the re-resolved environment (measured, uv 0.11.8). The check needs no network once the lock is current, so the token-less `uv run`s under co-pypi pass. uv refuses `UV_LOCKED` with `--frozen`.
 - **Coverage gate skew.** `pyproject.toml`'s `fail_under` measures all of `src/`; if CI installs a different extras set than dev machines, the percentages diverge (observo #214 lowered its gate to reconcile a 78.6% CI vs 80.2% local split). Keep the CI install set identical to the local one, or pin the gate to the CI number.
 - **The wheelhouse cache.** An uncached sync was 40–77% of job time in four cohort repos (skills#537's census). `enable-cache` keys uv's cache on `uv.lock`, and `prune-cache: false` keeps the downloaded wheels in it. Under `PRIVATE_INDEX=co-pypi`, (d) sets `prune-cache: true` instead, because the cache would hold the private wheels where a fork's PR can restore it.
-- **The Postgres image is off Docker Hub** (skills#793). When `auth.docker.io` fails, every Docker Hub pull fails at *Initialize containers*, before any step runs. Credentials don't help, because they go through the same service. `main`'s merge commit then has no verdict, and a core repo's `deploy.sh` refuses it until someone re-runs the job. This happened at CannObserv/notifier on 2026-09-18 and 2026-12-16. On 2026-12-17, `postgres:16` resolved to one index digest on Docker Hub, ECR Public and `mirror.gcr.io`, all pulled anonymously. ECR Public gets its tokens from its own service. `mirror.gcr.io` is a cache of Docker Hub, so it's independent only while the image is cached. ECR's stated anonymous limits are 1 pull a second and 500 GB a month by source IP, about 2,850 pulls at 175 MB each. Runner pull times on each registry are unmeasured. A repo that changes the image keeps it on a registry other than Docker Hub. Under `pre-commit`, the guard holds it. Under `yes`, nothing does yet ([skills#797](https://github.com/gregoryfoster/skills/issues/797)).
+- **The Postgres image is off Docker Hub** (skills#793). When `auth.docker.io` fails, every Docker Hub pull fails at *Initialize containers*, before any step runs. Credentials don't help, because they go through the same service. `main`'s merge commit then has no verdict, and a core repo's `deploy.sh` refuses it until someone re-runs the job. This happened at CannObserv/notifier on 2026-09-18 and 2026-12-16. On 2026-12-17, `postgres:16` resolved to one index digest on Docker Hub, ECR Public and `mirror.gcr.io`, all pulled anonymously. ECR Public gets its tokens from its own service. `mirror.gcr.io` is a cache of Docker Hub, so it's independent only while the image is cached. ECR's stated anonymous limits are 1 pull a second and 500 GB a month by source IP, about 2,850 pulls at 175 MB each. Runner pull times on each registry are unmeasured. A repo that changes the image keeps it on a registry other than Docker Hub, and the guard holds it there under either mode.
 - **No deploy from CI.** The VM deploys with `scripts/deploy.sh`, which waits for this workflow to pass on the commit (`CI_JOBS`); CI is a gate, not a pipeline. Don't add deploy steps here without revisiting that model.
 - **Submodules.** The checkout above skips `skills-vendor/` submodules deliberately — nothing in lint/test needs them, and cloning them costs time. Add `with: {submodules: recursive}` only if a test reads vendored skill content.
