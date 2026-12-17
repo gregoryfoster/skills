@@ -1,6 +1,6 @@
 # scripts/deploy_drift.py — the release deploy's drift check (deploying-releases).
 # deploying-releases-drift: version 4
-# deploying-releases-drift-sha256: 3a1273446b9bff6f12dea9c90923435b86ef0972aff4ebb63b86fe66edb45682
+# deploying-releases-drift-sha256: d251544d31013096f2a59ef9d0b6d0d65cf0da5b8409e16ea1d13928e3b70ad2
 """Does live lag origin/main in code that runs, or the host the live release?
 The drift check (gregoryfoster/skills#641, #741).
 
@@ -88,9 +88,10 @@ Exit 0 when co-status took the check-in, ok or alert; 1 when there was none
 to send (GitHub silent and the host matching, no monitor, no key) or co-status
 refused it; 2 when it
 refused to start (the table, the interpreter, a missing token). One ``drift
-check`` record per run on stdout, a JSON line with ``revision``, live's,
-``clock``, and ``host``, every host finding; an answer of an unexpected shape
-adds an ``unexpected answer`` record before it, with its traceback.
+check`` record per run on stdout, a JSON line with ``revision`` (live's, as
+read), ``main``, ``kind``, ``body``, ``clock``, ``host`` (every host finding)
+and ``checkin``; an answer of an unexpected shape adds an ``unexpected answer``
+record before it, with its traceback.
 """
 
 from __future__ import annotations
