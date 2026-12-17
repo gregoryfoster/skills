@@ -155,7 +155,7 @@ The workflow above with `test`'s two ruff steps replaced by the commit-time defi
 `CI_JOBS` stays `(test)`. Under `PRIVATE_INDEX=co-pypi`, (d) applies to `test`.
 
 **The hooks guard.** Beside the guard above, copy [`assets/test-gate-workflow.py`](../assets/test-gate-workflow.py) to `tests/ci/test_gate_workflow.py`. It reads `ci.yml` and `.pre-commit-config.yaml`, and fails when:
-- no step, or more than one, runs pre-commit. Copied only under this mode, it fails a missing hooks step rather than skipping it;
+- the steps running pre-commit are anything but one `uv run pre-commit run --all-files --show-diff-on-failure`. Copied only under this mode, it fails a missing hooks step rather than skipping it;
 - a local `system` hook's first entry word has no setup step in the job running the hooks (`uv` → `astral-sh/setup-uv`, `npm`/`npx` → `actions/setup-node`). A remote hook is pre-commit's to install, so it's not checked;
 - a step before the hooks neither installs nor states the tested tree, or the workflow has a `SKIP=`.
 
