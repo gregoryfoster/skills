@@ -39,6 +39,9 @@ MERGE_CHECK = "merge-check"
 # merge-check's readers match the tree step by name, and a step skipped by its
 # `if:` is still listed with its name evaluated (skills#800), so in a job
 # holding it the tree step follows it and states no tree when attested.
+# Keyed on `id: attest`, as attestation.md writes it. The job-level form, a
+# heavy tier in its own job, needs no check: an attested skip concludes that
+# job `skipped`, which every reader refuses. Its reading step has its own id.
 ATTEST = "attest"
 TREE_STEP = "tested tree "
 ATTESTED_TREE = (
