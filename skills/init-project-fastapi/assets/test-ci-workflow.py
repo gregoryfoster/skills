@@ -13,8 +13,8 @@ step to .pre-commit-config.yaml. These fail on:
   the run)". The deploy core accepts a merge commit merge-check skipped on
   its tested tree since version 2 (skills#776);
 - an image pulled from Docker Hub (skills#793);
-- under a step-level attestation, a `tested tree` step an attested run could
-  state its tree with (skills#800).
+- under a step-level attestation, a `tested tree` step that would state the
+  tree on an attested run (skills#800).
 
 Each guard stands alone: the helpers the two share are copied, not imported,
 because a scaffold's tests have no package to import them from.
