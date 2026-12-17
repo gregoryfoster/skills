@@ -287,6 +287,7 @@ OTHER_IMAGES = {
     "pg_gcr_mirror": "mirror.gcr.io/library/postgres:16",
     "pg_local": "localhost:5000/postgres:16",
     "pg_port": "registry.example:5000/postgres",
+    "pg_capital": "Registry/postgres:16",  # CR 4819: a capital names a registry
     "pg_unused": "",  # GitHub starts no service for an empty image
     # CR 4816: an expression past the registry leaves the registry readable.
     "pg_ecr_matrix": "public.ecr.aws/docker/library/postgres:${{ matrix.pg }}",

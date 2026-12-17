@@ -82,9 +82,11 @@ def _jobs() -> dict[str, dict]:
 
 def _registry(image: str) -> str:
     """Where an image is pulled from, by Docker's reference grammar: the first
-    component names a registry only with a `.` or `:` in it, or as `localhost`."""
+    component names a registry only with a `.`, `:` or capital in it, or as
+    `localhost` (distribution/reference's splitDockerDomain)."""
     first, slash, _ = image.partition("/")
-    if slash and ("." in first or ":" in first or first == "localhost"):
+    named = "." in first or ":" in first or first != first.lower()
+    if slash and (named or first == "localhost"):
         return first
     return "docker.io"
 
