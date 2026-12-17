@@ -1,6 +1,6 @@
 # scripts/deploy_drift.py — the release deploy's drift check (deploying-releases).
 # deploying-releases-drift: version 4
-# deploying-releases-drift-sha256: d251544d31013096f2a59ef9d0b6d0d65cf0da5b8409e16ea1d13928e3b70ad2
+# deploying-releases-drift-sha256: 88c8bb2c3a9d3d43b3129b4536142fd22801251e62dc3a61e754cfd40efde070
 """Does live lag origin/main in code that runs, or the host the live release?
 The drift check (gregoryfoster/skills#641, #741).
 
@@ -85,8 +85,8 @@ alert still sends ``live: unknown``, never the raw ``REVISION``; the record's
 ``revision`` stays the raw value.
 
 Exit 0 when co-status took the check-in, ok or alert; 1 when there was none
-to send (GitHub silent and the host matching, no monitor, no key) or co-status
-refused it; 2 when it
+to send (GitHub silent and the host matching, a bug in the host half with no
+alert from GitHub, no monitor, no key) or co-status refused it; 2 when it
 refused to start (the table, the interpreter, a missing token). One ``drift
 check`` record per run on stdout, a JSON line with ``revision`` (live's, as
 read), ``main``, ``kind``, ``body``, ``clock``, ``host`` (every host finding)
