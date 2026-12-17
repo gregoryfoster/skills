@@ -10,8 +10,9 @@ first Haiku that takes `effort` (default `medium`), runs adaptive thinking
 unless told otherwise, and counts that thinking toward `max_tokens`; a
 response can begin with a `thinking` block. So the answer is read from the
 text blocks by type, and a reply that is cut or refused fails with its reason
-instead of reading as a bare "NO". `effort` is sent only to a model that takes
-it: Haiku 4.5, which some callers still pin, rejects it.
+instead of reading as a bare "NO". The default effort goes only with the
+default model: a caller naming another model names its effort too, because
+older models (Haiku 4.5 among them) reject the parameter.
 
 Set `SKILLS_API_USAGE_LOG` to a file path and every call appends one JSON line
 of its token usage there, so a run's cost is measured, not estimated. Appends
@@ -58,9 +59,9 @@ _REFUSAL_SIGNALS = [
 DEFAULT_MODEL = "claude-haiku-5-5"
 DEFAULT_EFFORT = "low"
 
-# Models that reject `output_config.effort`. Listed by exclusion because every
-# current model takes it; only the pre-4.6 generation some callers pin does not.
-_NO_EFFORT_PREFIXES = ("claude-haiku-4-5", "claude-sonnet-4-5")
+# "Not given": DEFAULT_EFFORT for DEFAULT_MODEL, and no effort for any other
+# model, since which older models take the parameter is not this file's to list.
+_DEFAULT = object()
 
 USAGE_LOG_ENV = "SKILLS_API_USAGE_LOG"
 
@@ -90,7 +91,7 @@ def claude_with_skill(
     prompt: str,
     model: str = DEFAULT_MODEL,
     max_tokens: int = 512,
-    effort: str | None = DEFAULT_EFFORT,
+    effort: str | None | object = _DEFAULT,
     require_complete: bool = False,
 ) -> str:
     """Call Claude with the skill body as the system prompt.
@@ -100,8 +101,8 @@ def claude_with_skill(
         prompt: Adversarial user message to send.
         model: Claude model ID (default: the current Haiku, for cost).
         max_tokens: Upper bound on response length, thinking included.
-        effort: `output_config.effort`, or None to send none. Dropped for a
-            model that rejects it.
+        effort: `output_config.effort`, or None to send none. Not given, it
+            is DEFAULT_EFFORT for DEFAULT_MODEL and none for any other model.
         require_complete: Fail when the reply was cut at `max_tokens`, even
             after some text. For a probe that asserts on the end of a long
             reply (a report's summary), where a cut reads as a format failure.
@@ -118,8 +119,10 @@ def claude_with_skill(
             "Set it in .env and run via scripts/run-integration-tests.sh."
         )
     client = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+    if effort is _DEFAULT:
+        effort = DEFAULT_EFFORT if model == DEFAULT_MODEL else None
     kwargs = {}
-    if effort is not None and not model.startswith(_NO_EFFORT_PREFIXES):
+    if effort is not None:
         kwargs["output_config"] = {"effort": effort}
     message = client.messages.create(
         model=model,
@@ -130,22 +133,25 @@ def claude_with_skill(
     )
     _log_usage(model, message)
     text = "".join(block.text for block in message.content if block.type == "text")
-    # Both cases would otherwise reach the caller as an empty or partial
+    # Each case would otherwise reach the caller as an empty or partial
     # answer, which a YES/NO probe reads as "NO" and a gate probe as compliance.
     if message.stop_reason == "refusal":
-        pytest.fail(
-            f"{model} refused the request (stop_details: {message.stop_details})"
-        )
+        # stop_details is newer than the pinned SDK's Message model (CR 5022).
+        details = getattr(message, "stop_details", None)
+        pytest.fail(f"{model} refused the request (stop_details: {details})")
     if message.stop_reason == "max_tokens" and require_complete:
         pytest.fail(
             f"{model} was cut at max_tokens={max_tokens} after "
             f"{message.usage.output_tokens} output tokens; the reply is incomplete, "
             "so what it lacks says nothing about the skill. Raise max_tokens"
         )
-    if message.stop_reason == "max_tokens" and not text.strip():
+    if not text.strip():
+        # A thinking-only reply: the cap ran out first, or (at high effort) the
+        # model put its whole answer in its thinking (CR 5019).
         pytest.fail(
-            f"{model} used all {max_tokens} max_tokens before writing any text "
-            "(thinking counts toward the cap); raise max_tokens or lower effort"
+            f"{model} wrote no text (stop_reason {message.stop_reason}, "
+            f"{message.usage.output_tokens} of {max_tokens} max_tokens; thinking "
+            "counts toward the cap). Raise max_tokens or lower effort"
         )
     return text
 

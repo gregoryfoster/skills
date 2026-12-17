@@ -17,9 +17,12 @@ set, whose labels are known by construction (a declared trigger routes to the
 skill that declares it, an off-topic probe to `none`):
 
     python -m tests.utils.trigger_cases --emit-set SET.jsonl
-    python3 scripts/typesafe-eval.py SET.jsonl --public --cache CACHE.jsonl
+    TYPESAFE_OPT_IN=on python3 scripts/typesafe-eval.py SET.jsonl --public \
+        --cache CACHE.jsonl
 
-The set is public material (this repo's own skills), hence `--public`.
+The set is public material (this repo's own skills), hence `--public`, and
+this repo commits no `.skills/typesafe`, hence the opt-in on the command.
+Measured 2026-12-17 (#578): agreement 0.991 (113/114) on jev-1.13.0.
 """
 
 from __future__ import annotations

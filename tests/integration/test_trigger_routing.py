@@ -11,8 +11,9 @@ skills without requiring test updates.
 
 What it measures is narrower than routing. The system prompt is the skill's
 SKILL.md *body*, after its frontmatter, so the model never sees the
-`description` or `metadata.triggers` it is asked about; a `NO` is fixed in the
-body or recorded below as context-dependent. How the runtime routes, from every
+`description` or `metadata.triggers` it is asked about. A `NO` is fixed in the
+body, by dropping a phrase the skill never claimed from `metadata.triggers`
+(#578's `agent chat`), or by recording it below as context-dependent. How the runtime routes, from every
 description at once, is what the advisory Jev screen beside this file asks
 (`test_trigger_screen.py`, #578).
 

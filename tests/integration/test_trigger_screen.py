@@ -114,7 +114,7 @@ def render(rows: list[dict], tokens: int, model: str) -> str:
 
 
 @pytest.mark.integration
-def test_jev_trigger_screen(tmp_path):
+def test_jev_trigger_screen():
     ts = _load_client()
     err = io.StringIO()
     try:
@@ -147,6 +147,9 @@ def test_jev_trigger_screen(tmp_path):
     except ts.TypeSafeError as e:
         # Advisory: a failure is reported, never a red suite.
         pytest.skip(f"advisory Jev screen failed, not run to the end: {e}")
+    except (KeyError, TypeError, ValueError) as e:
+        # The client checks each answer is present, not its fields (CR 5016).
+        pytest.skip(f"advisory Jev screen got an answer it can't read: {e!r}")
 
     for row, case in zip(rows, cases):
         row["flags"] = flags(case, row["routed"], row["confidence"])
@@ -155,7 +158,10 @@ def test_jev_trigger_screen(tmp_path):
     report = render(rows, tokens, ", ".join(models))
     print("\n" + report)
     if os.environ.get(REPORT_ENV):
-        Path(os.environ[REPORT_ENV]).write_text(report, encoding="utf-8")
-    # The one assertion is about the run, not the routing: every answer is
-    # from a real reply, so a report is never built on a partial set.
-    assert len(rows) == len(cases)
+        try:
+            Path(os.environ[REPORT_ENV]).write_text(report, encoding="utf-8")
+        except OSError as e:
+            # The report is already on stdout; a bad path is no verdict.
+            print(f"{REPORT_ENV}: not written: {e}")
+    # No assertion, by design (CR 5016): the screen's findings are advisory,
+    # and pool.map has already returned one row per case or raised.
