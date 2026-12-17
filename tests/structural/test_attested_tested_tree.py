@@ -137,7 +137,10 @@ REFUSALS = {
     "the template's name": (_template_name, "doesn't state 'attested'"),
     "skipped under the heavy tier's if": (_skipped_under_the_heavy_tier, "an if:"),
     "before the attest step": (_before_attest, "no attest step before it"),
-    "in a job without attest": (_in_a_job_without_attest, "lint: 'tested tree"),
+    "in a job without attest": (
+        _in_a_job_without_attest,
+        "in a job without the attest",
+    ),
     "statuses: read beside no attest": (_statuses_without_attest, "lint: grants"),
 }
 

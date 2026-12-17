@@ -188,13 +188,18 @@ def test_an_attested_run_states_no_tested_tree() -> None:
         pytest.skip("no attest step: no step skips on an attestation")
     bad = []
     for job_id, job in _jobs().items():
-        seen = False
+        holds, seen = _holds_attest(job), False
         for step in job.get("steps", []):
             seen = seen or step.get("id") == ATTEST
             name = " ".join(str(step.get("name", "")).split())
             if not name.startswith(TREE_STEP):
                 continue
-            if not seen:
+            if not holds:
+                bad.append(
+                    f"{job_id}: '{name}' is in a job without the attest step:"
+                    " state the tree only in the job holding it"
+                )
+            elif not seen:
                 bad.append(f"{job_id}: '{name}' has no attest step before it")
             elif name != ATTESTED_TREE:
                 bad.append(f"{job_id}: '{name}' doesn't state 'attested'")
