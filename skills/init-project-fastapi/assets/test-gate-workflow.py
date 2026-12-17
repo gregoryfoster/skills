@@ -180,17 +180,23 @@ def test_every_job_asserts_the_lock(job_id: str) -> None:
     assert str(env.get("UV_LOCKED")) == "1", f"{job_id}: set UV_LOCKED: '1'"
 
 
+def _unreadable(image: str) -> bool:
+    """An expression where the registry is named: nothing in the file says
+    where it pulls from. One past the first `/` leaves the registry readable."""
+    return "${{" in image.partition("/")[0]
+
+
 def _from_docker_hub(image: str) -> bool:
     if image in DOCKER_HUB_ALLOWED:
         return False
-    return "${{" in image or _registry(image) in DOCKER_HUB
+    return _unreadable(image) or _registry(image) in DOCKER_HUB
 
 
 def test_no_image_is_pulled_from_docker_hub() -> None:
     hub = []
     for where, image in _images():
         if _from_docker_hub(image):
-            unread = " (can't tell from the file)" if "${{" in image else ""
+            unread = " (can't tell from the file)" if _unreadable(image) else ""
             hub.append(f"{where}: {image}{unread}")
     assert not hub, f"{HUB_ADVICE}: {'; '.join(hub)}"
 

@@ -279,6 +279,7 @@ HUB_IMAGES = {
     "pg_index": "index.docker.io/library/postgres:16",
     "pg_registry1": "registry-1.docker.io/library/postgres:16",
     "pg_expr": "${{ matrix.image }}",
+    "pg_expr_registry": "${{ matrix.registry }}/postgres:16",
 }
 OTHER_IMAGES = {
     "pg_ecr": ECR_POSTGRES,
@@ -287,6 +288,8 @@ OTHER_IMAGES = {
     "pg_local": "localhost:5000/postgres:16",
     "pg_port": "registry.example:5000/postgres",
     "pg_unused": "",  # GitHub starts no service for an empty image
+    # CR 4816: an expression past the registry leaves the registry readable.
+    "pg_ecr_matrix": "public.ecr.aws/docker/library/postgres:${{ matrix.pg }}",
 }
 
 
@@ -323,7 +326,8 @@ def test_the_guard_refuses_every_image_from_docker_hub(tmp_path):
     assert "test.services.postgres:" not in r.stdout  # the template's own
     assert "probe.container: node:22" in r.stdout
     assert "probe.uses: alpine:3.20" in r.stdout
-    assert "can't tell" in r.stdout  # the expression
+    for name in ("pg_expr", "pg_expr_registry"):
+        assert f"{HUB_IMAGES[name]} (can't tell from the file)" in r.stdout, name
 
 
 def test_the_guard_reads_a_container_mapping(tmp_path):
