@@ -281,6 +281,7 @@ def test_the_split_keeps_every_check_once():
         "test_no_image_is_pulled_from_docker_hub",
         "test_jobs_are_bounded_and_read_only",
         "test_job_names_are_the_deploy_gates_ci_jobs",
+        "test_an_attested_run_states_no_tested_tree",  # #800
     }
     assert _checks(GUARD) == {
         "test_ci_runs_the_local_definition_after_provisioning_only",
