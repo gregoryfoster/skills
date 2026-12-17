@@ -76,7 +76,10 @@ jobs:
     timeout-minutes: 20
     services:
       postgres:
-        image: postgres:16
+        # Not Docker Hub: when its token service, auth.docker.io, fails, the
+        # pull fails before any step runs and the commit has no verdict. ECR
+        # Public serves the same Official Image from its own (skills#793).
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci
@@ -149,7 +152,8 @@ The workflow above with `test`'s two ruff steps replaced by the commit-time defi
 - there's a second pre-commit command, a step before it that neither installs nor states the tested tree, or a `SKIP=`;
 - a job runs uv with neither `UV_LOCKED: "1"` nor `uv sync --locked`;
 - a job has no `timeout-minutes`, or permissions beyond `contents: read`, co-pypi's `id-token: write` and `merge-check`'s `actions: read`;
-- the job names besides `merge-check` (`name:`, else the id) differ from `CI_JOBS`. A missing name makes `deploy.sh` refuse every deploy with `<name> (not in the run)`. It's skipped without the hooks file or under `CI=none`.
+- the job names besides `merge-check` (`name:`, else the id) differ from `CI_JOBS`. A missing name makes `deploy.sh` refuse every deploy with `<name> (not in the run)`. It's skipped without the hooks file or under `CI=none`;
+- a `container`, `services` or `docker://` image resolves to Docker Hub, or is an expression it can't resolve. An image the repo wants from Docker Hub goes in `DOCKER_HUB_ALLOWED`, with the reason.
 
 A hook that needs another tool gets its setup step in that job and an entry in the test's `PROVIDERS`.
 
@@ -158,5 +162,6 @@ A hook that needs another tool gets its setup step in that job and an entry in t
 - **`UV_LOCKED: "1"`, not `--frozen`** — every uv call asserts the committed `uv.lock` matches `pyproject.toml`, so a stale lock fails CI as the release build's `uv sync --locked` would. `uv sync --frozen` installs a stale lock without complaint, and the next `uv run` silently re-locks and tests the re-resolved environment (measured, uv 0.11.8). The check needs no network once the lock is current, so the token-less `uv run`s under co-pypi pass. uv refuses `UV_LOCKED` with `--frozen`.
 - **Coverage gate skew.** `pyproject.toml`'s `fail_under` measures all of `src/`; if CI installs a different extras set than dev machines, the percentages diverge (observo #214 lowered its gate to reconcile a 78.6% CI vs 80.2% local split). Keep the CI install set identical to the local one, or pin the gate to the CI number.
 - **The wheelhouse cache.** An uncached sync was 40–77% of job time in four cohort repos (skills#537's census). `enable-cache` keys uv's cache on `uv.lock`, and `prune-cache: false` keeps the downloaded wheels in it. Under `PRIVATE_INDEX=co-pypi`, (d) sets `prune-cache: true` instead, because the cache would hold the private wheels where a fork's PR can restore it.
+- **The Postgres image is off Docker Hub** (skills#793). When `auth.docker.io` fails, every Docker Hub pull fails at *Initialize containers*, before any step runs. Credentials don't help, because they go through the same service. `main`'s merge commit then has no verdict, and a core repo's `deploy.sh` refuses it until someone re-runs the job. This happened at CannObserv/notifier on 2026-09-18 and 2026-12-16. On 2026-12-17, `postgres:16` resolved to one index digest on Docker Hub, ECR Public and `mirror.gcr.io`, all pulled anonymously. ECR Public gets its tokens from its own service. `mirror.gcr.io` is a cache of Docker Hub, so it's independent only while the image is cached. ECR's stated anonymous limits are 1 pull a second and 500 GB a month by source IP, about 2,850 pulls at 175 MB each. Runner pull times on each registry are unmeasured. A repo that changes the image keeps it on a registry other than Docker Hub.
 - **No deploy from CI.** The VM deploys with `scripts/deploy.sh`, which waits for this workflow to pass on the commit (`CI_JOBS`); CI is a gate, not a pipeline. Don't add deploy steps here without revisiting that model.
 - **Submodules.** The checkout above skips `skills-vendor/` submodules deliberately — nothing in lint/test needs them, and cloning them costs time. Add `with: {submodules: recursive}` only if a test reads vendored skill content.

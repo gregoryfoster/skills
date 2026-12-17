@@ -14,7 +14,8 @@ still shows green. Derived from the repo, so these fail when the two drift:
 - job names besides merge-check that differ from scripts/deploy_hooks.sh's
   CI_JOBS, which makes deploy.sh refuse every deploy with "<name> (not in
   the run)". The deploy core accepts a merge commit merge-check skipped on
-  its tested tree since version 2 (skills#776).
+  its tested tree since version 2 (skills#776);
+- an image pulled from Docker Hub (skills#793).
 
 The hooks run first in their job; the drift tripwire and pytest follow them
 (skills#537 step 11).
@@ -52,6 +53,23 @@ PROVISIONING = re.compile(r"^(uv sync( --[\w-]+( [\w.-]+)?)*|npm ci)$")
 PROVISIONING_NAMES = {"Assert WIF is configured", "read the tested tree"}
 TREE_STEP = "tested tree "
 MERGE_CHECK = "merge-check"
+# When Docker Hub's token service, auth.docker.io, fails, every pull from Docker
+# Hub fails at "Initialize containers", before any step runs, and the commit
+# has no verdict for deploy.sh to read (skills#793). Credentials don't help:
+# they ask the same service. Pull from another registry, such as
+# public.ecr.aws/docker/library/<name>, the same Official Image.
+DOCKER_HUB = {
+    "docker.io",
+    "index.docker.io",
+    "registry-1.docker.io",
+    "registry.hub.docker.com",
+}
+# An image this repo pulls from Docker Hub on purpose, the reason beside it.
+DOCKER_HUB_ALLOWED: set[str] = set()
+HUB_ADVICE = (
+    "pulled from Docker Hub, whose auth outages fail the job before any step "
+    "runs; use another registry or name it in DOCKER_HUB_ALLOWED"
+)
 
 
 def _workflow() -> dict:
@@ -60,6 +78,35 @@ def _workflow() -> dict:
 
 def _jobs() -> dict[str, dict]:
     return _workflow()["jobs"]
+
+
+def _registry(image: str) -> str:
+    """Where an image is pulled from, by Docker's reference grammar: the first
+    component names a registry only with a `.` or `:` in it, or as `localhost`."""
+    first, slash, _ = image.partition("/")
+    if slash and ("." in first or ":" in first or first == "localhost"):
+        return first
+    return "docker.io"
+
+
+def _images() -> list[tuple[str, str]]:
+    """Every image a job pulls before its steps run: container, services and
+    `docker://` steps, as (where, image)."""
+    found = []
+    for job_id, job in _jobs().items():
+        container = job.get("container")
+        if container:
+            image = container.get("image") if isinstance(container, dict) else container
+            found.append((f"{job_id}.container", image))
+        for svc_id, svc in (job.get("services") or {}).items():
+            image = svc.get("image") if isinstance(svc, dict) else svc
+            found.append((f"{job_id}.services.{svc_id}", image))
+        for step in job.get("steps", []):
+            uses = str(step.get("uses", ""))
+            if uses.startswith("docker://"):
+                found.append((f"{job_id}.uses", uses.removeprefix("docker://")))
+    # GitHub starts no service, and pulls nothing, for an empty image.
+    return [(where, str(image)) for where, image in found if image]
 
 
 def _run(step: dict) -> str:
@@ -131,6 +178,21 @@ def test_every_job_asserts_the_lock(job_id: str) -> None:
         return
     env = {**(_workflow().get("env") or {}), **(job.get("env") or {})}
     assert str(env.get("UV_LOCKED")) == "1", f"{job_id}: set UV_LOCKED: '1'"
+
+
+def _from_docker_hub(image: str) -> bool:
+    if image in DOCKER_HUB_ALLOWED:
+        return False
+    return "${{" in image or _registry(image) in DOCKER_HUB
+
+
+def test_no_image_is_pulled_from_docker_hub() -> None:
+    hub = []
+    for where, image in _images():
+        if _from_docker_hub(image):
+            unread = " (can't tell from the file)" if "${{" in image else ""
+            hub.append(f"{where}: {image}{unread}")
+    assert not hub, f"{HUB_ADVICE}: {'; '.join(hub)}"
 
 
 def test_jobs_are_bounded_and_read_only() -> None:
