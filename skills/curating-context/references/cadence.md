@@ -315,15 +315,17 @@ ship is refused too, so a repo that needs one needs the other.
 
 - **`direct` or absent: nothing changes.** `install-cadence.sh` renders
   today's workflow, byte for byte, and the job does what it did.
-- **`pr`: the same workflow plus five insertions,** none removed or
-  rewritten. `pull-requests: write` and `actions: write`; a `Read the merge
+- **`pr`: the same workflow plus six insertions and a second job,** none
+  removed or rewritten. `pull-requests: write`; the measure job's `pushed`
+  output; a `Read the merge
   mode` step before the credential preflight, which reads the committed knob
   with `merge-mode.sh`'s grammar and fails on an unusable one, and a `Hold
   the run to the default branch` step after it (below); a `Take in the measurement PR's
-  rows` step after the preflight (below); `GH_TOKEN` on the commit step; and,
-  after `# --- push ---`, a path that pushes `context/weekly-measurement`,
-  opens or updates one PR into the default branch, and approves the runs
-  GitHub holds on that push (below).
+  rows` step after the preflight (below); `GH_TOKEN` and an `id` on the
+  commit step; after `# --- push ---`, a path that pushes
+  `context/weekly-measurement` and opens or updates one PR into the default
+  branch; and a `start-checks` job that approves the runs GitHub holds on
+  that push (below).
 - **Only on the default branch.** The PR path merges the measurement
   branch into the branch the run is on and pushes the result, and
   `workflow_dispatch:` can name any branch. Dispatched on `feature/x`, the
@@ -412,8 +414,10 @@ so.
   the rest on a scratch repo with a required check
   ([#803](https://github.com/gregoryfoster/skills/issues/803)).] So the
   measurement PR reaches `CLEAN` with no human step, for a new PR and for a
-  later run's push, which gets a held run of its own. The job polls a minute
-  for them (they appear 7–8 s after a push). Not a `workflow_dispatch` of
+  later run's push, which gets a held run of its own. The `start-checks` job
+  polls a minute for them (they appear 7–8 s after a push). It holds
+  `actions: write` alone, with no checkout or secret: that token may approve
+  any held run and dispatch workflows. Not a `workflow_dispatch` of
   the CI: its check never satisfied the required one. A strict ruleset still
   blocks the PR once the default branch moves;
   [`shipping-work`'s *Merge on green*](../../shipping-work/references/pr-mode.md#merge-on-green)

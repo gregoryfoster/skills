@@ -11,44 +11,48 @@ Measured on a scratch repo with a required check (#803, plan comment
 - a `workflow_dispatch` run of the CI on the branch never satisfies the PR's
   required check, whoever dispatches it and whether or not the held run is
   deleted first, so the issue's proposal was dropped;
-- `POST …/actions/runs/{id}/approve` with the job's own `GITHUB_TOKEN`
+- `POST …/actions/runs/{id}/approve` with the workflow's own `GITHUB_TOKEN`
   (`actions: write`) is accepted (201), the real `pull_request` run executes,
   and the PR reads `CLEAN` and merges, for a fresh PR and for a later run's
   push to it, which gets a held run of its own;
 - a held run appears 7–8 s after the push, one per `pull_request` workflow.
 
-So a `pr` render asks for `actions: write` and, after each push, approves the
-held runs on the commit it pushed. A refusal fails the run (the operator's
-pick on #803): the PR is blocked until a human acts, and red is how this job
-says its mechanism broke. No held run within the window is a notice, not a
-failure: a repo may run no `pull_request` workflow on the branch.
+So a `pr` render adds a `start-checks` job that approves the held runs on the
+commit the measure job pushed. It holds `actions: write` and nothing else, and
+checks nothing out (skills CR 5066): that token may approve any held run and
+dispatch workflows, so it never meets the key or the vendored scripts. A
+refusal fails the run (the operator's pick on #803); a transient failure does
+not (skills CR 5069, CR 5072). No held run within the minute is a notice: a
+repo may run no `pull_request` workflow on the branch.
 
 Uses `test_cadence_merge_mode`'s rig: a bare origin, fresh runner clones, a
-fake `gh` serving the two Actions endpoints, and a `sleep` that only logs.
+fake `gh` serving the Actions endpoints, and a `sleep` that only logs. The rig
+runs the start-checks job after a commit step that output `pushed`.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import yaml
 
 from tests.structural.test_cadence_merge_mode import (
     PR_BRANCH,
+    START_CHECKS,
     Rig,
     _git,
     _init,
     _install,
     _render,
+    _steps,
 )
 
 REPO = "o/r"
 CRON = ("--cron", "0 15 * * 1")
 WF = Path(".github/workflows/context-cadence.yml")
-START = "# >>> start the PR's checks"
-END = "# <<< start the PR's checks"
 
 
 def _runs(rig: Rig, *runs: dict) -> None:
@@ -56,91 +60,139 @@ def _runs(rig: Rig, *runs: dict) -> None:
 
 
 def _held(run_id: int, head: str = "@head", **over) -> dict:
+    """A run as GitHub lists a held one: completed, action_required."""
     run = {
         "id": run_id,
         "head_sha": head,
         "event": "pull_request",
-        "status": "action_required",
+        "status": "completed",
+        "conclusion": "action_required",
         "repo": REPO,
     }
     run.update(over)
     return run
 
 
-def _approved(rig: Rig) -> list[int]:
-    f = rig.gh / "approved"
-    return [int(x) for x in f.read_text().split()] if f.exists() else []
-
-
-def _slept(rig: Rig) -> list[str]:
-    f = rig.gh / "sleeps"
+def _lines(rig: Rig, name: str) -> list[str]:
+    f = rig.gh / name
     return f.read_text().split() if f.exists() else []
 
 
-def _listings(rig: Rig) -> list[str]:
-    return [c for c in rig.calls() if c.startswith("api ") and "/actions/runs?" in c]
+def _approved(rig: Rig) -> list[int]:
+    return [int(x) for x in _lines(rig, "approved")]
+
+
+def _flag(rig: Rig, name: str, text: str = "") -> None:
+    (rig.gh / name).write_text(text)
+
+
+def _ok(rig: Rig, r: subprocess.CompletedProcess) -> subprocess.CompletedProcess:
+    """The measure job and the start-checks job both green; the latter's
+    result."""
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert rig.start_checks is not None, "the start-checks job did not run"
+    sc = rig.start_checks
+    assert sc.returncode == 0, sc.stdout + sc.stderr
+    return sc
 
 
 class TestTheRender:
-    def test_only_a_pr_render_may_approve_runs(self, tmp_path: Path):
-        direct = _render(tmp_path, None, "d")
-        pr = _render(tmp_path, "pr\n", "p")
-        assert "actions" not in yaml.safe_load(direct)["permissions"]
-        assert yaml.safe_load(pr)["permissions"]["actions"] == "write"
-        assert "/approve" not in direct
-        assert pr.count(START) == 1 and pr.count(END) == 1
+    def test_only_a_pr_render_has_the_job(self, tmp_path: Path):
+        direct = yaml.safe_load(_render(tmp_path, None, "d"))
+        pr = yaml.safe_load(_render(tmp_path, "pr\n", "p"))
+        assert list(direct["jobs"]) == ["measure"]
+        assert list(pr["jobs"]) == ["measure", START_CHECKS]
 
-    def test_the_approval_is_never_a_dispatch(self, tmp_path: Path):
+    def test_no_job_holding_the_key_holds_actions_write(self, tmp_path: Path):
+        """CR 5066: actions: write may approve a fork's held run and dispatch
+        workflows that hold their own secrets. It lives only in a job that
+        checks nothing out and reads no secret."""
+        doc = yaml.safe_load(_render(tmp_path, "pr\n"))
+        assert "actions" not in doc["permissions"]
+        assert "permissions" not in doc["jobs"]["measure"]
+        job = doc["jobs"][START_CHECKS]
+        assert job["permissions"] == {"actions": "write"}
+        text = yaml.safe_dump(job)
+        assert "secrets." not in text
+        assert not [s for s in job["steps"] if "uses" in s], "it checks nothing out"
+
+    def test_it_runs_only_after_a_push(self, tmp_path: Path):
+        doc = yaml.safe_load(_render(tmp_path, "pr\n"))
+        job = doc["jobs"][START_CHECKS]
+        assert job["needs"] == "measure"
+        assert job["if"] == "needs.measure.outputs.pushed != ''"
+        assert doc["jobs"]["measure"]["outputs"] == {
+            "pushed": "${{ steps.commit.outputs.pushed }}"
+        }
+
+    def test_it_never_dispatches(self, tmp_path: Path):
         """A dispatched run's check never satisfied the required check [#803,
-        measured three ways], so the render must not lean on one."""
-        block = _render(tmp_path, "pr\n").split(START, 1)[1].split(END, 1)[0]
-        assert "gh workflow run" not in block
-        assert "/approve" in block
+        measured three ways], so the job must not lean on one."""
+        (script,) = _steps(_render(tmp_path, "pr\n"), START_CHECKS).values()
+        assert "workflow run" not in script and "/dispatches" not in script
+        assert "/approve" in script
+
+    def test_its_script_parses_and_runs_no_live_substitution(self, tmp_path: Path):
+        from tests.structural.test_cadence_rendered_shell import _strip_heredocs
+
+        (script,) = _steps(_render(tmp_path, "pr\n"), START_CHECKS).values()
+        r = subprocess.run(["bash", "-n"], input=script, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        live = [ln for ln in _strip_heredocs(script) if re.search(r"(?<!\\)`", ln)]
+        assert not live, live
 
 
 class TestAFreshPr:
     def test_its_held_run_is_approved(self, tmp_path: Path):
         rig = Rig(tmp_path, knob="pr\n")
         _runs(rig, _held(101, appear=2))
-        r = rig.run("2026-10-08")
-        assert r.returncode == 0, r.stdout + r.stderr
+        sc = _ok(rig, rig.run("2026-10-08"))
         assert [c for c in rig.calls() if c.startswith("pr create")], rig.calls()
         assert _approved(rig) == [101]
-        assert "approved held run 101" in r.stdout
+        assert "approved held run 101" in sc.stdout
 
-    def test_it_lists_the_commit_it_pushed(self, tmp_path: Path):
+    def test_it_lists_the_commit_the_measure_job_pushed(self, tmp_path: Path):
         rig = Rig(tmp_path, knob="pr\n")
         _runs(rig, _held(101))
-        assert rig.run("2026-10-08").returncode == 0
+        _ok(rig, rig.run("2026-10-08"))
         tip = _git(rig.origin, "rev-parse", PR_BRANCH)
-        listing = _listings(rig)[0]
+        listing = next(c for c in rig.calls() if "/actions/runs?" in c)
         assert f"head_sha={tip}" in listing, listing
         assert "event=pull_request" in listing and "status=action_required" in listing
 
-    def test_every_pull_request_workflows_run_is_approved(self, tmp_path: Path):
-        """One held run per `pull_request` workflow, not always listed at
-        once: the poll goes on until a listing finds nothing new."""
+    def test_every_workflows_run_is_approved_even_a_late_one(self, tmp_path: Path):
+        """One held run per `pull_request` workflow, and they need not appear
+        together (CR 5068): the whole minute is polled."""
         rig = Rig(tmp_path, knob="pr\n")
-        _runs(rig, _held(101, appear=1), _held(102, appear=2))
-        r = rig.run("2026-10-08")
-        assert r.returncode == 0, r.stdout + r.stderr
-        assert sorted(_approved(rig)) == [101, 102]
-        assert len(_listings(rig)) == 3, (
-            "it stops at the first listing with nothing new"
-        )
+        _runs(rig, _held(101, appear=1), _held(102, appear=4), _held(103, appear=12))
+        _ok(rig, rig.run("2026-10-08"))
+        assert sorted(_approved(rig)) == [101, 102, 103]
+        assert sum(int(s) for s in _lines(rig, "sleeps")) == 60
+
+    def test_a_run_still_listed_after_approval_is_approved_once(self, tmp_path: Path):
+        """CR 5071: GitHub's listing can lag the approval."""
+        rig = Rig(tmp_path, knob="pr\n")
+        _runs(rig, _held(101))
+        _flag(rig, "approve_stays")
+        _ok(rig, rig.run("2026-10-08"))
+        assert _lines(rig, "approve_calls") == ["101"]
 
 
 class TestALaterPush:
     def test_the_open_prs_new_held_run_is_approved(self, tmp_path: Path):
         rig = Rig(tmp_path, knob="pr\n")
         _runs(rig, _held(101))
-        assert rig.run("2026-10-08").returncode == 0
+        _ok(rig, rig.run("2026-10-08"))
         first = _git(rig.origin, "rev-parse", PR_BRANCH)
-        # The first push's run, now run; the second push gets one of its own.
-        _runs(rig, _held(101, head=first, status="completed"), _held(102))
+        # The first push's run, approved and run; the second push gets its own.
+        _runs(
+            rig,
+            _held(101, head=first, conclusion="success"),
+            _held(102),
+        )
         r = rig.run("2026-10-15")
-        assert r.returncode == 0, r.stdout + r.stderr
         assert "updated PR #" in r.stdout
+        _ok(rig, r)
         assert _approved(rig) == [101, 102]
 
 
@@ -154,49 +206,87 @@ class TestWhatIsNotApproved:
             _held(201, head="0" * 40),
             _held(202, repo="someone/r"),
             _held(203, event="push"),
+            _held(205, conclusion="success"),
             _held(204),
         )
-        r = rig.run("2026-10-08")
-        assert r.returncode == 0, r.stdout + r.stderr
+        _ok(rig, rig.run("2026-10-08"))
         assert _approved(rig) == [204]
 
-    def test_a_direct_run_never_calls_the_api(self, tmp_path: Path):
+    def test_a_direct_run_skips_the_job(self, tmp_path: Path):
+        """The knob says direct at run time: nothing is pushed to a PR, so the
+        measure job outputs no commit and the job is skipped."""
         rig = Rig(tmp_path, knob="direct\n")
         rig.rendered = _render(tmp_path, "pr\n", "pr-render")
         _runs(rig, _held(101))
         assert rig.run("2026-10-08").returncode == 0
+        assert rig.start_checks is None
         assert not [c for c in rig.calls() if c.startswith("api ")]
+
+    def test_a_failed_pr_create_skips_the_job(self, tmp_path: Path):
+        rig = Rig(tmp_path, knob="pr\n")
+        _runs(rig, _held(101))
+        _flag(rig, "create_err", "boom\n")
+        assert rig.run("2026-10-08").returncode != 0
+        assert rig.start_checks is None
 
 
 class TestWhenItCannot:
-    def test_a_refused_approval_fails_the_run(self, tmp_path: Path):
+    def test_an_approval_refused_twice_fails_the_run(self, tmp_path: Path):
         rig = Rig(tmp_path, knob="pr\n")
         _runs(rig, _held(101))
-        (rig.gh / "approve_err").write_text("HTTP 403: Resource not accessible\n")
-        r = rig.run("2026-10-08")
-        assert r.returncode != 0, r.stdout
-        err = [ln for ln in r.stdout.splitlines() if ln.startswith("::error::")]
-        assert err and "101" in err[0], r.stdout
+        _flag(rig, "approve_err", "HTTP 403: Resource not accessible\n")
+        assert rig.run("2026-10-08").returncode == 0, "the measure job is green"
+        sc = rig.start_checks
+        assert sc.returncode != 0, sc.stdout
+        err = [ln for ln in sc.stdout.splitlines() if ln.startswith("::error::")]
+        assert err and "101" in err[0], sc.stdout
+        assert "HTTP 403" in sc.stderr, "gh's own error reaches the log"
+        assert _lines(rig, "approve_calls") == ["101", "101"]
         # The row and the PR are already there; the error says what's left.
         assert rig.has_branch(PR_BRANCH)
-        assert [c for c in rig.calls() if c.startswith("pr create")]
-        assert "close and reopen" in r.stdout
-        assert "actions: write" in r.stdout
+        assert "close and reopen" in sc.stdout and "actions: write" in sc.stdout
 
-    def test_an_unreadable_listing_fails_the_run(self, tmp_path: Path):
+    def test_a_momentary_refusal_is_tried_again(self, tmp_path: Path):
+        """CR 5069: a 502 is not a refusal."""
         rig = Rig(tmp_path, knob="pr\n")
-        (rig.gh / "list_runs_err").write_text("HTTP 502\n")
-        r = rig.run("2026-10-08")
-        assert r.returncode != 0, r.stdout
-        assert "::error::" in r.stdout
+        _runs(rig, _held(101))
+        _flag(rig, "approve_err_once")
+        sc = _ok(rig, rig.run("2026-10-08"))
+        assert _approved(rig) == [101]
+        assert "second try" in sc.stdout
+
+    def test_a_run_started_meanwhile_is_not_a_failure(self, tmp_path: Path):
+        """CR 5072: a human approved it between the listing and the POST."""
+        rig = Rig(tmp_path, knob="pr\n")
+        _runs(rig, _held(101))
+        _flag(rig, "approve_raced")
+        sc = _ok(rig, rig.run("2026-10-08"))
+        assert "started meanwhile" in sc.stdout
+        assert _lines(rig, "approve_calls") == ["101"]
+
+    def test_a_failed_listing_is_tried_again(self, tmp_path: Path):
+        rig = Rig(tmp_path, knob="pr\n")
+        _runs(rig, _held(101))
+        _flag(rig, "list_runs_err_once")
+        sc = _ok(rig, rig.run("2026-10-08"))
+        assert "::warning::" in sc.stdout
+        assert _approved(rig) == [101]
+
+    def test_no_listing_in_a_minute_fails_the_run(self, tmp_path: Path):
+        rig = Rig(tmp_path, knob="pr\n")
+        _runs(rig, _held(101))
+        _flag(rig, "list_runs_err", "HTTP 502\n")
+        rig.run("2026-10-08")
+        sc = rig.start_checks
+        assert sc.returncode != 0, sc.stdout
+        assert "::error::" in sc.stdout
         assert _approved(rig) == []
 
     def test_no_held_run_in_a_minute_is_a_notice(self, tmp_path: Path):
         rig = Rig(tmp_path, knob="pr\n")
-        r = rig.run("2026-10-08")
-        assert r.returncode == 0, r.stdout + r.stderr
-        assert "::notice::" in r.stdout and "::error::" not in r.stdout
-        assert sum(int(s) for s in _slept(rig)) == 60, _slept(rig)
+        sc = _ok(rig, rig.run("2026-10-08"))
+        assert "::notice::" in sc.stdout and "::error::" not in sc.stdout
+        assert sum(int(s) for s in _lines(rig, "sleeps")) == 60
         assert _approved(rig) == []
 
     def test_no_repository_named_fails_rather_than_guessing(self, tmp_path: Path):
@@ -204,20 +294,15 @@ class TestWhenItCannot:
         would name no repo."""
         rig = Rig(tmp_path, knob="pr\n")
         _runs(rig, _held(101))
-        real = rig.step
-
-        def step(name, cwd, env):
-            env = {k: v for k, v in env.items() if k != "GITHUB_REPOSITORY"}
-            return real(name, cwd, env)
-
-        rig.step = step
-        r = rig.run("2026-10-08")
-        assert r.returncode != 0, r.stdout
-        assert "GITHUB_REPOSITORY" in r.stdout
+        rig.start_checks_unset = ("GITHUB_REPOSITORY",)
+        rig.run("2026-10-08")
+        sc = rig.start_checks
+        assert sc.returncode != 0, sc.stdout
+        assert "GITHUB_REPOSITORY" in sc.stdout
         assert _approved(rig) == []
 
 
-def test_check_reads_a_render_without_the_approval_as_behind(tmp_path: Path):
+def test_check_reads_a_render_without_the_job_as_behind(tmp_path: Path):
     """#803's done-when: --check reports a render that predates this as
     behind. The whole-file comparison (#647) is what says it."""
     repo = _init(tmp_path / "r", "https://github.com/CannObserv/processor.git")
@@ -225,12 +310,8 @@ def test_check_reads_a_render_without_the_approval_as_behind(tmp_path: Path):
     assert r.returncode == 0, r.stdout + r.stderr
     wf = repo / WF
     text = wf.read_text()
-    head, rest = text.split(START, 1)
-    _, tail = rest.split(END, 1)
-    head = head[: head.rstrip(" ").rfind("\n") + 1]
-    tail = tail[tail.find("\n") + 1 :]
-    old = re.sub(r"\n(  #[^\n]*\n)*  actions: write\n", "\n", head + tail)
-    assert old != text and "actions: write" not in old
-    wf.write_text(old)
+    cut = text.index("\n  # merge_mode pr (gregoryfoster/skills#803)")
+    wf.write_text(text[: cut + 1])
+    assert f"\n  {START_CHECKS}:" not in wf.read_text()
     c = _install(repo, "--check", "--merge-mode", "pr")
     assert re.search(r"^re-render: +behind\b", c.stdout, re.M), c.stdout

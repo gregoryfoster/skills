@@ -332,13 +332,15 @@ installs into repos where the `.yml` is the only thing anybody reads, with no
 path back to this doc. The pin above is what keeps that copy in step.
 
 This is the render for `.skills/merge_mode` absent or `direct`. At `pr` the
-installer adds five insertions and changes nothing above: `pull-requests:
-write` and `actions: write`, a `Read the merge mode` step after the symlink
-heal and a `Hold the run to the default branch` step after it, a `Take in
-the measurement PR's rows` step after the credential preflight, `GH_TOKEN`
-on the commit step, and a PR path after `# --- push ---`. That path ends by
-approving the `pull_request` runs GitHub holds on the commit it pushed, so
-the PR's required checks run with no human step
+installer adds six insertions and changes nothing above: `pull-requests:
+write`, a `pushed` output on the job, a `Read the merge mode` step after the
+symlink heal and a `Hold the run to the default branch` step after it, a
+`Take in the measurement PR's rows` step after the credential preflight,
+`GH_TOKEN` and an `id` on the commit step, and a PR path after `# --- push
+---`, which outputs the commit it pushed. Then a second job, `start-checks`,
+holding `actions: write` alone and no checkout or secret, approves the
+`pull_request` runs GitHub holds on that commit, so the PR's required checks
+run with no human step
 ([#803](https://github.com/gregoryfoster/skills/issues/803)): a refusal
 fails the run, and no held run within a minute is a notice.
 `install-cadence.sh --print` in such a repo shows them in place; what they
