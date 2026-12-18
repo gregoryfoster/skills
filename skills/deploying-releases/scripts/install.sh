@@ -254,6 +254,9 @@ report_once() {
     awk -v r="$rel" '$1 !~ /^#/ && $2 == r { f = 1 } END { exit !f }' "$SHIPPED" || continue
     if [[ ! -e "$REPO/$dest" ]]; then
       echo "install.sh: no $dest in $REPO; $RERUN writes it" >&2
+    elif [[ ! -f "$REPO/$dest" ]]; then
+      # Neither an older copy nor an edit: a directory, say (CR 5119).
+      echo "install.sh: $dest in $REPO is not a file; remove it and re-run $RERUN" >&2
     elif cmp -s "${ONCE_SRCS[$i]}" "$REPO/$dest"; then
       continue
     elif grep -Fxq "$(sha256 <"$REPO/$dest")  $rel" "$SHIPPED"; then

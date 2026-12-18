@@ -185,6 +185,19 @@ def test_the_remedy_names_no_repo_when_none_was_given(repo):
     assert "--repo" not in named[0] and "install.sh --co-pypi to take" in named[0]
 
 
+def test_a_once_only_path_that_is_not_a_file_is_named_as_such(repo):
+    """Not a copy of anything: neither an older one nor the repo's edit (CR 5119)."""
+    assert install(repo, "co-pypi").returncode == 0
+    test = repo / "tests" / "test_co_pypi.py"
+    test.unlink()
+    test.mkdir()
+    result = install(repo, "co-pypi", "--check")
+    assert result.returncode == 0
+    named = lines_naming(result.stderr, "tests/test_co_pypi.py")
+    assert len(named) == 1 and "is not a file" in named[0], result.stderr
+    assert len(result.stderr.splitlines()) == 1, "no tool's own error beside it"
+
+
 def test_a_lagging_test_is_named_after_an_update(repo):
     """An install that updates the set names a test it left behind."""
     assert install(repo, "co-pypi").returncode == 0
