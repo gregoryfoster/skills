@@ -770,11 +770,13 @@ MINT_IMPORTS = (
 
 def _has_the_mints_imports() -> bool:
     """The asset's own condition: a google-auth without cryptography, such as
-    Ubuntu's 1.5.1, skips as surely as none at all."""
+    Ubuntu's 1.5.1, skips as surely as none at all. Only a missing module
+    skips there, so only a missing module counts here (CR 5118): a broken
+    install fails both the same way."""
     try:
         for module in MINT_IMPORTS:
             importlib.import_module(module)
-    except ImportError:
+    except ModuleNotFoundError:
         return False
     return True
 
