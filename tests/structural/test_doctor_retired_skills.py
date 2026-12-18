@@ -11,6 +11,8 @@ What this file pins:
 
 - **A whole-directory symlink into the vendor is repointed**, both links, and
   the report names the paths to commit. Exit code unchanged.
+- **The notice says the repoint is the adoption** (#814): commit it alone,
+  and until then undo it with the command it prints, which restores the tree.
 - **Repointed before the dangling scan**, so a straggler whose old target is
   already gone (release 2) heals without a submodule init — and after one, so
   a fresh worktree whose vendor only appears with the init heals too.
@@ -206,6 +208,67 @@ class TestRepoint:
         assert r.returncode == 0, r.stderr
         assert _repointed(repo)
         assert not (repo / ".claude" / "skills" / OLD).is_symlink()
+
+
+def _printed(r, marker: str) -> str:
+    """The command after `marker` on the doctor's stderr."""
+    return next(
+        line.split(marker, 1)[1] for line in r.stderr.splitlines() if marker in line
+    )
+
+
+def _porcelain(repo: Path) -> str:
+    return subprocess.run(
+        ["git", "status", "--porcelain", "--", "skills", ".claude"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        env=_clean_env(),
+    ).stdout
+
+
+class TestTheNoticeSaysWhatItIs:
+    """#814: the repoint is the adoption, and it sits unstaged in every tree
+    the doctor runs in until it is committed. The notice says so, says to
+    commit it on its own, and prints the undo for every run until then, so a
+    `git commit -a` cannot sweep it into unrelated work."""
+
+    def test_it_says_the_change_is_the_adoption_committed_alone(self, tmp_path):
+        repo = _consumer(tmp_path)
+        r = _doctor(repo)
+        assert r.returncode == 0, r.stderr
+        assert "adoption" in r.stderr, r.stderr
+        assert "alone" in r.stderr, r.stderr
+        assert "git commit -a" in r.stderr, r.stderr
+
+    def test_the_printed_undo_restores_the_tree(self, tmp_path):
+        repo = _consumer(tmp_path)
+        r = _doctor(repo)
+        assert _porcelain(repo).strip(), r.stderr
+        cmd = _printed(r, "undo it: ")
+        subprocess.run(cmd, shell=True, cwd=repo, check=True, env=_clean_env())
+        assert _porcelain(repo) == ""
+        assert _link(repo, f"skills/{OLD}") == OLD_TARGET
+        assert _link(repo, f".claude/skills/{OLD}") == f"../../skills/{OLD}"
+
+    def test_the_undo_when_the_new_skill_was_already_linked(self, tmp_path):
+        """Only deletions to restore: nothing new to remove."""
+        repo = _consumer(tmp_path)
+        os.symlink(NEW_TARGET, repo / "skills" / NEW)
+        os.symlink(f"../../skills/{NEW}", repo / ".claude" / "skills" / NEW)
+        _git(repo, "add", "skills", ".claude")
+        _git(repo, "commit", "-q", "-m", "link new")
+        r = _doctor(repo)
+        cmd = _printed(r, "undo it: ")
+        assert "rm " not in cmd, cmd
+        subprocess.run(cmd, shell=True, cwd=repo, check=True, env=_clean_env())
+        assert _porcelain(repo) == ""
+
+    def test_check_only_prints_neither_command(self, tmp_path):
+        repo = _consumer(tmp_path)
+        r = _doctor(repo, "--check-only")
+        assert "commit it: " not in r.stderr
+        assert "undo it: " not in r.stderr
 
 
 class TestBeforeTheScan:
