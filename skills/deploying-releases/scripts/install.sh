@@ -175,6 +175,9 @@ for f in "${SRCS[@]}" "${ONCE_SRCS[@]}" "$SHIPPED"; do
   }
 done
 
+# The re-run a message names: with --repo when the run was given one, as a
+# drift check under a SERVICE_DIR is (CR 5117).
+RERUN="install.sh${FLAG:+ $FLAG}${REPO:+ --repo $REPO}"
 if [[ -z "$REPO" ]]; then
   REPO="$(git rev-parse --show-toplevel)" || {
     echo "install.sh: not in a git repo; pass --repo <dir>" >&2
@@ -250,16 +253,16 @@ report_once() {
     rel="${ONCE_SRCS[$i]#"$ASSETS"/}"
     awk -v r="$rel" '$1 !~ /^#/ && $2 == r { f = 1 } END { exit !f }' "$SHIPPED" || continue
     if [[ ! -e "$REPO/$dest" ]]; then
-      echo "install.sh: no $dest in $REPO; install.sh $FLAG writes it" >&2
+      echo "install.sh: no $dest in $REPO; $RERUN writes it" >&2
     elif cmp -s "${ONCE_SRCS[$i]}" "$REPO/$dest"; then
       continue
     elif grep -Fxq "$(sha256 <"$REPO/$dest")  $rel" "$SHIPPED"; then
       echo "install.sh: $dest in $REPO is an older copy of this skill's assets/$rel," \
-        "unedited: delete it and re-run install.sh $FLAG to take the new one" >&2
+        "unedited: delete it and re-run $RERUN to take the new one" >&2
     else
       echo "install.sh: $dest in $REPO differs from this skill's assets/$rel and matches" \
         "no copy it shipped, so it holds the repo's own edits: merge the asset's changes" \
-        "by hand, or delete it and re-run install.sh $FLAG to take it whole" >&2
+        "by hand, or delete it and re-run $RERUN to take it whole" >&2
     fi
   done
 }

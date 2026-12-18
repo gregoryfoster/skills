@@ -146,11 +146,43 @@ class TestALaggingTest:
         check = install(repo, mode, "--check")
         assert check.returncode == 0 and check.stdout == f"current\t{v}\t{v}\n"
         named = lines_naming(check.stderr, dest)
-        assert len(named) == 1 and f"install.sh --{mode} writes it" in named[0]
+        assert (
+            len(named) == 1
+            and f"install.sh --{mode} --repo {repo} writes it" in named[0]
+        )
         assert not (repo / dest).exists(), "--check writes nothing"
         result = install(repo, mode)
         assert result.returncode == 0
         assert (repo / dest).read_bytes() == (ASSETS / asset).read_bytes()
+
+
+def test_the_remedy_carries_the_repo_it_was_given(repo):
+    """A drift install whose SERVICE_DIR isn't . runs with --repo <release
+    root>, so the re-run it names does too (CR 5117)."""
+    service = repo / "svc"
+    service.mkdir()
+    assert install(service, "drift").returncode == 0
+    (service / "tests/deploy/test_deploy_drift.py").write_text("# the repo's own\n")
+    named = lines_naming(
+        install(service, "drift", "--check").stderr, "test_deploy_drift"
+    )
+    assert f"install.sh --drift --repo {service}" in named[0], named
+
+
+def test_the_remedy_names_no_repo_when_none_was_given(repo):
+    """Run from the repo's root, the re-run is the plain command."""
+    assert install(repo, "co-pypi").returncode == 0
+    (repo / "tests/test_co_pypi.py").write_text("# the repo's own\n")
+    result = subprocess.run(
+        ["bash", str(INSTALL), "--co-pypi", "--check"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        env=clean_env(),
+        timeout=60,
+    )
+    named = lines_naming(result.stderr, "tests/test_co_pypi.py")
+    assert "--repo" not in named[0] and "install.sh --co-pypi to take" in named[0]
 
 
 def test_a_lagging_test_is_named_after_an_update(repo):
