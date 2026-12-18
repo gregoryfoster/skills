@@ -11,6 +11,8 @@ What this file pins:
 
 - **A whole-directory symlink into the vendor is repointed**, both links, and
   the report names the paths to commit. Exit code unchanged.
+- **The notice says the repoint is the adoption** (#814): commit it alone,
+  and until then undo it with the command it prints, which restores the tree.
 - **Repointed before the dangling scan**, so a straggler whose old target is
   already gone (release 2) heals without a submodule init — and after one, so
   a fresh worktree whose vendor only appears with the init heals too.
@@ -206,6 +208,123 @@ class TestRepoint:
         assert r.returncode == 0, r.stderr
         assert _repointed(repo)
         assert not (repo / ".claude" / "skills" / OLD).is_symlink()
+
+
+def _printed(r, marker: str) -> str:
+    """The command after `marker` on the doctor's stderr."""
+    return next(
+        line.split(marker, 1)[1] for line in r.stderr.splitlines() if marker in line
+    )
+
+
+def _porcelain(repo: Path) -> str:
+    return subprocess.run(
+        ["git", "status", "--porcelain", "--", "skills", ".claude"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        env=_clean_env(),
+    ).stdout
+
+
+class TestTheNoticeSaysWhatItIs:
+    """#814: the repoint is the adoption, and it sits unstaged in every tree
+    the doctor runs in until it is committed. The notice says so, says to
+    commit it on its own, and prints the undo for every run until then, so a
+    `git commit -a` cannot sweep it into unrelated work."""
+
+    def test_it_says_the_change_is_the_adoption_committed_alone(self, tmp_path):
+        repo = _consumer(tmp_path)
+        r = _doctor(repo)
+        assert r.returncode == 0, r.stderr
+        assert "adoption" in r.stderr, r.stderr
+        assert "alone" in r.stderr, r.stderr
+        assert "git commit -a" in r.stderr, r.stderr
+
+    def test_the_printed_undo_restores_the_tree(self, tmp_path):
+        repo = _consumer(tmp_path)
+        r = _doctor(repo)
+        assert _porcelain(repo).strip(), r.stderr
+        cmd = _printed(r, "undo it: ")
+        subprocess.run(cmd, shell=True, cwd=repo, check=True, env=_clean_env())
+        assert _porcelain(repo) == ""
+        assert _link(repo, f"skills/{OLD}") == OLD_TARGET
+        assert _link(repo, f".claude/skills/{OLD}") == f"../../skills/{OLD}"
+
+    def test_the_undo_when_the_new_skill_was_already_linked(self, tmp_path):
+        """Only deletions to restore: nothing new to remove."""
+        repo = _consumer(tmp_path)
+        os.symlink(NEW_TARGET, repo / "skills" / NEW)
+        os.symlink(f"../../skills/{NEW}", repo / ".claude" / "skills" / NEW)
+        _git(repo, "add", "skills", ".claude")
+        _git(repo, "commit", "-q", "-m", "link new")
+        r = _doctor(repo)
+        cmd = _printed(r, "undo it: ")
+        assert "rm " not in cmd, cmd
+        subprocess.run(cmd, shell=True, cwd=repo, check=True, env=_clean_env())
+        assert _porcelain(repo) == ""
+
+    def test_check_only_prints_neither_command(self, tmp_path):
+        repo = _consumer(tmp_path)
+        r = _doctor(repo, "--check-only")
+        assert "commit it: " not in r.stderr
+        assert "undo it: " not in r.stderr
+
+
+class TestTheUndoReadsGit:
+    """CR 5166–5168: the undo is built from what git tracks, not from what
+    the run created, so a map's order, an ignored `.claude/skills/` and pairs
+    that cancel all leave the tree as it was and the exit code at 0."""
+
+    def _chain(self, tmp_path, names, map_text, ignore_claude=False):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "config", "user.email", "t@example.com")
+        _git(repo, "config", "user.name", "t")
+        for n in ("a", "b", "c"):
+            _vendor_skill(repo, n)
+        (repo / "skills-vendor" / VENDOR / "retired-skills").write_text(map_text)
+        (repo / "skills").mkdir()
+        (repo / ".claude" / "skills").mkdir(parents=True)
+        for n in names:
+            os.symlink(f"../skills-vendor/{VENDOR}/skills/{n}", repo / "skills" / n)
+            os.symlink(f"../../skills/{n}", repo / ".claude" / "skills" / n)
+        if ignore_claude:
+            (repo / ".gitignore").write_text(".claude/skills/\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "consumer")
+        return repo
+
+    def test_a_map_listing_the_chain_backwards(self, tmp_path):
+        """`b c` before `a b`: b is deleted, then created again. It was
+        tracked, so the undo restores it; removing it would delete it."""
+        repo = self._chain(tmp_path, ["a", "b"], "b c\na b\n")
+        r = _doctor(repo)
+        assert r.returncode == 0, r.stderr
+        subprocess.run(
+            _printed(r, "undo it: "), shell=True, cwd=repo, check=True, env=_clean_env()
+        )
+        assert _porcelain(repo) == ""
+
+    def test_an_ignored_claude_side(self, tmp_path):
+        """git knows no `.claude/skills/` path, so neither command names one."""
+        repo = self._chain(tmp_path, ["a"], "a b\n", ignore_claude=True)
+        r = _doctor(repo)
+        assert r.returncode == 0, r.stderr
+        undo = _printed(r, "undo it: ")
+        assert ".claude/skills/" not in _printed(r, "commit it: ")
+        subprocess.run(undo, shell=True, cwd=repo, check=True, env=_clean_env())
+        assert _porcelain(repo) == ""
+        assert "no undo brings back: .claude/skills/a" in r.stderr, r.stderr
+
+    def test_pairs_that_cancel_keep_the_exit_code(self, tmp_path):
+        repo = self._chain(tmp_path, ["a"], "a b\nb a\n")
+        r = _doctor(repo)
+        assert r.returncode == 0, r.stderr
+        assert "unbound variable" not in r.stderr
+        # skills/b was created and deleted within the run: never there.
+        assert "no undo brings back" not in r.stderr, r.stderr
 
 
 class TestBeforeTheScan:

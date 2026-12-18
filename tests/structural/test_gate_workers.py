@@ -2,8 +2,9 @@
 
 Resolution, first match wins: PYTEST_XDIST_AUTO_NUM_WORKERS (a coordinator's
 per-agent figure), then `.skills/test-workers` (off | auto | a number), then
-auto — serial on 2 cores or fewer (every exe.dev VM), otherwise
-min(8, cores / (active gates + 1)), with a result under 2 meaning serial.
+auto — serial on 1 core, otherwise min(8, cores / (active gates + 1)), with
+a result under 2 meaning serial. So a 2-core host (every exe.dev VM) runs 2
+workers alone and serially beside another gate (#537 step 1).
 
 The core count is faked by an `nproc` and a `getconf` earlier on PATH, so
 these run the same on a 2-vCPU VM and a 14-core Mac. No API calls; each test
@@ -195,7 +196,7 @@ class TestTheKnob:
 
 
 class TestAuto:
-    @pytest.mark.parametrize(("cores", "expected"), [(1, 0), (2, 0), (3, 3), (14, 8)])
+    @pytest.mark.parametrize(("cores", "expected"), [(1, 0), (2, 2), (3, 3), (14, 8)])
     def test_the_core_count_decides(self, repo, tmp_path, cores, expected):
         assert _answer(repo, PATH=_fake_cores(tmp_path, cores)) == expected
 
@@ -203,15 +204,24 @@ class TestAuto:
         """A container pinned to 2 CPUs on a 14-core host is a 2-core machine.
 
         getconf counts every online CPU; nproc counts the ones this process's
-        affinity allows, which is what a worker pool actually gets.
+        affinity allows, which is what a worker pool actually gets. 14 online
+        would read 8.
         """
-        assert _answer(repo, PATH=_fake_cores(tmp_path, 2, online=14)) == 0
+        assert _answer(repo, PATH=_fake_cores(tmp_path, 2, online=14)) == 2
 
     def test_a_live_gate_takes_its_share(self, repo, tmp_path):
         path = _fake_cores(tmp_path, 14)
         slots = Path(_run(repo, "--slot-dir").stdout.strip())
         (slots / str(os.getpid())).touch()
         assert _answer(repo, PATH=path) == 7
+
+    def test_two_cores_beside_another_gate_is_serial(self, repo, tmp_path):
+        """#537 step 1: 2 cores alone is 2 workers, but a live gate halves it
+        to 1, and one worker is serial plus its overhead."""
+        path = _fake_cores(tmp_path, 2)
+        slots = Path(_run(repo, "--slot-dir").stdout.strip())
+        (slots / str(os.getpid())).touch()
+        assert _answer(repo, PATH=path) == 0
 
     def test_a_share_under_two_is_serial(self, repo, tmp_path):
         path = _fake_cores(tmp_path, 3)
@@ -230,7 +240,7 @@ class TestAuto:
         assert not stale.exists()
 
     def test_the_reason_is_on_stderr_only(self, repo, tmp_path):
-        result = _run(repo, "--explain", PATH=_fake_cores(tmp_path, 2))
+        result = _run(repo, "--explain", PATH=_fake_cores(tmp_path, 1))
         assert result.stdout.strip() == "0"
         assert "serial" in result.stderr
 

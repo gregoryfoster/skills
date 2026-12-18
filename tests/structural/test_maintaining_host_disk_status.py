@@ -68,3 +68,21 @@ def test_604_a_retirement_read_end_to_end_is_no_longer_unproven():
     assert "retirement" not in unproven, line
     assert "usa-wa/issues/508#issuecomment-6669857450" in line, line
     assert "usa-wa/issues/508#issuecomment-6672116232" in line, line
+
+
+def test_808_a_version_5_update_is_no_longer_unproven():
+    # Four hosts took VERSION 5 through the skill after the line was read on
+    # 2026-11-30: status 4 -> 5 and processor 3 -> 5 (2026-12-02),
+    # address-validator 3 -> 5 (2026-12-03), broker 3 -> 5 (2026-12-18).
+    line = _status()
+    head = line.split("**", 2)[1]
+    assert "no host has taken" not in head, line
+    unproven = line.lower().split("still unproven", 1)[1]
+    assert "version 5" not in unproven, line
+    for record in (
+        "status/issues/156",
+        "processor/issues/158",
+        "address-validator/issues/453",
+        "broker/issues/194",
+    ):
+        assert record in line, record

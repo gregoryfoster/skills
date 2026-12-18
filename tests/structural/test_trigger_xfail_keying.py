@@ -19,10 +19,15 @@ they pull in opposite directions:
 - over-application: an unrelated skill inherits an xfail it never earned,
   which is what keying on the bare trigger phrase would have produced —
   it would silently excuse a future skill declaring a trigger like "AR".
+
+Since #813 the live set is empty: Haiku 5.5 routes every former entry. The
+keying tests run against a fixture entry instead, so the contract holds for
+the next entry, and one test pins the live set's emptiness.
 """
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -187,19 +192,49 @@ class TestTheDetectorCatchesStaleness:
         ) == [("reviewing-code-python-click", "reviewing-code-python")]
 
 
+# A fixture entry for the keying tests (#813). The live set is empty since
+# Haiku 5.5 routes all eight former entries, so a test reading it would pass
+# on nothing. reviewing-code is the family that still declares variants, so
+# its `CR` exercises both directions of the family key.
+_FIXTURE_ENTRY = ("reviewing-code", "CR")
+
+
+def _marked_under(routing, monkeypatch, entries) -> set[tuple[str, str]]:
+    """The (dir_name, trigger) pairs `_trigger_param` marks under `entries`."""
+    monkeypatch.setattr(routing, "_CONTEXT_DEPENDENT_TRIGGERS", set(entries))
+    return {
+        (skill.dir_name, trigger)
+        for skill in routing._all_skills
+        for trigger in routing._triggers_from_skill(skill)
+        if any(m.name == "xfail" for m in routing._trigger_param(skill, trigger).marks)
+    }
+
+
 class TestContextDependentTriggerKeying:
+    def test_the_live_set_marks_no_pair(self, routing, marked_pairs):
+        """#813: every declared trigger can fail the routing check.
+
+        Since #807 moved it to Haiku 5.5, all eight former entries xpass, and
+        a non-strict xfail is quiet either way, so a regression on them could
+        not fail. An entry comes back only with a billed run's evidence that
+        its pair fails; update this test with it.
+        """
+        assert routing._CONTEXT_DEPENDENT_TRIGGERS == set()
+        assert marked_pairs == set()
+
     def test_the_set_is_keyed_on_a_family_not_a_directory(self, routing):
         """Every entry names a real baseline skill declaring that trigger.
 
         A stale entry — a renamed skill, a trigger phrase that has since been
         reworded — is an xfail nobody will ever collect, and it hides the fact
-        that the real pair is now failing unexcused.
+        that the real pair is now failing unexcused. It vets the live set, so
+        it holds for any future entry.
         """
         declared_by = {
             skill.dir_name: set(routing._triggers_from_skill(skill))
             for skill in routing._all_skills
         }
-        for family, trigger in routing._CONTEXT_DEPENDENT_TRIGGERS:
+        for family, trigger in routing._CONTEXT_DEPENDENT_TRIGGERS | {_FIXTURE_ENTRY}:
             assert family in declared_by, (
                 f"_CONTEXT_DEPENDENT_TRIGGERS names skill family {family!r}, "
                 "which is not a skill directory"
@@ -210,7 +245,7 @@ class TestContextDependentTriggerKeying:
             )
 
     def test_every_family_member_inherits_the_xfail(
-        self, routing, marked_pairs, declared
+        self, routing, monkeypatch, declared
     ):
         """The #243 regression: variants must inherit their baseline's xfail.
 
@@ -218,47 +253,47 @@ class TestContextDependentTriggerKeying:
         so a trigger that is too ambiguous for the baseline is exactly as
         ambiguous for every variant.
         """
-        missing = set()
-        for family, trigger in routing._CONTEXT_DEPENDENT_TRIGGERS:
-            for member in _family_members(routing, family):
-                if (member, trigger) in declared and (
-                    member,
-                    trigger,
-                ) not in marked_pairs:
-                    missing.add((member, trigger))
+        marked = _marked_under(routing, monkeypatch, {_FIXTURE_ENTRY})
+        family, trigger = _FIXTURE_ENTRY
+        members = _family_members(routing, family)
+        assert len(members) > 1, f"{family} declares no variant to inherit"
+        missing = {
+            (member, trigger)
+            for member in members
+            if (member, trigger) in declared and (member, trigger) not in marked
+        }
         assert not missing, (
             "these family members declare a context-dependent trigger but did "
             f"not inherit its xfail: {sorted(missing)}"
         )
 
-    def test_no_skill_outside_a_flagged_family_is_marked(self, routing, marked_pairs):
+    def test_no_skill_outside_a_flagged_family_is_marked(self, routing, monkeypatch):
         """Over-application guard — the reason not to key on the bare phrase.
 
-        Keying on the trigger string alone is simpler and produces the same
-        marks today, but it would silently excuse any future skill that
-        happens to declare `AR` or `close GH`, turning a real routing
-        regression into a quiet non-failure.
+        Keying on the trigger string alone is simpler, but it would silently
+        excuse any future skill that happens to declare the phrase, turning a
+        real routing regression into a quiet non-failure. A lookalike name,
+        `reviewing-code-orders`, declaring `CR` stays unmarked.
         """
-        allowed = {
-            (member, trigger)
-            for family, trigger in routing._CONTEXT_DEPENDENT_TRIGGERS
-            for member in _family_members(routing, family)
-        }
-        assert marked_pairs <= allowed, (
+        marked = _marked_under(routing, monkeypatch, {_FIXTURE_ENTRY})
+        family, trigger = _FIXTURE_ENTRY
+        allowed = {(member, trigger) for member in _family_members(routing, family)}
+        assert marked <= allowed, (
             "xfail leaked onto pairs outside the declared families: "
-            f"{sorted(marked_pairs - allowed)}"
+            f"{sorted(marked - allowed)}"
         )
+        lookalike = SimpleNamespace(dir_name="reviewing-code-orders")
+        assert not routing._trigger_param(lookalike, trigger).marks
 
-    def test_other_triggers_of_a_flagged_family_stay_unmarked(self, marked_pairs):
+    def test_other_triggers_of_a_flagged_family_stay_unmarked(
+        self, routing, monkeypatch
+    ):
         """The key keeps its trigger dimension.
 
-        `shipping-work` is flagged for `close GH` and `push GH` only; its
-        unambiguous triggers must still be able to fail.
+        With the family flagged for `CR` only, its other triggers must still
+        be able to fail.
         """
-        for trigger in ("ship it", "wrap up"):
-            assert ("shipping-work", trigger) not in marked_pairs
-
-    def test_the_reviewing_code_family_is_not_flagged_at_all(self, marked_pairs):
-        """A sibling variant family with no context-dependent entry stays clean."""
-        leaked = {p for p in marked_pairs if p[0].startswith("reviewing-code")}
-        assert not leaked, f"unexpected xfail on the reviewing-code family: {leaked}"
+        marked = _marked_under(routing, monkeypatch, {_FIXTURE_ENTRY})
+        assert marked, "the fixture entry marked nothing"
+        for trigger in ("code review", "perform a review"):
+            assert ("reviewing-code", trigger) not in marked

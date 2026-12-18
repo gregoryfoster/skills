@@ -331,6 +331,17 @@ def test_the_docs_name_the_copies_per_mode():
     assert "`test_gate_workflow.py` under `pre-commit`" in row
 
 
+def test_the_skip_section_says_a_reopened_pr_needs_the_new_base():
+    """#810: GitHub rebuilds refs/pull/N/merge after the base moves, and a
+    reopen can fire first, so a PR open across merge-check's adoption gets
+    the skip only from a run whose checkout line names the new base."""
+    text = DOC.read_text(encoding="utf-8")
+    section = text.split("## The merge-commit skip", 1)[1].split("\n## ", 1)[0]
+    assert "reopen" in section
+    assert "`HEAD is now at <sha> Merge <head> into <base>`" in section
+    assert "#810" in section
+
+
 def test_a_yes_render_with_an_unbounded_job_fails(tmp_path):
     doc = render("releases", "yes")
     del doc["jobs"]["test"]["timeout-minutes"]

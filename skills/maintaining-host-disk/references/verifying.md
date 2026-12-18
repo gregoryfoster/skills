@@ -24,6 +24,8 @@ sudo journalctl -u cannobserv-disk-gc.service -p warning --since -1d       # war
 systemctl list-timers 'cannobserv-disk-*'                             # next and last runs
 ```
 
+**After an update, read the GC's first run from its whole window (05:15–05:45 UTC by default).** The update's `daemon-reload` re-draws the timer's `RandomizedDelaySec`, so a next elapse read before the update no longer holds: on [CannObserv/broker#194](https://github.com/CannObserv/broker/issues/194) it moved from 05:29:50Z to 05:44:01Z, with the unit files unchanged (systemd 255). Read `list-timers` again after the update, not before.
+
 A healthy sensor run reads like `ok: <host>: / is 48% used, 12.2G available (alert at 80%, clears at 75%)`, then `checked in ok (ok): HTTP 202`. The second line is the one that counts: `ok:` is logged before the check-in, which with no `monitor_id`, no key or no reachable co-status only warns (`not checking in`, `not sent`) while the unit still succeeds. The first `ok` after a hold says `recovered: alerting since <time>`. Each held run checks in `low-headroom` again and exits 3, so a monitor's *missing* means what it did before. `low-headroom`, held or not, takes precedence over `gc-failed` and `gc-stale`.
 
 ## A host's own scripts
