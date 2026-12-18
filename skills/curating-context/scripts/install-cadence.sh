@@ -88,7 +88,10 @@ Merge mode (gregoryfoster/skills#560):
   `pr`: the same workflow plus `pull-requests: write`, a step that reads the
   committed knob at run time, one that merges the open PR's rows in before
   the measurement, and a push to context/weekly-measurement that opens or
-  updates one PR instead of pushing to the default branch. Present but
+  updates one PR instead of pushing to the default branch; then a second
+  job, holding only `actions: write`, approves the pull_request runs GitHub
+  holds on that push, so a required check runs with no human step
+  (gregoryfoster/skills#803). Present but
   unusable refuses (exit 5) before anything is written. --check reports a
   knob the installed workflow does not match. --merge-mode overrides the
   knob for the render and for that comparison, and is never refused for an
@@ -1021,7 +1024,8 @@ if [ "$MODE" = "check" ]; then
         direct:pr)
           echo "merge mode:         direct, as --merge-mode direct gave it, under a"
           echo "                    workflow rendered for pr. Re-run install-cadence.sh"
-          echo "                    --merge-mode direct to drop pull-requests: write." ;;
+          echo "                    --merge-mode direct to drop pull-requests: write and"
+          echo "                    the start-checks job." ;;
         *)
           echo "merge mode:         direct, as --merge-mode direct gave it" ;;
       esac
@@ -1053,7 +1057,8 @@ if [ "$MODE" = "check" ]; then
     *:pr)
       echo "merge mode:         direct, under a workflow rendered for pr: runs follow"
       echo "                    the committed knob and push to the default branch."
-      echo "                    Re-run install-cadence.sh to drop pull-requests: write."
+      echo "                    Re-run install-cadence.sh to drop pull-requests: write"
+      echo "                    and the start-checks job."
       ;;
   esac
   fi
@@ -1679,12 +1684,14 @@ YAML
 # written is what runs. Each is spliced in after one anchor line of the
 # direct render, and add_pr_mode refuses a render that misses an anchor.
 
-# What GitHub does with the runs of a PR this job opens, and how a human
-# starts them: the PR body says it and the pr note below folds it, so the two
-# can't drift (#751). Measured on three cohort repos: the runs are created and
-# held, not absent, and an unapproved one ends red. Spliced into `--body "…"`
-# on the runner, so it carries no quote, `$`, backtick or backslash.
-HELD_RUNS="A PR opened with GITHUB_TOKEN gets its pull_request runs, but GitHub holds them for a maintainer's approval (action_required, no jobs). Unapproved, they expire as failure when the PR closes, whether it merges or is closed to reopen. If a required check blocks the merge, a human starts the checks: push to the branch (merge the default branch in), approve the held runs, or close and reopen the PR."
+# What GitHub does with the runs of a PR this job opens, what the job does
+# about it, and how a human starts them if that fails: the PR body says it and
+# the pr note below folds it, so the two can't drift (#751). Measured on three
+# cohort repos: the runs are created and held, not absent, and an unapproved
+# one ends red. Measured on a scratch repo (#803): the job's own approval
+# starts them. Spliced into `--body "…"` on the runner, so it carries no
+# quote, `$`, backtick or backslash.
+HELD_RUNS="A PR opened with GITHUB_TOKEN gets its pull_request runs, but GitHub holds them for a maintainer's approval (action_required, no jobs). Unapproved, they expire as failure when the PR closes, whether it merges or is closed to reopen. This workflow approves the held runs on each commit it pushes here, so they run as on any PR; a refused approval fails the workflow's run. If a check still waits for approval, a human starts it: approve the held runs, push to the branch (merge the default branch in), or close and reopen the PR."
 
 pr_permissions() {
   cat <<'YAML'
@@ -1802,6 +1809,91 @@ fi
 SH
 }
 
+# The start-checks job (#803), appended to a pr render after the measure job.
+# Measured on a scratch repo with a required check: a workflow_dispatch run of
+# the CI on the branch never satisfied it, whoever dispatched it, while the
+# workflow approving its own push's held run with GITHUB_TOKEN (201) ran the
+# real pull_request run, and the PR read CLEAN and merged, for a new PR and
+# for a later push to it; so did this job's script, rendered. Held runs
+# appeared 7-8 s after each push. A held run can't be cancelled (it is
+# already completed), and needn't be: an approved one ends green.
+#
+# Its own job, with actions: write and nothing else (skills CR 5066): that
+# token can approve any held run, a fork's included, and dispatch workflows,
+# which run with their own secrets. In the measure job it would sit in the
+# checkout's git config beside the key and every vendored script.
+pr_start_checks_job() {
+  cat <<'YAML'
+
+  # merge_mode pr (gregoryfoster/skills#803): GitHub holds the pull_request
+  # runs of a push made with GITHUB_TOKEN for a maintainer's approval, and only
+  # a pull_request run satisfies a required check: a workflow_dispatch run of
+  # the same CI on the branch never did. So this job approves the runs held on
+  # the commit the measure job pushed. No checkout and no secret: its token's
+  # one permission may approve and start runs, so nothing else runs beside it.
+  start-checks:
+    needs: measure
+    if: needs.measure.outputs.pushed != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # GitHub creates the held runs seconds after the push, one per
+      # pull_request workflow, so the listing is polled for a whole minute and
+      # each new one approved. Only that push's runs, from this repo: required
+      # checks read the head, so a run held on an older commit is stale, and a
+      # fork's is not this job's to start. A listing that fails is tried again
+      # next poll; an approval refused twice fails the run, since the PR stays
+      # blocked until a human acts, unless the run was started meanwhile.
+      - name: Start the measurement PR's checks
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUSHED: ${{ needs.measure.outputs.pushed }}
+        run: |
+          PR_BRANCH=context/weekly-measurement
+          HELP="if a check on the PR waits for approval, approve the held runs, push to $PR_BRANCH, or close and reopen the PR"
+          [ -n "${GITHUB_REPOSITORY:-}" ] || {
+            echo "::error::GITHUB_REPOSITORY is unset, so the runs held on ${PUSHED:0:12} could not be listed. The row is on $PR_BRANCH; $HELP."
+            exit 1; }
+          RUNS="repos/$GITHUB_REPOSITORY/actions/runs"
+          DONE='' LISTED=''
+          for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            sleep 5
+            HELD=$(gh api "$RUNS?head_sha=$PUSHED&event=pull_request&status=action_required&per_page=100" \
+              --jq ".workflow_runs[] | select(.head_repository.full_name == \"$GITHUB_REPOSITORY\") | .id") || {
+              echo "::warning::could not list the runs held on ${PUSHED:0:12}; trying again."
+              continue; }
+            LISTED=1
+            for ID in $HELD; do
+              case " $DONE " in *" $ID "*) continue ;; esac
+              if gh api -X POST "$RUNS/$ID/approve" >/dev/null; then
+                echo "approved held run $ID"
+              else
+                sleep 2
+                STATE=$(gh api "$RUNS/$ID" --jq '.conclusion // .status') || STATE=''
+                if [ -n "$STATE" ] && [ "$STATE" != action_required ]; then
+                  echo "held run $ID is $STATE now: it was started meanwhile"
+                elif gh api -X POST "$RUNS/$ID/approve" >/dev/null; then
+                  echo "approved held run $ID, at the second try"
+                else
+                  echo "::error::approving held run $ID on ${PUSHED:0:12} was refused twice (gh's error is above); this job needs actions: write. The row is on $PR_BRANCH; $HELP."
+                  exit 1
+                fi
+              fi
+              DONE="$DONE $ID"
+            done
+          done
+          if [ -z "$LISTED" ]; then
+            echo "::error::no listing of the runs held on ${PUSHED:0:12} succeeded in a minute, so none was approved. The row is on $PR_BRANCH; $HELP."
+            exit 1
+          fi
+          if [ -z "$DONE" ]; then
+            echo "::notice::no pull_request run was held on ${PUSHED:0:12} within a minute: this repo may run none on $PR_BRANCH. If one shows up later, $HELP."
+          fi
+YAML
+}
+
 pr_take_step() {
   cat <<'YAML'
 
@@ -1848,8 +1940,19 @@ YAML
 
 pr_commit_env() {
   cat <<'YAML'
+        id: commit
         env:
           GH_TOKEN: ${{ github.token }}
+YAML
+}
+
+# The commit the push path pushed, for the start-checks job (#803). Empty when
+# the run pushed nothing to the PR (merge mode direct at run time), which
+# skips that job.
+pr_outputs() {
+  cat <<'YAML'
+    outputs:
+      pushed: ${{ steps.commit.outputs.pushed }}
 YAML
 }
 
@@ -1948,25 +2051,32 @@ YAML
               cat "$PUSH_OUT"
               if [ -n "$OPEN" ]; then
                 echo "updated PR #$OPEN with this run's row"
-                exit 0
-              fi
-              # GitHub holds this PR's pull_request runs for a maintainer's
-              # approval (gregoryfoster/skills#751): the body says how a human
-              # starts them.
-              CREATE_ERR=$(mktemp)
-              gh pr create --base "$BRANCH" --head "$PR_BRANCH" \
-                --title "chore: weekly context measurement" \
+              else
+                # GitHub holds this PR's pull_request runs for a maintainer's
+                # approval (gregoryfoster/skills#751): the body says what this
+                # job does about it, below, and how a human starts them.
+                CREATE_ERR=$(mktemp)
+                if ! gh pr create --base "$BRANCH" --head "$PR_BRANCH" \
+                  --title "chore: weekly context measurement" \
 YAML
-  printf '                --body "%s" \\\n' \
+  printf '                  --body "%s" \\\n' \
     "Opened by the context-cadence workflow, because .skills/merge_mode is pr. Each run appends its row to this branch while this PR is open. $HELD_RUNS"
   cat <<'YAML'
-                2>"$CREATE_ERR" && exit 0
-              cat "$CREATE_ERR"
-              echo "::error::the row is on $PR_BRANCH, but no PR was opened for it. The next run keeps it and tries again."
-              if grep -q 'not permitted to create or approve pull requests' "$CREATE_ERR"; then
-                echo "::error::Turn on Settings > Actions > General > Workflow permissions > \"Allow GitHub Actions to create and approve pull requests\" (an organization can hold it off at its own level), then re-run this workflow."
+                  2>"$CREATE_ERR"; then
+                  cat "$CREATE_ERR"
+                  echo "::error::the row is on $PR_BRANCH, but no PR was opened for it. The next run keeps it and tries again."
+                  if grep -q 'not permitted to create or approve pull requests' "$CREATE_ERR"; then
+                    echo "::error::Turn on Settings > Actions > General > Workflow permissions > \"Allow GitHub Actions to create and approve pull requests\" (an organization can hold it off at its own level), then re-run this workflow."
+                  fi
+                  exit 1
+                fi
               fi
-              exit 1
+              # The start-checks job approves the runs GitHub holds on this
+              # push (gregoryfoster/skills#803), in a job of its own, so the
+              # token that may approve and dispatch runs never meets the
+              # checkout, the vendored scripts or the key.
+              echo "pushed=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+              exit 0
               ;;
             *)
               echo "::error::no merge mode (MERGE_MODE='${MERGE_MODE:-}'): the Read the merge mode step did not run — the row was not pushed."
@@ -1976,7 +2086,7 @@ YAML
 YAML
 }
 
-# Splices the five fragments above into the direct render, each after its
+# Splices the six fragments above into the direct render, each after its
 # anchor line. Every anchor must be met exactly once: a template edit that
 # moved one would otherwise render a pr workflow missing a piece, silently.
 add_pr_mode() {
@@ -1985,15 +2095,17 @@ add_pr_mode() {
     printf '%s\n' "$line"
     case "$line" in
       "  contents: write") pr_permissions; met="$met p" ;;
+      "    timeout-minutes: 10") pr_outputs; met="$met o" ;;
       "        run: '[ ! -x .skills/doctor.sh ] || bash .skills/doctor.sh'") pr_read_step; met="$met r" ;;
       "        run: bash \"\$MEASURE_CONTEXT_SH\" --check-credential") pr_take_step; met="$met t" ;;
       "      - name: Commit the row") pr_commit_env; met="$met e" ;;
       "          # --- push ---") pr_push_block; met="$met b" ;;
     esac
   done
-  [ "$met" = " p r t e b" ] || {
-    echo "ERROR the pr render met its anchors as '$met', not ' p r t e b': the template moved under it" >&2
+  [ "$met" = " p o r t e b" ] || {
+    echo "ERROR the pr render met its anchors as '$met', not ' p o r t e b': the template moved under it" >&2
     return 1; }
+  pr_start_checks_job
 }
 
 render() {

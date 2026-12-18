@@ -8,6 +8,9 @@ closes, merged or closed to reopen. So the remedy pointed one way while the
 operator, on watcher, took another (a push to the branch), and every cadence PR
 left a red run nothing explained.
 
+Since #803 the workflow approves its own held runs, so the human ways out
+are the fallback, and the text says so.
+
 The sentence lives once, in `install-cadence.sh`: the PR body the rendered
 workflow opens is spliced from it, and the installer's pr note is folded from
 it. `cadence.md` states it in prose, and this repo's own render carries the
@@ -115,14 +118,23 @@ def test_the_pr_body_says_the_run_is_held_and_how_to_start_it(tmp_path):
     for fact in (
         "holds them for a maintainer's approval",
         "expire as failure when the PR closes",
-        "push to the branch",
+        "This workflow approves the held runs",
         "approve the held runs",
+        "push to the branch",
         "close and reopen the PR",
     ):
         assert fact in held, f"the PR body lost {fact!r}:\n{held}"
-    # The ways out, in the order the brief settled: the one a strict ruleset
-    # asks for anyway first.
-    order = [held.find(w) for w in ("push to", "approve the", "close and reopen")]
+    # The workflow approves first (#803); the human ways out are the fallback,
+    # the one measured to work in a click first.
+    order = [
+        held.find(w)
+        for w in (
+            "This workflow approves",
+            "approve the",
+            "push to",
+            "close and reopen",
+        )
+    ]
     assert order == sorted(order), held
 
 

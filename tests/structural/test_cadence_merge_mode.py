@@ -11,8 +11,9 @@ How the knob reaches the workflow (the call #560's brief left open):
 
 - **At install time it picks the shape.** `install-cadence.sh` reads the
   primary checkout's knob with merge-mode.sh's grammar. `direct` or absent
-  renders today's bytes; `pr` renders today's bytes plus five insertions:
-  `pull-requests: write`, a `Read the merge mode` step, a step that merges
+  renders today's bytes; `pr` renders today's bytes plus six insertions and
+  a second job (#803): `pull-requests: write`, the measure job's `pushed`
+  output, a `Read the merge mode` step, a step that merges
   the open PR's rows in before the sweep (CR 1803), `GH_TOKEN` on the
   commit step, and the PR path after `# --- push ---`. Widening the token for
   every consumer was the other option, and it would have changed every
@@ -115,13 +116,16 @@ def _render(tmp_path: Path, knob: str | None, name: str = "render") -> str:
     return r.stdout
 
 
-def _steps(rendered: str) -> dict[str, str]:
+def _steps(rendered: str, job: str = "measure") -> dict[str, str]:
     doc = yaml.safe_load(rendered)
     return {
         s["name"]: s["run"]
-        for s in doc["jobs"]["measure"]["steps"]
+        for s in doc["jobs"].get(job, {}).get("steps", [])
         if s.get("name") and s.get("run")
     }
+
+
+START_CHECKS = "start-checks"  # the pr render's second job (#803)
 
 
 # --- a remote, a runner checkout, and a fake gh ---------------------------
@@ -156,6 +160,74 @@ case "$1 $2" in
     echo "$n OPEN $(git rev-parse HEAD)" >>"$FAKE_GH/prs"
     echo "https://github.com/o/r/pull/$n"
     exit 0 ;;
+  "api "*)
+    # The Actions endpoints the start-checks job calls (#803). Runs come from
+    # $FAKE_GH/runs.json, an array of {id, head_sha, event, status,
+    # conclusion, repo, appear}, shaped as GitHub gives a held run: status
+    # completed, conclusion action_required. head_sha "@head" is whatever
+    # context/weekly-measurement holds on the origin named in $FAKE_GH/origin,
+    # and a run is listed only from the `appear`-th listing on (default 1), as
+    # GitHub creates it seconds after the push. The status query matches
+    # status or conclusion, as GitHub's does. Approving starts the run
+    # (queued), except: approve_err refuses every time, approve_err_once
+    # refuses once, approve_raced refuses but the run was started meanwhile,
+    # approve_stays accepts and leaves it listed; list_runs_err fails every
+    # listing, list_runs_err_once the first.
+    shift
+    method=GET path='' filter='.'
+    while [ $# -gt 0 ]; do
+      case $1 in -X) method=$2; shift ;; --jq) filter=$2; shift ;; -*) ;; *) path=$1 ;; esac
+      shift
+    done
+    runs="$FAKE_GH/runs.json"
+    [ -f "$runs" ] || echo '[]' >"$runs"
+    start() {
+      jq --argjson id "$1" 'map(if .id == $id then .status = "queued" | .conclusion = null else . end)' "$runs" >"$runs.new"
+      mv "$runs.new" "$runs"
+    }
+    case "$method $path" in
+      "GET "*/actions/runs\?*)
+        if [ -f "$FAKE_GH/list_runs_err_once" ]; then
+          rm "$FAKE_GH/list_runs_err_once"; echo "HTTP 502" >&2; exit 1
+        fi
+        [ ! -f "$FAKE_GH/list_runs_err" ] || { cat "$FAKE_GH/list_runs_err" >&2; exit 1; }
+        echo x >>"$FAKE_GH/listings"
+        n=$(wc -l <"$FAKE_GH/listings")
+        head=$(git ls-remote "$(cat "$FAKE_GH/origin")" refs/heads/context/weekly-measurement | cut -f1)
+        q=${path#*\?}
+        sha='' event='' status=''
+        for kv in $(tr '&' ' ' <<<"$q"); do
+          case $kv in head_sha=*) sha=${kv#*=} ;; event=*) event=${kv#*=} ;; status=*) status=${kv#*=} ;; esac
+        done
+        jq -r --arg head "$head" --arg sha "$sha" --arg ev "$event" --arg st "$status" --argjson n "$n" "
+          {workflow_runs: [.[]
+            | .head_sha = (if .head_sha == \"@head\" then \$head else .head_sha end)
+            | select((.appear // 1) <= \$n)
+            | select(\$sha == \"\" or .head_sha == \$sha)
+            | select(\$ev == \"\" or .event == \$ev)
+            | select(\$st == \"\" or .status == \$st or .conclusion == \$st)
+            | {id, head_sha, event, status, conclusion, head_repository: {full_name: .repo}}]}
+          | $filter" "$runs"
+        exit ;;
+      "GET "*/actions/runs/*)
+        id=${path##*/}
+        jq -r --argjson id "$id" ".[] | select(.id == \$id) | $filter" "$runs"
+        exit ;;
+      "POST "*/actions/runs/*/approve)
+        id=${path%/approve}; id=${id##*/}
+        echo "$id" >>"$FAKE_GH/approve_calls"
+        if [ -f "$FAKE_GH/approve_raced" ]; then
+          start "$id"; echo "HTTP 422: run is not waiting for approval" >&2; exit 1
+        fi
+        if [ -f "$FAKE_GH/approve_err_once" ]; then
+          rm "$FAKE_GH/approve_err_once"; echo "HTTP 502" >&2; exit 1
+        fi
+        if [ -f "$FAKE_GH/approve_err" ]; then cat "$FAKE_GH/approve_err" >&2; exit 1; fi
+        [ -f "$FAKE_GH/approve_stays" ] || start "$id"
+        echo "$id" >>"$FAKE_GH/approved"
+        echo '{}'
+        exit 0 ;;
+    esac ;;
 esac
 echo "fake gh: unhandled: $*" >&2
 exit 64
@@ -180,7 +252,14 @@ class Rig:
         fake = self.gh / "bin" / "gh"
         fake.write_text(FAKE_GH)
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        (self.gh / "origin").write_text(str(self.origin))
+        # The held-run approval polls with `sleep` (#803): logged, not slept.
+        nap = self.gh / "bin" / "sleep"
+        nap.write_text('#!/bin/sh\necho "$*" >>"$FAKE_GH/sleeps"\n')
+        nap.chmod(0o755)
         self.runs = 0
+        # Names the start-checks job (#803) runs without; see run().
+        self.start_checks_unset: tuple[str, ...] = ()
         seed = self.clone("seed")
         (seed / ".skills").mkdir()
         (seed / LEDGER).write_text(self.row("2026-10-01") + "\n")
@@ -300,10 +379,14 @@ class Rig:
             _git(runner, "checkout", "-q", ref)
         gh_env = self.tmp / f"github_env{self.runs}"
         gh_env.write_text("")
+        gh_out = self.tmp / f"github_output{self.runs}"
+        gh_out.write_text("")
         env = _env(
             GITHUB_ENV=str(gh_env),
+            GITHUB_OUTPUT=str(gh_out),
             GITHUB_REF=f"refs/heads/{ref}",
             GITHUB_REF_NAME=ref,
+            GITHUB_REPOSITORY="o/r",
             FAKE_GH=str(self.gh),
             MERGE_TOKEN_COUNTS_SH=str(MERGE_TOKEN_COUNTS),
             PATH=f"{self.gh / 'bin'}{os.pathsep}{os.environ['PATH']}",
@@ -340,7 +423,31 @@ class Rig:
         else:
             self.interval = self.sweep_interval(runner)
             self.record(runner, ts, tokens)
-        return self.step(COMMIT_STEP, runner, env)
+        commit = self.step(COMMIT_STEP, runner, env)
+        # The start-checks job (#803), as Actions runs it: after a measure job
+        # that succeeded with a `pushed` output, in a workspace of its own (it
+        # checks nothing out), with that output as PUSHED.
+        self.start_checks = None
+        outputs = dict(
+            ln.partition("=")[::2] for ln in gh_out.read_text().splitlines() if ln
+        )
+        job = _steps(self.rendered, START_CHECKS)
+        if commit.returncode == 0 and job and outputs.get("pushed"):
+            (script,) = job.values()
+            ws = self.tmp / f"start-checks{self.runs}"
+            ws.mkdir()
+            job_env = dict(env, PUSHED=outputs["pushed"])
+            for k in self.start_checks_unset:
+                job_env.pop(k, None)
+            self.start_checks = subprocess.run(
+                ["bash", "-e", "-c", script],
+                cwd=ws,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                env=job_env,
+            )
+        return commit
 
     def rows(self, ref: str) -> list[dict]:
         out = _git(self.origin, "show", f"{ref}:{LEDGER}")
