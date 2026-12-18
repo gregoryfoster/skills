@@ -771,8 +771,9 @@ REAL_LOADER = "test_the_mint_runs_google_auths_own_loader_on_the_named_key"
 def test_the_real_loader_test_runs_with_google_auth_and_skips_by_name_without(
     consumer,
 ):
-    """It needs the ``co-pypi`` group, which no default sync installs. Where
-    google-auth is missing, as in this repo's venv, the skip names the run that
+    """It needs google-auth, which the ``co-pypi`` group brings, and so may a
+    consumer's own dependencies (a ``google-cloud-*`` client, #806). Where it is
+    missing, as in this repo's venv, the skip says so and names the run that
     executes it, so a consumer's green suite doesn't read as covered (#788)."""
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider"]
@@ -789,7 +790,17 @@ def test_the_real_loader_test_runs_with_google_auth_and_skips_by_name_without(
         assert "1 passed" in out, out
     else:
         assert "1 skipped" in out, out
+        assert "google-auth is not installed here" in out, out
         assert "uv run --group co-pypi pytest tests/test_co_pypi.py" in out, out
+
+
+def test_the_real_loader_tests_skip_claims_nothing_about_a_default_sync():
+    """A consumer whose dependencies bring google-auth runs it in its plain
+    suite, as broker does through google-cloud-storage (#806), so neither the
+    skip reason nor the docstring may say a default sync never installs it."""
+    text = CONSUMER_TEST.read_text()
+    assert "default sync" not in text, "a consumer's own dependencies can bring it"
+    assert "google-auth is not installed here" in text
 
 
 def run_fetcher_tests(where: Path, test: Path = FETCHER_TEST):
