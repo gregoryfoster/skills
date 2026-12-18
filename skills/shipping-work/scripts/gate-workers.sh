@@ -16,14 +16,19 @@
 #      word warns and is ignored, a knob that is a directory, a dangling link
 #      or unreadable warns and is auto, and any other word is exit 2.
 #   3. auto:
-#      - 2 cores or fewer -> 0. Every exe.dev VM shares two vCPUs, and a
-#        worker pool there competes with the agent driving it.
+#      - 1 core -> 0.
 #      - otherwise min(8, cores / (active gates + 1)), where active gates are
 #        the live slot files under <git-common-dir>/gate-slots/. That spreads
 #        the cores across concurrent worktrees of one repo when no coordinator
 #        is counting. 8 is measured, not guessed: on a 14-core Mac this repo's
 #        suite ran 3:10 at -n 6, 2:30 at -n 8 and 2:40 at -n 12.
 #      A result under 2 is 0: one xdist worker is serial plus its overhead.
+#      So a 2-core host, every exe.dev VM, runs 2 workers alone and serially
+#      beside another gate. 2 cores used to be serial outright, on the guess
+#      that a pool there competes with the agent driving it. CannObserv/
+#      observo measured otherwise on a 2-vCPU VM: serial 337 s, -n 2 191 s
+#      (#537 step 1). A suite whose tests share a database or a port commits
+#      .skills/test-workers off.
 #
 # SLOTS
 #
@@ -59,7 +64,7 @@ usage() {
   echo "Resolution, first match wins:"
   echo "  1. PYTEST_XDIST_AUTO_NUM_WORKERS   set by a coordinator, per agent"
   echo "  2. .skills/test-workers            off | auto | <number>"
-  echo "  3. auto: 0 on 2 cores or fewer; else min($MAX_WORKERS, cores / (active gates + 1))"
+  echo "  3. auto: 0 on 1 core; else min($MAX_WORKERS, cores / (active gates + 1)), under 2 is 0"
   echo ""
   echo "Options:"
   echo "  --explain   also print the reason for the answer on stderr"
@@ -203,8 +208,8 @@ fi
 # coreutils. A CFS quota (`docker --cpus`) is invisible to all three.
 CORES=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
 is_count "$CORES" || CORES=1
-if [[ "$CORES" -le 2 ]]; then
-  answer 0 "auto: $CORES core(s), so serial"
+if [[ "$CORES" -le 1 ]]; then
+  answer 0 "auto: $CORES core, so serial"
 fi
 
 ACTIVE=0

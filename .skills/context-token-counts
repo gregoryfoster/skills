@@ -6,8 +6,8 @@
 15598 5991 AGENTS.md
 3182 1220 docs/BUDGETS.md
 21138 7491 docs/CONVENTIONS.md
-4711 1784 docs/GATE.md
-19270 7387 docs/KNOBS.md
+4998 1863 docs/GATE.md
+20151 7722 docs/KNOBS.md
 5485 2060 docs/SKILLS.md
 26808 9999 docs/STYLE.md
 11225 4324 skills/adopting-dependabot/SKILL.md
@@ -290,9 +290,9 @@
 15899 5992 skills/shipping-work/SKILL.md
 18282 6801 skills/shipping-work/references/attestation.md
 6082 2253 skills/shipping-work/references/deploy-command.md
-10504 4156 skills/shipping-work/references/gate-topology.md
+10679 4225 skills/shipping-work/references/gate-topology.md
 18382 7122 skills/shipping-work/references/pr-mode.md
-2099 813 skills/shipping-work/references/stack-click.md
+2146 827 skills/shipping-work/references/stack-click.md
 2641 1077 skills/shipping-work/references/stack-fastapi.md
 2963 1170 skills/shipping-work/references/stack-php.md
 15962 5974 skills/using-git-worktrees/SKILL.md

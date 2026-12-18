@@ -35,10 +35,13 @@ lands, so whichever runs first records the pass and the other reuses it.
   `GATE_STAMP_EXPLAIN=1` prints what went into a key.
 - **A worker count shared across gates.** `gate-workers.sh` returns
   `PYTEST_XDIST_AUTO_NUM_WORKERS` (a coordinator's per-agent figure), else
-  `.skills/test-workers` (`off`, `auto` or a number), else serial on two
-  cores or fewer and otherwise min(8, cores ÷ (gates running + 1)). The gate
-  uses xdist only when the project's environment already has it; it never
-  adds a dependency.
+  `.skills/test-workers` (`off`, `auto` or a number), else serial on one
+  core and otherwise min(8, cores ÷ (gates running + 1)), with a result
+  under 2 read as serial. So a 2-core host runs 2 workers alone, and
+  serially beside another gate
+  ([#537](https://github.com/gregoryfoster/skills/issues/537) step 1). The
+  gate uses xdist only when the project's environment already has it; it
+  never adds a dependency.
 
 ## Overriding
 
