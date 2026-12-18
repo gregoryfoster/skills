@@ -12,7 +12,7 @@ How the knob reaches the workflow (the call #560's brief left open):
 - **At install time it picks the shape.** `install-cadence.sh` reads the
   primary checkout's knob with merge-mode.sh's grammar. `direct` or absent
   renders today's bytes; `pr` renders today's bytes plus five insertions:
-  `pull-requests: write`, a `Read the merge mode` step, a step that merges
+  `pull-requests: write` and `actions: write` (#803), a `Read the merge mode` step, a step that merges
   the open PR's rows in before the sweep (CR 1803), `GH_TOKEN` on the
   commit step, and the PR path after `# --- push ---`. Widening the token for
   every consumer was the other option, and it would have changed every
@@ -156,6 +156,52 @@ case "$1 $2" in
     echo "$n OPEN $(git rev-parse HEAD)" >>"$FAKE_GH/prs"
     echo "https://github.com/o/r/pull/$n"
     exit 0 ;;
+  "api "*)
+    # The two Actions endpoints the held-run approval calls (#803). Runs come
+    # from $FAKE_GH/runs.json, an array of {id, head_sha, event, status,
+    # repo, appear}: head_sha "@head" is whatever context/weekly-measurement
+    # holds on the origin named in $FAKE_GH/origin when listed, and a run is
+    # listed only from the `appear`-th listing on (default 1), as GitHub
+    # creates it seconds after the push. Approving sets its status to
+    # queued, unless $FAKE_GH/approve_err exists, whose text it prints.
+    shift
+    method=GET path='' filter='.'
+    while [ $# -gt 0 ]; do
+      case $1 in -X) method=$2; shift ;; --jq) filter=$2; shift ;; -*) ;; *) path=$1 ;; esac
+      shift
+    done
+    runs="$FAKE_GH/runs.json"
+    [ -f "$runs" ] || echo '[]' >"$runs"
+    case "$method $path" in
+      "GET "*/actions/runs\?*)
+        [ ! -f "$FAKE_GH/list_runs_err" ] || { cat "$FAKE_GH/list_runs_err" >&2; exit 1; }
+        echo x >>"$FAKE_GH/listings"
+        n=$(wc -l <"$FAKE_GH/listings")
+        head=$(git ls-remote "$(cat "$FAKE_GH/origin")" refs/heads/context/weekly-measurement | cut -f1)
+        q=${path#*\?}
+        sha='' event='' status=''
+        for kv in $(tr '&' ' ' <<<"$q"); do
+          case $kv in head_sha=*) sha=${kv#*=} ;; event=*) event=${kv#*=} ;; status=*) status=${kv#*=} ;; esac
+        done
+        jq -r --arg head "$head" --arg sha "$sha" --arg ev "$event" --arg st "$status" --argjson n "$n" "
+          {workflow_runs: [.[]
+            | .head_sha = (if .head_sha == \"@head\" then \$head else .head_sha end)
+            | select((.appear // 1) <= \$n)
+            | select(\$sha == \"\" or .head_sha == \$sha)
+            | select(\$ev == \"\" or .event == \$ev)
+            | select(\$st == \"\" or .status == \$st)
+            | {id, head_sha, event, status, head_repository: {full_name: .repo}}]}
+          | $filter" "$runs"
+        exit ;;
+      "POST "*/actions/runs/*/approve)
+        if [ -f "$FAKE_GH/approve_err" ]; then cat "$FAKE_GH/approve_err" >&2; exit 1; fi
+        id=${path%/approve}; id=${id##*/}
+        jq --argjson id "$id" 'map(if .id == $id then .status = "queued" else . end)' "$runs" >"$runs.new"
+        mv "$runs.new" "$runs"
+        echo "$id" >>"$FAKE_GH/approved"
+        echo '{}'
+        exit 0 ;;
+    esac ;;
 esac
 echo "fake gh: unhandled: $*" >&2
 exit 64
@@ -180,6 +226,11 @@ class Rig:
         fake = self.gh / "bin" / "gh"
         fake.write_text(FAKE_GH)
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        (self.gh / "origin").write_text(str(self.origin))
+        # The held-run approval polls with `sleep` (#803): logged, not slept.
+        nap = self.gh / "bin" / "sleep"
+        nap.write_text('#!/bin/sh\necho "$*" >>"$FAKE_GH/sleeps"\n')
+        nap.chmod(0o755)
         self.runs = 0
         seed = self.clone("seed")
         (seed / ".skills").mkdir()
@@ -304,6 +355,7 @@ class Rig:
             GITHUB_ENV=str(gh_env),
             GITHUB_REF=f"refs/heads/{ref}",
             GITHUB_REF_NAME=ref,
+            GITHUB_REPOSITORY="o/r",
             FAKE_GH=str(self.gh),
             MERGE_TOKEN_COUNTS_SH=str(MERGE_TOKEN_COUNTS),
             PATH=f"{self.gh / 'bin'}{os.pathsep}{os.environ['PATH']}",
@@ -812,6 +864,7 @@ class TestTheTwoShapes:
         assert yaml.safe_load(_render(tmp_path, "pr\n", "p"))["permissions"] == {
             "contents": "write",
             "pull-requests": "write",
+            "actions": "write",
         }
 
     def test_the_mode_is_read_before_the_credential_is_spent(self, tmp_path: Path):
