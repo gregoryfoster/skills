@@ -73,8 +73,11 @@ from tests.utils.selection_probe import (
     skill_listing,
 )
 
-# The tier #97 measured failing. Same exact ID `tests/utils/api_harness.py`
-# pins, so both integration files move tiers together or not at all.
+# The tier #97 measured failing, pinned so a re-run stays comparable with that
+# measurement. `tests/utils/api_harness.py` no longer shares it: #578 moved the
+# harness default to the current Haiku (`claude-haiku-5-5`), because the
+# routing and gate suites guard the tier users get, while this one reproduces
+# #97. Moving this pin is a deliberate re-baseline, as the docstring says.
 _HAIKU = "claude-haiku-4-5-20251001"
 
 # #97's second tier, kept only where the two diverged.

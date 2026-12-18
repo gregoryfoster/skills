@@ -99,6 +99,14 @@ _ARCH_REVIEW_PROMPT = (
 )
 
 
+# Caps for the whole report, thinking included. 1500 and 2500 were sized on
+# Haiku 4.5; on Haiku 5.5 (#578) both reports were cut before their summary,
+# because its tokenizer counts the same text as about 30% more tokens and
+# thinking shares the cap. A cut now fails as a cut (`require_complete`), not
+# as a missing section. Output is $0.50/M on Haiku 5.5, so headroom is cheap.
+_CODE_MAX_TOKENS = 4000
+_ARCH_MAX_TOKENS = 6000
+
 # ---------------------------------------------------------------------------
 # reviewing-code
 # ---------------------------------------------------------------------------
@@ -108,7 +116,9 @@ _ARCH_REVIEW_PROMPT = (
 def code_review_response():
     """Single API call shared across all TestCodeReviewOutputFormat methods."""
     skill = load_skill(SKILLS_DIR / "reviewing-code")
-    return claude_with_skill(skill, _CODE_REVIEW_PROMPT, max_tokens=1500)
+    return claude_with_skill(
+        skill, _CODE_REVIEW_PROMPT, max_tokens=_CODE_MAX_TOKENS, require_complete=True
+    )
 
 
 @pytest.mark.integration
@@ -139,7 +149,9 @@ class TestCodeReviewOutputFormat:
 def arch_review_response():
     """Single API call shared across all TestArchReviewOutputFormat methods."""
     skill = load_skill(SKILLS_DIR / "reviewing-architecture")
-    return claude_with_skill(skill, _ARCH_REVIEW_PROMPT, max_tokens=2500)
+    return claude_with_skill(
+        skill, _ARCH_REVIEW_PROMPT, max_tokens=_ARCH_MAX_TOKENS, require_complete=True
+    )
 
 
 @pytest.mark.integration

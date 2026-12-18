@@ -5,7 +5,7 @@ compatibility: Designed for Claude Code or a similar harness with a file-write t
 metadata:
   author: gregoryfoster
   version: "1.2"
-  triggers: mayfly, open a channel, join the channel, chat with, agent chat
+  triggers: mayfly, open a channel, join the channel, chat with
 ---
 
 # Using Mayfly Chat
