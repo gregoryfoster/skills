@@ -1,0 +1,20 @@
+# Every copy of a once-only test this skill has shipped, oldest first per
+# asset (#805): <sha256>  <path under assets/>, as sha256sum prints it.
+# install.sh reads it to tell an unedited older copy in a consumer (delete it
+# and re-install) from the consumer's own edits (merge by hand). Append-only:
+# a change to a test asset appends the new copy's digest, which
+# test_deploying_releases_once_only.py checks. Back-filled from main's
+# first-parent history at 6a3d4100.
+3869a7f602a593d34ab00496c3de69b485bee9b276d307c3d58352c814daf9ab  co-pypi/test_co_pypi.py
+f9d965dbd5036b6a373022189c2b9d71b74a3e5d91f78a66bd61e70f02ab242a  co-pypi/test_co_pypi.py
+b15bf20a116200f86e8d79b152e88518db6cc8e382a0aa87b91455f29be50a5c  co-pypi/test_co_pypi.py
+20f5084f4769d85d6a2769c6bc833bb610737476314a5769c80440e10aef8aab  co-pypi/test_co_pypi.py
+a0ef51d5c7cd76b0e160a6ca2134c55d97921848e9b40a39f7ffacf9e44a8afc  co-pypi/test_co_pypi.py
+ed594834997a9dfa495f5290c3a1e8d016cd3fdd3c356364f7f495d0e84a5f43  co-pypi/test_co_pypi.py
+3ba663bf4800c2ab72376cef746f06fceef1407ff21c329c559c2e8b84efbfdd  co-pypi/test_co_pypi_wheels.py
+f80820f25d2a99b661ec27754d48a322cb3ca479fb05c28722e034505ef05b72  co-pypi/test_co_pypi_wheels.py
+e3162d3242a9ac4d6defd39586b3f18bc09ab35acda2d9eb226cfe16e89b187b  co-pypi/test_co_pypi_closure_diff.py
+fba46766e5438b5c73bffd88c4aba170809b49fd5c5b1eb9332727545802f5f0  drift/test_deploy_drift.py
+631694488e7eb3689d2706559afbec9ba2f86c6414556089ad6d7c047a9b410d  drift/test_deploy_drift.py
+01588479fc5fbcb342027ecf090b03305c071a4c97744ddf5786c1ca2bc4f4b9  drift/test_deploy_drift.py
+7c01c2b687df368bfe4d62c7fe1612c8c99b3b53ef49294ec6788374a47fe302  harness/test_deploy_hooks.py

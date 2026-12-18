@@ -21,9 +21,11 @@ from a key generated here.
   before any token exists.
 * **The repo's ruff excludes the minter,** which a ``--fix`` would otherwise edit.
 * **The mint runs google-auth's own loader** on the named key, never ADC, with
-  only the token endpoint faked (gregoryfoster/skills#788). It needs the
-  ``co-pypi`` group, which no default sync installs, so it skips by name
-  without it: ``uv run --group co-pypi pytest tests/test_co_pypi.py`` runs it.
+  only the token endpoint faked (gregoryfoster/skills#788). It needs
+  google-auth, which the ``co-pypi`` group brings, and so may the repo's own
+  dependencies (a ``google-cloud-*`` client): then the plain suite runs it
+  (gregoryfoster/skills#806). Where nothing brings it, it skips by name, and
+  ``uv run --group co-pypi pytest tests/test_co_pypi.py`` runs it.
 """
 
 from __future__ import annotations
@@ -184,7 +186,7 @@ def test_the_wrappers_group_needs_nothing_from_the_index():
 
 #: Why the mint's test skips, and the run that executes it.
 NEEDS_THE_GROUP = (
-    f"google-auth is the {INDEX} group's, which no default sync installs: "
+    f"google-auth is not installed here; the {INDEX} group brings it: "
     f"uv run --group {INDEX} pytest tests/test_co_pypi.py"
 )
 

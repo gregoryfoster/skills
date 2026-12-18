@@ -12,8 +12,9 @@ checkout.
 
 The minter imports google-auth only to mint, so everything else here runs
 without it; the mint itself runs against a stand-in ``google`` package. The
-installed test runs google-auth's own loader where the ``co-pypi`` group is
-installed, and skips by name where it isn't, as in this repo's venv (#788).
+installed test runs google-auth's own loader wherever google-auth is installed
+(the ``co-pypi`` group, or a consumer's own dependencies, #806), and skips by
+name where it isn't, as in this repo's venv (#788).
 Portable: runs on macOS too.
 """
 

@@ -20,7 +20,11 @@
 #
 # Refuses to overwrite a file that is not ours (the repo's own deploy or
 # wrapper) unless --replace says that is the point: adopting it in a repo that
-# has its own copy. Never overwrites deploy_hooks.sh or a test.
+# has its own copy. Never overwrites deploy_hooks.sh or a test, so a test that
+# changed within a version never reaches the repo through an install: --check
+# and every install that leaves the copy in place name a test that is absent or
+# differs from its asset, and assets/once-only.sha256 tells an older copy the
+# skill shipped (delete it and re-install) from the repo's own edit (#805).
 #
 # Usage: bash install.sh [--co-pypi | --drift | --harness] [--check] [--replace] [--repo <dir>] [--help]
 set -euo pipefail
@@ -52,6 +56,12 @@ States: installed, updated, current, drift, edited (an installed file no longer
 matches its own sha256 marker: a hand edit), missing, foreign (not ours).
 For --co-pypi the state is the set's: foreign or edited if any file is,
 missing if all are, current if all are, otherwise drift.
+
+A test the mode ships is written only when absent, and never overwritten. It
+counts toward no state: under --check, and after an install, a stderr line
+names each one that is absent or differs from this skill's asset, and says
+whether it is an older copy the skill shipped (delete it and re-run) or holds
+the repo's own edits (merge by hand). deploy_hooks.sh is never compared.
 
 Exit codes:
   0  installed, updated or current
@@ -104,6 +114,7 @@ ASSETS="$HERE/../assets"
 # template, a test) is written when absent and never overwritten, with its note.
 if ((CO_PYPI)); then
   NAME="co-pypi set"
+  FLAG=--co-pypi
   MARK='deploying-releases-co-pypi'
   SRCS=("$ASSETS/co-pypi/co-pypi.sh" "$ASSETS/co-pypi/co_pypi_token.py"
     "$ASSETS/co-pypi/co_pypi_wheels.py" "$ASSETS/co-pypi/co_pypi_closure_diff.py")
@@ -119,6 +130,7 @@ if ((CO_PYPI)); then
   EDIT_ADVICE="raise the change upstream, restore the file, then install"
 elif ((DRIFT)); then
   NAME="drift check"
+  FLAG=--drift
   MARK='deploying-releases-drift'
   SRCS=("$ASSETS/drift/deploy_drift.py")
   DESTS=(scripts/deploy_drift.py)
@@ -129,6 +141,7 @@ elif ((DRIFT)); then
   EDIT_ADVICE="raise the change upstream, restore the file, then install"
 elif ((HARNESS)); then
   NAME="hook harness"
+  FLAG=--harness
   MARK='deploying-releases-harness'
   SRCS=("$ASSETS/harness/deploy_harness.py")
   DESTS=(tests/deploy/deploy_harness.py)
@@ -139,6 +152,7 @@ elif ((HARNESS)); then
   EDIT_ADVICE="raise the change upstream, restore the file, then install"
 else
   NAME="core"
+  FLAG=""
   MARK='deploying-releases-core'
   SRCS=("$ASSETS/deploy.sh")
   DESTS=(scripts/deploy.sh)
@@ -148,7 +162,9 @@ else
   ONCE_NOTES=("fill in PROJECT and GITHUB_REPO")
   EDIT_ADVICE="Move the change into deploy_hooks.sh (or raise it upstream), restore the file, then install"
 fi
-for f in "${SRCS[@]}" "${ONCE_SRCS[@]}"; do
+# Every copy of a once-only test this skill has shipped, by its digest (#805).
+SHIPPED="$ASSETS/once-only.sha256"
+for f in "${SRCS[@]}" "${ONCE_SRCS[@]}" "$SHIPPED"; do
   [[ -f "$f" ]] || {
     echo "install.sh: the skill's assets are missing ($f)" >&2
     exit 2
@@ -214,6 +230,31 @@ ensure_once() {
     else
       echo "install.sh: could not write $dest" >&2
       exit 2
+    fi
+  done
+}
+
+# Each once-only test that is absent (under --check: an install writes it) or
+# differs from its asset, named on stderr with its remedy. The state and the
+# exit code never move: a test that differs may be the repo's own (#805). The
+# hooks template is the repo's to fill in, so it is never compared.
+report_once() {
+  local i dest rel
+  for i in "${!ONCE_SRCS[@]}"; do
+    [[ "${ONCE_SRCS[$i]}" != *.tmpl ]] || continue
+    dest="${ONCE_DESTS[$i]}"
+    rel="${ONCE_SRCS[$i]#"$ASSETS"/}"
+    if [[ ! -e "$REPO/$dest" ]]; then
+      echo "install.sh: no $dest in $REPO; install.sh $FLAG writes it" >&2
+    elif cmp -s "${ONCE_SRCS[$i]}" "$REPO/$dest"; then
+      continue
+    elif grep -Fxq "$(sha256 <"$REPO/$dest")  $rel" "$SHIPPED"; then
+      echo "install.sh: $dest in $REPO is an older copy of this skill's assets/$rel," \
+        "unedited: delete it and re-run install.sh $FLAG to take the new one" >&2
+    else
+      echo "install.sh: $dest in $REPO differs from this skill's assets/$rel and matches" \
+        "no copy it shipped, so it holds the repo's own edits: merge the asset's changes" \
+        "by hand, or delete it and re-run install.sh $FLAG to take it whole" >&2
     fi
   done
 }
@@ -325,6 +366,8 @@ fi
 DEST="$REPO/${DESTS[0]}"
 if ((CHECK)); then
   report "$state" "$installed"
+  # A repo with none of the set needs the install, not a line per test.
+  [[ "$state" == missing ]] || report_once
   case "$state" in
     current) exit 0 ;;
     edited) echo "install.sh: $(named edited) in $REPO was edited by hand; $EDIT_ADVICE" >&2 ;;
@@ -342,6 +385,7 @@ case "$state" in
   current)
     report current "$installed"
     ensure_once
+    report_once
     warn_setup
     exit 0
     ;;
@@ -394,4 +438,5 @@ else
   report updated "$installed"
 fi
 ensure_once
+report_once
 warn_setup

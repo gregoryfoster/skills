@@ -162,6 +162,15 @@ def test_a_lagging_test_is_named_after_an_update(repo):
     assert len(lines_naming(result.stderr, "tests/test_co_pypi.py")) == 1
 
 
+@pytest.mark.parametrize("mode", list(ONCE))
+def test_check_with_none_of_the_set_names_no_test(repo, mode):
+    """``missing`` already says to install: a line per test would be noise."""
+    result = install(repo, mode, "--check")
+    assert result.returncode == 1 and result.stdout.startswith("missing\t")
+    for _, dest in ONCE[mode]:
+        assert not lines_naming(result.stderr, dest), result.stderr
+
+
 def test_a_refused_install_names_no_test(repo):
     """A refusal changes nothing, so it has nothing to say about the tests."""
     (repo / "scripts").mkdir()
