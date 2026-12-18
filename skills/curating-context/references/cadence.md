@@ -316,13 +316,14 @@ ship is refused too, so a repo that needs one needs the other.
 - **`direct` or absent: nothing changes.** `install-cadence.sh` renders
   today's workflow, byte for byte, and the job does what it did.
 - **`pr`: the same workflow plus five insertions,** none removed or
-  rewritten. `pull-requests: write`; a `Read the merge mode` step before the
-  credential preflight, which reads the committed knob with `merge-mode.sh`'s
-  grammar and fails on an unusable one, and a `Hold the run to the default
-  branch` step after it (below); a `Take in the measurement PR's
+  rewritten. `pull-requests: write` and `actions: write`; a `Read the merge
+  mode` step before the credential preflight, which reads the committed knob
+  with `merge-mode.sh`'s grammar and fails on an unusable one, and a `Hold
+  the run to the default branch` step after it (below); a `Take in the measurement PR's
   rows` step after the preflight (below); `GH_TOKEN` on the commit step; and,
-  after `# --- push ---`, a path that pushes `context/weekly-measurement` and
-  opens or updates one PR into the default branch.
+  after `# --- push ---`, a path that pushes `context/weekly-measurement`,
+  opens or updates one PR into the default branch, and approves the runs
+  GitHub holds on that push (below).
 - **Only on the default branch.** The PR path merges the measurement
   branch into the branch the run is on and pushes the result, and
   `workflow_dispatch:` can name any branch. Dispatched on `feature/x`, the
@@ -403,16 +404,22 @@ so.
 - **A PR opened with `GITHUB_TOKEN` gets its `pull_request` runs, but GitHub
   holds them for a maintainer's approval** (`action_required`, no jobs).
   Unapproved, they expire as `failure` when the PR closes, whether it merges
-  or is closed to reopen. If a required check blocks the merge, a human
-  starts the checks: push to the branch (merge the default branch in),
-  approve the held runs, or close and reopen the PR. [Measured on three
-  cohort repos (#751); close-and-reopen measured to work, approval not
-  observed, and whether a later run's push gets a held run of its own
-  unverified.] The PR's body says the same; nothing on the PR shows a held
-  run unless a ruleset requires a check. A strict ruleset asks for the push
-  anyway; [`shipping-work`'s *Merge on green*](../../shipping-work/references/pr-mode.md#merge-on-green)
-  recommends strict off. *Known limit:* a GitHub App token avoids the hold,
-  at the cost of a secret this job doesn't otherwise need.
+  or is closed to reopen. This workflow approves the held runs on each commit
+  it pushes here, so they run as on any PR; a refused approval fails the
+  workflow's run. If a check still waits for approval, a human starts it:
+  approve the held runs, push to the branch (merge the default branch in), or
+  close and reopen the PR. [The hold measured on three cohort repos (#751);
+  the rest on a scratch repo with a required check
+  ([#803](https://github.com/gregoryfoster/skills/issues/803)).] So the
+  measurement PR reaches `CLEAN` with no human step, for a new PR and for a
+  later run's push, which gets a held run of its own. The job polls a minute
+  for them (they appear 7–8 s after a push). Not a `workflow_dispatch` of
+  the CI: its check never satisfied the required one. A strict ruleset still
+  blocks the PR once the default branch moves;
+  [`shipping-work`'s *Merge on green*](../../shipping-work/references/pr-mode.md#merge-on-green)
+  recommends strict off. *Known limit:* GitHub accepts the approval for a
+  bot's own run, but documents it only for a fork's. If that stops, a GitHub
+  App token avoids the hold, at the cost of a secret.
 - **The late merge is safe where git merges it, not on GitHub's button.** The
   union attribute is in the tree, and the runner defines the other two
   drivers, so every merge *this job* makes is clean. GitHub's merge has no
