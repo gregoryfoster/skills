@@ -184,15 +184,22 @@ def test_the_wrappers_group_needs_nothing_from_the_index():
     assert not closure & private, f"the {INDEX} group would need a token to sync"
 
 
-#: Why the mint's test skips, and the run that executes it.
+#: Why the mint's test skips, and the run that executes it: {missing} is the
+#: package whose import failed, google-auth or what it needs, such as
+#: cryptography, which a google-auth 1.x install lacks.
 NEEDS_THE_GROUP = (
-    f"google-auth is not installed here; the {INDEX} group brings it: "
+    f"{{missing}} is not installed here; the {INDEX} group brings it: "
     f"uv run --group {INDEX} pytest tests/test_co_pypi.py"
 )
 
 
 def _needs(module: str):
-    return pytest.importorskip(module, reason=NEEDS_THE_GROUP)
+    try:
+        return importlib.import_module(module)
+    except ModuleNotFoundError as error:
+        top = (error.name or module).split(".")[0]
+        missing = {"google": "google-auth"}.get(top, top)
+        pytest.skip(NEEDS_THE_GROUP.format(missing=missing))
 
 
 def _service_account_key(path: Path, name: str, rsa, serialization) -> str:

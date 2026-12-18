@@ -758,11 +758,25 @@ def test_the_consumer_passes_its_own_test(consumer):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def _has_google_auth() -> bool:
+#: What the installed mint test imports, each of which it skips by name without.
+MINT_IMPORTS = (
+    "google.oauth2.service_account",
+    "google.auth",
+    "google.auth.transport.requests",
+    "cryptography.hazmat.primitives.asymmetric.rsa",
+    "cryptography.hazmat.primitives.serialization",
+)
+
+
+def _has_the_mints_imports() -> bool:
+    """The asset's own condition: a google-auth without cryptography, such as
+    Ubuntu's 1.5.1, skips as surely as none at all."""
     try:
-        return importlib.util.find_spec("google.oauth2.service_account") is not None
-    except ModuleNotFoundError:
+        for module in MINT_IMPORTS:
+            importlib.import_module(module)
+    except ImportError:
         return False
+    return True
 
 
 #: The installed test that runs google-auth's own loader (#788).
@@ -787,11 +801,11 @@ def test_the_real_loader_test_runs_with_google_auth_and_skips_by_name_without(
     )
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
-    if _has_google_auth():
+    if _has_the_mints_imports():
         assert "1 passed" in out, out
     else:
         assert "1 skipped" in out, out
-        assert "google-auth is not installed here" in out, out
+        assert "is not installed here; the co-pypi group brings it" in out, out
         assert "uv run --group co-pypi pytest tests/test_co_pypi.py" in out, out
 
 
@@ -801,7 +815,13 @@ def test_the_real_loader_tests_skip_claims_nothing_about_a_default_sync():
     skip reason nor the docstring may say a default sync never installs it."""
     text = CONSUMER_TEST.read_text()
     assert "default sync" not in text, "a consumer's own dependencies can bring it"
-    assert "google-auth is not installed here" in text
+    assert "{{missing}} is not installed here" in text  # an f-string's literal braces
+
+
+def test_the_mint_tests_imports_are_the_structural_tests():
+    """The predicate above is the asset's: they skip on the same imports."""
+    named = re.findall(r'_needs\("([\w.]+)"\)', CONSUMER_TEST.read_text())
+    assert tuple(named) == MINT_IMPORTS
 
 
 def run_fetcher_tests(where: Path, test: Path = FETCHER_TEST):
