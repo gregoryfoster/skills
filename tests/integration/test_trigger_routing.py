@@ -75,6 +75,14 @@ except Exception:
 # Triggers that only work with prior conversational context — the bare phrase
 # is too ambiguous for the detection probe to reliably identify the skill.
 #
+# Empty since #813. The eight entries Haiku 4.5 needed (init-project-fastapi's
+# "bootstrap project" and "set up foundation"; managing-skills' "add skill
+# repo", "manage skills" and "update vendor skills"; reviewing-architecture's
+# "AR"; shipping-work's "close GH" and "push GH") all xpassed on Haiku 5.5, in
+# #578's three runs and #813's. A non-strict xfail is quiet either way, so it
+# hid any regression on them. An entry comes back only with a billed run in
+# which its pair fails; cite that run beside it.
+#
 # Keyed on the skill FAMILY, not the exact directory name (#243). Variants are
 # required to declare triggers byte-identical to their baseline's
 # (test_content_invariants.py::TestVariantFamilyConsistency::
@@ -94,16 +102,7 @@ except Exception:
 # test_content_invariants both read (CR findings 3/6). It is declared-only, so
 # a future `reviewing-code-orders` does not join the family by name alone.
 # tests/structural/test_trigger_xfail_keying.py pins both directions.
-_CONTEXT_DEPENDENT_TRIGGERS: set[tuple[str, str]] = {
-    ("init-project-fastapi", "bootstrap project"),
-    ("init-project-fastapi", "set up foundation"),
-    ("managing-skills", "add skill repo"),
-    ("managing-skills", "manage skills"),
-    ("managing-skills", "update vendor skills"),
-    ("reviewing-architecture", "AR"),
-    ("shipping-work", "close GH"),
-    ("shipping-work", "push GH"),
-}
+_CONTEXT_DEPENDENT_TRIGGERS: set[tuple[str, str]] = set()
 
 
 def _trigger_param(skill: "Skill", trigger: str) -> pytest.param:
