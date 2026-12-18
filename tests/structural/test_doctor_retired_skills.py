@@ -271,6 +271,59 @@ class TestTheNoticeSaysWhatItIs:
         assert "undo it: " not in r.stderr
 
 
+class TestTheUndoReadsGit:
+    """CR 5166–5168: the undo is built from what git tracks, not from what
+    the run created, so a map's order, an ignored `.claude/skills/` and pairs
+    that cancel all leave the tree as it was and the exit code at 0."""
+
+    def _chain(self, tmp_path, names, map_text, ignore_claude=False):
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "config", "user.email", "t@example.com")
+        _git(repo, "config", "user.name", "t")
+        for n in ("a", "b", "c"):
+            _vendor_skill(repo, n)
+        (repo / "skills-vendor" / VENDOR / "retired-skills").write_text(map_text)
+        (repo / "skills").mkdir()
+        (repo / ".claude" / "skills").mkdir(parents=True)
+        for n in names:
+            os.symlink(f"../skills-vendor/{VENDOR}/skills/{n}", repo / "skills" / n)
+            os.symlink(f"../../skills/{n}", repo / ".claude" / "skills" / n)
+        if ignore_claude:
+            (repo / ".gitignore").write_text(".claude/skills/\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "consumer")
+        return repo
+
+    def test_a_map_listing_the_chain_backwards(self, tmp_path):
+        """`b c` before `a b`: b is deleted, then created again. It was
+        tracked, so the undo restores it; removing it would delete it."""
+        repo = self._chain(tmp_path, ["a", "b"], "b c\na b\n")
+        r = _doctor(repo)
+        assert r.returncode == 0, r.stderr
+        subprocess.run(
+            _printed(r, "undo it: "), shell=True, cwd=repo, check=True, env=_clean_env()
+        )
+        assert _porcelain(repo) == ""
+
+    def test_an_ignored_claude_side(self, tmp_path):
+        """git knows no `.claude/skills/` path, so neither command names one."""
+        repo = self._chain(tmp_path, ["a"], "a b\n", ignore_claude=True)
+        r = _doctor(repo)
+        assert r.returncode == 0, r.stderr
+        undo = _printed(r, "undo it: ")
+        assert ".claude/skills/" not in _printed(r, "commit it: ")
+        subprocess.run(undo, shell=True, cwd=repo, check=True, env=_clean_env())
+        assert _porcelain(repo) == ""
+
+    def test_pairs_that_cancel_keep_the_exit_code(self, tmp_path):
+        repo = self._chain(tmp_path, ["a"], "a b\nb a\n")
+        r = _doctor(repo)
+        assert r.returncode == 0, r.stderr
+        assert "unbound variable" not in r.stderr
+
+
 class TestBeforeTheScan:
     def test_a_dangling_retired_link_heals_without_an_init(self, tmp_path):
         """Release 2: the vendor deleted OLD, the map still names it."""
