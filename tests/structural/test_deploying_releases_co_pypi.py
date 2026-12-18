@@ -12,8 +12,9 @@ checkout.
 
 The minter imports google-auth only to mint, so everything else here runs
 without it; the mint itself runs against a stand-in ``google`` package. The
-installed test runs google-auth's own loader where the ``co-pypi`` group is
-installed, and skips by name where it isn't, as in this repo's venv (#788).
+installed test runs google-auth's own loader wherever google-auth is installed
+(the ``co-pypi`` group, or a consumer's own dependencies, #806), and skips by
+name where it isn't, as in this repo's venv (#788).
 Portable: runs on macOS too.
 """
 
@@ -757,11 +758,27 @@ def test_the_consumer_passes_its_own_test(consumer):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def _has_google_auth() -> bool:
+#: What the installed mint test imports, each of which it skips by name without.
+MINT_IMPORTS = (
+    "google.oauth2.service_account",
+    "google.auth",
+    "google.auth.transport.requests",
+    "cryptography.hazmat.primitives.asymmetric.rsa",
+    "cryptography.hazmat.primitives.serialization",
+)
+
+
+def _has_the_mints_imports() -> bool:
+    """The asset's own condition: a google-auth without cryptography, such as
+    Ubuntu's 1.5.1, skips as surely as none at all. Only a missing module
+    skips there, so only a missing module counts here (CR 5118): a broken
+    install fails both the same way."""
     try:
-        return importlib.util.find_spec("google.oauth2.service_account") is not None
+        for module in MINT_IMPORTS:
+            importlib.import_module(module)
     except ModuleNotFoundError:
         return False
+    return True
 
 
 #: The installed test that runs google-auth's own loader (#788).
@@ -771,8 +788,9 @@ REAL_LOADER = "test_the_mint_runs_google_auths_own_loader_on_the_named_key"
 def test_the_real_loader_test_runs_with_google_auth_and_skips_by_name_without(
     consumer,
 ):
-    """It needs the ``co-pypi`` group, which no default sync installs. Where
-    google-auth is missing, as in this repo's venv, the skip names the run that
+    """It needs google-auth, which the ``co-pypi`` group brings, and so may a
+    consumer's own dependencies (a ``google-cloud-*`` client, #806). Where it is
+    missing, as in this repo's venv, the skip says so and names the run that
     executes it, so a consumer's green suite doesn't read as covered (#788)."""
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider"]
@@ -785,11 +803,27 @@ def test_the_real_loader_test_runs_with_google_auth_and_skips_by_name_without(
     )
     out = result.stdout + result.stderr
     assert result.returncode == 0, out
-    if _has_google_auth():
+    if _has_the_mints_imports():
         assert "1 passed" in out, out
     else:
         assert "1 skipped" in out, out
+        assert "is not installed here; the co-pypi group brings it" in out, out
         assert "uv run --group co-pypi pytest tests/test_co_pypi.py" in out, out
+
+
+def test_the_real_loader_tests_skip_claims_nothing_about_a_default_sync():
+    """A consumer whose dependencies bring google-auth runs it in its plain
+    suite, as broker does through google-cloud-storage (#806), so neither the
+    skip reason nor the docstring may say a default sync never installs it."""
+    text = CONSUMER_TEST.read_text()
+    assert "default sync" not in text, "a consumer's own dependencies can bring it"
+    assert "{{missing}} is not installed here" in text  # an f-string's literal braces
+
+
+def test_the_mint_tests_imports_are_the_structural_tests():
+    """The predicate above is the asset's: they skip on the same imports."""
+    named = re.findall(r'_needs\("([\w.]+)"\)', CONSUMER_TEST.read_text())
+    assert tuple(named) == MINT_IMPORTS
 
 
 def run_fetcher_tests(where: Path, test: Path = FETCHER_TEST):
