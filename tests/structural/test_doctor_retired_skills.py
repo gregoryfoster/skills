@@ -316,12 +316,15 @@ class TestTheUndoReadsGit:
         assert ".claude/skills/" not in _printed(r, "commit it: ")
         subprocess.run(undo, shell=True, cwd=repo, check=True, env=_clean_env())
         assert _porcelain(repo) == ""
+        assert "no undo brings back: .claude/skills/a" in r.stderr, r.stderr
 
     def test_pairs_that_cancel_keep_the_exit_code(self, tmp_path):
         repo = self._chain(tmp_path, ["a"], "a b\nb a\n")
         r = _doctor(repo)
         assert r.returncode == 0, r.stderr
         assert "unbound variable" not in r.stderr
+        # skills/b was created and deleted within the run: never there.
+        assert "no undo brings back" not in r.stderr, r.stderr
 
 
 class TestBeforeTheScan:

@@ -78,10 +78,10 @@ except Exception:
 # Empty since #813. The eight entries Haiku 4.5 needed (init-project-fastapi's
 # "bootstrap project" and "set up foundation"; managing-skills' "add skill
 # repo", "manage skills" and "update vendor skills"; reviewing-architecture's
-# "AR"; shipping-work's "close GH" and "push GH") all xpassed on Haiku 5.5, in
-# #578's three runs and #813's. A non-strict xfail is quiet either way, so it
-# hid any regression on them. An entry comes back only with a billed run in
-# which its pair fails; cite that run beside it.
+# "AR"; shipping-work's "close GH" and "push GH") all xpassed on Haiku 5.5 in
+# #578's three runs, and passed unmarked in #813's. A non-strict xfail is
+# quiet either way, so it hid any regression on them. An entry comes back only
+# with a billed run in which its pair fails; cite that run beside it.
 #
 # Keyed on the skill FAMILY, not the exact directory name (#243). Variants are
 # required to declare triggers byte-identical to their baseline's
