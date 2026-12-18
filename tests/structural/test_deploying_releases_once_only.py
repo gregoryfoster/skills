@@ -11,8 +11,9 @@ place, a stderr line names each once-only test that is absent or differs from
 its asset. ``assets/once-only.sha256`` lists every copy the skill has shipped,
 so that line can say which case applies: an older shipped copy is deleted and
 re-installed, and anything else holds the consumer's edits and is merged by
-hand. The hooks template is the consumer's to fill in, so it is never
-compared. Portable: runs on macOS too.
+hand. Only the files that list names are compared: the core's hooks template
+and the harness's starter test are the consumer's to fill in, so they would
+always differ, and are never compared (CR 5116). Portable: runs on macOS too.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from tests.structural.deploying_releases_rig import INSTALL, SKILL, clean_env
 ASSETS = SKILL / "assets"
 SHIPPED = ASSETS / "once-only.sha256"
 
-#: Each mode's once-only tests: (asset under assets/, path in the repo).
+#: Each mode's compared once-only tests: (asset under assets/, path in the repo).
 ONCE = {
     "co-pypi": [
         ("co-pypi/test_co_pypi.py", "tests/test_co_pypi.py"),
@@ -38,8 +39,9 @@ ONCE = {
         ("co-pypi/test_co_pypi_closure_diff.py", "tests/test_co_pypi_closure_diff.py"),
     ],
     "drift": [("drift/test_deploy_drift.py", "tests/deploy/test_deploy_drift.py")],
-    "harness": [("harness/test_deploy_hooks.py", "tests/deploy/test_deploy_hooks.py")],
 }
+#: A starter test, written once for the repo to fill in, so never compared.
+STARTER = ("harness/test_deploy_hooks.py", "tests/deploy/test_deploy_hooks.py")
 #: Each mode's first marked file, whose line 2 is the set's version.
 FIRST = {
     "co-pypi": "co-pypi/co-pypi.sh",
@@ -181,6 +183,15 @@ def test_a_refused_install_names_no_test(repo):
     assert result.returncode == 2 and not lines_naming(result.stderr, "tests/test_")
 
 
+@pytest.mark.parametrize("args", [["--check"], []], ids=["check", "install"])
+def test_the_harness_starter_is_never_compared(repo, args):
+    """The repo writes its cases into it (CR 5116): a line would fire forever."""
+    assert install(repo, "harness").returncode == 0
+    (repo / STARTER[1]).write_text("# the repo's own cases\n")
+    result = install(repo, "harness", *args)
+    assert result.returncode == 0 and not lines_naming(result.stderr, STARTER[1])
+
+
 def test_the_hooks_template_is_never_compared(repo):
     """The core's once-only file is the consumer's to fill in."""
     core = ["bash", str(INSTALL), "--repo", str(repo)]
@@ -223,4 +234,4 @@ class TestTheShippedList:
         named = set(
             re.findall(r'"\$ASSETS/([\w./-]+/test_\w+\.py)"', INSTALL.read_text())
         )
-        assert named == {asset for _, asset, _ in CASES}
+        assert named == {asset for _, asset, _ in CASES} | {STARTER[0]}

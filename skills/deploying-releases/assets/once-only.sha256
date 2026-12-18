@@ -1,7 +1,9 @@
 # Every copy of a once-only test this skill has shipped, oldest first per
 # asset (#805): <sha256>  <path under assets/>, as sha256sum prints it.
-# install.sh reads it to tell an unedited older copy in a consumer (delete it
-# and re-install) from the consumer's own edits (merge by hand). Append-only:
+# install.sh compares only the tests named here, and reads it to tell an
+# unedited older copy in a consumer (delete it and re-install) from the
+# consumer's own edits (merge by hand). A starter the repo fills in, such as
+# harness/test_deploy_hooks.py, is never listed (CR 5116). Append-only:
 # a change to a test asset appends the new copy's digest, which
 # test_deploying_releases_once_only.py checks. Back-filled from main's
 # first-parent history at 6a3d4100.
@@ -17,4 +19,3 @@ e3162d3242a9ac4d6defd39586b3f18bc09ab35acda2d9eb226cfe16e89b187b  co-pypi/test_c
 fba46766e5438b5c73bffd88c4aba170809b49fd5c5b1eb9332727545802f5f0  drift/test_deploy_drift.py
 631694488e7eb3689d2706559afbec9ba2f86c6414556089ad6d7c047a9b410d  drift/test_deploy_drift.py
 01588479fc5fbcb342027ecf090b03305c071a4c97744ddf5786c1ca2bc4f4b9  drift/test_deploy_drift.py
-7c01c2b687df368bfe4d62c7fe1612c8c99b3b53ef49294ec6788374a47fe302  harness/test_deploy_hooks.py

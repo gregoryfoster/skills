@@ -80,7 +80,7 @@ The core's steps, its variables and env knobs, each hook's arguments and exit co
 2. `bash "<install.sh>"` installs or updates. It refuses `edited` (move the change into the hooks, or raise it here) and `foreign` without `--replace`. Replace a repo's own deploy only once its behaviour is in the hooks, row by row against [the contract](references/hook-contract.md).
 3. Review the diff of `scripts/deploy.sh` as a production change, then commit it with the hooks. Version 2 deploys a merge commit `merge-check` skipped, on its tested tree; from version 1, the core lands before `merge-check` ([the contract](references/hook-contract.md#a-merge-commit-merge-check-skipped)).
 4. Under `--harness` (and `--co-pypi`), the same three steps, one mode per run.
-5. A test a mode ships is written once and never overwritten, so one that changed within a version reaches the repo only by delete-and-reinstall, or by a hand merge where the repo edited its copy. `--check` and each install name a test that is absent or differs, and say which applies ([#805](https://github.com/gregoryfoster/skills/issues/805)).
+5. A test a mode ships is written once and never overwritten, so one that changed within a version reaches the repo only by delete-and-reinstall, or by a hand merge where the repo edited its copy. `--check` and each install name a test that is absent or differs, and say which applies ([#805](https://github.com/gregoryfoster/skills/issues/805)). The harness's starter test is the repo's to fill in, so it is never compared.
 
 ### Configure
 

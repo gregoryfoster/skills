@@ -24,7 +24,9 @@
 # changed within a version never reaches the repo through an install: --check
 # and every install that leaves the copy in place name a test that is absent or
 # differs from its asset, and assets/once-only.sha256 tells an older copy the
-# skill shipped (delete it and re-install) from the repo's own edit (#805).
+# skill shipped (delete it and re-install) from the repo's own edit (#805). A
+# starter the repo fills in (deploy_hooks.sh, the harness's test) is not listed,
+# so it is never compared (CR 5116).
 #
 # Usage: bash install.sh [--co-pypi | --drift | --harness] [--check] [--replace] [--repo <dir>] [--help]
 set -euo pipefail
@@ -61,7 +63,8 @@ A test the mode ships is written only when absent, and never overwritten. It
 counts toward no state: under --check, and after an install, a stderr line
 names each one that is absent or differs from this skill's asset, and says
 whether it is an older copy the skill shipped (delete it and re-run) or holds
-the repo's own edits (merge by hand). deploy_hooks.sh is never compared.
+the repo's own edits (merge by hand). A starter the repo fills in,
+deploy_hooks.sh or the harness's test_deploy_hooks.py, is never compared.
 
 Exit codes:
   0  installed, updated or current
@@ -163,6 +166,7 @@ else
   EDIT_ADVICE="Move the change into deploy_hooks.sh (or raise it upstream), restore the file, then install"
 fi
 # Every copy of a once-only test this skill has shipped, by its digest (#805).
+# A once-only file it doesn't name is a starter, never compared.
 SHIPPED="$ASSETS/once-only.sha256"
 for f in "${SRCS[@]}" "${ONCE_SRCS[@]}" "$SHIPPED"; do
   [[ -f "$f" ]] || {
@@ -236,14 +240,15 @@ ensure_once() {
 
 # Each once-only test that is absent (under --check: an install writes it) or
 # differs from its asset, named on stderr with its remedy. The state and the
-# exit code never move: a test that differs may be the repo's own (#805). The
-# hooks template is the repo's to fill in, so it is never compared.
+# exit code never move: a test that differs may be the repo's own (#805). Only
+# the files once-only.sha256 names are compared: a starter the repo fills in
+# would always differ (CR 5116).
 report_once() {
   local i dest rel
   for i in "${!ONCE_SRCS[@]}"; do
-    [[ "${ONCE_SRCS[$i]}" != *.tmpl ]] || continue
     dest="${ONCE_DESTS[$i]}"
     rel="${ONCE_SRCS[$i]#"$ASSETS"/}"
+    awk -v r="$rel" '$1 !~ /^#/ && $2 == r { f = 1 } END { exit !f }' "$SHIPPED" || continue
     if [[ ! -e "$REPO/$dest" ]]; then
       echo "install.sh: no $dest in $REPO; install.sh $FLAG writes it" >&2
     elif cmp -s "${ONCE_SRCS[$i]}" "$REPO/$dest"; then
