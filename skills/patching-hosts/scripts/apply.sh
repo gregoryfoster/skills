@@ -67,7 +67,8 @@ Options:
   --standing               the approval is the knob's standing line for the
                            step's lane: refused unless an unexpired one
                            covers it, within its limits (no-reboot,
-                           no-datastore, no-held), and the selection holds
+                           no-datastore, no-held, defer-reboot,
+                           offnode-log), and the selection holds
                            only what the lane takes. gate.standing says so,
                            with or without --approve. Under defer-reboot
                            the bulk runs where its run would reboot, and
@@ -1414,6 +1415,9 @@ gate_plan() {
 #     a data store (CR 2542, CR 2544, CR 2547). A hold group exists to
 #     restart a data store or a container, default or the knob's own,
 #     declared or not, and a group's name doesn't say which: fail closed;
+#   defer-reboot (#627): a run that reboots is inside, its reboot owed and
+#     recorded, so no-datastore's reboot refusal doesn't apply under it;
+#   offnode-log (#627): the off-node object is named from the run's log;
 # and the selection may hold only what the lane takes, by each package's
 # class: the security lane, security (or a dry run whose origins are
 # security alone); the maintenance lane, those plus -updates and the
