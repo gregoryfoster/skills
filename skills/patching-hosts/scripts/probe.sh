@@ -2101,11 +2101,37 @@ R_CADENCE=""
 # What --cadence-facts writes (#625), set by read_cadence: the JSON's values
 # as text, empty for null, and what only the facts carry.
 CF_LAST="" CF_FROM="" CF_PERIODS="" CF_MISSED="" CF_FIRST="" CF_OPENED="" CF_CLOSES=""
-CF_WINDOWS="" CF_DUE=0 CF_WHY="" CF_NOT_READ=0 CF_LAST_CLOSED=""
+CF_WINDOWS="" CF_DUE=0 CF_WHY="" CF_NOT_READ=0 CF_LAST_CLOSED="" CF_OWED=""
+# A reboot a standing line deferred (#627, defer-reboot) is owed from the
+# oldest run that deferred one since the host last booted: apply.sh writes
+# reboot-deferred in that run's directory. The cadence counts windows from
+# there, not from the newest run, so a standing bulk each week doesn't hide
+# a reboot owed past a period. A boot time that can't be read settles
+# nothing: the deferral stands. Sets OWED, its epoch, or empty.
+OWED=""
+reboot_owed() {  # <deferring runs' epochs, space-separated>
+  local _ro_b="" _ro_l _ro_e
+  OWED=""
+  [ -n "$1" ] || return 0
+  if [ -r "$P_ROOT/proc/stat" ]; then
+    while IFS= read -r _ro_l; do
+      case $_ro_l in "btime "*) _ro_b=${_ro_l#btime } ;; esac
+    done <"$P_ROOT/proc/stat"
+  fi
+  if ! is_int "$_ro_b"; then
+    _ro_b=""
+    not_read "the boot time (/proc/stat btime): whether the host booted since a run whose standing line deferred its reboot can't be read, so the reboot is taken as owed"
+  fi
+  for _ro_e in $1; do
+    [ -z "$_ro_b" ] || [ "$_ro_e" -gt "$_ro_b" ] || continue
+    if [ -z "$OWED" ] || [ "$_ro_e" -lt "$OWED" ]; then OWED=$_ro_e; fi
+  done
+}
+
 read_cadence() {
   local t e last="" from="" m="" r d os oe missed="" first="" why="" recurring=0 iso
   local nr0=$NOT_READ_N
-  local real="" quiet="" lo
+  local real="" quiet="" lo deferred=""
   local periods="" prev pfloor unit wl="" b1="" b2="" by1="" by2=""
   local -a f=() opens=() attempts=()
   for t in "$P_ROOT"/var/backups/patching-hosts-2*; do
@@ -2119,6 +2145,7 @@ read_cadence() {
       continue
     fi
     [ "$RUN_AT" -le "$P_NOW" ] || RUN_AT=$P_NOW
+    if as_reader test -e "$t/reboot-deferred" 2>/dev/null; then deferred="$deferred $RUN_AT"; fi
     attempts+=("$RUN_AT $RUN_BY")
     if [ -z "$last" ] || [ "$RUN_AT" -gt "$last" ]; then last=$RUN_AT from=${t#"$P_ROOT"}; fi
     if [ -z "$real" ] || [ "$RUN_AT" -gt "$real" ]; then real=$RUN_AT; fi
@@ -2148,6 +2175,9 @@ read_cadence() {
     IFS=$KNOB_US read -r -a f <<<"$r"
     if [ -z "${f[6]}" ]; then recurring=1; fi
   done
+  reboot_owed "$deferred"
+  # The windows count from the owed reboot's run, when it's older.
+  if [ -n "$OWED" ] && { [ -z "$real" ] || [ "$OWED" -lt "$real" ]; }; then real=$OWED; fi
   if [ "$KNOB_POSTURE" != scheduled ]; then
     why="posture $KNOB_POSTURE: the apt timers patch daily, and there's no window to miss"
   elif [ "$recurring" -eq 0 ]; then
@@ -2193,6 +2223,9 @@ read_cadence() {
   iso_utc iso "$last"
   jaddsn R_CADENCE last_run "$iso"
   jaddsn R_CADENCE last_run_from "$from"
+  iso_utc iso "$OWED"
+  jaddsn R_CADENCE reboot_owed_since "$iso"
+  CF_OWED=$iso
   jaddn R_CADENCE periods_missed "$periods"
   jaddn R_CADENCE windows_missed "$missed"
   iso_utc iso "$first"
@@ -2229,7 +2262,12 @@ read_cadence() {
     [ "$missed" -ne 1 ] || ws_=""
     iso_utc lr "$last"
     iso_utc fm "$first"
-    finding deviation cadence:overdue cadence:overdue "No run or attempt since $lr ($from): $periods $unit$s of this $KNOB_CADENCE host went by with none, $missed window$ws_ closed since, the first $fm (knob.md). A scheduled host is patched only when someone starts its run: run it in the next window, or declare a freeze the owner chose as exception cadence:overdue <review-by> <reason>. A run that left no bulk record, one that found nothing pending or one done by hand, counts only once it writes the marker $RUN_MARKER (run.md, A run with nothing pending); a quiet week reads as one where the daily report runs, which writes $QUIET_MARKER (report.md)."
+    if [ -n "$OWED" ]; then
+      iso_utc iso "$OWED"
+      finding deviation cadence:overdue cadence:overdue "A reboot a standing line deferred (defer-reboot) has been owed since $iso, and the host hasn't booted since: $periods $unit$s of this $KNOB_CADENCE host went by with it owed, $missed window$ws_ closed since, the first $fm, though the last run was $lr ($from) (knob.md, standing). Take the reboot in a plan or the owner's session: reboot-chain.sh without --standing."
+    else
+      finding deviation cadence:overdue cadence:overdue "No run or attempt since $lr ($from): $periods $unit$s of this $KNOB_CADENCE host went by with none, $missed window$ws_ closed since, the first $fm (knob.md). A scheduled host is patched only when someone starts its run: run it in the next window, or declare a freeze the owner chose as exception cadence:overdue <review-by> <reason>. A run that left no bulk record, one that found nothing pending or one done by hand, counts only once it writes the marker $RUN_MARKER (run.md, A run with nothing pending); a quiet week reads as one where the daily report runs, which writes $QUIET_MARKER (report.md)."
+    fi
   fi
   # Runs that drift off their window (#708): cadence:overdue counts periods,
   # so a host whose catch-ups keep running the day after its window reads on
@@ -6935,6 +6973,7 @@ if [ -n "$cfacts" ]; then
   fact_line _cf cadence "$KNOB_CADENCE"
   fact_line _cf last_run "$CF_LAST"
   fact_line _cf last_run_from "$CF_FROM"
+  fact_line _cf reboot_owed_since "$CF_OWED"
   fact_line _cf periods_missed "$CF_PERIODS"
   fact_line _cf windows_missed "$CF_MISSED"
   fact_line _cf first_missed "$CF_FIRST"

@@ -31,7 +31,8 @@ null where no rebuild-* line applies to the host, or image, install and
 restore (each a value and its line), check, secret (paths: the reader never
 opens one), sync (a value and its line, none as given: #716) and step (host,
 name, run, line, undo, undo_line). A standing approval carries lane,
-no_reboot, no_datastore, no_held, review_by, reason, expired and line.
+no_reboot, no_datastore, no_held, defer_reboot, offnode_log, review_by,
+reason, expired and line.
 report is null where no report line applies to the host, or one in a glob
 section does (report-glob), else vm, url, key_file (a path: the reader never
 opens it), at (the timer's UTC HH:MM, or null: daily, #753) and line (#486).
@@ -206,8 +207,8 @@ o_backup() {
 o_origin() { printf '{"origin": %s, "policy": %s, "value": %s, "line": %s}' "$(js "$1")" "$(js "$2")" "$(js_or_null "$3")" "$4"; }
 o_exception() { printf '{"what": %s, "review_by": %s, "reason": %s, "expired": %s, "line": %s}' "$(js "$1")" "$(js "$2")" "$(js "$3")" "$(js_bool "$4")" "$5"; }
 o_standing() {
-  printf '{"lane": %s, "no_reboot": %s, "no_datastore": %s, "no_held": %s, "review_by": %s, "reason": %s, "expired": %s, "line": %s}' \
-    "$(js "$1")" "$(js_bool "$2")" "$(js_bool "$3")" "$(js_bool "$4")" "$(js "$5")" "$(js "$6")" "$(js_bool "$7")" "$8"
+  printf '{"lane": %s, "no_reboot": %s, "no_datastore": %s, "no_held": %s, "defer_reboot": %s, "offnode_log": %s, "review_by": %s, "reason": %s, "expired": %s, "line": %s}' \
+    "$(js "$1")" "$(js_bool "$2")" "$(js_bool "$3")" "$(js_bool "$4")" "$(js_bool "$5")" "$(js_bool "$6")" "$(js "$7")" "$(js "$8")" "$(js_bool "$9")" "${10}"
 }
 o_check() { printf '{"command": %s, "line": %s}' "$(js "$1")" "$2"; }
 o_secret() { printf '{"path": %s, "line": %s}' "$(js "$1")" "$2"; }

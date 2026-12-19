@@ -254,6 +254,13 @@ miss_body() {  # <why something is owed>
     return 0
   fi
   [ "$C_MISSED" != 1 ] || s=""
+  if [ -n "$C_OWED" ]; then
+    # #627: a standing line's defer-reboot left the reboot owed, and the
+    # cadence counts from the run that deferred it, not the last one.
+    printf 'A reboot a standing line deferred has been owed since %s, and the host has not booted since: %s window%s closed since, the first opening %s, though the last run was %s, and something is owed: %s. Take the reboot in a plan or the owner'"'"'s session (reboot-chain.sh without --standing) in the next window (%s) (knob.md, standing).' \
+      "$C_OWED" "$C_MISSED" "$s" "$C_FIRST" "$LAST" "$1" "$WINDOW"
+    return 0
+  fi
   printf '%s window%s closed with no run since %s, the first opening %s, and something is owed: %s. Run it in the next window (%s), or in a dated one; a freeze the owner chose is exception cadence:overdue <review-by> <reason> (knob.md).' \
     "$C_MISSED" "$s" "$LAST" "$C_FIRST" "$1" "$WINDOW"
 }
@@ -275,6 +282,7 @@ else
     rp_fact C_CADENCE cadence
     rp_fact C_LAST last_run
     rp_fact C_FROM last_run_from
+    rp_fact C_OWED reboot_owed_since
     rp_fact C_MISSED windows_missed
     rp_fact C_FIRST first_missed
     rp_fact C_OPENED window_opened

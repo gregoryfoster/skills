@@ -72,7 +72,7 @@ A backup unit writes off the node itself, and `--offnode-object` is its object's
 - **the name:** the knob's `backup` line carries `object=<ERE>` ([knob.md](knob.md)). `recovery-point.sh` matches it against each redacted line it read from that run's own log, its last 200, and keeps the one name its group captured as `backup[].object` and in the record. No name, two, one redaction touched, or a log longer than those 200, is `null`, with `backup[].object_not_found` saying why;
 - **the approval:** the section's `offnode backup-log`. The bulk then takes each unit's recorded name, refuses a unit with none, and refuses a typed `--offnode-object` that isn't one of them. **Without it, the bulk refuses** wherever a backup unit stands in, a typed name or not.
 
-What the plan approves is the unit's own claim: a run that started after the recovery point began, ended `success`, and logged that name. Its `success` is the only sign the upload happened, so `object=` belongs only on a unit that exits non-zero when its upload fails. Nothing here checks the object from off the node. `gate.recovery_point.offnode` records how the names were given: `plan`, `typed`, or `null` with no backup unit. A session and `--standing` type them, as before.
+What the plan approves is the unit's own claim: a run that started after the recovery point began, ended `success`, and logged that name. Its `success` is the only sign the upload happened, so `object=` belongs only on a unit that exits non-zero when its upload fails. Nothing here checks the object from off the node. `gate.recovery_point.offnode` records how the names were given: `plan`, `standing`, `typed`, or `null` with no backup unit. A session types them, and so does `--standing` unless its line says `offnode-log`.
 
 ## The envelope
 
@@ -114,7 +114,7 @@ With `--approve`, each outside difference is a refusal: the host stops for this 
 
 ## A standing approval
 
-`standing <lane> [no-reboot] [no-datastore] [no-held] <review-by> <reason>` ([knob.md](knob.md)) is **the owner's declaration, in the host's committed knob,** that a step of one lane needs no approval in the session and no plan, within its limits. It's adopted host by host, and reviewed like any other knob change. Its review-by date keeps it from outliving that review: once passed, it's an `expired-standing` finding and approves nothing, until it's renewed. `--standing` reads that date against the host's own clock, never `--today`, which is the caller's.
+`standing <lane> [no-reboot] [no-datastore] [no-held] [defer-reboot] [offnode-log] <review-by> <reason>` ([knob.md](knob.md)) is **the owner's declaration, in the host's committed knob,** that a step of one lane needs no approval in the session and no plan, within its limits. It's adopted host by host, and reviewed like any other knob change. Its review-by date keeps it from outliving that review: once passed, it's an `expired-standing` finding and approves nothing, until it's renewed. `--standing` reads that date against the host's own clock, never `--today`, which is the caller's.
 
 `--standing`, beside `--approve` and never with `--plan`, holds each step to it:
 
@@ -123,7 +123,7 @@ With `--approve`, each outside difference is a refusal: the host stops for this 
 | `recovery-point.sh` | an unexpired line for its `--lane`, `security` by default; the next bulk it suggests carries the lane |
 | `apply.sh --step bulk` | an unexpired line for the bulk's `--lane`, and the bulk's reading within its limits. Under `no-held` or `no-datastore` it holds nothing: one the refreshed lists would have it hold stops it, with nothing held |
 | `apply.sh --step <held step>` | an unexpired line for the lane its bulk ran in, read from the run's `dry-run` record (unread, it's refused); the run's bulk ran under that same lane's line, as its `approval` record says; the step within its limits; and each package it releases of a class the lane takes, as the bulk recorded it in `hold-versions` (unknown refuses) |
-| `reboot-chain.sh` | an unexpired line for the run's lane, under which the run's bulk ran, without `no-reboot`, nor `no-datastore` where the knob declares a data store: the chain stops each one |
+| `reboot-chain.sh` | an unexpired line for the run's lane, under which the run's bulk ran, without `no-reboot` or `defer-reboot`, nor `no-datastore` where the knob declares a data store: the chain stops each one |
 
 **An origin lane the knob doesn't follow approves nothing** (`standing-origin`).
 
@@ -138,6 +138,14 @@ With `--approve`, each outside difference is a refusal: the host stops for this 
 | `unread` | the selection, a package's class or the reboot couldn't be read |
 
 Without `--approve` nothing is refused for it, and `gate.standing.inside` is the read-only check, as for a plan.
+
+### A run with nobody present (#627)
+
+`no-reboot`, and `no-datastore` where the knob declares a data store, refuse the bulk itself whenever its run may reboot, and 19 of the 20 runs logged from 2026-11-01 to 12-16 rebooted. So two more limits let a standing line patch with nobody present:
+- **`defer-reboot`:** the bulk runs where its run would reboot, a difference `reboot` that's inside, and writes `reboot-deferred` in the run, the line and why. `reboot-chain.sh --standing` refuses: the reboot is owed to a plan or the owner's session, and services keep their old mappings until then, as under `automatic`. **The cadence counts from the oldest run that deferred a reboot since the host last booted**, not from the newest run, so a reboot owed past a period is `cadence:overdue`, and the patch-due check pages ([due.md](due.md)). A boot time that can't be read leaves it owed. It can't stand beside `no-reboot`.
+- **`offnode-log`:** `--standing` names each backup unit's object from its run's own log, as a plan's `offnode backup-log` does ([below](#an-objects-name-from-its-runs-log)). A dump still needs its sha256 typed, so only a host whose `backup` lines cover every declared database runs with nobody there.
+
+A host with a data store runs unattended under `standing security no-datastore defer-reboot offnode-log <review-by> <reason>`: the security bulk alone, nothing held, no reboot. There's no limit on a declared `service`'s packages: needrestart stays in list mode, so the bulk restarts no service itself, and what a maintainer script restarts is in the record.
 
 ## A rebuild's cutover
 

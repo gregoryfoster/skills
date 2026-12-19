@@ -69,7 +69,13 @@ Options:
                            covers it, within its limits (no-reboot,
                            no-datastore, no-held), and the selection holds
                            only what the lane takes. gate.standing says so,
-                           with or without --approve
+                           with or without --approve. Under defer-reboot
+                           the bulk runs where its run would reboot, and
+                           writes reboot-deferred in the run: the reboot is
+                           owed to a plan or a session. Under offnode-log
+                           it names each backup unit's object from the
+                           recovery point's record, as a plan's offnode
+                           backup-log does (#627)
   --lane LANE              the bulk only: security (the default),
                            maintenance or origin:<origin>
   --run DIR                the run's directory, an absolute path. A held step
@@ -97,7 +103,8 @@ Options:
                            each from the recovery point's record instead,
                            and a name typed must be one of those; a plan
                            without it refuses a bulk a backup unit stands
-                           in for (references/executor.md)
+                           in for. A standing line that says offnode-log
+                           does the same (references/executor.md)
   --health-within SECONDS  how long the health checks may take to pass twice
                            in a row after a step (default 300), and how
                            long a Qdrant or Redis the step restarted may
@@ -1509,10 +1516,18 @@ standing_envelope() {
     standing_scope "$p" "$SV" "$SC" "$DRY_SECURITY_ONLY"
   done
   for g in $SPAN_GROUPS; do standing_held "$g"; done
+  # defer-reboot (#627): a run that reboots, certain, due or unknown, runs
+  # its bulk and leaves the reboot owed, which reboot-chain.sh refuses under
+  # the line, and the bulk records (reboot-deferred). So neither limit below
+  # refuses it: the reboot they guard doesn't happen under this line.
+  if [ "$ST_DEFER_REBOOT" = 1 ] && [ "$SPAN_RC" -ne 1 ]; then
+    g=$REBOOT_WHY
+    [ -n "$g" ] || g="whether it does can't be read"
+    plan_diff 1 reboot host "the run may reboot, and the standing line says defer-reboot: the bulk runs, and the reboot is owed to a plan or the owner's session: $g"
   # no-datastore where the knob declares one: the reboot chain stops each,
   # so a run that reboots, certain, due or unknown, is outside it, as
   # reboot-chain.sh refuses it (CR 2542, CR 2553).
-  if [ "$ST_NO_DS" = 1 ] && [ "${#KNOB_DATASTORE[@]}" -gt 0 ] && [ "$SPAN_RC" -ne 1 ]; then
+  elif [ "$ST_NO_DS" = 1 ] && [ "${#KNOB_DATASTORE[@]}" -gt 0 ] && [ "$SPAN_RC" -ne 1 ]; then
     g=$REBOOT_WHY
     [ -n "$g" ] || g="whether it does can't be read"
     plan_diff 0 datastore host "the standing line says no-datastore, the knob declares a data store, which the reboot chain stops, and the run may reboot: $g"
@@ -1626,6 +1641,31 @@ gate_apt() {
 # plan's offnode backup-log, the name is the one the record kept from the
 # run's own log, and no owner types it (#785).
 RP_MAX_AGE=86400
+# Each backup unit's object, from the name the recovery point recorded from
+# its run's log: a unit with none is refused, and so is a typed name that
+# isn't one of them. Reads and appends gate_recovery's locals (bash's
+# dynamic scope): backups, rp_ounits, rp_onames, objects, rp_names.
+offnode_from_log() {  # <what approves it, for the refusal>
+  local i unit k x s ok
+  for i in "${!backups[@]}"; do
+    unit=${backups[$i]}
+    unit_name unit "$unit"
+    k=""
+    for x in ${rp_ounits[@]+"${!rp_ounits[@]}"}; do [ "${rp_ounits[$x]}" != "$unit" ] || k=${rp_onames[$x]}; done
+    if [ -n "$k" ]; then
+      rp_names+=("$k")
+    else
+      refuse "backup unit $unit's recovery point recorded no object name, which $1 takes from its run's log: give its backup line an object= pattern (references/knob.md), and take the recovery point again"
+    fi
+  done
+  for s in ${objects[@]+"${objects[@]}"}; do
+    ok=0
+    for k in ${rp_names[@]+"${rp_names[@]}"}; do [ "$k" != "$s" ] || ok=1; done
+    [ "$ok" -eq 1 ] ||
+      refuse "--offnode-object $s isn't the name the recovery point recorded from a backup unit's log: under $1, the bulk names them itself"
+  done
+}
+
 gate_recovery() {
   local rec line kind engine unit raw rest db sha path key n=0 i r s x began="" retain="" o="" a="" e iso="" ok u k declared d kc w
   local by=""
@@ -1827,30 +1867,19 @@ gate_recovery() {
     jpush a "{$e}"
   done
   jadd o backups "[$a]"
-  if [ "${#backups[@]}" -gt 0 ] && [ -n "$planf" ]; then
+  if [ "${#backups[@]}" -gt 0 ] && [ "$standing" -eq 1 ] && [ "$ST_OFFNODE_LOG" = 1 ]; then
+    # #627: a standing line that says offnode-log approves the name the
+    # run's log gave, as a plan's offnode backup-log does (#785).
+    by=standing
+    offnode_from_log "the standing line's offnode-log"
+  elif [ "${#backups[@]}" -gt 0 ] && [ -n "$planf" ]; then
     # Under a plan no owner is present to type a name: the plan approves
     # the one the run's log gave, or none (#785).
     if [ "$PLAN_OFFNODE" != backup-log ]; then
       refuse "the plan ${PLAN_ID:-given} doesn't approve naming the object a backup unit wrote off the node, and no owner is present to type it: add offnode backup-log to its [host $host] section, or run the bulk in the host's own session (references/executor.md)"
     else
       by=plan
-      for i in "${!backups[@]}"; do
-        unit=${backups[$i]}
-        unit_name unit "$unit"
-        k=""
-        for x in ${rp_ounits[@]+"${!rp_ounits[@]}"}; do [ "${rp_ounits[$x]}" != "$unit" ] || k=${rp_onames[$x]}; done
-        if [ -n "$k" ]; then
-          rp_names+=("$k")
-        else
-          refuse "backup unit $unit's recovery point recorded no object name, which the plan's offnode backup-log takes from its run's log: give its backup line an object= pattern (references/knob.md), and take the recovery point again"
-        fi
-      done
-      for s in ${objects[@]+"${objects[@]}"}; do
-        ok=0
-        for k in ${rp_names[@]+"${rp_names[@]}"}; do [ "$k" != "$s" ] || ok=1; done
-        [ "$ok" -eq 1 ] ||
-          refuse "--offnode-object $s isn't the name the recovery point recorded from a backup unit's log: under the plan's offnode backup-log, the bulk names them itself"
-      done
+      offnode_from_log "the plan's offnode backup-log"
     fi
   else
     [ "${#backups[@]}" -eq 0 ] || by=typed
@@ -2786,6 +2815,16 @@ do_bulk() {
   if ! printf '%s\n' "$RUN_APPROVAL" | root_write "$run/approval"; then
     fail "$run/approval couldn't be written: nothing was held or upgraded"
     return 0
+  fi
+  # #627: a reboot this bulk's standing line defers is owed, and the probe's
+  # cadence counts it from here until the host boots again.
+  if [ "$standing" -eq 1 ] && [ "$ST_DEFER_REBOOT" = 1 ] && [ "$SPAN_RC" -ne 1 ]; then
+    r=$REBOOT_WHY
+    [ -n "$r" ] || r="whether it reboots can't be read"
+    if ! printf 'standing %s line %s: %s\n' "$LANE" "$ST_LINE" "$r" | root_write "$run/reboot-deferred"; then
+      fail "$run/reboot-deferred couldn't be written, so the reboot this run owes would go unrecorded: nothing was held or upgraded"
+      return 0
+    fi
   fi
   out=""
   for i in ${RUN_HOLD_PKG[@]+"${!RUN_HOLD_PKG[@]}"}; do

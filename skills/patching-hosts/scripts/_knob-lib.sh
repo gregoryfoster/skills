@@ -91,7 +91,8 @@ esac
 #   KNOB_EXCEPTION  what review-by reason expired(0|1) line
 #   KNOB_FINDING    line-or-empty kind message
 #   KNOB_STANDING   lane no-reboot(0|1) no-datastore(0|1) no-held(0|1)
-#                   review-by reason expired(0|1) line; one per lane, the
+#                   defer-reboot(0|1) offnode-log(0|1) review-by reason
+#                   expired(0|1) line; one per lane, the
 #                   lane security, maintenance or origin:<origin> as
 #                   apply.sh's --lane names it (#673). An expired one
 #                   approves nothing.
@@ -472,7 +473,7 @@ _knob_directive() {  # <line> <sec> <text>
       fi ;;
     # #673: the owner's standing approval of one lane, within its limits.
     standing)
-      local sl=${tok[0]:-} si=1 snr=0 snd=0 snh=0 sok=1
+      local sl=${tok[0]:-} si=1 snr=0 snd=0 snh=0 sdr=0 sol=0 sok=1
       local slre='^origin:[A-Za-z0-9][A-Za-z0-9._-]*$'
       case $sl in
         security | maintenance) ;;
@@ -483,6 +484,8 @@ _knob_directive() {  # <line> <sec> <text>
           no-reboot) snr=1 ;;
           no-datastore) snd=1 ;;
           no-held) snh=1 ;;
+          defer-reboot) sdr=1 ;;
+          offnode-log) sol=1 ;;
           *) break ;;
         esac
         si=$((si + 1))
@@ -491,12 +494,15 @@ _knob_directive() {  # <line> <sec> <text>
       # approve more than the owner wrote (CR 2534).
       local sw
       for sw in "${tok[@]:$((si + 1))}"; do
-        case $sw in no-reboot | no-datastore | no-held) sok=0 ;; esac
+        case $sw in no-reboot | no-datastore | no-held | defer-reboot | offnode-log) sok=0 ;; esac
       done
+      # #627: no-reboot refuses the bulk a reboot would follow, defer-reboot
+      # runs it and leaves the reboot owed. A line can't say both.
+      [ "$snr$sdr" != 11 ] || sok=0
       if [ "$sok" -eq 1 ] && [ "$nt" -ge $((si + 2)) ] && _knob_is_date "${tok[$si]}"; then
-        _knob_record "$n" "$sec" standing "$sl" "$sl$u$snr$u$snd$u$snh$u${tok[$si]}$u${tok[*]:$((si + 1))}"
+        _knob_record "$n" "$sec" standing "$sl" "$sl$u$snr$u$snd$u$snh$u$sdr$u$sol$u${tok[$si]}$u${tok[*]:$((si + 1))}"
       else
-        _knob_malformed "$n" "standing takes <lane: security, maintenance or origin:<origin>> [no-reboot] [no-datastore] [no-held] <review-by YYYY-MM-DD> <reason>, each limit before the date and none in the reason"
+        _knob_malformed "$n" "standing takes <lane: security, maintenance or origin:<origin>> [no-reboot] [no-datastore] [no-held] [defer-reboot] [offnode-log] <review-by YYYY-MM-DD> <reason>, each limit before the date and none in the reason, and never both no-reboot and defer-reboot"
       fi ;;
     # #673: how the host is rebuilt onto a new VM, for an executor to run.
     # The commands take the rest of the line, as health's does.
@@ -893,10 +899,10 @@ _knob_resolve() {
   _knob_select standing keyed
   for i in ${_KSEL[@]+"${_KSEL[@]}"}; do
     IFS=$u read -r -a f <<<"${_KP_VAL[$i]}"
-    if [[ $KNOB_TODAY > ${f[4]} ]]; then
+    if [[ $KNOB_TODAY > ${f[6]} ]]; then
       KNOB_STANDING+=("${_KP_VAL[$i]}${u}1$u${_KP_LINE[$i]}")
       _knob_finding "${_KP_LINE[$i]}" expired-standing \
-        "standing ${f[0]} passed its review-by date, ${f[4]}; it approves nothing until it's renewed, so each step needs the owner's approval in the host's own session, or a plan"
+        "standing ${f[0]} passed its review-by date, ${f[6]}; it approves nothing until it's renewed, so each step needs the owner's approval in the host's own session, or a plan"
     else
       KNOB_STANDING+=("${_KP_VAL[$i]}${u}0$u${_KP_LINE[$i]}")
     fi
