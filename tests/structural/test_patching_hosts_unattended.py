@@ -24,7 +24,7 @@ import json
 import pytest
 
 from tests.structural.patching_hosts_rig import dispatcher
-from tests.structural.test_patching_hosts_apply import DATASTORE, KNOB, TUE_1530
+from tests.structural.test_patching_hosts_apply import DATASTORE, KNOB, TUE_1530, space
 from tests.structural.test_patching_hosts_apply import Host as ApplyHost
 from tests.structural.test_patching_hosts_apply import _ready as _apply_ready
 from tests.structural.test_patching_hosts_cadence import WEEKLY_TUE, ClockHost, _epoch
@@ -415,3 +415,17 @@ def test_a_reboot_the_upgrade_itself_makes_due_is_recorded_owed(host):
     owed = (host.run_dir / "reboot-deferred").read_text()
     assert "reboot-required" in owed, owed
     assert any("owed" in n and "defer-reboot" in n for n in out["next"]), out["next"]
+
+
+def test_a_bulk_that_fails_before_it_upgrades_owes_no_reboot(host):
+    # CR 5267: the free-space gate fails the bulk before anything is held or
+    # upgraded. A reboot-required already there was due before this run, and
+    # no reboot is deferred by it: the run records none.
+    _standing(host, "defer-reboot ")
+    _quiet(host)
+    host.write("run/reboot-required", "*** System restart required ***\n")
+    space(host, free=1)
+    out = host.run("--standing", rc=1)
+    assert out["refused"] == [], out["refused"]
+    assert not (host.run_dir / "reboot-deferred").exists()
+    assert not any("owed" in n for n in out["next"]), out["next"]

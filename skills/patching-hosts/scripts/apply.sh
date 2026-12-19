@@ -2497,7 +2497,7 @@ finish() {
   # #627 (CR 5266): under defer-reboot the standing chain refuses any reboot,
   # so one the upgrade itself made due is owed too, though the bulk read
   # none before it.
-  if [ "$step" = bulk ] && [ "$standing" -eq 1 ] && [ "$ST_DEFER_REBOOT" = 1 ]; then
+  if [ "$step" = bulk ] && [ "$STARTED" -eq 1 ] && [ "$standing" -eq 1 ] && [ "$ST_DEFER_REBOOT" = 1 ]; then
     local owed=""
     if root_read owed "$run/reboot-deferred"; then
       owed=1
@@ -2834,16 +2834,6 @@ do_bulk() {
     fail "$run/approval couldn't be written: nothing was held or upgraded"
     return 0
   fi
-  # #627: a reboot this bulk's standing line defers is owed, and the probe's
-  # cadence counts it from here until the host boots again.
-  if [ "$standing" -eq 1 ] && [ "$ST_DEFER_REBOOT" = 1 ] && [ "$SPAN_RC" -ne 1 ]; then
-    r=$REBOOT_WHY
-    [ -n "$r" ] || r="whether it reboots can't be read"
-    if ! printf 'standing %s line %s: %s\n' "$LANE" "$ST_LINE" "$r" | root_write "$run/reboot-deferred"; then
-      fail "$run/reboot-deferred couldn't be written, so the reboot this run owes would go unrecorded: nothing was held or upgraded"
-      return 0
-    fi
-  fi
   out=""
   for i in ${RUN_HOLD_PKG[@]+"${!RUN_HOLD_PKG[@]}"}; do
     out="$out${RUN_HOLD_STEP[$i]} ${RUN_HOLD_PKG[$i]}"$'\n'
@@ -2873,6 +2863,18 @@ do_bulk() {
   if ! printf '%s' "$out" | root_write "$run/holds"; then
     fail "$run/holds couldn't be written: nothing was held or upgraded"
     return 0
+  fi
+  # #627: a reboot this bulk's standing line defers is owed, and the probe's
+  # cadence counts it from this run until the host boots again. The last
+  # write before the hold, so a bulk that fails before it changes anything
+  # owes none (CR 5267).
+  if [ "$standing" -eq 1 ] && [ "$ST_DEFER_REBOOT" = 1 ] && [ "$SPAN_RC" -ne 1 ]; then
+    r=$REBOOT_WHY
+    [ -n "$r" ] || r="whether it reboots can't be read"
+    if ! printf 'standing %s line %s: %s\n' "$LANE" "$ST_LINE" "$r" | root_write "$run/reboot-deferred"; then
+      fail "$run/reboot-deferred couldn't be written, so the reboot this run owes would go unrecorded: nothing was held or upgraded"
+      return 0
+    fi
   fi
   STARTED=1
   for s in $HOLD_STEPS; do
