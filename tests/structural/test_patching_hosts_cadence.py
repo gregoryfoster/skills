@@ -706,6 +706,8 @@ CADENCE_KEYS = {
     "windows_missed",
     "first_missed",
     "unchecked_why",
+    # #627: a reboot a standing line deferred, owed since.
+    "reboot_owed_since",
     # #625: the weekday or #N window open now, for the patch-due check.
     "window_opened",
     "window_closes",

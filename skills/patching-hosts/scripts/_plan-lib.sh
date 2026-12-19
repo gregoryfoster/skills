@@ -416,20 +416,24 @@ plan_gate_record() {  # <approve 0|1> <file, or empty> <host> <reboot 0|1> [<run
 
 # --- standing approval (#673 item 4) -------------------------------------------
 # The owner's declaration in a committed knob: `standing <lane> [no-reboot]
-# [no-datastore] [no-held] <review-by> <reason>` (knob.md). It approves only
+# [no-datastore] [no-held] [defer-reboot] [offnode-log] <review-by> <reason>`
+# (knob.md). It approves only
 # a step of its lane within its limits; past its review-by date, or naming an
 # origin the knob doesn't follow, it approves nothing.
-ST_LANE="" ST_NO_REBOOT=0 ST_NO_DS=0 ST_NO_HELD=0 ST_REVIEW="" ST_REASON="" ST_LINE="" ST_WHY=""
+ST_LANE="" ST_NO_REBOOT=0 ST_NO_DS=0 ST_NO_HELD=0 ST_DEFER_REBOOT=0 ST_OFFNODE_LOG=0
+ST_REVIEW="" ST_REASON="" ST_LINE="" ST_WHY=""
 
 standing_for() {  # <lane>
   local _sf_r _sf_k _sf_o _sf_ok _sf_d
   local -a _sf_f=()
-  ST_LANE="" ST_NO_REBOOT=0 ST_NO_DS=0 ST_NO_HELD=0 ST_REVIEW="" ST_REASON="" ST_LINE="" ST_WHY=""
+  ST_LANE="" ST_NO_REBOOT=0 ST_NO_DS=0 ST_NO_HELD=0 ST_DEFER_REBOOT=0 ST_OFFNODE_LOG=0
+  ST_REVIEW="" ST_REASON="" ST_LINE="" ST_WHY=""
   for _sf_r in ${KNOB_STANDING[@]+"${KNOB_STANDING[@]}"}; do
     IFS=$KNOB_US read -r -a _sf_f <<<"$_sf_r"
     [ "${_sf_f[0]}" = "$1" ] || continue
     ST_LANE=${_sf_f[0]} ST_NO_REBOOT=${_sf_f[1]} ST_NO_DS=${_sf_f[2]} ST_NO_HELD=${_sf_f[3]}
-    ST_REVIEW=${_sf_f[4]} ST_REASON=${_sf_f[5]} ST_LINE=${_sf_f[7]}
+    ST_DEFER_REBOOT=${_sf_f[4]} ST_OFFNODE_LOG=${_sf_f[5]}
+    ST_REVIEW=${_sf_f[6]} ST_REASON=${_sf_f[7]} ST_LINE=${_sf_f[9]}
     # Against the host's own clock, never --today, which is the caller's
     # (CR 2528). A clock that can't be read approves nothing.
     if ! is_int "${P_NOW:-}"; then
@@ -437,7 +441,7 @@ standing_for() {  # <lane>
       return 1
     fi
     knob_epoch_day _sf_d "$ST_REVIEW"
-    if [ "${_sf_f[6]}" = 1 ] || [ $((P_NOW / 86400)) -gt "$_sf_d" ]; then
+    if [ "${_sf_f[8]}" = 1 ] || [ $((P_NOW / 86400)) -gt "$_sf_d" ]; then
       ST_WHY="standing $1 (knob line $ST_LINE) passed its review-by date, $ST_REVIEW: it approves nothing until it's renewed"
       return 1
     fi
@@ -492,6 +496,8 @@ standing_json_head() {  # <var>
   jaddb _sj no_reboot "$ST_NO_REBOOT"
   jaddb _sj no_datastore "$ST_NO_DS"
   jaddb _sj no_held "$ST_NO_HELD"
+  jaddb _sj defer_reboot "$ST_DEFER_REBOOT"
+  jaddb _sj offnode_log "$ST_OFFNODE_LOG"
   printf -v "$1" '%s' "$_sj"
 }
 
@@ -514,6 +520,10 @@ standing_gate_record() {  # <approve 0|1> <standing 0|1> <run dir, or empty for 
       _sw=$ST_WHY
     elif [ "$ST_NO_REBOOT" = 1 ]; then
       _sw="the standing approval for the $_sl lane (knob line $ST_LINE) says no-reboot: the reboot needs the owner's own approval"
+    elif [ "$ST_DEFER_REBOOT" = 1 ]; then
+      # #627: the bulk ran and left the reboot owed, to a plan or the
+      # owner's session; the cadence counts it past a period.
+      _sw="the standing approval for the $_sl lane (knob line $ST_LINE) says defer-reboot: the reboot is owed to a plan or the owner's own session"
     elif [ "$ST_NO_DS" = 1 ] && [ "${#KNOB_DATASTORE[@]}" -gt 0 ]; then
       # The chain checkpoints and stops each declared data store (CR 2542).
       _sw="the standing approval for the $_sl lane (knob line $ST_LINE) says no-datastore, and the reboot chain stops each declared data store: the reboot needs the owner's own approval"

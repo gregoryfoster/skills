@@ -16,10 +16,11 @@ type that confirmation. Two layers fix it:
   recorded name, refuses a unit with none, and refuses a typed name that
   isn't one of them. A plan without it refuses the bulk on a host whose
   recovery point recorded a backup unit, since no owner typed the name.
-  A session, and `--standing`, keep the typed path.
+  A session keeps the typed path, and so does `--standing` unless its
+  line says offnode-log (#627, test_patching_hosts_unattended.py).
 
 `gate.recovery_point.offnode` says how the names were given (`plan`,
-`typed`, or null with no backup unit), and `gate.plan.offnode` what the plan
+`standing`, `typed`, or null with no backup unit), and `gate.plan.offnode` what the plan
 states (`backup-log` or null).
 """
 

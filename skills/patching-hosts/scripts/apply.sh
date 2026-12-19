@@ -67,9 +67,16 @@ Options:
   --standing               the approval is the knob's standing line for the
                            step's lane: refused unless an unexpired one
                            covers it, within its limits (no-reboot,
-                           no-datastore, no-held), and the selection holds
+                           no-datastore, no-held, defer-reboot,
+                           offnode-log), and the selection holds
                            only what the lane takes. gate.standing says so,
-                           with or without --approve
+                           with or without --approve. Under defer-reboot
+                           the bulk runs where its run would reboot, and
+                           writes reboot-deferred in the run: the reboot is
+                           owed to a plan or a session. Under offnode-log
+                           it names each backup unit's object from the
+                           recovery point's record, as a plan's offnode
+                           backup-log does (#627)
   --lane LANE              the bulk only: security (the default),
                            maintenance or origin:<origin>
   --run DIR                the run's directory, an absolute path. A held step
@@ -97,7 +104,8 @@ Options:
                            each from the recovery point's record instead,
                            and a name typed must be one of those; a plan
                            without it refuses a bulk a backup unit stands
-                           in for (references/executor.md)
+                           in for. A standing line that says offnode-log
+                           does the same (references/executor.md)
   --health-within SECONDS  how long the health checks may take to pass twice
                            in a row after a step (default 300), and how
                            long a Qdrant or Redis the step restarted may
@@ -1407,6 +1415,9 @@ gate_plan() {
 #     a data store (CR 2542, CR 2544, CR 2547). A hold group exists to
 #     restart a data store or a container, default or the knob's own,
 #     declared or not, and a group's name doesn't say which: fail closed;
+#   defer-reboot (#627): a run that reboots is inside, its reboot owed and
+#     recorded, so no-datastore's reboot refusal doesn't apply under it;
+#   offnode-log (#627): the off-node object is named from the run's log;
 # and the selection may hold only what the lane takes, by each package's
 # class: the security lane, security (or a dry run whose origins are
 # security alone); the maintenance lane, those plus -updates and the
@@ -1509,10 +1520,18 @@ standing_envelope() {
     standing_scope "$p" "$SV" "$SC" "$DRY_SECURITY_ONLY"
   done
   for g in $SPAN_GROUPS; do standing_held "$g"; done
+  # defer-reboot (#627): a run that reboots, certain, due or unknown, runs
+  # its bulk and leaves the reboot owed, which reboot-chain.sh refuses under
+  # the line, and the bulk records (reboot-deferred). So neither limit below
+  # refuses it: the reboot they guard doesn't happen under this line.
+  if [ "$ST_DEFER_REBOOT" = 1 ] && [ "$SPAN_RC" -ne 1 ]; then
+    g=$REBOOT_WHY
+    [ -n "$g" ] || g="whether it does can't be read"
+    plan_diff 1 reboot host "the run may reboot, and the standing line says defer-reboot: the bulk runs, and the reboot is owed to a plan or the owner's session: $g"
   # no-datastore where the knob declares one: the reboot chain stops each,
   # so a run that reboots, certain, due or unknown, is outside it, as
   # reboot-chain.sh refuses it (CR 2542, CR 2553).
-  if [ "$ST_NO_DS" = 1 ] && [ "${#KNOB_DATASTORE[@]}" -gt 0 ] && [ "$SPAN_RC" -ne 1 ]; then
+  elif [ "$ST_NO_DS" = 1 ] && [ "${#KNOB_DATASTORE[@]}" -gt 0 ] && [ "$SPAN_RC" -ne 1 ]; then
     g=$REBOOT_WHY
     [ -n "$g" ] || g="whether it does can't be read"
     plan_diff 0 datastore host "the standing line says no-datastore, the knob declares a data store, which the reboot chain stops, and the run may reboot: $g"
@@ -1626,6 +1645,31 @@ gate_apt() {
 # plan's offnode backup-log, the name is the one the record kept from the
 # run's own log, and no owner types it (#785).
 RP_MAX_AGE=86400
+# Each backup unit's object, from the name the recovery point recorded from
+# its run's log: a unit with none is refused, and so is a typed name that
+# isn't one of them. Reads and appends gate_recovery's locals (bash's
+# dynamic scope): backups, rp_ounits, rp_onames, objects, rp_names.
+offnode_from_log() {  # <what approves it, for the refusal>
+  local i unit k x s ok
+  for i in "${!backups[@]}"; do
+    unit=${backups[$i]}
+    unit_name unit "$unit"
+    k=""
+    for x in ${rp_ounits[@]+"${!rp_ounits[@]}"}; do [ "${rp_ounits[$x]}" != "$unit" ] || k=${rp_onames[$x]}; done
+    if [ -n "$k" ]; then
+      rp_names+=("$k")
+    else
+      refuse "backup unit $unit's recovery point recorded no object name, which $1 takes from its run's log: give its backup line an object= pattern (references/knob.md), and take the recovery point again"
+    fi
+  done
+  for s in ${objects[@]+"${objects[@]}"}; do
+    ok=0
+    for k in ${rp_names[@]+"${rp_names[@]}"}; do [ "$k" != "$s" ] || ok=1; done
+    [ "$ok" -eq 1 ] ||
+      refuse "--offnode-object $s isn't the name the recovery point recorded from a backup unit's log: under $1, the bulk names them itself"
+  done
+}
+
 gate_recovery() {
   local rec line kind engine unit raw rest db sha path key n=0 i r s x began="" retain="" o="" a="" e iso="" ok u k declared d kc w
   local by=""
@@ -1827,30 +1871,19 @@ gate_recovery() {
     jpush a "{$e}"
   done
   jadd o backups "[$a]"
-  if [ "${#backups[@]}" -gt 0 ] && [ -n "$planf" ]; then
+  if [ "${#backups[@]}" -gt 0 ] && [ "$standing" -eq 1 ] && [ "$ST_OFFNODE_LOG" = 1 ]; then
+    # #627: a standing line that says offnode-log approves the name the
+    # run's log gave, as a plan's offnode backup-log does (#785).
+    by=standing
+    offnode_from_log "the standing line's offnode-log"
+  elif [ "${#backups[@]}" -gt 0 ] && [ -n "$planf" ]; then
     # Under a plan no owner is present to type a name: the plan approves
     # the one the run's log gave, or none (#785).
     if [ "$PLAN_OFFNODE" != backup-log ]; then
       refuse "the plan ${PLAN_ID:-given} doesn't approve naming the object a backup unit wrote off the node, and no owner is present to type it: add offnode backup-log to its [host $host] section, or run the bulk in the host's own session (references/executor.md)"
     else
       by=plan
-      for i in "${!backups[@]}"; do
-        unit=${backups[$i]}
-        unit_name unit "$unit"
-        k=""
-        for x in ${rp_ounits[@]+"${!rp_ounits[@]}"}; do [ "${rp_ounits[$x]}" != "$unit" ] || k=${rp_onames[$x]}; done
-        if [ -n "$k" ]; then
-          rp_names+=("$k")
-        else
-          refuse "backup unit $unit's recovery point recorded no object name, which the plan's offnode backup-log takes from its run's log: give its backup line an object= pattern (references/knob.md), and take the recovery point again"
-        fi
-      done
-      for s in ${objects[@]+"${objects[@]}"}; do
-        ok=0
-        for k in ${rp_names[@]+"${rp_names[@]}"}; do [ "$k" != "$s" ] || ok=1; done
-        [ "$ok" -eq 1 ] ||
-          refuse "--offnode-object $s isn't the name the recovery point recorded from a backup unit's log: under the plan's offnode backup-log, the bulk names them itself"
-      done
+      offnode_from_log "the plan's offnode backup-log"
     fi
   else
     [ "${#backups[@]}" -eq 0 ] || by=typed
@@ -2465,6 +2498,24 @@ finish() {
       *) NEXT+=("the reboot decision: reboot-and-record.md section 4. $STALE_N declared services still run a replaced binary (stale_binary): restart them, or reboot") ;;
     esac
   fi
+  # #627 (CR 5266): under defer-reboot the standing chain refuses any reboot,
+  # so one the upgrade itself made due is owed too, though the bulk read
+  # none before it.
+  if [ "$step" = bulk ] && [ "$STARTED" -eq 1 ] && [ "$standing" -eq 1 ] && [ "$ST_DEFER_REBOOT" = 1 ]; then
+    local owed=""
+    if root_read owed "$run/reboot-deferred"; then
+      owed=1
+    elif [ -e "$REBOOT_REQUIRED" ]; then
+      if printf 'standing %s line %s: /run/reboot-required is there after the bulk\n' "$LANE" "$ST_LINE" | root_write "$run/reboot-deferred"; then
+        owed=1
+      else
+        NEXT+=("$run/reboot-deferred couldn't be written: the reboot this run owes is unrecorded, so take it in a plan or the owner's session now")
+      fi
+    fi
+    if [ -n "$owed" ]; then
+      NEXT+=("the reboot is owed under the standing line's defer-reboot (knob line $ST_LINE): take it in a plan or the owner's session, reboot-chain.sh without --standing. The cadence counts it from this run")
+    fi
+  fi
   # The probe again, into the run, for the record: never part of the verdict.
   out=$(bash "$_libdir/probe.sh" --config "$config" --host "$host" --today "$today" 2>"$P_TMP/reprobe.err") || rc=$?
   o=""
@@ -2816,6 +2867,18 @@ do_bulk() {
   if ! printf '%s' "$out" | root_write "$run/holds"; then
     fail "$run/holds couldn't be written: nothing was held or upgraded"
     return 0
+  fi
+  # #627: a reboot this bulk's standing line defers is owed, and the probe's
+  # cadence counts it from this run until the host boots again. The last
+  # write before the hold, so a bulk that fails before it changes anything
+  # owes none (CR 5267).
+  if [ "$standing" -eq 1 ] && [ "$ST_DEFER_REBOOT" = 1 ] && [ "$SPAN_RC" -ne 1 ]; then
+    r=$REBOOT_WHY
+    [ -n "$r" ] || r="whether it reboots can't be read"
+    if ! printf 'standing %s line %s: %s\n' "$LANE" "$ST_LINE" "$r" | root_write "$run/reboot-deferred"; then
+      fail "$run/reboot-deferred couldn't be written, so the reboot this run owes would go unrecorded: nothing was held or upgraded"
+      return 0
+    fi
   fi
   STARTED=1
   for s in $HOLD_STEPS; do

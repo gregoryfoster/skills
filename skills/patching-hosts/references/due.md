@@ -14,6 +14,8 @@ When a weekday or `#N` window has closed with nothing on record after it, or not
 
 What a reading settled is kept in `/var/lib/patching-hosts-due/settled`, keyed on the last run, the windows missed and the last window closed, so each closed window costs one reading, not one an hour, a host with no run on record included. A run, a marker or the next window closing changes the key.
 
+**A reboot a standing line deferred** (`defer-reboot`, [executor.md](executor.md#a-run-with-nobody-present-627)) moves where the count starts: from the oldest run that deferred one since the host last booted, read from `/proc/stat`'s `btime`. So weekly standing bulks with the reboot still owed read `missed` once a window counts past that run, and the body says the reboot is owed and since when. A boot settles it.
+
 There's **no grace**: the first check after a window closes (30 s after the hour) reads it, so a real miss alerts then, and a quiet week is settled then by the host's own reading, whether or not a report runs (the operator's call, 2026-12-14). Nothing reads GitHub: the run directories and the markers are the record.
 
 ## What it sends
@@ -23,7 +25,7 @@ One check-in an hour, in co-status's shape (status#51), as deploying-releases' d
 | Kind | Status | When |
 |---|---|---|
 | `ok` | ok | within the cadence; a quiet week; or an excepted `cadence:overdue`, a freeze the owner declared (`exception cadence:overdue <review-by> <reason>`, [knob.md](knob.md)) |
-| `due` | ok | a weekday or `#N` window is open that a run is due in: it would count toward `cadence:overdue` if it closed now, so a run within the period's floor before it leaves it not due. It asks nobody to run: it says so on the monitor (the operator's call, 2026-12-14). CannObserv/processor#118's `due` alerted |
+| `due` | ok | a weekday or `#N` window is open that a run is due in: it would count toward `cadence:overdue` if it closed now, so a run within the period's floor before it leaves it not due. It asks nobody to run: it says so on the monitor (the operator's call, 2026-12-14, kept by #627: co-processor's hourly `due` on 2026-11-10 asked, and the window was still missed). CannObserv/processor#118's `due` alerted |
 | `missed` | alert | a window closed with no run since, and something is owed |
 | `no-run` | alert | nothing on record, and something is owed |
 | `unreadable` | alert | a reading failed or couldn't be taken, or a miss when a run record couldn't be counted (dated past the clock, or a marker that isn't a stamp), since it may be the run that clears it; any other kind's body names such a record. Never `ok`, never silence |

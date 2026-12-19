@@ -1496,6 +1496,8 @@ def test_a_standing_line_reads_its_lane_limits_and_review_by(tmp_path):
             "no_reboot": True,
             "no_datastore": True,
             "no_held": False,
+            "defer_reboot": False,
+            "offnode_log": False,
             "review_by": "2026-12-31",
             "reason": "between attended runs",
             "expired": False,
@@ -1506,6 +1508,8 @@ def test_a_standing_line_reads_its_lane_limits_and_review_by(tmp_path):
             "no_reboot": False,
             "no_datastore": False,
             "no_held": True,
+            "defer_reboot": False,
+            "offnode_log": False,
             "review_by": "2026-12-31",
             "reason": "the client and daemon",
             "expired": False,
@@ -1516,6 +1520,8 @@ def test_a_standing_line_reads_its_lane_limits_and_review_by(tmp_path):
             "no_reboot": False,
             "no_datastore": False,
             "no_held": False,
+            "defer_reboot": False,
+            "offnode_log": False,
             "review_by": "2026-12-31",
             "reason": "everything the run takes",
             "expired": False,
@@ -1616,7 +1622,7 @@ def test_knob_standing_and_rebuild_records_keep_their_documented_fields(tmp_path
     r = _source(tmp_path, knob, "", after)
     assert r.returncode == 0, r.stderr
     assert r.stdout.splitlines() == [
-        "S security|1|0|1|2026-12-31|two words|0|2",
+        "S security|1|0|1|0|0|2026-12-31|two words|0|2",
         "I example-org/base-image 3",
         "C curl -sf http://localhost:8000/health|6",
         "X /etc/app/gcs-key.json|9",

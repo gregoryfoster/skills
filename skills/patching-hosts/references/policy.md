@@ -99,6 +99,20 @@ Every run records what it didn't take, in six classes:
 5. **outside apt**: agent binaries, container images, pinned tools, each with its owner (below);
 6. **language dependencies**: the tree a service runs from, such as a venv built from `uv.lock`, with advisories from OSV and the repo whose tree it is as its owner (#366). **"0 security pending" never covers this class either.** A wheel bundles its own native libraries: `cryptography`'s OpenSSL, `psycopg[binary]`'s libpq, `lxml`'s libxml2, `grpcio`'s BoringSSL. Patching the system's copy patches none of these. On notifier, the apt lane left 0 pending while its venv held about 22 advisories, among them the OpenSSL its credential encryption runs on. The probe audits a `uv.lock` and reports any other lockfile as found but not audited ([readings.md](readings.md)). The skill updates no tree: the repo does, through its own deploy (below). A tree whose advisories were fixed on the repo's `main` but not deployed is still pending here. Dependabot security updates are the repo's early PR for such an advisory, transitive ones included, but only with the dependency graph, alerts and security updates all on (`adopting-dependabot`, #376).
 
+### Who applies each class, and when (#627)
+
+A run happens without the owner at the keyboard only through an approval that needs nobody: a plan an executor carries needs the owner once a cycle, and a standing line needs nobody ([executor.md](executor.md#a-run-with-nobody-present-627)). There's no runner on the host: the executor runs both.
+
+| Class | Applied by | When |
+|---|---|---|
+| 1 security, 2 `-updates`, 3 followed origins | the executor, under a plan or the host's `standing` line; a host out of its scope, the owner's session | the knob's weekday windows |
+| a held step (data stores, containers) | a plan or a session, never a standing line | its window |
+| the reboot | a plan or a session; under `defer-reboot`, owed to the next one, and `cadence:overdue` past a period | its window |
+| 4 ESM, 5 outside apt | reported, each with its owner (below) | — |
+| 6 language dependencies | the repo: Dependabot, its CI, its own merge path, then its deploy | beside the run |
+
+**The Dependabot batch runs beside the run, never in it** (#627, decided 2026-12-19). The repo merges it on its own path (CI, `.skills/pr_merge`'s on-green merge, `adopting-dependabot`), and its deploy restarts and verifies its own units, a few seconds each, under the quiet and in-flight rules above. A rider merged before the reboot chain saves one restart, but joins two gates and two rollbacks in one window, and its rebase on the day moved its target on watcher's 2026-11-16 run. Set Dependabot's `schedule.day` so the batch is merged and deployed before the window; the drift check reports a merge never deployed. Whether a dev-only minor or patch bump merges unattended is the repo's merge policy, not this skill's. **An executor's envelope reads apt alone**: class 6's owner is its repo.
+
 ## Exceptions
 
 A deviation the owner accepts is declared, not ignored:
