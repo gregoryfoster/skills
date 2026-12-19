@@ -1,3 +1,7 @@
-# #276: the anchor this atom names is now a filename — the same retarget as the
-# line warranted in .skills/context-loss-ok, seen as an atom.
-skills/curating-context/SKILL.md :: retarget :: budget-and-metrics.md#measuring-tokens
+# --- v1.32 self-curation pass (#794, 2026-12-18) ---
+# The cadence.md split moved `pr` mode into cadence/pr-mode.md; its one
+# in-document link to the delta check now names cadence.md. The same retarget
+# as the line warranted in .skills/context-loss-ok, seen as an atom.
+# @run base=5b4b2923d58a file=skills/curating-context/references/cadence.md
+retarget :: #the-delta-check
+# @run end

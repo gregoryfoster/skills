@@ -4,7 +4,7 @@ description: Curates a repo's agent-context surface — AGENTS.md and the refere
 compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires git, bash, and python3. Optionally uses gh for issue verification and the cohort roll-up, and ANTHROPIC_API_KEY for exact token counts.
 metadata:
   author: gregoryfoster
-  version: "1.31"
+  version: "1.32"
   triggers: curate context, context budget, hone AGENTS.md, trim AGENTS.md, prune context
 ---
 
@@ -60,7 +60,7 @@ behind. A member reporting "no ledger" is the expected pre-adoption state
 ## This skill's own surface
 
 `tests/structural/test_skill_self_budget.py` holds each `references/*.md` to the
-10,000-token per-doc budget and `SKILL.md` to a **7,600-token ratchet (estimate
+10,000-token per-doc budget and `SKILL.md` to a **7,500-token ratchet (estimate
 and exact)** — not the 6,000 it enforces on `AGENTS.md`
 ([why](references/self-curation.md#the-ratchet-and-the-edit-budget-in-full)).
 Both readings bind, so no measurement choice loosens it.
@@ -134,14 +134,10 @@ tokenizer for Claude models, and **free to call**. Never `tiktoken`: OpenAI's
 tokenizer undercounts Claude badly.
 
 **Be on a branch before you run this.** It is the run's first write to a tracked
-file; an aborted run leaves a modified ledger on the branch you started from. A
-`--file`/`--docs-dir` run never writes the calibration files; `--calibrate` does
-(#263), and `--anchor` writes the anchors alone (#294).
+file; an aborted run leaves a modified ledger on the branch you started from.
 
-`--baseline` appends a measurement-only row for the surface **as found**.
-Without it the scored run is the one that can never be scored, and the
-`docs_orphaned` gate has nothing to compare against. Phase 7 appends the
-after-row; **never rewrite the baseline row to match it**.
+`--baseline` appends a measurement-only row for the surface **as found**; Phase 7
+appends the after-row. **Never rewrite the baseline row to match it**.
 
 A credential is not optional even interactively, and a WARN means the row is an
 estimate whatever credential was accepted

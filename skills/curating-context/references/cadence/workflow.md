@@ -345,5 +345,5 @@ run with no human step
 fails the run, and no held run within a minute is a notice.
 `install-cadence.sh --print` in such a repo shows them in place; what they
 do and why:
-[cadence.md § Under a PR-only ruleset](../cadence.md#under-a-pr-only-ruleset-merge_mode-pr)
+[cadence/pr-mode.md](pr-mode.md)
 ([#560](https://github.com/gregoryfoster/skills/issues/560)).

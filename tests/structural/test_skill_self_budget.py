@@ -322,11 +322,12 @@ SKILL_MD_RATCHETS = {
     # references/. Reaching 6,000 means deleting procedure, and this skill's own
     # Phase 4 is explicit that a budget which cannot be met without touching
     # class A is the wrong budget for that file. Its ratchet sits at the module
-    # rule like the three below — 7,591 exact against 7,600 at #294's anchor
-    # refresh — so it holds no working room for the +250-per-round edit budget.
+    # rule like the three below — 7,481 exact against 7,500 after the v1.32
+    # self-curation pass (#794), down from 7,600 — so it holds no working room
+    # for the +250-per-round edit budget.
     # Its prose caps that budget at the headroom left under the ratchet,
     # "whichever is smaller", and for an exception the headroom always is.
-    "curating-context": 7_600,
+    "curating-context": 7_500,
     # A bootstrap runbook that emits a whole project: pyproject, FastAPI
     # skeleton, structured logging, TDD scaffold, deploy key, systemd unit. Most
     # of the body is literal file content and command sequences, which is why it
