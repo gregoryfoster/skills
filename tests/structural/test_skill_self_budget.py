@@ -1758,7 +1758,7 @@ class TestCuratingContextsExtraProcedure:
         """The skill must not quietly forget that 6,000 is the real target.
 
         A ratchet above the enforced budget is only honest while the file says
-        so. Silently normalising 7,600 as "the budget" is how the gap stops
+        so. Silently normalising 7,500 as "the budget" is how the gap stops
         being a finding and starts being the status quo.
         """
         repo_budget = int(BUDGET_KNOB.read_text().strip())

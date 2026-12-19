@@ -1,7 +1,7 @@
 # The cadence under a PR-only ruleset: `merge_mode` `pr`
 
 Split out of [cadence.md](../cadence.md#under-a-pr-only-ruleset-merge_mode-pr)
-in v1.32: this section was a third of that document, and it grows with every
+in v1.32: this section was over a quarter of that document, and it grows with every
 `pr`-mode fix. cadence.md keeps why the mode exists; this is what the `pr`
 render adds, how it keeps one PR, why the knob is read twice, and what
 GitHub needs.
