@@ -13,7 +13,7 @@ are the fallback, and the text says so.
 
 The sentence lives once, in `install-cadence.sh`: the PR body the rendered
 workflow opens is spliced from it, and the installer's pr note is folded from
-it. `cadence.md` states it in prose, and this repo's own render carries the
+it. `cadence/pr-mode.md` states it in prose, and this repo's own render carries the
 body, so each is compared with the body as rendered, not with a copy here.
 """
 
@@ -32,7 +32,10 @@ from tests.structural.test_cadence_merge_mode import (
     _install,
 )
 
-CADENCE_DOC = REPO_ROOT / "skills" / "curating-context" / "references" / "cadence.md"
+# Split out of cadence.md with the rest of `pr` mode in v1.32 (#794).
+CADENCE_DOC = (
+    REPO_ROOT / "skills" / "curating-context" / "references" / "cadence" / "pr-mode.md"
+)
 CRON = ("--cron", "0 15 * * 1")
 ADOPTER = "https://github.com/CannObserv/processor.git"
 # The claim #751 retires, in any of the four spellings it had.
@@ -96,7 +99,7 @@ def _sites(tmp_path: Path) -> dict[str, str]:
     return {
         "the pr render": _pr_render(tmp_path),
         "the installer's pr note": _pr_note(tmp_path),
-        "references/cadence.md": CADENCE_DOC.read_text(),
+        "references/cadence/pr-mode.md": CADENCE_DOC.read_text(),
         "this repo's context-cadence.yml": THIS_REPOS_WORKFLOW.read_text(),
     }
 
@@ -145,7 +148,9 @@ def test_the_body_is_safe_inside_the_runners_double_quotes(tmp_path):
     assert not set(body) & set('"$`\\'), body
 
 
-@pytest.mark.parametrize("where", ["the installer's pr note", "references/cadence.md"])
+@pytest.mark.parametrize(
+    "where", ["the installer's pr note", "references/cadence/pr-mode.md"]
+)
 def test_every_site_says_what_the_pr_body_says(tmp_path, where):
     sites = _sites(tmp_path)
     ours = _held(_pr_body(sites["the pr render"]), "the PR body")

@@ -261,3 +261,28 @@ docs/BUDGETS.md :: that *state* the budgets live inline in [AGENTS.md](../AGENTS
 # so a demotion judges them line by line.
 @mentions AGENTS.md tests/ :: the structural and integration suites are the policy-file machinery: fixtures, synthetic policy files, and assertions that fail by themselves when the AGENTS.md content they read moves
 @mentions AGENTS.md skills/ :: skill scripts name AGENTS.md as the file a CONSUMING repo keeps — a generic subject, never this repo's own policy file
+
+# --- v1.32 self-curation pass (#794, 2026-12-18) ---
+# SKILL.md sweep: standing back-references the pass did not create. None points
+# at content that moved — the pass tightened three passages in place and moved
+# nothing out of SKILL.md. Verified 2026-12-18.
+skills/curating-context/references/budget-and-metrics/measuring-tokens.md :: Curating one skill ran `--exact --file skills/X/SKILL.md`
+skills/curating-context/references/budget-and-metrics/measuring-tokens.md :: many corners — a skill library anchoring every SKILL.md
+skills/curating-context/references/keep-cut-rubric.md :: its own, since SKILL.md's block doesn't list it:
+skills/curating-context/references/seam-accounting.md :: repo decides for itself. Resolve it on its own, since SKILL.md's block doesn't
+skills/curating-context/references/telemetry.md :: SKILL.md kept the rule and a pointer here when it demoted the reasoning in
+# cadence.md split (`pr` mode -> cadence/pr-mode.md): every hit below names
+# what stayed in cadence.md (the design, the delta check, the rendered file,
+# the ledger merge) or is the annex's own provenance. The two that named the
+# moved `pr` material were re-aimed at cadence/pr-mode.md in this pass.
+skills/curating-context/references/cadence/pr-mode.md :: Split out of [cadence.md](../cadence.md#under-a-pr-only-ruleset-merge_mode-pr)
+skills/curating-context/references/cadence/pr-mode.md :: `pr`-mode fix. cadence.md keeps why the mode exists
+skills/curating-context/references/cadence/pr-mode.md :: [the delta check](../cadence.md#the-delta-check) warned on every run
+skills/curating-context/references/cadence/workflow.md :: Split out of [cadence.md](../cadence.md) in v1.21
+skills/curating-context/references/cadence/workflow.md :: there. cadence.md is the design; this is the artifact that design renders
+skills/curating-context/references/cadence/workflow.md :: # curating-context/references/cadence.md — and this file annotated step by step:
+skills/curating-context/references/cadence/workflow.md :: # second is quieter: cadence.md (gregoryfoster/skills#273).
+skills/curating-context/references/cohort-patterns.md :: the rendered file `cadence.md` explains. Every child the probe measured was
+skills/curating-context/references/telemetry.md :: When the weekly [cadence](cadence.md) appends to the default branch while a
+skills/curating-context/references/telemetry.md :: ([cadence.md](cadence.md#the-delta-check)).
+@mentions skills/curating-context/references/cadence.md tests/fixtures/typesafe-eval :: frozen eval data keyed to cadence.md lines at a fixed commit (skills:ac2025f:...), a record of what the file said then, which a later split cannot falsify

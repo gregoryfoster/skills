@@ -388,3 +388,39 @@ AGENTS.md :: tighten :: the rule that file already owns.
 # "Packages that restart their own services" now names the profile. The move
 # that invalidated the anchor is the same run that re-aimed it.
 skills/patching-hosts/references/environments/exe-dev-exeuntu.md :: retarget :: **What the drop costs, measured:** about 2 s. The package's postinst restarts `tailscaled` ([below](#packages-that-restart-their-own-services))
+
+# --- v1.32 self-curation pass (#794, 2026-12-18) ---
+# Every entry verified against its replacement; --claims: 121 atoms at base,
+# 0 dropped. Phase 1's scoped-run note (the full rule: measuring-tokens.md
+# "A scoped run does not calibrate") and its baseline rationale (telemetry.md
+# "The baseline row is not optional either", which Phase 1 already links)
+# were class C. The ratchet line carries the new 7,500, as the
+# 2026-09-22 init-socraticode curation warranted its own ratchet line.
+# SINGLE-TRANSITION — spent once this branch lands on main.
+# @run base=5b4b2923d58a file=skills/curating-context/SKILL.md
+tighten :: 10,000-token per-doc budget and `SKILL.md` to a **7,600-token ratchet (estimate
+tighten :: file; an aborted run leaves a modified ledger on the branch you started from. A
+tighten :: `--file`/`--docs-dir` run never writes the calibration files; `--calibrate` does
+tighten :: (#263), and `--anchor` writes the anchors alone (#294).
+tighten :: `--baseline` appends a measurement-only row for the surface **as found**.
+tighten :: Without it the scored run is the one that can never be scored, and the
+tighten :: `docs_orphaned` gate has nothing to compare against. Phase 7 appends the
+tighten :: after-row; **never rewrite the baseline row to match it**.
+# @run end
+# The cadence.md split: `pr` mode's in-document link now names cadence.md.
+# @run base=5b4b2923d58a file=skills/curating-context/references/cadence.md
+retarget :: [the delta check](#the-delta-check) warned on every run while the PR was
+# @run end
+# The two pointers at the moved `pr` material, re-aimed at cadence/pr-mode.md
+# by the split in this same pass (Phase 6.5 found them).
+# @run base=5b4b2923d58a file=skills/curating-context/references/cadence/workflow.md
+retarget :: [cadence.md § Under a PR-only ruleset](../cadence.md#under-a-pr-only-ruleset-merge_mode-pr)
+# @run end
+# @run base=5b4b2923d58a file=skills/curating-context/references/continuous-surfaces.md
+retarget :: so the row arrives as one standing PR ([cadence.md](cadence.md), #560).
+# @run end
+# The self-curation command carries the ratchet as it stands: 7,600 -> 7,500.
+# @run base=5b4b2923d58a file=skills/curating-context/references/self-curation.md
+tighten :: # Phase 1 — measure. The budget is the 7,600 ratchet, not the repo's 6,000 knob.
+tighten :: bash "<measure-context.sh>" --exact --no-write --budget 7600 \
+# @run end

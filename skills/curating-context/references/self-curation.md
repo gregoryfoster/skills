@@ -23,7 +23,7 @@ every skill surface with the same flags, so the measurement dependency #96
 recorded as open is satisfied in fact:
 
 ```bash
-# Phase 1 — measure. The budget is the 7,600 ratchet, not the repo's 6,000 knob.
+# Phase 1 — measure. The budget is the 7,500 ratchet, not the repo's 6,000 knob.
 # --no-write stays, for parity with the self-budget gate's command in
 # exact_cmd(). Since #263 a run scoped by --file/--docs-dir writes neither
 # .skills/context-token-ratio nor -counts without --calibrate (or, for -counts
@@ -33,7 +33,7 @@ recorded as open is satisfied in fact:
 # add --calibrate here: it refits the repo-wide ratio to this skill's files.
 # Re-anchor after the pass instead, with --exact --anchor on the same --file
 # and --docs-dir: it persists this skill's rows and never the ratio (#294).
-bash "<measure-context.sh>" --exact --no-write --budget 7600 \
+bash "<measure-context.sh>" --exact --no-write --budget 7500 \
   --file skills/curating-context/SKILL.md \
   --docs-dir skills/curating-context/references \
   | tee /tmp/self-baseline.json \

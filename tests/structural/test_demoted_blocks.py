@@ -303,7 +303,10 @@ REGISTRY: dict[tuple[str, str], dict] = {
         # rewording.
         "kind": "record",
         "pins": (
-            "7,600-token ratchet (estimate and exact)",
+            # The figure is not pinned: the record quotes v1.14's 7,600 and
+            # SKILL.md carries the ratchet as it stands, which only comes
+            # down (7,500 since the v1.32 pass, #794).
+            "-token ratchet (estimate and exact)",
             "demote/tighten only, never delete",
             "references/rejected-changes.md",
         ),
