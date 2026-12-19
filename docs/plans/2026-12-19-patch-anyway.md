@@ -1,7 +1,7 @@
 ---
 title: patching-hosts — runs that happen without the operator (#627, with #799)
 date: 2026-12-19
-status: draft
+status: approved
 ---
 
 # patching-hosts — runs that happen without the operator (#627, with #799)
@@ -173,7 +173,11 @@ If (a) is picked, #486's `For #627` note governs it:
 
 Under D2 and D3, a host's `standing … defer-reboot offnode-log` line comes only once the executor runs `--standing`, which is provisioner's step.
 
-## Steps (if the recommendations are taken)
+## Decisions at review (operator, 2026-12-19)
+
+Every recommendation taken: D1 (b), D2 (b), D3 (a), D4 (b), D5 (a), D6 (b), D7 (a), D8 (a), D9 (b), D10 (a) with D10b (i), D11 (a).
+
+## Steps
 
 1. **#799, its own PR.** The regex test, red first (D10b). The entry with D10's edits, and its index row. The PR opens after address-validator's 12-22 record shows the three applied.
 2. **D2, `defer-reboot`,** each test red first:

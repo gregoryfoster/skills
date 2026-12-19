@@ -398,3 +398,20 @@ def test_the_patch_due_check_names_the_owed_reboot(tmp_path):
     body = b["variables"]["body"]
     assert "reboot" in body and "2026-11-24T00:00:00Z" in body, body
     assert "no run since" not in body
+
+
+def test_a_reboot_the_upgrade_itself_makes_due_is_recorded_owed(host):
+    # CR 5266: the run read no reboot before the bulk, and the upgrade left
+    # reboot-required. The standing chain refuses under defer-reboot all
+    # the same, so the reboot is owed, and recorded.
+    _standing(host, "defer-reboot ")
+    _quiet(host)
+    (host.root / "run").mkdir(parents=True, exist_ok=True)
+    flag = host.root / "run" / "reboot-required"
+    [case] = host.cases["unattended-upgrade"]
+    host.cases["unattended-upgrade"] = [(*case[:4], f': > "{flag}"; ' + case[4])]
+    out = host.run("--standing")
+    assert out["refused"] == [], out["refused"]
+    owed = (host.run_dir / "reboot-deferred").read_text()
+    assert "reboot-required" in owed, owed
+    assert any("owed" in n and "defer-reboot" in n for n in out["next"]), out["next"]

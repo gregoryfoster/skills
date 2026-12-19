@@ -2494,6 +2494,24 @@ finish() {
       *) NEXT+=("the reboot decision: reboot-and-record.md section 4. $STALE_N declared services still run a replaced binary (stale_binary): restart them, or reboot") ;;
     esac
   fi
+  # #627 (CR 5266): under defer-reboot the standing chain refuses any reboot,
+  # so one the upgrade itself made due is owed too, though the bulk read
+  # none before it.
+  if [ "$step" = bulk ] && [ "$standing" -eq 1 ] && [ "$ST_DEFER_REBOOT" = 1 ]; then
+    local owed=""
+    if root_read owed "$run/reboot-deferred"; then
+      owed=1
+    elif [ -e "$REBOOT_REQUIRED" ]; then
+      if printf 'standing %s line %s: /run/reboot-required is there after the bulk\n' "$LANE" "$ST_LINE" | root_write "$run/reboot-deferred"; then
+        owed=1
+      else
+        NEXT+=("$run/reboot-deferred couldn't be written: the reboot this run owes is unrecorded, so take it in a plan or the owner's session now")
+      fi
+    fi
+    if [ -n "$owed" ]; then
+      NEXT+=("the reboot is owed under the standing line's defer-reboot (knob line $ST_LINE): take it in a plan or the owner's session, reboot-chain.sh without --standing. The cadence counts it from this run")
+    fi
+  fi
   # The probe again, into the run, for the record: never part of the verdict.
   out=$(bash "$_libdir/probe.sh" --config "$config" --host "$host" --today "$today" 2>"$P_TMP/reprobe.err") || rc=$?
   o=""
