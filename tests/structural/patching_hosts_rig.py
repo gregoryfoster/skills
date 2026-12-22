@@ -121,6 +121,13 @@ class Host:
     # What a stub does when no case matches. timeout runs its command, after
     # its options and the cases a test set.
     FALLBACKS: dict[str, str] = {
+        # What a lane can take where dist-upgrade removes something (#819): as
+        # apt answers it for a removal nothing pending hangs on.
+        "apt-get": (
+            'case "$*" in *"--with-new-pkgs upgrade") a="$*"; '
+            '"$0" ${a%--with-new-pkgs upgrade}dist-upgrade | grep -v "^Remv "; '
+            "exit 0 ;; esac"
+        ),
         "timeout": 'while case $1 in -k | -s) shift 2 ;; -*) shift ;; *) false ;; esac; do :; done; shift; exec "$@"',
         # GNU time, as noble's 1.9 writes its -o file: a failed command's
         # status line, then the format, here with a max RSS of 2048 KiB.

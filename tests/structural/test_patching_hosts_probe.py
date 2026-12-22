@@ -1151,7 +1151,7 @@ def test_a_phased_update_is_in_the_pending_set_and_flagged(host):
     # and unattended-upgrade takes it anyway, so the counts left it out.
     host.on(
         "apt-get",
-        "-s -o Debug::NoLocking=1 -o APT::Get::Always-Include-Phased-Updates=true *dist-upgrade",
+        "-s -o Debug::NoLocking=1 *-o APT::Get::Always-Include-Phased-Updates=true dist-upgrade",
         PHASED_SIM,
     )
     host.on("apt-cache", "*policy libc6 dnsmasq-base", PHASED_POLICY)

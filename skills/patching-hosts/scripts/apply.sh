@@ -393,6 +393,7 @@ case $LANE in security | maintenance | origin:?*) ;; *) LANE=unknown ;; esac
 # the last real install, so one after the install overwrote that install's
 # own (CR 2779). None writes it.
 SIM_NOLOG=(-o Dir::Log::Planner=/dev/null)
+SP_GET=(as_root apt-get -s "${SIM_NOLOG[@]}")
 # What a step writes is read as root, as its other simulations are.
 SS_APT_GET=(as_root apt-get -s "${SIM_NOLOG[@]}")
 
@@ -793,7 +794,7 @@ gate_dry() {
     if [ "$dleft_seen" -eq 0 ]; then
       refuse "$dryrun/summary doesn't say which of the ${LANE#origin:} origin's packages the dry run would leave: count again with this skill's probe.sh"
     elif [ -n "$dleft" ]; then
-      refuse "the dry run would leave $dleft from the ${LANE#origin:} origin pending: unattended-upgrade passes over an upgrade that needs a package from another origin, which this lane skips, or one the host's own Package-Blacklist names. Read $dryrun/dry-run.log; one whose dependency is another origin's needs a lane that takes both, such as maintenance"
+      refuse "the dry run would leave $dleft from the ${LANE#origin:} origin pending: unattended-upgrade passes over an upgrade that needs a package from another origin, which this lane skips, or one the host's own Package-Blacklist names. Read $dryrun/dry-run.log; one whose dependency is another origin's needs a lane that takes both, such as maintenance; one in the probe's pending.blocked, no lane takes (#819)"
     elif [ "$count" -eq 0 ]; then
       refuse "the dry run counted nothing from the ${LANE#origin:} origin, so this window would take nothing: its packages are current, its source isn't configured, or the owner holds them. Read $dryrun/dry-run.log"
     fi
@@ -2061,11 +2062,28 @@ check_holds() {
 # LANE_TAKE, the origin's packages this step is to take, must no longer be
 # pending.
 LANE_TAKE="" ORIGIN_LEFT="" ORIGIN_READ=0 ORIGIN_ERR=""
+# The pending set (sim_pending, #819). In the one-origin lane, with what only
+# dist-upgrade's removals would let through too: the lane is there to take its
+# origin's fix, so a package of its that no lane can take still counts as
+# left, and another origin's is still skipped by name.
+sim_lane() {  # <var> [apt option...]
+  local _sl_o _sl_l _sl_p _sl_have=" "
+  sim_pending _sl_o "${@:2}" || return 1
+  case $LANE in origin:*)
+    while IFS= read -r _sl_l; do
+      case $_sl_l in "Inst "*) _sl_l=${_sl_l#Inst } _sl_have="$_sl_have${_sl_l%% *} " ;; esac
+    done <<<"$_sl_o"
+    while IFS= read -r _sl_l; do
+      case $_sl_l in "Inst "*) _sl_p=${_sl_l#Inst } _sl_p=${_sl_p%% *} ;; *) continue ;; esac
+      in_words "$_sl_p" "$_sl_have" || _sl_o="$_sl_o"$'\n'"$_sl_l"
+    done <<<"$SP_RAW" ;;
+  esac
+  printf -v "$1" '%s' "$_sl_o"
+}
 read_origin_left() {
   local out kw p rest
-  capture out as_root apt-get -s "${SIM_NOLOG[@]}" "${APT_SIM_PHASED[@]}" dist-upgrade
-  if [ "$CAP_RC" -ne 0 ]; then
-    ORIGIN_ERR=${CAP_ERR:-exit $CAP_RC}
+  if ! sim_lane out "${APT_SIM_PHASED[@]}"; then
+    ORIGIN_ERR=$SP_WHY
     return 0
   fi
   ORIGIN_READ=1
@@ -2156,9 +2174,9 @@ run_uu() {
   elif [ "$UU_INSTALLED" -eq 0 ] && [ "$UU_NOTHING" -eq 0 ]; then
     fail "unattended-upgrade exited 0, but logged neither \"All upgrades installed\" nor \"No packages found\": read $log. Update-Days or InstallOnShutdown can make it skip the run"
   elif [ -n "$ORIGIN_ERR" ]; then
-    fail "apt-get -s dist-upgrade failed after the upgrade ($ORIGIN_ERR), so whether it took$LANE_TAKE from the ${LANE#origin:} origin is unknown"
+    fail "after the upgrade, $ORIGIN_ERR, so whether it took$LANE_TAKE from the ${LANE#origin:} origin is unknown"
   elif [ -n "$ORIGIN_LEFT" ]; then
-    fail "unattended-upgrade exited 0 but left$ORIGIN_LEFT from the ${LANE#origin:} origin pending: $log says why, in a \"Package <name> is ...\" line for each. One kept back by a related package from another origin, which this lane skips, needs a lane that takes both, such as maintenance"
+    fail "unattended-upgrade exited 0 but left$ORIGIN_LEFT from the ${LANE#origin:} origin pending: $log says why, in a \"Package <name> is ...\" line for each. One kept back by a related package from another origin, which this lane skips, needs a lane that takes both, such as maintenance; one in the probe's pending.blocked, no lane takes (#819)"
   fi
   capture out as_root dpkg --audit
   if [ "$CAP_RC" -ne 0 ] || [ -n "$out" ]; then
@@ -2591,9 +2609,10 @@ do_bulk() {
   # What's pending now, against the refreshed lists: every upgrade, from any
   # origin, so a group is held whichever origin its update comes from, and
   # whatever its phase: unattended-upgrade ignores phasing (_probe-lib.sh).
-  capture out as_root apt-get -s "${SIM_NOLOG[@]}" "${APT_SIM_PHASED[@]}" dist-upgrade
-  if [ "$CAP_RC" -ne 0 ]; then
-    fail "apt-get -s dist-upgrade failed (${CAP_ERR:-exit $CAP_RC}): nothing was held or upgraded"
+  # It's what a lane can take: a held group's package that dist-upgrade would
+  # remove, and that upgrades cleanly, would otherwise go in the bulk (#819).
+  if ! sim_lane out "${APT_SIM_PHASED[@]}"; then
+    fail "$SP_WHY: nothing was held or upgraded"
     return 0
   fi
   while read -r kw p rest; do
@@ -2655,9 +2674,8 @@ do_bulk() {
       phased_of ph "$out" "$pend"
     fi
     if [ -n "${ph// /}" ]; then
-      capture out as_root apt-get -s "${SIM_NOLOG[@]}" dist-upgrade
-      if [ "$CAP_RC" -ne 0 ]; then
-        fail "apt-get -s dist-upgrade without Always-Include-Phased-Updates failed (${CAP_ERR:-exit $CAP_RC}), so which phased updates apt would defer is unknown, and the knob's phasing respect can't be kept: nothing was held or upgraded"
+      if ! sim_lane out; then
+        fail "without Always-Include-Phased-Updates, $SP_WHY, so which phased updates apt would defer is unknown, and the knob's phasing respect can't be kept: nothing was held or upgraded"
         return 0
       fi
       phased_deferred deferred "$sim" "$out" "$ph"

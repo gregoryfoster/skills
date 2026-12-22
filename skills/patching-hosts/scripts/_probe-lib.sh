@@ -230,6 +230,13 @@ capture() {  # <var> <cmd>...: VAR := its stdout; CAP_RC := its status; CAP_ERR 
 # branch (a reftable repo). SKILL_CHECKOUT is the directory holding that
 # .git, which a reader's git -C names: run from a host repo's root, a
 # vendored skill's pathspec matches nothing (CR 2915).
+#
+# First, though, SKILL_COMMIT the file, beside the scripts (#821): `git archive
+# <commit> skills/patching-hosts` writes the commit there, by .gitattributes'
+# export-subst, and leaves no .git. It outranks git's own files, since an
+# archive unpacked inside another checkout would read that repo's commit as the
+# skill's. In a checkout it holds the placeholder, as it does in an archive of a
+# tree (`<commit>:<path>`), which names no commit. SKILL_SOURCE is archive or git.
 GD_TOP=""
 git_dir_of() {  # <var> <dir>: VAR := the git directory of the checkout holding DIR, or empty; GD_TOP := the directory holding its .git
   local _gd_d=$2 _gd_l="" _gd_n=0
@@ -257,10 +264,18 @@ git_dir_of() {  # <var> <dir>: VAR := the git directory of the checkout holding 
     _gd_n=$((_gd_n + 1))
   done
 }
-SKILL_COMMIT="" SKILL_CHECKOUT="" SKILL_DIRTY=""
+SKILL_COMMIT="" SKILL_CHECKOUT="" SKILL_DIRTY="" SKILL_SOURCE=""
 skill_commit() {  # <dir>: SKILL_COMMIT := the commit the checkout holding DIR is at, or empty; SKILL_CHECKOUT := that checkout, where there's a commit
   local _sc_g _sc_c _sc_h="" _sc_r _sc_l="" _sc_s _sc_n
-  SKILL_COMMIT="" SKILL_CHECKOUT=""
+  SKILL_COMMIT="" SKILL_CHECKOUT="" SKILL_SOURCE=""
+  if [ -f "$1/SKILL_COMMIT" ] && [ -r "$1/SKILL_COMMIT" ]; then
+    IFS= read -r _sc_h <"$1/SKILL_COMMIT" || true
+    if [[ $_sc_h =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+      SKILL_COMMIT=$_sc_h SKILL_SOURCE=archive
+      return 0
+    fi
+    _sc_h=""
+  fi
   git_dir_of _sc_g "$1"
   [ -n "$_sc_g" ] && [ -f "$_sc_g/HEAD" ] && [ -r "$_sc_g/HEAD" ] || return 0
   _sc_c=$_sc_g
@@ -292,7 +307,7 @@ skill_commit() {  # <dir>: SKILL_COMMIT := the commit the checkout holding DIR i
       fi
       ;;
   esac
-  if [[ $_sc_h =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then SKILL_COMMIT=$_sc_h SKILL_CHECKOUT=$GD_TOP; fi
+  if [[ $_sc_h =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then SKILL_COMMIT=$_sc_h SKILL_CHECKOUT=$GD_TOP SKILL_SOURCE=git; fi
 }
 # SKILL_DIRTY: 1 when a tracked file under the skill's directory differs from
 # SKILL_COMMIT, 0 when none does, empty when that wasn't read. git status,
@@ -301,13 +316,14 @@ skill_commit() {  # <dir>: SKILL_COMMIT := the commit the checkout holding DIR i
 # SKILL_DIRTY_TIMEOUT, and with no optional lock, so it never rewrites the
 # index. Run as the user who invoked the script, as a knob command is: as
 # root with no such user, it isn't read, since git runs a tree's own config
-# (core.fsmonitor among it) for whoever reads it.
+# (core.fsmonitor among it) for whoever reads it. Nor for an archive's copy,
+# which has no git to compare its files with.
 SKILL_DIRTY_TIMEOUT=10
 skill_dirty() {  # <the skill's directory>
   local _sd_o _sd_rc=0
   local -a _sd_t=()
   SKILL_DIRTY=""
-  [ -n "$SKILL_COMMIT" ] && [ -n "${P_KNOB_USER:-}" ] && have git || return 0
+  [ "$SKILL_SOURCE" = git ] && [ -n "${P_KNOB_USER:-}" ] && have git || return 0
   if have timeout; then _sd_t=(timeout -k 2 "$SKILL_DIRTY_TIMEOUT"); fi
   _sd_o=$(as_user "$P_KNOB_USER" env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
     ${_sd_t[@]+"${_sd_t[@]}"} git -C "$1" --no-optional-locks status --porcelain \
@@ -699,6 +715,128 @@ phased_deferred() {  # <var> <simulation with> <simulation without> <phased_of's
     _pd_o="$_pd_o $_pd_p"
   done <<<"$2"
   printf -v "$1" '%s' "${_pd_o# }"
+}
+
+# --- what a lane could take, and what it can't (#819) -------------------------
+# `apt-get -s dist-upgrade` removes packages to upgrade others, and no lane
+# does. Where a followed origin's new release needed a library the host's pins
+# never take, it removed five of the origin's packages: a clean rebuild that
+# depends on one of them had a Remv line and no Inst, and a package that
+# upgrades only once they're gone had an Inst. `--with-new-pkgs upgrade`
+# removes nothing, and its Inst lines were exactly the selection of
+# unattended-upgrade --dry-run (noble, apt 2.8.3, 2026-12-22). So the pending
+# set is dist-upgrade's where it removes nothing, the usual host's one
+# simulation, and upgrade's where it does.
+# A caller may prefix it (as_root, apt_env) or add options.
+SP_GET=(apt-get -s -o Dir::Log::Planner=/dev/null)
+SP_RC=0 SP_WHY=""    # the failing simulation's exit, and "<command> failed (<its error>)"
+SP_RAW=""            # dist-upgrade's own output
+SP_KEPT=""           # each package apt kept back, the owner's holds included
+SP_GONE=""           # each one dist-upgrade removes that the set doesn't upgrade
+sim_pending() {  # <var> [apt option...]: VAR := the simulation; 1 with SP_WHY where one failed
+  local _sp_v=$1 _sp_o _sp_l _sp_in=0 _sp_inst=" "
+  local -a _sp_p=()
+  shift
+  SP_WHY="" SP_KEPT="" SP_GONE=""
+  capture SP_RAW "${SP_GET[@]}" "$@" dist-upgrade
+  SP_RC=$CAP_RC _sp_o=$SP_RAW
+  if [ "$SP_RC" -ne 0 ]; then
+    SP_WHY="apt-get -s dist-upgrade failed (${CAP_ERR:-exit $CAP_RC})"
+    return 1
+  fi
+  case $'\n'"$SP_RAW" in *$'\n'"Remv "*)
+    capture _sp_o "${SP_GET[@]}" "$@" --with-new-pkgs upgrade
+    SP_RC=$CAP_RC
+    if [ "$SP_RC" -ne 0 ]; then
+      SP_WHY="apt-get -s dist-upgrade would remove packages, and apt-get -s --with-new-pkgs upgrade failed (${CAP_ERR:-exit $CAP_RC})"
+      return 1
+    fi ;;
+  esac
+  while IFS= read -r _sp_l; do
+    case $_sp_l in
+      "Inst "*) _sp_l=${_sp_l#Inst } _sp_inst="$_sp_inst${_sp_l%% *} " _sp_in=0 ;;
+      "The following packages have been kept back:"*) _sp_in=1 ;;
+      "  "*) [ "$_sp_in" -eq 0 ] || SP_KEPT="$SP_KEPT $_sp_l" ;;
+      *) _sp_in=0 ;;
+    esac
+  done <<<"$_sp_o"
+  read -r -a _sp_p <<<"$SP_KEPT" || true
+  SP_KEPT=${_sp_p[*]-}
+  while IFS= read -r _sp_l; do
+    case $_sp_l in "Remv "*) _sp_l=${_sp_l#Remv } _sp_l=${_sp_l%% *} ;; *) continue ;; esac
+    in_words "$_sp_l" "$_sp_inst" || SP_GONE="$SP_GONE $_sp_l"
+  done <<<"$SP_RAW"
+  SP_GONE=${SP_GONE# }
+  printf -v "$_sp_v" '%s' "$_sp_o"
+}
+
+# Why apt keeps a package back: `install --only-upgrade` of it alone. Its
+# unmet dependencies are listed with those that only follow from another's
+# ("but it is not going to be installed"): the one on a version apt has, and on
+# a package not itself kept back, is the cause. An install that would remove
+# packages says which.
+KW_WHY=""  # the reason, or empty where apt gave none
+KW_DEP=""  # the package whose version is the cause, or empty
+kept_why() {  # <package> <kept words> [apt option...]
+  local _kw_p=$1 _kw_k=$2 _kw_o _kw_l _kw_n="" _kw_d _kw_w _kw_r=0 _kw_best=0 _kw_gone="" _kw_in=0 _kw_i=0
+  local _kw_re='^ *(([a-z0-9][a-z0-9.+:-]*) : +)?(Depends|PreDepends|Conflicts|Breaks): (.*)$'
+  shift 2
+  KW_WHY="" KW_DEP=""
+  capture _kw_o "${SP_GET[@]}" "$@" install --only-upgrade "$_kw_p"
+  while IFS= read -r _kw_l; do
+    case $_kw_l in
+      "The following packages have unmet dependencies:"*) _kw_in=1 && continue ;;
+      "Remv "*) _kw_l=${_kw_l#Remv } _kw_gone="$_kw_gone ${_kw_l%% *}" && continue ;;
+      "Inst "*) _kw_i=1 && continue ;;
+    esac
+    [ "$_kw_in" -eq 1 ] || continue
+    if ! [[ $_kw_l =~ $_kw_re ]]; then _kw_in=0 && continue; fi
+    _kw_n=${BASH_REMATCH[2]:-$_kw_n} _kw_d=${BASH_REMATCH[4]}
+    _kw_w=${_kw_d%% *}
+    _kw_r=1
+    case $_kw_d in
+      *" but it is not going to be installed"*) ;;
+      *" but "*) if in_words "$_kw_w" "$_kw_k"; then _kw_r=2; else _kw_r=3; fi ;;
+    esac
+    if [ "$_kw_r" -gt "$_kw_best" ]; then
+      _kw_best=$_kw_r KW_WHY="$_kw_n ${BASH_REMATCH[3]}: $_kw_d" KW_DEP=""
+      [ "$_kw_r" -ne 3 ] || KW_DEP=${_kw_w%%:*}
+    fi
+  done <<<"$_kw_o"
+  if [ -z "$KW_WHY" ] && [ -n "$_kw_gone" ]; then
+    KW_WHY="apt would remove$_kw_gone to upgrade it"
+  elif [ -z "$KW_WHY" ] && [ "$_kw_i" -eq 1 ]; then
+    KW_WHY="apt-get upgrade keeps it back, and apt-get install --only-upgrade alone takes it"
+  fi
+}
+
+# Each package's candidate and class from `apt-cache policy <packages>`, for
+# one no simulation has an Inst line for: a line "<package> <candidate>
+# <class>" each. The candidate's sources, " 500 <uri> <dist> <arch> Packages",
+# are matched to the releases `apt-cache policy` lists for the same sources
+# (POLICY), so a class is keyed on the repo's o=, as inst_class keys it.
+policy_classes() {  # <var> <apt-cache policy <packages>'s output> <apt-cache policy's>
+  local _pc_out="" _pc_p _pc_v _pc_o _pc_c
+  while IFS=$'\t' read -r _pc_p _pc_v _pc_o; do
+    [ -n "$_pc_o" ] || continue
+    class_of _pc_c "$_pc_o"
+    _pc_out="$_pc_out$_pc_p $_pc_v $_pc_c"$'\n'
+  done < <(printf '%s\n\036\n%s\n' "$3" "$2" | awk '
+    function src(l) { sub(/^ *-?[0-9]+ /, "", l); return l }
+    $0 == "\036" { two = 1; next }
+    !two && / release / { o = ""; a = ""; r = $0; sub(/^.*release /, "", r); n = split(r, kv, ",")
+      for (i = 1; i <= n; i++) { if (kv[i] ~ /^o=/) o = substr(kv[i], 3); if (kv[i] ~ /^a=/) a = substr(kv[i], 3) }
+      if (o != "" && last != "") rel[last] = o ":" a; next }
+    !two && / Packages$/ { last = src($0); next }
+    !two { next }
+    /^[^ ].*:$/ { flush(); p = substr($0, 1, length($0) - 1); c = ""; on = 0; out = ""; next }
+    /^  Candidate: / { c = $2; next }
+    /^ \*\*\* / { on = ($2 == c); next }
+    /^     [^ ]/ { on = ($1 == c); next }
+    on && / Packages$/ { s = src($0); if (s in rel) out = out (out == "" ? "" : ", ") rel[s] }
+    function flush() { if (p != "" && c != "" && out != "") print p "\t" c "\t" out }
+    END { flush() }')
+  printf -v "$1" '%s' "$_pc_out"
 }
 
 # --- free space (#390) -----------------------------------------------------
