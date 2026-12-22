@@ -94,7 +94,7 @@ Fill in `scripts/deploy_hooks.sh`: `PROJECT` and `GITHUB_REPO` at least. Delete 
 
 ### Deploy
 
-From the checkout, as the deploy user: `scripts/deploy.sh` (every target the release's units run, dev first), `--target dev <branch-commit>`, `--build-only`, or `--no-restart` for a first deploy or a cutover, followed by `--verify <sha12>` once the units are enabled (a plain re-run verifies nothing: the link didn't move). A rollback is a deploy of the previous build: `scripts/deploy.sh <sha12>`, gated the same way. Exit 0 is verified, 1 refused or switched back to a build that answers, 4 a target left on a build that does not; the journal tag is `<project>-deploy`.
+From the checkout, as the deploy user: `scripts/deploy.sh` (every target the release's units run, dev first), `--target dev <branch-commit>`, or `--build-only`. A retrofit's cutover is the plain form too: a build that fails puts the old units back. Only where a long-running unit isn't enabled yet under its name (a fresh install, a rename) is it `--no-restart`, enable, then `--verify <sha12>` (a plain re-run verifies nothing: the link didn't move), and a failure there puts nothing back ([references/retrofit.md](references/retrofit.md#5-the-cutover-runbook)). A rollback is a deploy of the previous build: `scripts/deploy.sh <sha12>`, gated the same way. Exit 0 is verified, 1 refused or switched back to a build that answers, 4 a target left on a build that does not; the journal tag is `<project>-deploy`.
 
 ## Notes
 

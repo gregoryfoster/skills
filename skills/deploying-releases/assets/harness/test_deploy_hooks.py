@@ -91,3 +91,23 @@ def test_a_service_that_dies_on_the_new_build_switches_back(harness):
     result = harness.deploy(FAKE_DIES_ON=harness.build(sha))
     assert result.returncode == 1, result.stdout + result.stderr
     assert [harness.target(t) for t in ("dev", "live")] == before
+
+
+def test_a_first_deploy_that_fails_puts_the_checkouts_units_back(harness):
+    """A retrofit's cutover, and its way back: the units run the checkout, and
+    the first build dies. For the plain form alone: after ``--no-restart``, a
+    failed ``--verify`` puts nothing back. Delete it once the repo has cut over."""
+    if not long_running(harness):
+        pytest.skip("no enabled long-running service: nothing restarts to die")
+    old = {}
+    for path in harness.unit_dir.iterdir():
+        text = path.read_text()
+        for target in ("live", "dev"):
+            text = text.replace(f"{harness.root}/{target}", str(harness.checkout))
+        path.write_text(text)
+        old[path.name] = text
+    result = harness.deploy(FAKE_DIES_ON=harness.build(harness.main[-1]))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert [harness.target(t) for t in ("dev", "live")] == [None, None]
+    assert {p.name: p.read_text() for p in harness.unit_dir.iterdir()} == old
+    assert all(harness.active(name) for name in long_running(harness))

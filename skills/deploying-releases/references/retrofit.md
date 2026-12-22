@@ -40,14 +40,30 @@ From [assets/design-note.md.tmpl](../assets/design-note.md.tmpl), at `docs/plans
 In the host's own session, with the operator. Each step is checked before the next. Before it, in the repo, the hooks run under the harness ([hook-harness.md](hook-harness.md)): each `verify` and `migrate`, and each handler unit, passing and failing as the host will.
 
 1. **The operator's one-time steps** from the repo's `DEPLOYMENT.md`: the root, `/etc/<repo>/` and the credentials, and the service user when it is a dedicated one. A retrofit starts on `exedev` (D2), with the dedicated user as a named follow-up issue.
-2. **Credential paths first.** Anything a unit reads from the old tree (a key under `~/<repo>`, a profile pointing at a checkout file) moves *before* the restart, or the first verify fails and switches back (observo#699).
-3. **`scripts/deploy.sh --no-restart`:** builds the release, migrates, switches `live`, installs the units, and restarts nothing.
-4. **Restart and verify:** `scripts/deploy.sh --verify <sha12>` reuses the release, restarts every unit of the target and verifies each. A plain re-run verifies nothing, because the link doesn't move.
+2. **Credential paths first.** Anything a unit reads from the old tree (a key under `~/<repo>`, a profile pointing at a checkout file) is *copied* to its new path before the deploy, or the first verify fails and switches back (observo#699). The old copy stays until the cleanup: the way back starts the old units.
+3. **Deploy, in one run:** `scripts/deploy.sh` builds the release, migrates, switches `live`, installs the units, then restarts and verifies each. If the build fails there, it removes `live`, puts the old units back and proves them: exit 1, the service running from the checkout. It is the form only when every long-running unit in the release is already enabled on the host under the same name (`systemctl is-enabled <unit>`). Otherwise, [two steps](#when-the-cutover-takes-two-steps).
+4. **Enable what is new:** the deploy names each new or renamed timer and doesn't enable it. Disable a renamed timer's old name first, or both run. `scripts/deploy.sh --verify <sha12>` then proves them, restarting every service of the target. If that fails, nothing is put back (exit 4): disable the new timer, and `--verify` again.
 5. **Prove branch-switch invariance:** switch the checkout to another branch, restart a unit, and check its build id is unchanged.
 6. **Drill a rollback:** deploy the previous build (`scripts/deploy.sh <sha12>`), then the current one again.
 
+**What the way back needs.** It restores the unit files, not the checkout or the database:
+
+- The old units start from the checkout as it is then. Keep what they use there (a guard script an `ExecStartPre=` calls, the venv, a key at its old path) until the cleanup.
+- Don't install the release's units by hand first. The core then replaces nothing, so it has no old copy to put back: exit 4, service down.
+- A migration stays applied, so it is expand-only.
+
+### When the cutover takes two steps
+
+When a long-running unit is new or renamed. A plain run would exit 0 having proved nothing of it: the new unit isn't enabled, so it is neither started nor verified, and the old one still runs the checkout. `ENABLE_NEW` doesn't help, since it enables only after the verify.
+
+1. Write the way back first, because **a failed `--verify` puts nothing back** (exit 4, [#837](https://github.com/gregoryfoster/skills/issues/837)). The core never touches the renamed unit's old file, so for that unit it is `sudo systemctl disable --now <new>`, then `enable --now <old>`. A unit that kept its name is replaced by the next step, so copy its installed file aside now; its way back is to reinstall that copy, `daemon-reload` and restart.
+2. `scripts/deploy.sh --no-restart` switches `live` and installs the units, and restarts nothing.
+3. Swap each unit: `sudo systemctl disable --now <old>`, then `sudo systemctl enable --now <new>`.
+4. `scripts/deploy.sh --verify <sha12>` restarts and proves every unit of the target. A plain re-run verifies nothing, because the link doesn't move.
+
 ## 6. Cleanup
 
+- Remove what the way back kept: the old copies of the credentials, and a renamed unit's old files.
 - Delete `.skills/worktree_venv` (its `.pth` hazard shrinks once no unit runs the checkout's venv), and set `.skills/deploy_command` to `scripts/deploy.sh`.
 - Rewrite any installed-unit parity test to compare with the **live release**, never the working tree, or it goes red on every merge not yet deployed (CannObserv/archiver#330).
 - Remove the hand-run production steps from AGENTS.md, CLAUDE.md and the README.

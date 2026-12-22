@@ -77,13 +77,13 @@
 27827 9871 skills/curating-context/references/telemetry.md
 28230 9889 skills/curating-context/references/validation-gate.md
 16661 6117 skills/curating-context/references/write-guard-hook.md
-11129 4432 skills/deploying-releases/SKILL.md
+11417 4546 skills/deploying-releases/SKILL.md
 13448 5124 skills/deploying-releases/references/drift.md
 4764 2056 skills/deploying-releases/references/fresh.md
-13594 5529 skills/deploying-releases/references/hook-contract.md
-5291 2229 skills/deploying-releases/references/hook-harness.md
+13689 5560 skills/deploying-releases/references/hook-contract.md
+5524 2316 skills/deploying-releases/references/hook-harness.md
 3497 1264 skills/deploying-releases/references/pin-moves.md
-7642 2950 skills/deploying-releases/references/retrofit.md
+10078 3819 skills/deploying-releases/references/retrofit.md
 6925 2578 skills/enforcing-architecture/SKILL.md
 7945 3165 skills/enforcing-architecture/references/fitness-functions.md
 13799 5493 skills/ensuring-accessibility/SKILL.md
@@ -95,7 +95,7 @@
 8608 3470 skills/ensuring-accessibility/references/stack-jinja.md
 7343 3440 skills/ensuring-accessibility/references/standards.md
 8183 3551 skills/ensuring-accessibility/references/tooling.md
-34543 14558 skills/init-project-fastapi/SKILL.md
+34568 14573 skills/init-project-fastapi/SKILL.md
 13258 5263 skills/init-project-fastapi/references/admin-ui.md
 13882 6065 skills/init-project-fastapi/references/agents-md-template.md
 1189 508 skills/init-project-fastapi/references/claude-settings.md
@@ -105,7 +105,7 @@
 9610 3871 skills/init-project-fastapi/references/database-scaffolding.md
 15524 6160 skills/init-project-fastapi/references/github-ci.md
 4032 1900 skills/init-project-fastapi/references/postgres-provisioning.md
-8711 3666 skills/init-project-fastapi/references/private-index.md
+9020 3788 skills/init-project-fastapi/references/private-index.md
 7259 3150 skills/init-project-fastapi/references/pyproject-toml.md
 5464 2291 skills/init-project-fastapi/references/settings-scaffolding.md
 5663 2241 skills/init-project-fastapi/references/skill-symlinks.md
