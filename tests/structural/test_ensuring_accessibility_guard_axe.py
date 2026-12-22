@@ -387,8 +387,26 @@ class TestBladeSpec:
         data = json.loads((GUARD / "a11y-screens.json.template").read_text())
         assert data["tags"] == ax.tags_for("WCAG 2.2 AA")
 
+    def test_guard_md_names_the_node_floor(self):
+        assert self._node_floor() == (22, 12)
+
+    @staticmethod
+    def _node_floor():
+        # The spec's own dependency sets the floor: @axe-core/playwright
+        # 4.14.1 declares node >=22.12.0. A node below it (Ubuntu 24.04
+        # packages 18.19) can't run the spec at all, so it can't judge it.
+        doc = (SKILL / "references" / "guard.md").read_text()
+        m = re.search(r"\(Node ≥ (\d+)\.(\d+)\)", doc)
+        assert m, "guard.md's tier table names no Node floor"
+        return int(m.group(1)), int(m.group(2))
+
     @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
     def test_it_parses_as_a_module(self, tmp_path):
+        out = subprocess.run(["node", "--version"], capture_output=True, text=True)
+        have = tuple(int(p) for p in out.stdout.strip().lstrip("v").split(".")[:2])
+        floor = self._node_floor()
+        if have < floor:
+            pytest.skip(f"node {out.stdout.strip()} is below the spec's floor {floor}")
         copy = tmp_path / "spec.mjs"
         copy.write_text(self.SPEC.read_text())
         r = subprocess.run(
