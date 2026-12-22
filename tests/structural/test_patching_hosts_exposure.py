@@ -270,10 +270,10 @@ def _stuck(tmp_path, knob: str = "", maps: tuple[str, ...] = ("opcache",)) -> Ho
     return h
 
 
-@pytest.mark.parametrize("maps", [("opcache",), ("igbinary",)], ids=["stuck", "clean"])
+@pytest.mark.parametrize(
+    "maps", [("opcache",), ("igbinary", "opcache")], ids=["stuck", "both"]
+)
 def test_an_exposure_apt_cant_close_names_the_owners_two_decisions(tmp_path, maps):
-    # Mapped through a clean rebuild too: the origin's lane is refused while
-    # any package of its is kept back.
     out = _stuck(tmp_path, maps=maps).run()
     f = _finding(out, f"exposure-blocked:{_blocked.SITE}")
     assert f"exposure:{_blocked.SITE}" not in _ids(out)
@@ -293,6 +293,47 @@ def test_an_exposure_apt_cant_close_names_the_owners_two_decisions(tmp_path, map
         assert word in m, word
     for lane in ("--lane", "dated window", "Expedite"):
         assert lane not in m, lane
+
+
+def test_a_clean_package_is_expedited_in_the_maintenance_lane(tmp_path):
+    # What the service maps upgrades cleanly, so the exposure can be closed
+    # (CR 5371). Its origin's own lane is refused while a package of its is
+    # kept back, and the maintenance lane takes a followed origin's.
+    out = _stuck(tmp_path, maps=("igbinary",)).run()
+    assert f"exposure-blocked:{_blocked.SITE}" not in _ids(out)
+    m = _finding(out, f"exposure:{_blocked.SITE}")["message"]
+    for word in ("2 packages pending", "6 more", "--lane maintenance", "dated window"):
+        assert word in m, word
+    assert "--lane origin:" not in m
+
+
+def test_a_pinned_origins_blocked_package_isnt_counted_as_none(tmp_path):
+    h = _stuck(tmp_path)
+    h.knob(
+        f"class production\nposture scheduled\norigin {_blocked.SITE} pin {_blocked.OLD}\n"
+    )
+    m = _finding(h.run(), f"exposure:{_blocked.SITE}")["message"]
+    assert "2 packages pending" in m and "6 more" in m
+    assert "moves the pin" in m
+
+
+def test_a_library_the_owner_holds_is_the_owners_hold(tmp_path):
+    # CR 5370: apt has the newer one, and the owner's hold keeps it out.
+    h = _stuck(tmp_path)
+    h.cases["apt-mark"].insert(0, ("showhold", "libpcre2-8-0\n", 0, "", None))
+    held = PCRE_POLICY.replace("Candidate: 10.42-4ubuntu2.2", "Candidate: 10.47-1")
+    h.cases["apt-cache"].insert(0, ("*policy libpcre2-8-0", held, 0, "", None))
+    m = _finding(h.run(), f"exposure-blocked:{_blocked.SITE}")["message"]
+    assert "holds libpcre2-8-0" in m and "release that hold" in m
+    assert "No source" not in m
+
+
+def test_a_library_apt_has_and_cant_install_isnt_missing(tmp_path):
+    h = _stuck(tmp_path)
+    stuck = PCRE_POLICY.replace("Candidate: 10.42-4ubuntu2.2", "Candidate: 10.47-1")
+    h.cases["apt-cache"].insert(0, ("*policy libpcre2-8-0", stuck, 0, "", None))
+    m = _finding(h.run(), f"exposure-blocked:{_blocked.SITE}")["message"]
+    assert "libpcre2-8-0 10.47-1" in m and "No source" not in m
 
 
 def test_the_same_exception_covers_a_blocked_exposure(tmp_path):

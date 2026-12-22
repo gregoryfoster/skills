@@ -726,40 +726,63 @@ phased_deferred() {  # <var> <simulation with> <simulation without> <phased_of's
 # removes nothing, and its Inst lines were exactly the selection of
 # unattended-upgrade --dry-run (noble, apt 2.8.3, 2026-12-22). So the pending
 # set is dist-upgrade's where it removes nothing, the usual host's one
-# simulation, and upgrade's where it does.
+# simulation, and upgrade's where it does. apt-get upgrade also keeps back a
+# package whose new version recommends something apt can't install, and
+# unattended-upgrade takes that one: --no-install-recommends lists it, so what
+# that adds is in the set, and its kept-back list is the one read (CR 5366).
 # A caller may prefix it (as_root, apt_env) or add options.
 SP_GET=(apt-get -s -o Dir::Log::Planner=/dev/null)
 SP_RC=0 SP_WHY=""    # the failing simulation's exit, and "<command> failed (<its error>)"
 SP_RAW=""            # dist-upgrade's own output
 SP_KEPT=""           # each package apt kept back, the owner's holds included
 SP_GONE=""           # each one dist-upgrade removes that the set doesn't upgrade
+SP_REMOVES=0         # 1 where dist-upgrade removes something, so the set is upgrade's
+# A simulation, with each Inst line of another for a package it has none for.
+sim_add() {  # <var> <simulation> <another>
+  local _sa_o=$2 _sa_l _sa_p _sa_have=" "
+  while IFS= read -r _sa_l; do
+    case $_sa_l in "Inst "*) _sa_p=${_sa_l#Inst } _sa_have="$_sa_have${_sa_p%% *} " ;; esac
+  done <<<"$2"
+  while IFS= read -r _sa_l; do
+    case $_sa_l in "Inst "*) _sa_p=${_sa_l#Inst } _sa_p=${_sa_p%% *} ;; *) continue ;; esac
+    in_words "$_sa_p" "$_sa_have" || _sa_o="$_sa_o"$'\n'"$_sa_l"
+  done <<<"$3"
+  printf -v "$1" '%s' "$_sa_o"
+}
 sim_pending() {  # <var> [apt option...]: VAR := the simulation; 1 with SP_WHY where one failed
-  local _sp_v=$1 _sp_o _sp_l _sp_in=0 _sp_inst=" "
+  local _sp_v=$1 _sp_o _sp_k _sp_l _sp_in=0 _sp_inst=" "
   local -a _sp_p=()
   shift
-  SP_WHY="" SP_KEPT="" SP_GONE=""
+  SP_WHY="" SP_KEPT="" SP_GONE="" SP_REMOVES=0
   capture SP_RAW "${SP_GET[@]}" "$@" dist-upgrade
-  SP_RC=$CAP_RC _sp_o=$SP_RAW
+  SP_RC=$CAP_RC _sp_o=$SP_RAW _sp_k=$SP_RAW
   if [ "$SP_RC" -ne 0 ]; then
     SP_WHY="apt-get -s dist-upgrade failed (${CAP_ERR:-exit $CAP_RC})"
     return 1
   fi
   case $'\n'"$SP_RAW" in *$'\n'"Remv "*)
+    SP_REMOVES=1
     capture _sp_o "${SP_GET[@]}" "$@" --with-new-pkgs upgrade
+    if [ "$CAP_RC" -eq 0 ]; then
+      capture _sp_k "${SP_GET[@]}" "$@" --no-install-recommends --with-new-pkgs upgrade
+    fi
     SP_RC=$CAP_RC
     if [ "$SP_RC" -ne 0 ]; then
       SP_WHY="apt-get -s dist-upgrade would remove packages, and apt-get -s --with-new-pkgs upgrade failed (${CAP_ERR:-exit $CAP_RC})"
       return 1
-    fi ;;
+    fi
+    sim_add _sp_o "$_sp_o" "$_sp_k" ;;
   esac
   while IFS= read -r _sp_l; do
+    case $_sp_l in "Inst "*) _sp_l=${_sp_l#Inst } _sp_inst="$_sp_inst${_sp_l%% *} " ;; esac
+  done <<<"$_sp_o"
+  while IFS= read -r _sp_l; do
     case $_sp_l in
-      "Inst "*) _sp_l=${_sp_l#Inst } _sp_inst="$_sp_inst${_sp_l%% *} " _sp_in=0 ;;
       "The following packages have been kept back:"*) _sp_in=1 ;;
       "  "*) [ "$_sp_in" -eq 0 ] || SP_KEPT="$SP_KEPT $_sp_l" ;;
       *) _sp_in=0 ;;
     esac
-  done <<<"$_sp_o"
+  done <<<"$_sp_k"
   read -r -a _sp_p <<<"$SP_KEPT" || true
   SP_KEPT=${_sp_p[*]-}
   while IFS= read -r _sp_l; do
@@ -774,12 +797,14 @@ sim_pending() {  # <var> [apt option...]: VAR := the simulation; 1 with SP_WHY w
 # unmet dependencies are listed with those that only follow from another's
 # ("but it is not going to be installed"): the one on a version apt has, and on
 # a package not itself kept back, is the cause. An install that would remove
-# packages says which.
+# packages says which. An or-group is one dependency over several lines, each
+# but the last ending in " or", and names no one package as the cause; a
+# Recommends line, which apt prints there too, is never one (CR 5369).
 KW_WHY=""  # the reason, or empty where apt gave none
 KW_DEP=""  # the package whose version is the cause, or empty
 kept_why() {  # <package> <kept words> [apt option...]
-  local _kw_p=$1 _kw_k=$2 _kw_o _kw_l _kw_n="" _kw_d _kw_w _kw_r=0 _kw_best=0 _kw_gone="" _kw_in=0 _kw_i=0
-  local _kw_re='^ *(([a-z0-9][a-z0-9.+:-]*) : +)?(Depends|PreDepends|Conflicts|Breaks): (.*)$'
+  local _kw_p=$1 _kw_k=$2 _kw_o _kw_l _kw_n="" _kw_d _kw_w _kw_r=0 _kw_best=0 _kw_gone="" _kw_in=0 _kw_i=0 _kw_or=""
+  local _kw_re='^ *(([a-z0-9][a-z0-9.+:-]*) : +)?([A-Z][A-Za-z-]*): (.*)$'
   shift 2
   KW_WHY="" KW_DEP=""
   capture _kw_o "${SP_GET[@]}" "$@" install --only-upgrade "$_kw_p"
@@ -790,11 +815,16 @@ kept_why() {  # <package> <kept words> [apt option...]
       "Inst "*) _kw_i=1 && continue ;;
     esac
     [ "$_kw_in" -eq 1 ] || continue
-    if ! [[ $_kw_l =~ $_kw_re ]]; then _kw_in=0 && continue; fi
+    case $_kw_l in " "*) ;; *) _kw_in=0 && continue ;; esac
+    if [ -n "$_kw_or" ]; then _kw_l="$_kw_or ${_kw_l#"${_kw_l%%[! ]*}"}" _kw_or=""; fi
+    case $_kw_l in *" or") _kw_or=$_kw_l && continue ;; esac
+    [[ $_kw_l =~ $_kw_re ]] || continue
     _kw_n=${BASH_REMATCH[2]:-$_kw_n} _kw_d=${BASH_REMATCH[4]}
+    case ${BASH_REMATCH[3]} in Depends | PreDepends | Conflicts | Breaks) ;; *) continue ;; esac
     _kw_w=${_kw_d%% *}
     _kw_r=1
     case $_kw_d in
+      *" or "*) _kw_r=2 ;;
       *" but it is not going to be installed"*) ;;
       *" but "*) if in_words "$_kw_w" "$_kw_k"; then _kw_r=2; else _kw_r=3; fi ;;
     esac
@@ -814,7 +844,9 @@ kept_why() {  # <package> <kept words> [apt option...]
 # one no simulation has an Inst line for: a line "<package> <candidate>
 # <class>" each. The candidate's sources, " 500 <uri> <dist> <arch> Packages",
 # are matched to the releases `apt-cache policy` lists for the same sources
-# (POLICY), so a class is keyed on the repo's o=, as inst_class keys it.
+# (POLICY), so a class is keyed on the repo's o=, as inst_class keys it, and
+# where it has none on what apt prints instead: its Label, else its archive,
+# else its site (rm_add, CR 5373).
 policy_classes() {  # <var> <apt-cache policy <packages>'s output> <apt-cache policy's>
   local _pc_out="" _pc_p _pc_v _pc_o _pc_c
   while IFS=$'\t' read -r _pc_p _pc_v _pc_o; do
@@ -824,9 +856,15 @@ policy_classes() {  # <var> <apt-cache policy <packages>'s output> <apt-cache po
   done < <(printf '%s\n\036\n%s\n' "$3" "$2" | awk '
     function src(l) { sub(/^ *-?[0-9]+ /, "", l); return l }
     $0 == "\036" { two = 1; next }
-    !two && / release / { o = ""; a = ""; r = $0; sub(/^.*release /, "", r); n = split(r, kv, ",")
-      for (i = 1; i <= n; i++) { if (kv[i] ~ /^o=/) o = substr(kv[i], 3); if (kv[i] ~ /^a=/) a = substr(kv[i], 3) }
-      if (o != "" && last != "") rel[last] = o ":" a; next }
+    !two && /^ +release / { o = ""; a = ""; l = ""; v = ""; r = $0; sub(/^ *release /, "", r); n = split(r, kv, ",")
+      for (i = 1; i <= n; i++) { k = substr(kv[i], 1, 2); x = substr(kv[i], 3)
+        if (k == "o=") o = x; if (k == "a=") a = x; if (k == "l=") l = x; if (k == "v=") v = x }
+      if (last == "") next
+      if (o == "") o = l
+      if (o != "") rel[last] = o ":" a
+      else if (a != "") rel[last] = (v == "" ? a : v "/" a)
+      next }
+    !two && /^ +origin / { if (last != "" && !(last in rel)) rel[last] = $2; next }
     !two && / Packages$/ { last = src($0); next }
     !two { next }
     /^[^ ].*:$/ { flush(); p = substr($0, 1, length($0) - 1); c = ""; on = 0; out = ""; next }

@@ -166,6 +166,8 @@ couldn't take is null, never its default, and not_read says why.
 pending is what a lane could take (#819): pending.packages by class, and
 apart from it pending.blocked, each package with a newer version apt can't
 install as things stand, with its candidate, class and apt's reason why.
+Its older_release is one below the candidate that a lane without the
+candidate's origin still takes, or null.
 pending.removals are those apt-get -s dist-upgrade would remove instead.
 
 environment.profile names the environment profile the host matches
@@ -2510,6 +2512,8 @@ R_PASSED_OVER=null  # {by_class key: n} the dry run passes over (#361)
 # Each package with a newer version apt can't install as things stand (#819):
 # in no lane's selection, so in no count, and named with apt's reason.
 BK_NAME=() BK_VER=() BK_CLASS=() BK_WHY=() BK_DEP=()
+BK_HELD=""     # the packages the owner holds, where one is kept back
+SIM_REMOVES=0  # 1 where dist-upgrade removes something (sim_pending's SP_REMOVES)
 R_BLOCKED=null
 BLOCKED_WHY_MAX=25  # packages asked why: each takes a simulation of its own
 
@@ -2644,7 +2648,7 @@ read_simulation() {
     return 0
   fi
   # The one-origin lane's dry run splits it by origin.
-  SIM_DIST_OUT=$out SIM_OK=1
+  SIM_DIST_OUT=$out SIM_OK=1 SIM_REMOVES=$SP_REMOVES
   while IFS= read -r line; do
     case $line in
       "Inst "*)
@@ -2715,8 +2719,37 @@ read_simulation() {
 # What apt keeps back but the owner's holds, which read_holds reports. Before
 # #819 dist-upgrade's removals hid some, and one stuck with nothing else
 # broken was in no line the probe read.
+# A lane whose origins don't carry a package's candidate takes the newest
+# version they do carry: the security lane, where -updates has a newer one. So
+# where apt can't install the candidate, it can still take an older release of
+# another class, and "no lane takes it" would be false (CR 5367).
+older_release() {  # <var> <package> <the candidate's class> <its apt-cache policy>
+  local _or_v _or_c _or_o _or_l _or_got
+  printf -v "$1" '%s' ""
+  while read -r _or_v; do
+    [ -n "$_or_v" ] || continue
+    # Its class, asked as though it were the candidate.
+    _or_c=${4#*$'\n'"  Candidate: "}
+    policy_classes _or_c "${4%%$'\n'"  Candidate: "*}"$'\n'"  Candidate: $_or_v"$'\n'"${_or_c#*$'\n'}" "$POLICY_OUT"
+    read -r _ _ _or_c <<<"$_or_c" || true
+    if [ -z "$_or_c" ] || [ "$_or_c" = "$3" ]; then continue; fi
+    capture _or_o "${SP_GET[@]}" "${APT_SIM_PHASED[@]}" install --only-upgrade "$2=$_or_v"
+    [ "$CAP_RC" -eq 0 ] || continue
+    _or_got=0
+    while IFS= read -r _or_l; do
+      case $_or_l in "Inst $2 "*) _or_got=1 ;; "Remv "*) _or_got=0 && break ;; esac
+    done <<<"$_or_o"
+    if [ "$_or_got" -eq 1 ]; then
+      printf -v "$1" '%s' "$_or_v"
+      return 0
+    fi
+  done < <(printf '%s\n' "$4" | awk '
+    /^  Candidate: / { c = $2; next }
+    /^ \*\*\* / { exit }
+    /^     [^ ]/ { if (past && $2 >= 500) print $1; if ($1 == c) past = 1 }')
+}
 read_blocked() {  # <each package apt kept back>
-  local out="" held="" classes="" p v c i=0 w="" e=""
+  local out="" held="" classes="" pol="" one old olds="" p v c i=0 w="" e=""
   local -a stuck=()
   R_BLOCKED="[]"
   [ -n "$1" ] || return 0
@@ -2725,12 +2758,13 @@ read_blocked() {  # <each package apt kept back>
     held=""
     not_read "which packages the owner holds (apt-mark showhold: ${CAP_ERR:-exit $CAP_RC}): pending.blocked may name one"
   fi
-  held=${held//$'\n'/ }
+  held=${held//$'\n'/ } BK_HELD=$held
   for p in $1; do in_words "$p" "$held" || stuck+=("$p"); done
   [ "${#stuck[@]}" -gt 0 ] || return 0
   if have apt-cache; then
     capture out apt_env apt-cache "${APT_OPTS[@]}" ${LISTS_OPT[@]+"${LISTS_OPT[@]}"} policy "${stuck[@]}"
     policy_classes classes "$out" "$POLICY_OUT"
+    pol=$'\n'$out$'\n'
   fi
   R_BLOCKED=""
   for p in "${stuck[@]}"; do
@@ -2738,14 +2772,23 @@ read_blocked() {  # <each package apt kept back>
     while read -r e w out; do
       if [ "$e" = "$p" ]; then v=$w c=$out; fi
     done <<<"$classes"
-    KW_WHY="" KW_DEP=""
-    [ "$i" -gt "$BLOCKED_WHY_MAX" ] || kept_why "$p" "${stuck[*]}" "${APT_SIM_PHASED[@]}"
+    KW_WHY="" KW_DEP="" old=""
+    if [ "$i" -le "$BLOCKED_WHY_MAX" ]; then
+      kept_why "$p" "${stuck[*]}" "${APT_SIM_PHASED[@]}"
+      case $pol in *$'\n'"$p:"$'\n'*)
+        # This package's own block: up to the next line that isn't indented.
+        one=$(printf '%s' "$pol" | awk -v p="$p:" '/^[^ ]/ { on = ($0 == p) } on')
+        older_release old "$p" "$c" "$one" ;;
+      esac
+    fi
+    [ -z "$old" ] || olds="$olds, $p $old"
     BK_NAME+=("$p") BK_VER+=("$v") BK_CLASS+=("$c") BK_WHY+=("$KW_WHY") BK_DEP+=("$KW_DEP")
     e=""
     jadds e package "$p"
     jaddsn e candidate "$v"
     jaddsn e class "$c"
     jaddsn e why "$KW_WHY"
+    jaddsn e older_release "$old"
     jpush R_BLOCKED "{$e}"
   done
   R_BLOCKED="[$R_BLOCKED]"
@@ -2761,7 +2804,8 @@ read_blocked() {  # <each package apt kept back>
   [ -z "$w" ] || w=" The reason apt gives: $w."
   p="${#stuck[@]} packages have" c=them
   if [ "${#stuck[@]}" -eq 1 ]; then p="1 package has" c=it; fi
-  finding deviation pending:blocked pending:blocked "$p a newer version that apt can't install as things stand, so no lane takes $c and no count holds $c: ${stuck[*]}.$w Each one's candidate, class and reason is in pending.blocked. The host's own pins usually decide it: the owner moves one, or declares exception pending:blocked <review-by> <reason> (policy.md)."
+  [ -z "$olds" ] || olds=" apt can install an older release than the candidate: ${olds#, }. A lane that takes that release's origin and not the candidate's takes it, and the class counts leave it out: count the lane with --dry-run-into."
+  finding deviation pending:blocked pending:blocked "$p a newer version that apt can't install as things stand, so no lane takes $c at that version and no count holds $c: ${stuck[*]}.$w$olds Each one's candidate, class and reason is in pending.blocked. The host's own pins usually decide it: the owner moves one, or declares exception pending:blocked <review-by> <reason> (policy.md)."
 }
 
 # Which pending candidates are phased, with their percentage: apt-cache
@@ -3341,6 +3385,13 @@ dry_run_fits() {  # <apt config> <the one origin's packages>: 1 with DRY_KIND an
     origin:*)
       read -r -a w <<<"$2" || true
       what=(install --only-upgrade ${w[@]+"${w[@]}"}) ;;
+    *)
+      # dist-upgrade downloads nothing for what it would remove, so where it
+      # removes something, the pending set is sized by name (CR 5374).
+      if [ "$SIM_REMOVES" -eq 1 ]; then
+        read -r -a w <<<"$PEND" || true
+        if [ "${#w[@]}" -gt 0 ]; then what=(install --only-upgrade "${w[@]}"); fi
+      fi ;;
   esac
   capture out env "APT_CONFIG=$1" apt-get --print-uris -qq -o Debug::NoLocking=1 "${APT_OPTS[@]}" "${APT_SIM_PHASED[@]}" --allow-change-held-packages "${what[@]}"
   if [ "$CAP_RC" -ne 0 ]; then
@@ -3628,6 +3679,7 @@ read_dry_run() {
         done <<<"$SIM_DIST_OUT"
         # One apt can't install at all is left too (#819).
         for i in ${BK_NAME[@]+"${!BK_NAME[@]}"}; do
+          if in_words "${BK_NAME[$i]}" "${words[*]-}"; then continue; fi
           case "${lnames// /_}" in *"|${BK_CLASS[$i]#third-party:}|"*) oleft="$oleft ${BK_NAME[$i]}" ;; esac
         done
       fi ;;
@@ -4245,20 +4297,31 @@ read_maps() {
 # daemon or a worker, stands in; a session's .scope, or a process whose unit
 # can't be read, doesn't. The map matches shared objects only, so a runtime
 # that's one executable with none of its own (NodeSource's node) isn't seen.
-# One that no lane can close (#820): apt keeps back a package of the origin's,
-# so its own lane is refused (origin_left), and the maintenance lane leaves
-# it. Reported with what apt waits for and the owner's two decisions, never
-# the lane. The exception stays exposure:<origin>, so one line covers it
-# whichever way the pending set reads.
-exposure_blocked() {  # <origin, _ for spaces> <the knob's key> <units> <mapped packages> <pending>: 1 when none of its is kept back
-  local i m names="" why="" dep="" out="" line cand="" newest="" cls="" o=${1//_/ } bn=0 s=s
+# What apt keeps back of an origin's, and the first cause it names.
+EB_N=0 EB_NAMES="" EB_WHY="" EB_DEP=""
+exposure_kept() {  # <origin, _ for spaces>
+  local i
+  EB_N=0 EB_NAMES="" EB_WHY="" EB_DEP=""
   for i in ${BK_CLASS[@]+"${!BK_CLASS[@]}"}; do
     [ "${BK_CLASS[$i]}" = "third-party:$1" ] || continue
-    bn=$((bn + 1)) names="$names ${BK_NAME[$i]}"
-    if [ -z "$dep" ] && [ -n "${BK_DEP[$i]}" ]; then dep=${BK_DEP[$i]} why=${BK_WHY[$i]}; fi
-    [ -n "$why" ] || why=${BK_WHY[$i]}
+    EB_N=$((EB_N + 1)) EB_NAMES="$EB_NAMES ${BK_NAME[$i]}"
+    if [ -z "$EB_DEP" ] && [ -n "${BK_DEP[$i]}" ]; then EB_DEP=${BK_DEP[$i]} EB_WHY=${BK_WHY[$i]}; fi
+    [ -n "$EB_WHY" ] || EB_WHY=${BK_WHY[$i]}
   done
-  [ "$bn" -gt 0 ] || return 1
+}
+
+# One that no lane can close (#820): apt keeps back a package the service
+# maps, so the maintenance lane leaves it, and the origin's own lane is
+# refused (origin_left). Where what it maps upgrades cleanly, the maintenance
+# lane closes it, and that's exposure:<origin> (CR 5371). Reported with what apt waits for and the owner's two decisions, never
+# the lane. The exception stays exposure:<origin>, so one line covers it
+# whichever way the pending set reads.
+exposure_blocked() {  # <origin, _ for spaces> <the knob's key> <units> <mapped packages> <pending>: 1 when it maps none that's kept back
+  local i m names=$EB_NAMES why=$EB_WHY dep=$EB_DEP out="" line cand="" newest="" cls="" have_v="" o=${1//_/ } bn=$EB_N s=s hit=0
+  for i in $4; do
+    if in_words "$i" "$names"; then hit=1; fi
+  done
+  [ "$hit" -eq 1 ] || return 1
   [ "$bn" -ne 1 ] || s=""
   m="Running services map the third-party origin $o's $4: $3. So its pending set is a security exposure, not maintenance (impact.md), and no lane can close it: apt keeps back $bn package$s of its,$names${why:+ ($why)}."
   if [ -n "$dep" ] && have apt-cache; then
@@ -4266,6 +4329,7 @@ exposure_blocked() {  # <origin, _ for spaces> <the knob's key> <units> <mapped 
     # apt lists the versions newest first, whatever a pin prefers.
     while IFS= read -r line; do
       case $line in
+        "  Installed: "*) have_v=${line#  Installed: } ;;
         "  Candidate: "*) cand=${line#  Candidate: } ;;
         " *** "* | "     "[!\ ]*)
           line=${line# \*\*\*}
@@ -4282,6 +4346,10 @@ exposure_blocked() {  # <origin, _ for spaces> <the knob's key> <units> <mapped 
   fi
   if [ -n "$cand" ] && [ -n "$newest" ] && [ "$newest" != "$cand" ]; then
     m="$m apt lists $dep $newest${cls:+ from $cls}, and the host's pins choose $cand. The owner decides: pin $dep to that source too, which gives every package that uses it that source's build, and its security fixes from there; or"
+  elif [ -n "$dep" ] && in_words "$dep" "$BK_HELD"; then
+    m="$m The owner holds $dep at ${have_v:-its installed release} (apt-mark hold), and apt has ${cand:-a newer one}. The owner decides: release that hold, which upgrades it for every package that uses it; or"
+  elif [ -n "$dep" ] && [ -n "$cand" ] && [ "$cand" != "$have_v" ] && [ "$cand" != "(none)" ]; then
+    m="$m apt has $dep $cand and can't install it either as things stand. The owner decides: change what keeps that back (apt-get -s install $dep says what); or"
   elif [ -n "$dep" ]; then
     m="$m No source apt reads has a newer $dep, so it waits on the origin or on a source for one. Until then the owner decides whether to accept it:"
   else
@@ -4332,6 +4400,7 @@ check_exposure() {
   done
   for j in ${eo[@]+"${!eo[@]}"}; do
     c=${eo[$j]}
+    exposure_kept "$c"
     n=0
     for i in ${PK_CLASS[@]+"${!PK_CLASS[@]}"}; do
       if [ "${PK_CLASS[$i]}" = "third-party:$c" ]; then n=$((n + 1)); fi
@@ -4353,9 +4422,15 @@ check_exposure() {
     case $pol in pin | hold) ;; *)
       if exposure_blocked "$c" "${key:-$c}" "${u% }" "${p% }" "$n"; then continue; fi ;;
     esac
-    e="$n package$s pending from the third-party origin ${c//_/ }, and running services map its ${p% }: ${u% }. So its pending set is a security exposure, not maintenance (impact.md)."
+    e="$n package$s pending from the third-party origin ${c//_/ }"
+    [ "$EB_N" -eq 0 ] || e="$e, $EB_N more that apt keeps back (pending.blocked)"
+    e="$e, and running services map its ${p% }: ${u% }. So its pending set is a security exposure, not maintenance (impact.md)."
     case $pol in
-      follow) e="$e The knob follows it, which takes it only in the maintenance lane, at the host's cadence. Expedite it: a dated window line from date -u (#421), then apply.sh --lane origin:$key with the owner's approval (policy.md, a pre-announced security release)." ;;
+      follow) if [ "$EB_N" -gt 0 ]; then
+        e="$e The knob follows it, which takes it only in the maintenance lane, at the host's cadence. Expedite it there: a dated window line from date -u (#421), then apply.sh --lane maintenance with the owner's approval. The origin's own lane is refused while apt keeps back any of its."
+      else
+        e="$e The knob follows it, which takes it only in the maintenance lane, at the host's cadence. Expedite it: a dated window line from date -u (#421), then apply.sh --lane origin:$key with the owner's approval (policy.md, a pre-announced security release)."
+      fi ;;
       pin) e="$e The knob pins it at $val, so no lane takes the set: the exposure stays until the owner moves the pin (policy.md)." ;;
       hold) e="$e The knob holds it ($val), so no lane takes the set: the exposure stays until the owner lifts the hold (policy.md)." ;;
       *) e="$e No knob line names it (the origin:${c//_/ } finding), so no lane takes the set: follow it to have an expedite path (knob.md)." ;;

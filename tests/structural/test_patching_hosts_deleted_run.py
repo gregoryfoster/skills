@@ -150,6 +150,8 @@ def test_no_doc_tells_the_owner_to_delete_the_run_directory():
     assert "Delete every file in $run" not in rp
     [line] = [x for x in rp.splitlines() if "the retention stated here" in x]
     assert "keep the directory" in line
+    # read_cadence reads it to know a reboot is still owed (CR 5375).
+    assert '! -path \\"$run/reboot-deferred\\"' in line
     run_md = (SKILL / "references" / "run.md").read_text()
     section = run_md.split("## 2. The recovery point")[1].split("\n## 3.")[0]
     assert "keep the directory" in section

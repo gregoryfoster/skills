@@ -122,9 +122,12 @@ class Host:
     # its options and the cases a test set.
     FALLBACKS: dict[str, str] = {
         # What a lane can take where dist-upgrade removes something (#819): as
-        # apt answers it for a removal nothing pending hangs on.
+        # apt answers it for a removal nothing pending hangs on, and without
+        # Recommends as with them (CR 5366).
         "apt-get": (
-            'case "$*" in *"--with-new-pkgs upgrade") a="$*"; '
+            'case "$*" in *"--no-install-recommends --with-new-pkgs upgrade") a="$*"; '
+            '"$0" ${a%--no-install-recommends*}--with-new-pkgs upgrade; exit $? ;; '
+            '*"--with-new-pkgs upgrade") a="$*"; '
             '"$0" ${a%--with-new-pkgs upgrade}dist-upgrade | grep -v "^Remv "; '
             "exit 0 ;; esac"
         ),

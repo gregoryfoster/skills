@@ -24,6 +24,11 @@ copies. What this file pins:
   on #819), and a dry run writes a `select=` line for each clean one;
 - the phasing split compares like with like;
 - a one-origin dry run counts the origin's blocked packages in `origin_left`;
+- a package `upgrade` keeps back only for a Recommends apt can't install is in
+  the set, since unattended-upgrade takes it (CR 5366);
+- one whose candidate is stuck and that apt can install at an older release of
+  another class says so, and a hold group's is held where the dry run selected
+  it (CR 5367);
 - `apply.sh` expands its hold groups from the same set, so a held group's
   clean rebuild is held and never taken by the bulk under approval 2, and it
   fails closed where that set can't be read.
@@ -230,6 +235,155 @@ def test_an_upgrade_simulation_that_fails_leaves_the_set_unread(tmp_path):
     assert out["pending"]["by_class"] is None
 
 
+# --- what the review found (CR 5366-5374) --------------------------------------------
+# Each shape is apt 2.8.3's own output on noble, 2026-12-22.
+
+INST_XDEBUG = "Inst php8.4-xdebug [3.4-1] (3.4-2 noble [arm64])\n"
+NOREC = UPGRADE + INST_XDEBUG
+KEPT_XDEBUG = UPGRADE.replace(
+    "  php8.4-opcache\n", "  php8.4-opcache php8.4-xdebug\n", 1
+)
+
+
+def _recommends(h):
+    """php8.4-xdebug's new version recommends a package apt can't install: apt's
+    own upgrade keeps it back, and unattended-upgrade takes it."""
+    h.cases["apt-get"][:0] = [
+        ("-s *--no-install-recommends --with-new-pkgs upgrade", NOREC, 0, "", None),
+        ("-s *--with-new-pkgs upgrade", KEPT_XDEBUG, 0, "", None),
+    ]
+    return h
+
+
+def test_a_package_kept_back_for_a_recommends_alone_is_pending(tmp_path):
+    p = _recommends(_php(tmp_path)).run()["pending"]
+    assert p["packages"]["third_party"] == [*CLEAN, "php8.4-xdebug"]
+    assert [b["package"] for b in p["blocked"]] == STUCK
+
+
+def test_an_or_group_is_no_cause_and_ends_nothing(tmp_path):
+    h = _php(tmp_path)
+    text = (
+        UNMET
+        + " php8.4-cli : Depends: alta (>= 9) but it is not installable or\n"
+        + "                       altb (>= 9) but 1 is to be installed\n"
+        + "              Recommends: altc (>= 9) but 1 is to be installed\n"
+        + f"              Depends: {PCRE}\n"
+    )
+    h.cases["apt-get"].insert(
+        0, ("-s *install --only-upgrade php8.4-cli", text, 100, "E: x\n", None)
+    )
+    got = {b["package"]: b["why"] for b in h.run()["pending"]["blocked"]}
+    assert got["php8.4-cli"] == f"php8.4-cli Depends: {PCRE}"
+
+
+def test_an_or_group_alone_is_given_whole(tmp_path):
+    h = _php(tmp_path)
+    text = (
+        UNMET
+        + " php8.4-cli : Depends: alta (>= 9) but it is not installable or\n"
+        + "                       altb (>= 9) but 1 is to be installed\n"
+        + "E: Unable to correct problems\n"
+    )
+    h.cases["apt-get"].insert(
+        0, ("-s *install --only-upgrade php8.4-cli", text, 100, "E: x\n", None)
+    )
+    got = {b["package"]: b["why"] for b in h.run()["pending"]["blocked"]}
+    assert got["php8.4-cli"] == (
+        "php8.4-cli Depends: alta (>= 9) but it is not installable or "
+        "altb (>= 9) but 1 is to be installed"
+    )
+
+
+UPD = " 500 http://ports.ubuntu.com/ubuntu-ports noble-updates/main arm64 Packages\n"
+UPD_POLICY = (
+    UPD
+    + "     release v=24.04,o=Ubuntu,a=noble-updates,n=noble,l=Ubuntu,c=main,b=arm64\n"
+    "     origin ports.ubuntu.com\n"
+)
+CURL_POLICY = (
+    "curl:\n  Installed: 8.5-1\n  Candidate: 8.5-3\n  Version table:\n"
+    "     8.5-3 500\n"
+    "        500 http://ports.ubuntu.com/ubuntu-ports noble-updates/main arm64 Packages\n"
+    "     8.5-2 500\n"
+    "        500 http://ports.ubuntu.com/ubuntu-ports noble-security/main arm64 Packages\n"
+    " *** 8.5-1 100\n        100 /var/lib/dpkg/status\n"
+)
+CURL_KEPT = "The following packages have been kept back:\n  curl\n"
+
+
+def _older(tmp_path, remv: str = ""):
+    h = Host(tmp_path).knob("class production\nposture automatic\n")
+    h.on("apt-mark", "showhold", "")
+    h.on("apt-get", "-s *dist-upgrade", CURL_KEPT)
+    h.on(
+        "apt-get",
+        "-s *install --only-upgrade curl",
+        UNMET + " curl : Depends: libx (>= 2) but 1 is to be installed\n",
+        100,
+        "E: x\n",
+    )
+    h.on(
+        "apt-get",
+        "-s *install --only-upgrade curl=8.5-2",
+        remv + "Inst curl [8.5-1] (8.5-2 Ubuntu:24.04/noble-security [arm64])\n",
+    )
+    h.on("apt-cache", "*policy", POLICY + UPD_POLICY)
+    h.on("apt-cache", "*policy curl", CURL_POLICY)
+    return h
+
+
+def test_an_older_release_a_lane_takes_is_named(tmp_path):
+    out = _older(tmp_path).run()
+    [b] = out["pending"]["blocked"]
+    assert (b["candidate"], b["class"], b["older_release"]) == (
+        "8.5-3",
+        "updates",
+        "8.5-2",
+    )
+    m = _finding(out, "pending:blocked")["message"]
+    assert "at that version" in m and "curl 8.5-2" in m and "--dry-run-into" in m
+
+
+def test_an_older_release_that_would_remove_a_package_isnt(tmp_path):
+    out = _older(tmp_path, "Remv git [1]\n").run()
+    [b] = out["pending"]["blocked"]
+    assert b["older_release"] is None
+    assert "8.5-2" not in _finding(out, "pending:blocked")["message"]
+
+
+def test_the_same_origins_older_release_is_no_lanes(tmp_path):
+    # A repo that keeps every release: unattended-upgrade takes its candidate or
+    # nothing, so the one between is never offered.
+    h = _php(tmp_path)
+    more = _versions("php8.4-cli").replace(
+        " *** ",
+        f"     8.4.28-9 600\n        500 https://{SITE}/php noble/main arm64 Packages\n *** ",
+    )
+    h.cases["apt-cache"].insert(
+        0,
+        (
+            "*policy php8.4 *",
+            "".join(more if p == "php8.4-cli" else _versions(p) for p in STUCK),
+            0,
+            "",
+            None,
+        ),
+    )
+    out = h.run()
+    assert {b["older_release"] for b in out["pending"]["blocked"]} == {None}
+    assert not [a for _, a, _ in h.calls("apt-get") if a.endswith("=8.4.28-9")]
+
+
+def test_a_repo_with_no_origin_keys_a_blocked_package_as_a_pending_one(tmp_path):
+    h = _php(tmp_path)
+    h.cases["apt-cache"].insert(
+        0, ("*policy", POLICY.replace(f"o={SURY},", "l=Example,"), 0, "", None)
+    )
+    got = {b["class"] for b in h.run()["pending"]["blocked"]}
+    assert got == {"third-party:Example"}
+
+
 # --- what reads it ------------------------------------------------------------------
 
 
@@ -288,6 +442,23 @@ def test_a_one_origin_dry_run_counts_the_blocked_as_left(tmp_path):
     assert "origin_left=" + " ".join(STUCK) in summary
 
 
+def test_one_the_dry_run_selected_isnt_left(tmp_path):
+    # Kept back at its candidate, and taken all the same.
+    out, _ = _dry(
+        _php(tmp_path), " ".join([*CLEAN, "php8.4-cli"]), "--lane", f"origin:{SITE}"
+    )
+    left = [p for p in STUCK if p != "php8.4-cli"]
+    assert out["pending"]["dry_run"]["origin_left"] == left
+
+
+def test_the_dry_runs_download_is_sized_from_that_set(tmp_path):
+    # dist-upgrade downloads nothing for a package it would remove.
+    h = _php(tmp_path)
+    _dry(h, "libc6 " + " ".join(CLEAN), "--lane", "maintenance")
+    [sized] = [a for _, a, _ in h.calls("apt-get") if "--print-uris" in a]
+    assert sized.endswith(" install --only-upgrade libc6 " + " ".join(CLEAN)), sized
+
+
 def test_the_phasing_split_compares_like_with_like(tmp_path):
     # An -updates package dist-upgrade would remove isn't "deferred".
     upd = "Inst tmux [3.4-1] (3.4-1ubuntu0.1 Ubuntu:24.04/noble-updates [arm64])\n"
@@ -319,6 +490,32 @@ def _php_lane(tmp_path):
 def test_a_hold_group_holds_the_clean_rebuild_dist_upgrade_removes(tmp_path):
     out = _php_lane(tmp_path).run("--lane", "maintenance")
     assert out["holds"]["placed"] == {"php": CLEAN}, out
+
+
+def test_a_hold_group_holds_one_kept_back_for_a_recommends(tmp_path):
+    host = _php_lane(tmp_path)
+    norec = UPGRADE_ARGS.replace("--with-new", "--no-install-recommends --with-new")
+    host.cases["apt-get"][:0] = [
+        (norec, NOREC, 0, "", None),
+        (UPGRADE_ARGS, KEPT_XDEBUG, 0, "", None),
+    ]
+    out = host.run("--lane", "maintenance")
+    assert out["holds"]["placed"] == {"php": [*CLEAN, "php8.4-xdebug"]}, out
+
+
+def test_a_hold_group_holds_one_the_dry_run_took_at_an_older_release(tmp_path):
+    host = _php_lane(tmp_path)
+    log = host.dry / "dry-run.log"
+    lines = log.read_text().splitlines()
+    assert any("Packages that will be upgraded:" in x for x in lines)
+    log.write_text(
+        "".join(
+            f"{x} php8.4-cli\n" if "that will be upgraded:" in x else f"{x}\n"
+            for x in lines
+        )
+    )
+    out = host.run("--lane", "maintenance")
+    assert "php8.4-cli" in out["holds"]["placed"]["php"], out
 
 
 def test_a_bulk_that_cant_read_that_set_holds_and_upgrades_nothing(tmp_path):

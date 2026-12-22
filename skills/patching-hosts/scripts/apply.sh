@@ -2067,17 +2067,9 @@ LANE_TAKE="" ORIGIN_LEFT="" ORIGIN_READ=0 ORIGIN_ERR=""
 # origin's fix, so a package of its that no lane can take still counts as
 # left, and another origin's is still skipped by name.
 sim_lane() {  # <var> [apt option...]
-  local _sl_o _sl_l _sl_p _sl_have=" "
+  local _sl_o
   sim_pending _sl_o "${@:2}" || return 1
-  case $LANE in origin:*)
-    while IFS= read -r _sl_l; do
-      case $_sl_l in "Inst "*) _sl_l=${_sl_l#Inst } _sl_have="$_sl_have${_sl_l%% *} " ;; esac
-    done <<<"$_sl_o"
-    while IFS= read -r _sl_l; do
-      case $_sl_l in "Inst "*) _sl_p=${_sl_l#Inst } _sl_p=${_sl_p%% *} ;; *) continue ;; esac
-      in_words "$_sl_p" "$_sl_have" || _sl_o="$_sl_o"$'\n'"$_sl_l"
-    done <<<"$SP_RAW" ;;
-  esac
+  case $LANE in origin:*) sim_add _sl_o "$_sl_o" "$SP_RAW" ;; esac
   printf -v "$1" '%s' "$_sl_o"
 }
 read_origin_left() {
@@ -2562,7 +2554,7 @@ STARTED=0
 
 LANE_KEEP=""
 do_bulk() {
-  local out pend="" p i r s g o="" a="" names="" e kw rest pol="" polrc polerr onames oskip sim bv dv="" dseen=0 c d line vout="" va="" outside="" bver=""
+  local out pend="" p i r s g o="" a="" names="" e kw rest pol="" polrc polerr onames oskip sim kept="" bv dv="" dseen=0 c d line vout="" va="" outside="" bver=""
   local deferred="" ph newly="" newly_got
   local btake hsteps="" cl
   local -a f=() w=()
@@ -2618,7 +2610,7 @@ do_bulk() {
   while read -r kw p rest; do
     case $kw:$rest in Inst:"["*) pend="$pend $p" ;; esac
   done <<<"$out"
-  sim=$out
+  sim=$out kept=$SP_KEPT
   # The release lines that map each Inst line's Label to its repo's o=
   # (#695), from the same lists. Unread, a class keys on the Label, as
   # before; the one-origin lane can't tell its packages without them.
@@ -2745,6 +2737,15 @@ do_bulk() {
   # that a dry run from before #383 never counted, is held as before: the
   # lane may take a release its dry run never saw, and unheld, the bulk
   # would.
+  # One apt keeps back at its candidate, and the dry run selected, is taken
+  # at an older version from the lane's own origins: a group's is held too, or
+  # the bulk would take it under approval 2 (CR 5367).
+  case $LANE in
+    origin:*) ;;
+    *) for p in $kept; do
+      if in_words "$p" "$DRY_SEL" && ! in_words "$p" "$pend"; then pend="$pend $p"; fi
+    done ;;
+  esac
   read -r -a w <<<"$pend" || true
   for p in ${w[@]+"${w[@]}"}; do
     in_words "$p" "$BEFORE_HOLDS" && continue
