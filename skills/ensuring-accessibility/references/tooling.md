@@ -1,0 +1,100 @@
+# Tooling: what each tool catches and misses, and the guard tiers
+
+Read by `style`, to recommend guards, and by `audit`, to judge the guards a
+repo has. Versions are registry readings from 2026-12-18. Re-read the
+registry before pinning, and pin exactly.
+
+## The coverage ceiling
+
+Deque's own study of about 300,000 issues found axe catches **57% of issues
+by volume**. It counts issues, not criteria, and covers WCAG 2.0 and 2.1
+([Deque](https://www.deque.com/blog/automated-testing-study-identifies-57-percent-of-digital-accessibility-issues)).
+
+Two things follow:
+- **The rest is manual** ([manual-checks.md](manual-checks.md)), and a green
+  automated tier never closes that gap.
+- **The top six failures on the web are all machine-detectable.** The WebAIM
+  Million 2026 lists low contrast, missing alt, missing labels, empty links,
+  empty buttons and missing `lang`
+  ([WebAIM](https://webaim.org/projects/million/)). A repo with no automated
+  tier is missing the cheap half.
+
+## The tools
+
+| Tool | Version, licence | Runs as | Catches | Misses, or why not |
+|---|---|---|---|---|
+| **axe-core** | 4.14.1, MPL-2.0 | script injected into a real page | most of WCAG 2.0/2.1 A/AA that a DOM can show: names, roles, contrast on flat backgrounds, `lang`, titles | `target-size` (2.5.8), its **only** WCAG 2.2 rule, is off unless tagged `wcag22aa` ([rules](https://github.com/dequelabs/axe-core/blob/develop/doc/rule-descriptions.md)). No rule for 2.4.11, 2.5.7, 3.2.6, 3.3.7, 3.3.8 |
+| `@axe-core/playwright` | 4.14.1, MPL-2.0 | Node Playwright | as axe | as axe |
+| axe-playwright-python | 0.1.10, MIT, Python ≥ 3.11 | pytest with Playwright for Python; bundles axe 4.14.1 | as axe, with no Node | the bundled axe moves with the package version |
+| Vendored `axe.min.js` | the copy you pin | `page.add_script_tag`, from any Playwright | as axe; no package at all (power-map's shape) | updates are manual: re-download, re-hash |
+| Playwright aria snapshots | `toMatchAriaSnapshot` since 1.49; Python `to_match_aria_snapshot` | an assertion in a test | role, name, state and order of a subtree, held against regressions, which is good after an HTMX swap | only what you assert |
+| pa11y / pa11y-ci | 10.0.0 / 5.0.0, LGPL-3.0, Node ≥ 22.13 | CLI against URLs | HTML_CodeSniffer by default, or axe | its axe is pinned to `~4.13`; its README never mentions 2.2 |
+| html-validate | 11.29.0, MIT | CLI on **rendered** HTML | the `html-validate:a11y` preset: missing labels, hidden focusable elements, WCAG H30/H32/H37/H63/H67/H71 | template source (Jinja, Blade) |
+| djlint | 1.54.9, GPL-3.0 | CLI on Jinja source (`--profile=jinja`) | a shallow list: `lang`, `img alt`, `<title>`, iframe title, aria-hidden on a focusable element, viewport zoom | anything that needs a render |
+| Nu HTML Checker | vnu-jar 26.12.17, MIT, Java ≥ 17 | CLI or Docker | markup validity, which still bears on 1.3.1 and 4.1.2 | a11y as such |
+| `@double-great/stylelint-a11y` | 3.8.4, MIT | Stylelint | `media-prefers-reduced-motion`, `no-outline-none`, `selector-pseudo-class-focus` | everything outside CSS. The original `stylelint-a11y` is dead (last release 2020) |
+| eslint-plugin-jsx-a11y | 6.10.2 | ESLint | JSX | not Blade, not Jinja. `@wordpress/eslint-plugin` 30.0.1 bundles it for block and editor code |
+| IBM `accessibility-checker` | 4.0.36, Apache-2.0 | `npx achecker`, or a Node API | its own rule set, with baselines | a second engine at most; its 2.2 policy ID is unverified |
+| Lighthouse | 13.9.1, Apache-2.0 | CLI or DevTools | an axe subset, as a weighted score | "can only detect a subset of issues"; a trend line, **never a gate** ([Chrome](https://developer.chrome.com/docs/lighthouse/accessibility/scoring)) |
+| ANDI (US SSA) | free bookmarklet | one page, by hand | shows the name and description a screen reader would announce, element by element | not scriptable or exportable; a strict CSP blocks it ([SSA](https://www.ssa.gov/accessibility/andi/help/install.html)). A manual aid |
+| WAVE | extension free; API billed per credit | browser | a visual overlay | the API is billed, so no skill run uses it |
+
+For WordPress, no PHPCS accessibility sniff exists.
+
+For contrast, WCAG 2's ratios are normative and APCA is not: WCAG 3's
+contrast method is still undecided
+([Roselli, Apr 2026](https://adrianroselli.com/2026/04/wcag3-contrast-as-of-april-2026.html)).
+
+## The axe run every browser guard uses
+
+```js
+axe.run(document, {
+  runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'] },
+  resultTypes: ['violations'],
+})
+```
+
+- **Without `wcag22aa`, 2.5.8 is never checked.** An untagged `axe.run`
+  leaves it off too, because the rule is disabled by default.
+- **`best-practice` is a choice.** Keep it, but report those violations
+  without a criterion.
+- **A 2.1 AA contract** drops `wcag22aa`, and says so in the doc.
+
+## The guard tiers
+
+A contract's `guard:` lines name one of these. Cheapest first; each one
+covers what the one before it can't.
+
+| Tier | What it runs on | Typical runs-at | Example |
+|---|---|---|---|
+| `lint` | template or CSS source, no render | `commit` | a pytest that greps templates for `title=` and unlabelled controls; djlint; stylelint-a11y |
+| `render` | rendered HTML from the app's test client, no browser | `commit` or `ship` | lxml over every GET route: names resolve, `id` references resolve |
+| `browser` | a real browser on every full page | `ship` | axe over each route in headless Chromium |
+| `interaction` | states no route renders | `ship` | open the modal, the edit row or the swapped list, then run axe; aria snapshots |
+| `contrast` | colour tokens, or painted pixels | `commit` (tokens), `ship` (pages) | a unit test over the palette; a Playwright pass that composites backgrounds |
+| `other` | anything else | any | a CLI output test (see [stack-cli.md](stack-cli.md)) |
+
+Runs-at is where the guard actually runs: `commit` (pre-commit or the unit
+tier), `ship` (the repo's `scripts/pre-ship.sh`), `ci`, or `manual` (only when
+someone asks). A `manual` guard is a guard nobody runs. `audit` reports it.
+
+**Wiring a ship-time tier** is power-map's pattern (its #740):
+- a `scripts/pre-ship.sh` wrapper runs the tiers, then hands off to the
+  vendored gate;
+- the tiers run only when the diff touches a listed path (its
+  `scripts/pre-ship-a11y-paths`: an entry ending in `/` is a prefix);
+- an environment switch forces them to run.
+
+A repo wraps the gate; it doesn't fork it.
+
+## What never runs in a skill run
+
+`audit` runs **only the guards the contract lists**: the repo's own
+commands, in the repo's own environment. It does not:
+- `npx` or `pip install` a scanner at run time. npm 11 runs unreviewed
+  install scripts (skills#679), and a repo's gate checks only its own code;
+- call a billed API (WAVE);
+- point a scanner at a production URL.
+
+When a repo has no tier where one would pay, the finding proposes a guard,
+with the pin. It doesn't run one ad hoc.

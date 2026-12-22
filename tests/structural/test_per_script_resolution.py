@@ -104,6 +104,7 @@ PUBLISHERS = sorted(
         "coordinating-epics",
         "curating-context",
         "deploying-releases",
+        "ensuring-accessibility",
         "maintaining-host-disk",
         "patching-hosts",
         "pruning-dead-code",
