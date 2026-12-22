@@ -57,30 +57,36 @@ BRANCH = "the fold prints the Python variants' Branch section everywhere (plan, 
 IMPORT = (
     "every uv repo gets the import check, filtered as the gate filters it (#537 row 7)"
 )
+SHELL = "every review runs scripts/shellcheck.sh or says there is none (#477)"
 NO_PYTEST = "no full suite at review time (decision 2)"
 
 # fixture -> {("section+" | "section-" | "section~" | "call+" | "call-", name): why}
 DECIDED: dict[str, dict[tuple[str, str], str]] = {
     "fastapi": {
         ("section+", "Stack"): STACK,
+        ("section+", "shellcheck (informational)"): SHELL,
         ("section+", "import check (informational)"): IMPORT,
     },
     "click": {
         ("section+", "Stack"): STACK,
+        ("section+", "shellcheck (informational)"): SHELL,
         ("section-", "pytest (informational)"): NO_PYTEST,
         ("call-", "uv run pytest tests/"): NO_PYTEST,
     },
     "php": {
         ("section+", "Stack"): STACK,
+        ("section+", "shellcheck (informational)"): SHELL,
         ("section+", "Branch"): BRANCH,
     },
     "uv-service": {
         ("section+", "Stack"): STACK,
+        ("section+", "shellcheck (informational)"): SHELL,
         ("section+", "import check (informational)"): IMPORT,
         ("call+", "uv run python -c import worker"): IMPORT,
     },
     "fastapi-pip": {
         ("section+", "Stack"): STACK,
+        ("section+", "shellcheck (informational)"): SHELL,
         ("section-", "ruff check (informational)"): (
             "uv runs only where uv manages the project (#537 row 1b): the "
             "variant ran `uv run ruff` in a repo uv does not own (CR 4716)"
@@ -89,14 +95,17 @@ DECIDED: dict[str, dict[tuple[str, str], str]] = {
     },
     "uv-workspace": {
         ("section+", "Stack"): STACK,
+        ("section+", "shellcheck (informational)"): SHELL,
         ("section+", "import check (informational)"): IMPORT,
     },
     "npm-alongside": {
         ("section+", "Stack"): STACK,
+        ("section+", "shellcheck (informational)"): SHELL,
         ("section+", "import check (informational)"): IMPORT,
     },
     "none": {
         ("section+", "Stack"): STACK,
+        ("section+", "shellcheck (informational)"): SHELL,
         ("section+", "Branch"): BRANCH,
     },
 }

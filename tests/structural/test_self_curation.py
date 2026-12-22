@@ -205,3 +205,25 @@ class TestTheClockPredicate:
     def test_another_files_curation_does_not(self):
         rows = [{"file": "AGENTS.md", "actions": ["demote:Layout"], "ts": "2026-09-01"}]
         assert surface_curations(rows) == []
+
+
+class TestTheMethodChecksTheTests:
+    """#817: the v1.32 pass tightened a clause of Phase 8 that looked like
+    class C, and `test_guard_install_paths` failed the commit hook because it
+    requires that clause. The method greps the tests first."""
+
+    GUIDE = REPO_ROOT / "skills/curating-context/references/self-curation.md"
+
+    def test_the_guide_greps_the_tests_before_tightening(self):
+        text = self.GUIDE.read_text()
+        _, found, step = text.partition("**Grep the tests before")
+        assert found, "self-curation.md lost its grep-the-tests step"
+        step = step.split("\n## ", 1)[0]
+        assert "git grep -nF -e" in step and "-- tests" in step
+
+    def test_it_searches_by_word_and_by_section(self):
+        """A phrase search finds nothing in the case that prompted this: the
+        test pins one word, `redirect`, in the slice from `## Phase 8`."""
+        step = self.GUIDE.read_text().partition("**Grep the tests before")[2]
+        step = step.split("\n## ", 1)[0]
+        assert "'<word>'" in step and "'## Phase <N>'" in step

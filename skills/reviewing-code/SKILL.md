@@ -4,7 +4,7 @@ description: Performs a structured code and documentation review using a severit
 compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires git and gh CLI; uv, composer and php where the repo uses them.
 metadata:
   author: gregoryfoster
-  version: "2.0"
+  version: "2.1"
   triggers: CR, code review, perform a review
 ---
 
@@ -119,6 +119,7 @@ NO COMPLETION CLAIMS WITHOUT FRESH VERIFICATION
 - Do NOT claim "tests pass" unless you have output from this session confirming it
 - If the project ships lint and format checks (e.g., `ruff check` + `ruff format --check`, `pint --test`, `eslint --max-warnings 0`), run them against the changed files and report any violations as findings — they're verification, not optional polish
 - Lint/format violations are 🟡 by default, 🔴 if they signal a real bug (e.g., undefined name, unreachable code)
+- Shell lint: `gather-context.sh` runs the repo's own `scripts/shellcheck.sh` when it has one. Treat its violations like any lint violation, and a non-zero exit with none in the output as a check that didn't run. When it prints `shellcheck: not configured` and the change touches a shell script, say so in the Summary: this review ran no shell lint. That is not a finding, and it never fails the review
 
 ### Phase 4 — Wait for feedback
 

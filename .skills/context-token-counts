@@ -57,7 +57,8 @@
 7372 2591 skills/coordinating-epics/references/process-log/2026/2026-11-17-private-library.md
 7211 2560 skills/coordinating-epics/references/process-log/2026/2026-11-17-status.md
 5032 1664 skills/coordinating-epics/references/process-log/2026/2026-11-24-private-feature.md
-10690 4119 skills/coordinating-epics/references/process-log/2026/index.md
+3735 1277 skills/coordinating-epics/references/process-log/2026/2026-12-21-cli.md
+11082 4273 skills/coordinating-epics/references/process-log/2026/index.md
 6681 2312 skills/coordinating-epics/references/siblings.md
 19645 7481 skills/curating-context/SKILL.md
 12707 4753 skills/curating-context/references/budget-and-metrics.md
@@ -72,7 +73,7 @@
 19929 7067 skills/curating-context/references/keep-cut-rubric.md
 17908 6364 skills/curating-context/references/rejected-changes.md
 12522 4535 skills/curating-context/references/seam-accounting.md
-9634 3631 skills/curating-context/references/self-curation.md
+10580 3971 skills/curating-context/references/self-curation.md
 27827 9871 skills/curating-context/references/telemetry.md
 28230 9889 skills/curating-context/references/validation-gate.md
 16661 6117 skills/curating-context/references/write-guard-hook.md
@@ -291,7 +292,7 @@
 13572 5020 skills/reviewing-code-php/SKILL.md
 16247 5850 skills/reviewing-code-python-click/SKILL.md
 15946 5860 skills/reviewing-code-python-fastapi/SKILL.md
-13350 4781 skills/reviewing-code/SKILL.md
+13753 4916 skills/reviewing-code/SKILL.md
 3129 1096 skills/reviewing-code/references/stack-click.md
 2965 1094 skills/reviewing-code/references/stack-fastapi.md
 2544 993 skills/reviewing-code/references/stack-php.md

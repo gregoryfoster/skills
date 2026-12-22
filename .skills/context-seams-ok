@@ -4,6 +4,14 @@
 # which is when it should be re-judged. Comments start the line; an inline #
 # is part of the pattern.
 #
+# BEFORE PRUNING: "matched nothing" on ONE sweep does not mean spent. Every sweep
+# target shares this file, so a run on AGENTS.md reports the entries judged for
+# a skill as unmatched. Sweep an entry's own target first (--file with that
+# skill's --docs-dir). It is spent when no target's sweep reaches it: its line
+# changed, or the title it names moved in a run that is on main (replay that
+# run's sweep with its own --base to tell). #817 pruned 34 that way, out of about
+# 120 that one sweep had listed.
+#
 # All four below verified 2026-08-07: each names content that is still where
 # the reference says it is.
 
@@ -37,13 +45,11 @@ docs/STYLE.md :: script live inline in [AGENTS.md](../AGENTS.md) under
 # record what SKILL.md carried and when. None points at content that moved.
 #
 # Path-scoped so none can match the repo's AGENTS.md surface, which shares this
-# file. All fifteen verified 2026-08-31.
+# file. Verified 2026-08-31; re-swept for #817.
 skills/curating-context/references/continuous-surfaces.md :: The three surfaces Phase 8 offers once per repo, as SKILL.md carried t
 skills/curating-context/references/rejected-changes.md :: **Proposed:** SKILL.md instructed that `totals.tokens_live` — the poli
 skills/curating-context/references/self-curation.md :: Phases 1–7 of [SKILL.md](../SKILL.md), unchanged, with one substitutio
 skills/curating-context/references/self-curation.md :: policy file is `skills/curating-context/SKILL.md` and the docs tree is
-skills/curating-context/references/self-curation.md :: --file skills/curating-context/SKILL.md \
-skills/curating-context/references/self-curation.md :: --file skills/curating-context/SKILL.md \
 skills/curating-context/references/self-curation.md :: --file skills/curating-context/SKILL.md \
 skills/curating-context/references/self-curation.md :: - **Known FALSE rows to adjudicate, not fix.** SKILL.md's Phase 5 expl
 skills/curating-context/references/self-curation.md :: SKILL.md's "This skill's own surface" carried these three justificatio
@@ -61,7 +67,6 @@ skills/curating-context/references/self-curation.md :: What "gated by #94" means
 # Every one is a reference to cadence.md's SCHEDULE material, which did not
 # move — only the seam-accounting section left, and nothing points at it by
 # title. Path-scoped, and verified 2026-09-01.
-skills/curating-context/references/cadence.md :: # curating-context/references/cadence.md
 skills/curating-context/references/continuous-surfaces.md :: [cadence.md](cadence.md); guard semantics in
 skills/curating-context/references/continuous-surfaces.md :: [references/cadence.md](cadence.md) ([#118](https://github.com/gregory
 skills/curating-context/references/continuous-surfaces.md :: ([references/cadence.md](cadence.md)).
@@ -69,16 +74,7 @@ skills/curating-context/references/seam-accounting.md :: Split out of [cadence.m
 skills/curating-context/references/seam-accounting.md :: schedule's, and cadence.md had reached its per-doc budget
 skills/curating-context/references/telemetry.md :: reading of a surface nobody touched. See [cadence.md](cadence.md).
 skills/curating-context/references/write-guard-hook.md :: See [cadence.md](cadence.md).
-skills/curating-context/references/self-curation.md ::
 skills/using-git-worktrees/references/destroy-flags.md :: [SKILL.md](../SKILL.md#phase-5--destroy-the-worktree); this is the reasoning
-# #276: § "Measuring tokens" moved to references/budget-and-metrics/measuring-tokens.md
-# and took two demoted blocks with it. All three hits are in the registry that
-# tracks those blocks, and all three already NAME the new home — the registry
-# keys were re-pointed in the same commit, and the docstring quotes the headings
-# as examples of the convention rather than as a location.
-tests/structural/test_demoted_blocks.py :: ("measuring-tokens.md", "### The Phase 0 preflight, in full")
-tests/structural/test_demoted_blocks.py :: ("measuring-tokens.md", "### The Phase 1 credential note, in full")
-tests/structural/test_demoted_blocks.py :: `### The Phase 0 preflight, in full`, `### Tagging the row — the Phase 7 text in
 
 # --- #285 curation of orchestrating-issue-backlog/SKILL.md (2026-09-14) ---
 # 106 hits judged: one real seam fixed (recovery.md sent readers to 'Rules 5 and 6
@@ -91,14 +87,6 @@ tests/structural/test_demoted_blocks.py :: `### The Phase 0 preflight, in full`,
 # Re-judged for #291 CR 39, which widened batch-design.md's range to Steps 5–8
 # once Step 8's Key decisions bullet began linking it: Step 8 is in SKILL.md too.
 skills/orchestrating-issue-backlog/references/batch-design.md :: Loaded from [`SKILL.md`](../SKILL.md) Steps 5–8, whose Step numbers it cites.
-# Re-judged in the #288 work, which rewrote the acknowledged line: it now says
-# Step 8 commits the design doc to `main` and pushes it before launching
-# workers. Still true of what it points at — Step 8's "Where to commit, and
-# when to push" paragraph is still in SKILL.md; the #288 curation demoted two
-# OTHER blocks (Steps 1-2 closed-in-fact, Q5 ceiling), not that one.
-skills/orchestrating-issue-backlog/references/design-doc-authoring.md :: Step 8 of [`SKILL.md`](../SKILL.md) commits the backlog design doc to `main`
-skills/orchestrating-issue-backlog/references/execution.md :: Loaded from [`SKILL.md`](../SKILL.md) at Step 8, whose design doc records the
-skills/orchestrating-issue-backlog/references/execution.md :: Step and Q numbers refer to `SKILL.md`; Rule, Orchestrator-step and Worker-step
 skills/orchestrating-issue-backlog/references/issue-audit.md :: Loaded from [`SKILL.md`](../SKILL.md) Steps 1–2 and 5 when an issue's claim
 # The #288 curation's own lead-in, added so the moved bullet has the antecedent
 # it lost in transit (CR 10). Both halves are true and stay true: SKILL.md did
@@ -113,18 +101,8 @@ skills/orchestrating-issue-backlog/references/shared-backing-services.md :: Step
 skills/orchestrating-issue-backlog/references/shared-files.md :: Loaded from [`SKILL.md`](../SKILL.md) Step 5 (item 2) whenever two issues touch
 skills/orchestrating-issue-backlog/references/shared-files.md :: the policy file included. Step numbers refer to `SKILL.md`.
 
-# SKILL.md's own pointers and index lines name the titles that moved, and point at
-# references/execution.md, where they now are.
-skills/orchestrating-issue-backlog/SKILL.md :: The branch strategy, the orchestrator and worker protocols, Branch Hygiene Rules
-skills/orchestrating-issue-backlog/SKILL.md :: - [references/execution.md](references/execution.md) — running the approved plan
-skills/orchestrating-issue-backlog/SKILL.md :: - [references/recovery.md](references/recovery.md) — salvaging a worker that fel
-
 # Text that moved WITH its titles uses the phrases in its own prose: execution.md
-# and recovery.md name sections beside them, and batch-design.md's low-discovery
-# paragraph lists "branch strategy" as design-doc content, which it still is.
-skills/orchestrating-issue-backlog/references/batch-design.md :: **Low-discovery backlog mode (compressed Steps 5/6).** Two shapes already name t
-skills/orchestrating-issue-backlog/references/execution.md :: 4. Launches all worker agents whose batch gate is currently satisfied simultaneo
-skills/orchestrating-issue-backlog/references/execution.md :: Any output indicates a worker fell through and is modifying files in the main ch
+# and recovery.md name sections beside them.
 skills/orchestrating-issue-backlog/references/execution.md :: When Rule 6 fires — or a worker's pre-flight isolation check (Worker step 2) doe
 skills/orchestrating-issue-backlog/references/recovery.md :: The 2026-05-22 cannabis.observer-wordpress incident (Process Log entry of that d
 
@@ -182,17 +160,6 @@ skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-21-skills
 skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-27-skills-239-execution.md :: SKILL.md headroom figure (~20) that was ~143 by launch; four "prerequisite"
 skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-27-skills-239-execution.md :: **The orchestrator CR must run the opt-in exact gate when any SKILL.md grew.**
 skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-27-skills-239-execution.md :: The fourth #217-class breach: curating-context/SKILL.md at 7,661 exact vs the
-skills/orchestrating-issue-backlog/references/process-log/2026/index.md :: | [2026-08-13](2026-08-13-power-map.md) | CannObserv/power-map | Q5 variant — th
-skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-09-observo.md :: **[Promotion candidate → Agent Roles / worker prompts.]** Across six batches and
-skills/orchestrating-issue-backlog/references/process-log/2026/2026-06-08-wordpress.md :: When a backlog comes from a single recently-filed spec authored in the same sess
-skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-11-usa-wa-207-execution.md :: It lived in *four* places — Orchestrator step 2, Rule 3's canonical pattern bloc
-skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-17-skills-161-promotion.md :: | Five Key Principles bullets | Verbatim restatements of Step 7, the Branch stra
-skills/orchestrating-issue-backlog/references/process-log/2026/2026-03-23-skills.md :: - Worker agents self-review and fix all findings before signaling completion. Ke
-skills/orchestrating-issue-backlog/references/process-log/2026/2026-05-22-wordpress.md :: **Incident:** `/orchestrating-issue-backlog` launched 10 parallel worker agents
-skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-17-skills-182-execution.md :: Execution of the #182 plan (planning entry above). Four batches, 9 worker agents
-skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-17-watcher-268-execution.md :: seven worker agents, three CR rounds, three production deploys. Eight issues
-skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-13-observo.md :: - The cited anchor (`ARCHITECTURE.md` §"Cross-consumer Signal replay & crash rec
-skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-13-observo.md :: exists; the contract moved to `CONSUMER-RECOVERY.md` §"Cross-consumer crash reco
 skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-11-usa-wa-207-execution.md :: ## Session 2026-08-11→13 — CannObserv/usa-wa (#207 execution)
 skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-11-usa-wa.md :: ## Session 2026-08-11 — CannObserv/usa-wa (post-#179b followup backlog)
 skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-13-skills.md :: ## Session 2026-08-13 — gregoryfoster/skills (#144 execution addendum)
@@ -202,16 +169,6 @@ skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-17-watche
 skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-21-skills-219-execution.md :: ## Session 2026-08-21 — gregoryfoster/skills (#219 execution)
 skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-21-skills.md :: ## Session 2026-08-21 — gregoryfoster/skills (#214–217 → #219)
 skills/orchestrating-issue-backlog/references/process-log/2026/2026-09-14-observo.md :: ## Session 2026-09-14 — CannObserv/observo (#543–#562)
-
-# Tests that follow the relocated content: they slice references/execution.md by
-# the moved headings, and the ratchet comment narrates the move.
-tests/structural/test_content_invariants.py :: # The #285 curation demoted the execution protocol (Agent Roles, Branch
-tests/structural/test_content_invariants.py :: self.execution.index("### Worker agents") : self.execution.index(
-tests/structural/test_content_invariants.py :: "## Branch Hygiene Rules"
-tests/structural/test_content_invariants.py :: "### Rule 6 — Detect worktree fall-through at runtime"
-tests/structural/test_content_invariants.py :: body.index("### Orchestrator agent") : body.index("### Worker agents")
-tests/structural/test_content_invariants.py :: protocol = self.execution[self.execution.index("### Worker agents") :]
-tests/structural/test_skill_self_budget.py :: # verbatim into references/: the execution protocol (Agent Roles, Branch
 
 # --- init-socraticode's references (SKILL.md curation, 2026-09-22) ---
 #

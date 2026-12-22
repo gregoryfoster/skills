@@ -12,6 +12,7 @@
 #   uv        ruff check, and an import check through detect-import-targets.sh
 #   composer  composer validate at the root and at each tracked themes/*/ or
 #             plugins/*/ composer.json, and php -l on changed PHP files
+#   any       the repo's own scripts/shellcheck.sh, or a line saying it has none
 #
 # It runs no test suite (decision 2 of docs/plans/2026-12-16-reviewing-code-
 # fold.md): the ship gate owns the full run.
@@ -59,7 +60,9 @@ if [[ "${1:-}" == "--help" ]]; then
   echo "unit or alembic.ini, .skills/deploy_command if set, and one 'load' line"
   echo "per references/stack-*.md the review reads. Then each stack's checks,"
   echo "informationally: ruff and an import check with uv; composer validate"
-  echo "and php -l on changed PHP files with composer. No test suite runs."
+  echo "and php -l on changed PHP files with composer; and in any repo its own"
+  echo "scripts/shellcheck.sh, or 'shellcheck: not configured'. No test suite"
+  echo "runs."
   echo ""
   echo "Changed files run from the merge base with the first of origin/HEAD,"
   echo "origin/main, origin/master, main and master that has one, or with"
@@ -426,6 +429,30 @@ if has "toolchain	composer"; then
       php -l "$file" || echo "FAIL: $file"
     done <<<"$PHP_FILES"
   fi
+fi
+
+# --- shell lint (informational, every stack) (#477) ---------------------------
+# The repo's own scripts/shellcheck.sh, with no argument: the whole tree, as its
+# CI runs it. That script decides the files and finds the binary, so nothing is
+# pinned here. With none, say so: a review that skipped shell lint in silence
+# read as one that had done it. The line names the path looked for, because a
+# repo may lint its shell inside its own gate instead.
+#
+# A non-zero exit is findings or a linter that could not run (127 with no uv),
+# and the output above the line says which. `-L` too, so a dangling link is a
+# failure to report rather than "not configured".
+echo ""
+echo "=== shellcheck (informational) ==="
+if [[ -e scripts/shellcheck.sh || -L scripts/shellcheck.sh ]]; then
+  SHELL_RC=0
+  bash scripts/shellcheck.sh </dev/null 2>&1 || SHELL_RC=$?
+  if [[ $SHELL_RC -eq 0 ]]; then
+    echo "shellcheck: passed (scripts/shellcheck.sh)"
+  else
+    echo "shellcheck: scripts/shellcheck.sh exited $SHELL_RC; its output is above"
+  fi
+else
+  echo "shellcheck: not configured (no scripts/shellcheck.sh)"
 fi
 
 # --- Context-budget delta (informational) ------------------------------------

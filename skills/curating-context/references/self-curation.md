@@ -75,6 +75,24 @@ Two Phase 2 specifics, learned by running it on this surface:
   token figure the surface quotes against the fresh Phase 1 measurement. This
   surface quotes many, and they rot fastest.
 
+**Grep the tests before you tighten or demote a sentence.** The structural suite
+pins parts of this surface, so a clause that reads as class C may be one a test
+requires. Tests often pin one word inside a section's slice, so search for each
+distinctive word, not the whole sentence, and then for the section's heading:
+
+```bash
+git grep -nF -e '<word>' -e '<another word>' -- tests
+git grep -nF '## Phase <N>' -- tests   # then read what that slice asserts
+```
+
+If a test needs the clause, keep it, or change the test in the same commit and
+say why. In the v1.32 pass, Phase 8's guard-gap clause looked like class C, and
+tightening it failed `test_guard_install_paths` in the commit hook: that test
+wants the word `redirect` in Phase 8's text, and no whole phrase of the clause
+appears in any test
+([#817](https://github.com/gregoryfoster/skills/issues/817)). No hits isn't
+proof, because a test can match a pattern, so the suite still decides.
+
 ## The ratchet and the edit budget, in full
 
 SKILL.md's "This skill's own surface" carried these three justifications inline
