@@ -1242,6 +1242,18 @@ class TestPythonClickHelperByteEquality:
             f"reviewing-code/scripts/{name} differs from shipping-work's; re-sync both"
         )
 
+    def test_ensuring_accessibilitys_detect_stack_is_byte_equal(self):
+        """ensuring-accessibility (#790, decision 4) runs its own copy of the
+        gate's stack detector, so a guard runs under the toolchain the gate
+        uses, without one skill reaching into another's scripts."""
+        unified = SKILLS_DIR / "shipping-work" / "scripts" / "detect-stack.sh"
+        copy = SKILLS_DIR / "ensuring-accessibility" / "scripts" / "detect-stack.sh"
+        assert not copy.is_symlink()
+        assert unified.read_bytes() == copy.read_bytes(), (
+            "ensuring-accessibility/scripts/detect-stack.sh differs from "
+            "shipping-work's; re-sync it"
+        )
+
 
 # ---------------------------------------------------------------------------
 # Gate-script hardening (cross-variant, cross-script)

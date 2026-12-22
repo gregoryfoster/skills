@@ -1,0 +1,42 @@
+# <project> — Accessibility
+
+What this repo puts in front of people, the standard it meets, the rules its
+templates and scripts follow, and the guard that holds each rule. Written and
+kept current by the `ensuring-accessibility` skill's style mode; `audit` reads
+the contract below.
+
+## Contract
+
+The block between the two markers is read by a script
+(`read-contract.sh --help` gives the grammar). Keep it to `- key: value`
+lines.
+
+<!-- a11y:contract -->
+- target: WCAG 2.2 AA
+- surface: none
+- manual: docs/ACCESSIBILITY.md#manual-checks
+<!-- /a11y:contract -->
+
+- **target**: the conformance level the repo holds itself to. The legal floor
+  under it is WCAG 2.1 AA.
+- **surface**: one line per kind of interface in scope: `jinja`, `blade`,
+  `html`, `htmx`, `cli`, or `none`.
+- **exclude / include**: paths out of scope, and paths put back. An entry
+  ending in `/` is a directory prefix; any other is an exact path.
+- **guard**: `<tier> | <runs-at> | <command>`, one per check that holds the
+  rules below. tier: lint, render, browser, interaction, contrast, other.
+  runs-at: commit, ship, ci, manual.
+
+## Rules
+
+<One section per area: names, state and colour, focus and keyboard, motion
+and structure, swapped content, CLI output. Each rule says what to do, the
+WCAG criterion it serves, and which guard above holds it, or "manual".
+Rules that live in another doc (docs/STYLE.md § Accessibility) are linked
+from here, not copied.>
+
+## Manual checks
+
+<The checks no guard runs, and the kinds of change that owe them: forms,
+tables and rows, modals, badges, live regions, sticky chrome, CLI output.
+The screen reader and browser pairs this repo tests with.>
