@@ -286,3 +286,101 @@ class TestInterface:
         (repo / "docs" / "ACCESSIBILITY.md").mkdir()
         r = _run(repo)
         assert r.returncode == 2, (r.stdout, r.stderr)
+
+
+class TestCodeReview:
+    """CR 5317–5320, 5329, 5330, 5332 (#790): the review's reproductions."""
+
+    def test_a_fence_inside_the_block_is_exit_2(self, repo):
+        """A fenced line inside the block was skipped, so a guard vanished
+        from a contract that still read exit 0."""
+        _doc(
+            repo,
+            _contract(
+                "- target: WCAG 2.2 AA",
+                "```",
+                "- guard: lint | commit | make lint",
+                "```",
+                "- surface: jinja",
+            ),
+        )
+        r = _run(repo)
+        assert r.returncode == 2, r.stdout
+        assert "fence" in r.stderr
+
+    def test_a_tilde_fence_holding_backticks_closes_on_tildes(self, repo):
+        body = (
+            "# A\n\n~~~markdown\n```python\n~~~\n\n"
+            + _contract("- target: WCAG 2.2 AA", "- surface: cli").split("\n\n", 2)[2]
+        )
+        _doc(repo, body)
+        r = _run(repo)
+        assert r.returncode == 0, r.stderr
+        assert "surface\tcli" in r.stdout
+
+    def test_a_longer_fence_holds_a_shorter_one_and_its_markers(self, repo):
+        quoted = "\n".join([OPEN, "- target: WCAG 2.0 A", "- surface: none", CLOSE])
+        body = "# A\n\n````\n```\n" + quoted + "\n```\n````\n\n"
+        body += (
+            "\n".join([OPEN, "- target: WCAG 2.2 AA", "- surface: html", CLOSE]) + "\n"
+        )
+        _doc(repo, body)
+        r = _run(repo)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.splitlines() == ["target\tWCAG 2.2 AA", "surface\thtml"]
+
+    def test_a_marker_in_an_indented_code_block_is_not_a_marker(self, repo):
+        _doc(repo, "# A\n\nExample:\n\n    " + OPEN + "\n    " + CLOSE + "\n")
+        assert _run(repo).returncode == 3
+
+    def test_a_utf8_bom_before_the_first_line_is_ignored(self, repo):
+        body = "\ufeff" + "\n".join(
+            [OPEN, "- target: WCAG 2.2 AA", "- surface: cli", CLOSE]
+        )
+        _doc(repo, body + "\n")
+        r = _run(repo)
+        assert r.returncode == 0, r.stderr
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "./scripts/",
+            "scripts//dev/",
+            "scripts/./dev/",
+            "*.min.js",
+            "bin/[ab]",
+            "x?.sh",
+        ],
+    )
+    def test_a_path_no_tracked_file_could_have_is_exit_2(self, repo, path):
+        _doc(
+            repo,
+            _contract("- target: WCAG 2.2 AA", "- surface: cli", f"- exclude: {path}"),
+        )
+        r = _run(repo)
+        assert r.returncode == 2, (path, r.stdout)
+
+    def test_surface_none_beside_another_surface_is_exit_2(self, repo):
+        _doc(
+            repo,
+            _contract("- target: WCAG 2.2 AA", "- surface: none", "- surface: jinja"),
+        )
+        r = _run(repo)
+        assert r.returncode == 2
+        assert "none" in r.stderr
+
+    @pytest.mark.parametrize("doc", ["/etc/passwd", "../elsewhere.md", "docs/../x.md"])
+    def test_doc_must_be_repo_relative(self, repo, doc):
+        assert _run(repo, "--doc", doc).returncode == 2
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 file")
+    def test_a_doc_that_cannot_be_opened_is_exit_2(self, repo):
+        _doc(repo, _contract("- target: WCAG 2.2 AA", "- surface: cli"))
+        p = repo / "docs" / "ACCESSIBILITY.md"
+        p.chmod(0)
+        try:
+            r = _run(repo)
+        finally:
+            p.chmod(0o644)
+        assert r.returncode == 2, (r.stdout, r.stderr)
+        assert r.stdout == ""

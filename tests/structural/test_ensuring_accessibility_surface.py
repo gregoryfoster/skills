@@ -90,10 +90,23 @@ class TestSurfaces:
             {
                 "src/app/templates/base.html": "<html lang='en'></html>\n",
                 "src/app/templates/list.html": HX,
-                "src/app/templates/mail.txt.j2": "Hi\n",
+                "src/app/templates/row.html.j2": "<tr></tr>\n",
+                "src/app/templates/partials/card.jinja": "<div></div>\n",
             },
         )
-        assert _surfaces(_run(repo)) == {"jinja": 3, "htmx": 1}
+        assert _surfaces(_run(repo)) == {"jinja": 4, "htmx": 1}
+
+    def test_a_j2_that_isnt_html_is_not_a_web_surface(self, repo):
+        """Ansible and nginx keep config templates under templates/ too."""
+        _write(
+            repo,
+            {
+                "roles/web/templates/nginx.conf.j2": "server {}\n",
+                "src/app/templates/mail.txt.j2": "Hi\n",
+                "deploy/unit.service.jinja2": "[Unit]\n",
+            },
+        )
+        assert _surfaces(_run(repo)) == {}
 
     def test_blade_is_not_also_html(self, repo):
         _write(
@@ -114,11 +127,31 @@ class TestSurfaces:
             repo,
             {
                 "scripts/run.sh": "#!/usr/bin/env bash\n",
-                ".claude/hooks/start.sh": "#!/usr/bin/env bash\n",
+                "scripts/dev/seed.sh": "#!/usr/bin/env bash\n",
                 "lib/x.bash": "f() { :; }\n",
             },
         )
         assert _surfaces(_run(repo)) == {"shell": 3}
+
+    def test_agent_tooling_and_vendored_skills_are_not_a_surface(self, repo):
+        _write(
+            repo,
+            {
+                ".claude/hooks/start.sh": "#!/usr/bin/env bash\n",
+                "skills-vendor/x/scripts/a.sh": "#!/usr/bin/env bash\n",
+            },
+        )
+        assert _surfaces(_run(repo)) == {}
+
+    def test_a_tracked_symlink_counts_where_its_target_lives(self, repo):
+        """A per-script link to a vendored script is not this repo's script."""
+        _write(repo, {"lib/real.sh": "#!/usr/bin/env bash\n"})
+        (repo / "skills" / "x" / "scripts").mkdir(parents=True)
+        (repo / "skills" / "x" / "scripts" / "link.sh").symlink_to(
+            "../../../lib/real.sh"
+        )
+        _write(repo, {})
+        assert _surfaces(_run(repo)) == {"shell": 1}
 
     def test_an_extensionless_script_in_bin_counts_by_its_shebang(self, repo):
         _write(
@@ -408,3 +441,128 @@ class TestInterface:
         r = _run(repo, script=copy)
         assert r.returncode == 2
         assert "read-contract.sh" in r.stderr
+
+
+class TestCodeReview:
+    """CR 5319, 5323–5328, 5330, 5332 (#790): the review's reproductions."""
+
+    def test_a_scope_rule_matching_nothing_is_named_on_stderr(self, repo):
+        _write(
+            repo,
+            {
+                "scripts/a.sh": "#!/bin/bash\n",
+                "docs/ACCESSIBILITY.md": _contract(
+                    "- target: WCAG 2.2 AA", "- surface: cli", "- exclude: scripts/dev"
+                ),
+            },
+        )
+        r = _run(repo)
+        assert _surfaces(r) == {"shell": 1}
+        assert "WARN" in r.stderr and "scripts/dev" in r.stderr
+
+    def test_hx_in_a_class_a_path_or_prose_is_not_htmx(self, repo):
+        _write(
+            repo,
+            {
+                "templates/a.html": '<i class="icon hx-logo"></i>\n',
+                "templates/b.html": '<img src="/static/hx-banner.png" alt="">\n',
+                "templates/c.html": "<p>Use hx-get to fetch.</p>\n",
+            },
+        )
+        assert _surfaces(_run(repo)) == {"jinja": 3}
+
+    def test_htmx_attributes_match_in_any_case(self, repo):
+        _write(repo, {"templates/a.html": '<button\n  HX-GET = "/x">x</button>\n'})
+        assert _surfaces(_run(repo)) == {"jinja": 1, "htmx": 1}
+
+    @pytest.mark.parametrize(
+        "shebang", ["#! /bin/sh", "#!/usr/bin/env -S bash -e", "#!/bin/dash"]
+    )
+    def test_more_shell_shebangs(self, repo, shebang):
+        _write(repo, {"bin/tool": shebang + "\n"})
+        assert _surfaces(_run(repo)) == {"shell": 1}
+
+    def test_python_cli_table_with_comment_inline_form_and_single_quotes(self, repo):
+        _write(
+            repo,
+            {
+                "a/pyproject.toml": (
+                    '[project]\nname = "a"\n\n[project.scripts] # entry points\n'
+                    '\'co-a\' = "a:main"\nb = "a:b"\n'
+                ),
+                "b/pyproject.toml": (
+                    '[project]\nname = "b"\nscripts = { x = "b:x", y = "b:y" }\n'
+                ),
+            },
+        )
+        assert _surfaces(_run(repo)) == {"python-cli": 4}
+
+    def test_tooling_ignores_keywords_comments_and_lookalikes(self, repo):
+        _write(
+            repo,
+            {
+                "package.json": (
+                    '{"keywords": ["playwright", "lighthouse", "axe-core"],\n'
+                    ' "devDependencies": {"pa11y-reporter-html": "1.0.0"}}\n'
+                ),
+                "pyproject.toml": (
+                    '[project]\nname = "x"\nkeywords = ["playwright", "djlint"]\n'
+                    'dependencies = ["fastapi"]\n# djlint would be nice\n'
+                ),
+            },
+        )
+        assert not [x for x in _lines(_run(repo)) if x.startswith("tooling")]
+
+    @pytest.mark.parametrize(
+        "dep",
+        [
+            "\"playwright ; python_version >= '3.11'\"",
+            '"playwright[asyncio]>=1.4"',
+            '"playwright (>=1.4)"',
+            '"pytest-playwright"',
+        ],
+    )
+    def test_pep508_playwright_forms(self, repo, dep):
+        _write(
+            repo,
+            {
+                "pyproject.toml": f'[project]\nname = "x"\ndependencies = [\n  {dep},\n]\n'
+            },
+        )
+        assert "tooling\tplaywright\tpyproject.toml" in _lines(_run(repo))
+
+    def test_poetry_keys_and_more_axe_bindings(self, repo):
+        _write(
+            repo,
+            {
+                "pyproject.toml": (
+                    "[tool.poetry.group.dev.dependencies]\n"
+                    'playwright = "^1.40"\naxe-selenium-python = "3.0.0"\n'
+                ),
+                "web/.htmlvalidate.cjs": "module.exports = {}\n",
+            },
+        )
+        lines = _lines(_run(repo))
+        assert "tooling\tplaywright\tpyproject.toml" in lines
+        assert "tooling\taxe-selenium-python\tpyproject.toml" in lines
+        assert "tooling\thtml-validate\tweb/.htmlvalidate.cjs" in lines
+
+    def test_a_path_with_a_quote_or_backslash_is_counted(self, repo):
+        _write(
+            repo, {'templates/a"b.html': "<p></p>\n", "scripts/c\\d.sh": "#!/bin/sh\n"}
+        )
+        assert _surfaces(_run(repo)) == {"jinja": 1, "shell": 1}
+
+    def test_a_relative_symlink_chain_still_finds_read_contract(self, repo, tmp_path):
+        hop = tmp_path / "hop"
+        hop.mkdir()
+        (hop / "detect-surface.sh").symlink_to(os.path.relpath(SCRIPT, hop))
+        top = tmp_path / "top"
+        top.mkdir()
+        (top / "ds.sh").symlink_to("../hop/detect-surface.sh")
+        _write(repo, {"scripts/a.sh": "#!/bin/bash\n"})
+        assert _surfaces(_run(repo, script=top / "ds.sh")) == {"shell": 1}
+
+    @pytest.mark.parametrize("args", [("--help", "x"), ("", "x"), ("x",)])
+    def test_extra_arguments_are_exit_2(self, repo, args):
+        assert _run(repo, *args).returncode == 2
