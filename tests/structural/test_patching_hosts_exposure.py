@@ -22,7 +22,9 @@ What this file pins:
 - an origin the knob pins or holds, or names nowhere, says so instead of
   the expedite path;
 - the finding is keyed as the knob names the origin, by its site too;
-- an exception covers it.
+- an exception covers it;
+- one no lane can close is `exposure-blocked:<origin>`, naming what apt waits
+  for and the owner's two decisions, not the lane (#820).
 
 The map is the probe's one: `impact.maps`, `/proc/*/maps` against each
 pending package's shared objects, by systemd unit. Whether a process
@@ -32,6 +34,7 @@ listens isn't in it (`ss -Hltn` carries no pid), so a process in a
 
 import pytest
 
+from tests.structural import test_patching_hosts_blocked as _blocked
 from tests.structural.patching_hosts_rig import dispatcher
 from tests.structural.test_patching_hosts_probe import Host, _finding, _ids
 
@@ -232,3 +235,135 @@ def test_canonicals_origin_counts_first_party_as_the_origins_and_exposure_read_i
     assert p["packages"]["ubuntu_other"] == ["libpartner1"]
     assert "libpartner1" not in p["packages"]["third_party"]
     assert "exposure:Canonical" not in _ids(out)
+
+
+# --- an exposure no lane can close (#820) -------------------------------------------
+# The origin's new release needed a library its own source ships and the host's
+# pins never take. The finding advised a window and `apply.sh --lane origin:`,
+# which the gate refuses; the way out is the owner's: the pin, or an exception.
+
+PCRE_POLICY = (
+    "libpcre2-8-0:\n  Installed: 10.42-4ubuntu2.2\n  Candidate: 10.42-4ubuntu2.2\n"
+    "  Version table:\n"
+    "     10.47-1 100\n"
+    f"        100 https://{_blocked.SITE}/php noble/main arm64 Packages\n"
+    " *** 10.42-4ubuntu2.2 500\n"
+    "        500 http://ports.ubuntu.com/ubuntu-ports noble-security/main arm64 Packages\n"
+    "        100 /var/lib/dpkg/status\n"
+)
+PHP_SO = "/usr/lib/php/20240924/{}.so"
+
+
+def _stuck(tmp_path, knob: str = "", maps: tuple[str, ...] = ("opcache",)) -> Host:
+    h = _blocked._php(tmp_path, knob)
+    for name in ("igbinary", "opcache"):
+        h.on("dpkg-query", f"*-L php8.4-{name}", PHP_SO.format(name) + "\n")
+    h.on("apt-cache", "*policy libpcre2-8-0", PCRE_POLICY)
+    h.write(
+        "proc/700/maps",
+        "".join(
+            f"7f0{i}-7f1{i} r-xp 0 fd:01 {i} {PHP_SO.format(n)}\n"
+            for i, n in enumerate(maps)
+        ),
+    )
+    h.write("proc/700/cgroup", "0::/system.slice/php8.4-fpm.service\n")
+    return h
+
+
+@pytest.mark.parametrize(
+    "maps", [("opcache",), ("igbinary", "opcache")], ids=["stuck", "both"]
+)
+def test_an_exposure_apt_cant_close_names_the_owners_two_decisions(tmp_path, maps):
+    out = _stuck(tmp_path, maps=maps).run()
+    f = _finding(out, f"exposure-blocked:{_blocked.SITE}")
+    assert f"exposure:{_blocked.SITE}" not in _ids(out)
+    assert f["kind"] == "risk"
+    m = f["message"]
+    for word in (
+        "php8.4-fpm.service",
+        f"php8.4-{maps[0]}",
+        "6 packages",
+        "security exposure",
+        _blocked.PCRE,
+        "10.47-1",
+        f"from {_blocked.SURY}",
+        "pin libpcre2-8-0",
+        f"exception exposure:{_blocked.SITE} ",
+    ):
+        assert word in m, word
+    for lane in ("--lane", "dated window", "Expedite"):
+        assert lane not in m, lane
+
+
+def test_a_clean_package_is_expedited_in_the_maintenance_lane(tmp_path):
+    # What the service maps upgrades cleanly, so the exposure can be closed
+    # (CR 5371). Its origin's own lane is refused while a package of its is
+    # kept back, and the maintenance lane takes a followed origin's.
+    out = _stuck(tmp_path, maps=("igbinary",)).run()
+    assert f"exposure-blocked:{_blocked.SITE}" not in _ids(out)
+    m = _finding(out, f"exposure:{_blocked.SITE}")["message"]
+    for word in ("2 packages pending", "6 more", "--lane maintenance", "dated window"):
+        assert word in m, word
+    assert "--lane origin:" not in m
+
+
+def test_a_pinned_origins_blocked_package_isnt_counted_as_none(tmp_path):
+    h = _stuck(tmp_path)
+    h.knob(
+        f"class production\nposture scheduled\norigin {_blocked.SITE} pin {_blocked.OLD}\n"
+    )
+    m = _finding(h.run(), f"exposure:{_blocked.SITE}")["message"]
+    assert "2 packages pending" in m and "6 more" in m
+    assert "moves the pin" in m
+
+
+def test_a_library_the_owner_holds_is_the_owners_hold(tmp_path):
+    # CR 5370: apt has the newer one, and the owner's hold keeps it out.
+    h = _stuck(tmp_path)
+    h.cases["apt-mark"].insert(0, ("showhold", "libpcre2-8-0\n", 0, "", None))
+    held = PCRE_POLICY.replace("Candidate: 10.42-4ubuntu2.2", "Candidate: 10.47-1")
+    h.cases["apt-cache"].insert(0, ("*policy libpcre2-8-0", held, 0, "", None))
+    m = _finding(h.run(), f"exposure-blocked:{_blocked.SITE}")["message"]
+    assert "holds libpcre2-8-0" in m and "release that hold" in m
+    assert "No source" not in m
+
+
+def test_a_library_apt_has_and_cant_install_isnt_missing(tmp_path):
+    h = _stuck(tmp_path)
+    stuck = PCRE_POLICY.replace("Candidate: 10.42-4ubuntu2.2", "Candidate: 10.47-1")
+    h.cases["apt-cache"].insert(0, ("*policy libpcre2-8-0", stuck, 0, "", None))
+    m = _finding(h.run(), f"exposure-blocked:{_blocked.SITE}")["message"]
+    assert "libpcre2-8-0 10.47-1" in m and "No source" not in m
+
+
+def test_the_same_exception_covers_a_blocked_exposure(tmp_path):
+    # Its id changes with the pending set, and the owner's line outlives it.
+    site = _blocked.SITE
+    out = _stuck(
+        tmp_path, f"exception exposure:{site} 2026-12-31 the pin is under review\n"
+    ).run()
+    assert f"exposure-blocked:{site}" not in _ids(out)
+    assert f"exposure-blocked:{site}" in _ids(out, "excepted")
+
+
+def test_a_library_no_source_offers_newer_isnt_pinned(tmp_path):
+    h = _stuck(tmp_path)
+    alone = PCRE_POLICY.replace(
+        f"     10.47-1 100\n        100 https://{_blocked.SITE}/php noble/main arm64 Packages\n",
+        "",
+    )
+    h.cases["apt-cache"].insert(0, ("*policy libpcre2-8-0", alone, 0, "", None))
+    m = _finding(h.run(), f"exposure-blocked:{_blocked.SITE}")["message"]
+    assert "o source apt reads has a newer libpcre2-8-0" in m
+    assert "pin libpcre2-8-0" not in m
+    assert f"exception exposure:{_blocked.SITE} " in m
+
+
+def test_a_blocked_package_no_service_maps_is_no_exposure(tmp_path):
+    out = _stuck(tmp_path, maps=()).run()
+    assert not [i for i in _ids(out) if i.startswith("exposure")]
+
+
+def test_a_blocked_package_isnt_in_the_maps(tmp_path):
+    maps = _stuck(tmp_path).run()["impact"]["maps"]
+    assert maps["units"] == []

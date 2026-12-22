@@ -29,7 +29,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.structural.patching_hosts_rig import SKILL, clean_env
+from tests.structural.patching_hosts_rig import SKILL, clean_env, skill_copy
 
 INSTALL = SKILL / "scripts" / "install-due.sh"
 MONITOR = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
@@ -40,13 +40,29 @@ KNOB = (
 UNITS = "etc/systemd/system"
 SERVICE = "patching-hosts-due.service"
 TIMER = "patching-hosts-due.timer"
+# The skill as the tests install it: a copy outside this checkout.
+AT: dict[str, Path] = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _outside_a_worktree(tmp_path_factory):
+    AT["scripts"] = skill_copy(tmp_path_factory) / "scripts"
+    yield
+    AT.clear()
 
 
 def _install(tmp: Path, *args: str, knob: str = KNOB, rc: int = 0, root: bool = True):
     knob_path = tmp / "repo" / ".skills" / "patching-hosts"
     knob_path.parent.mkdir(parents=True, exist_ok=True)
     knob_path.write_text(knob)
-    cmd = ["bash", str(INSTALL), "--host", "web-1", "--config", str(knob_path)]
+    cmd = [
+        "bash",
+        str(AT["scripts"] / INSTALL.name),
+        "--host",
+        "web-1",
+        "--config",
+        str(knob_path),
+    ]
     if root:
         cmd += ["--root", str(tmp / "root")]
     r = subprocess.run(
@@ -103,7 +119,7 @@ def test_the_service_is_a_sandboxed_root_oneshot_with_its_key_as_a_credential(
     _install(tmp_path)
     svc = _unit(tmp_path, SERVICE)
     knob = tmp_path / "repo" / ".skills" / "patching-hosts"
-    due = (SKILL / "scripts" / "patch-due.sh").resolve()
+    due = AT["scripts"] / "patch-due.sh"
     assert "\nType=oneshot\n" in svc
     assert "\nUser=root\n" in svc
     assert f"\nExecStart=/bin/bash {due} --host web-1 --config {knob}\n" in svc

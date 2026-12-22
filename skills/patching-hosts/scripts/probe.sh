@@ -133,8 +133,9 @@ Options:
                       JSON. Its last line is end=1, so a file without it
                       is a reading that didn't finish. Not with --post-boot
   --cadence-only      read the cadence alone (#625): the knob, the run
-                      directories and the two markers, and nothing of apt,
-                      dpkg, needrestart, systemd or the environment. Prints
+                      directories and the two markers, dpkg.log where the
+                      cadence is overdue, and nothing else of apt, dpkg,
+                      needrestart, systemd or the environment. Prints
                       probe, knob, cadence (the full reading's
                       updates.cadence), the cadence:* findings and
                       exceptions, and not_read. Takes none of
@@ -162,15 +163,24 @@ exception. A dormant component the owner keeps (keep:, or a prune stage) is
 no finding at all: its dormant entry's verdict is kept. A reading the probe
 couldn't take is null, never its default, and not_read says why.
 
+pending is what a lane could take (#819): pending.packages by class, and
+apart from it pending.blocked, each package with a newer version apt can't
+install as things stand, with its candidate, class and apt's reason why.
+Its older_release is one below the candidate that a lane without the
+candidate's origin still takes, or null.
+pending.removals are those apt-get -s dist-upgrade would remove instead.
+
 environment.profile names the environment profile the host matches
 (references/environments/) and its image generation, read from the
 profile's markers. Its name is null when none matches: read SKILL.md's
 "Hosts no profile matches".
 
 probe.skill is the skill's own commit, which a host's bump moves between
-runs or inside one (#720): commit, read from git's files above this script,
-null outside a checkout; dirty, whether a tracked file under the skill's
-directory differs from it, null unread; and with a run (probe.run),
+runs or inside one (#720): commit, read from SKILL_COMMIT beside this script
+where git archive <commit> wrote it (#821), else from git's files above it,
+null with neither; source, archive or git; dirty, whether a tracked file
+under the skill's directory differs from it, null unread or from an
+archive; and with a run (probe.run),
 bulk_commit, the last bulk line of its skill-commits, and notice, set where
 the two differ, with the git -C <the skill's checkout> log range between
 them, which reads from any directory: a finding new since may be the
@@ -2101,7 +2111,7 @@ R_CADENCE=""
 # What --cadence-facts writes (#625), set by read_cadence: the JSON's values
 # as text, empty for null, and what only the facts carry.
 CF_LAST="" CF_FROM="" CF_PERIODS="" CF_MISSED="" CF_FIRST="" CF_OPENED="" CF_CLOSES=""
-CF_WINDOWS="" CF_DUE=0 CF_WHY="" CF_NOT_READ=0 CF_LAST_CLOSED="" CF_OWED=""
+CF_WINDOWS="" CF_DUE=0 CF_WHY="" CF_NOT_READ=0 CF_LAST_CLOSED="" CF_OWED="" CF_NEWER=""
 # A reboot a standing line deferred (#627, defer-reboot) is owed from the
 # oldest run that deferred one since the host last booted: apply.sh writes
 # reboot-deferred in that run's directory. The cadence counts windows from
@@ -2128,8 +2138,62 @@ reboot_owed() {  # <deferring runs' epochs, space-separated>
   done
 }
 
+# A run directory is the run's record, so one deleted whole, with its
+# recovery point, leaves last_run an older run and the count too long (#829):
+# co-index read 7 weeks missed with two runs in between, both in dpkg.log.
+# So an overdue reading names the newest day dpkg.log holds an upgrade on,
+# where that's after the last run. It never changes the count: an upgrade by
+# hand is logged the same. A run is dated by its bulk's start, and its held
+# steps and reboot follow within the day, so a batch counts as newer only
+# past RUN_SPAN_S. Rotated logs are read newest first, up to the first that
+# holds an upgrade. dpkg logs local time, read at the offset of now: an hour
+# out across a DST change, which the span absorbs.
+RUN_SPAN_S=86400
+NU_ON="" NU_N="" NU_LOG="" NU_WHY=""
+newer_upgrades() {  # <the last run's epoch>: NU_ON, its day; NU_N, how many packages; NU_LOG; all empty for none. NU_WHY, where a log couldn't be read
+  local _nu_i _nu_f _nu_o _nu_d="" _nu_t="" _nu_n="" _nu_e _nu_z _nu_seen=0
+  NU_ON="" NU_N="" NU_LOG="" NU_WHY=""
+  for ((_nu_i = 0; _nu_i <= 24; _nu_i++)); do
+    _nu_f=/var/log/dpkg.log
+    [ "$_nu_i" -eq 0 ] || _nu_f=$_nu_f.$_nu_i
+    if [ -f "$P_ROOT$_nu_f" ]; then
+      capture _nu_o as_reader cat -- "$P_ROOT$_nu_f"
+    elif [ -f "$P_ROOT$_nu_f.gz" ]; then
+      _nu_f=$_nu_f.gz
+      capture _nu_o as_reader gzip -dc -- "$P_ROOT$_nu_f"
+    else
+      continue
+    fi
+    _nu_seen=1
+    if [ "$CAP_RC" -ne 0 ]; then
+      NU_WHY="$_nu_f couldn't be read (${CAP_ERR:-exit $CAP_RC})"
+      return 0
+    fi
+    # "2026-11-13 06:10:02 upgrade libc6:amd64 <old> <new>"
+    read -r _nu_d _nu_t _nu_n < <(awk '$3 == "upgrade" { if ($1 != d) { d = $1; n = 0 } n++; t = $2 }
+      END { print d, t, n }' <<<"$_nu_o") || true
+    [ -z "$_nu_n" ] || break
+  done
+  if [ "$_nu_seen" -eq 0 ]; then
+    NU_WHY="there's no /var/log/dpkg.log"
+    return 0
+  fi
+  [ -n "$_nu_n" ] || return 0
+  stamp_epoch _nu_e "${_nu_d//-/}T${_nu_t//:/}Z"
+  _nu_z=$(date +%z 2>/dev/null) || _nu_z=""
+  if [ -z "$_nu_e" ] || ! [[ $_nu_z =~ ^([+-])([0-9]{2})([0-9]{2})$ ]]; then
+    NU_WHY="$_nu_f's newest upgrade, $_nu_d $_nu_t, couldn't be dated"
+    return 0
+  fi
+  _nu_z=$((10#${BASH_REMATCH[2]} * 3600 + 10#${BASH_REMATCH[3]} * 60))
+  if [ "${BASH_REMATCH[1]}" = - ]; then _nu_z=$((-_nu_z)); fi
+  _nu_e=$((_nu_e - _nu_z))
+  if [ "$_nu_e" -le $(($1 + RUN_SPAN_S)) ] || [ "$_nu_e" -gt $((P_NOW + RUN_CLOCK_SLACK_S)) ]; then return 0; fi
+  NU_ON=$_nu_d NU_N=$_nu_n NU_LOG=$_nu_f
+}
+
 read_cadence() {
-  local t e last="" from="" m="" r d os oe missed="" first="" why="" recurring=0 iso
+  local t e last="" from="" m="" r d os oe missed="" first="" why="" recurring=0 iso nu="" nuj=""
   local nr0=$NOT_READ_N
   local real="" quiet="" lo deferred=""
   local periods="" prev pfloor unit wl="" b1="" b2="" by1="" by2=""
@@ -2230,6 +2294,21 @@ read_cadence() {
   jaddn R_CADENCE windows_missed "$missed"
   iso_utc iso "$first"
   jaddsn R_CADENCE first_missed "$iso"
+  NU_ON="" NU_N="" NU_LOG="" NU_WHY=""
+  if is_int "$periods" && [ "$periods" -gt 0 ]; then newer_upgrades "$last"; fi
+  CF_NEWER=""
+  if [ -n "$NU_ON" ]; then
+    CF_NEWER="$NU_ON $NU_N $NU_LOG"
+    jadds nuj on "$NU_ON"
+    jaddn nuj packages "$NU_N"
+    jadds nuj log "$NU_LOG"
+    jadd R_CADENCE newer_upgrades "{$nuj}"
+    t=s
+    [ "$NU_N" -ne 1 ] || t=""
+    nu=" But $NU_LOG holds $NU_N package$t upgraded on $NU_ON, after that run: the directory of a run since may have been deleted whole, or they were upgraded by hand, so this count may be too long. Read the host's records before acting on it."
+  else
+    jadd R_CADENCE newer_upgrades null
+  fi
   jaddsn R_CADENCE unchecked_why "$why"
   # The window open now (#625): a scheduled host's weekday or #N line, so the
   # patch-due check can say a run is due while it's open.
@@ -2264,9 +2343,9 @@ read_cadence() {
     iso_utc fm "$first"
     if [ -n "$OWED" ]; then
       iso_utc iso "$OWED"
-      finding deviation cadence:overdue cadence:overdue "A reboot a standing line deferred (defer-reboot) has been owed since $iso, and the host hasn't booted since: $periods $unit$s of this $KNOB_CADENCE host went by with it owed, $missed window$ws_ closed since, the first $fm, though the last run was $lr ($from) (knob.md, standing). Take the reboot in a plan or the owner's session: reboot-chain.sh without --standing."
+      finding deviation cadence:overdue cadence:overdue "A reboot a standing line deferred (defer-reboot) has been owed since $iso, and the host hasn't booted since: $periods $unit$s of this $KNOB_CADENCE host went by with it owed, $missed window$ws_ closed since, the first $fm, though the last run was $lr ($from) (knob.md, standing). Take the reboot in a plan or the owner's session: reboot-chain.sh without --standing.$nu"
     else
-      finding deviation cadence:overdue cadence:overdue "No run or attempt since $lr ($from): $periods $unit$s of this $KNOB_CADENCE host went by with none, $missed window$ws_ closed since, the first $fm (knob.md). A scheduled host is patched only when someone starts its run: run it in the next window, or declare a freeze the owner chose as exception cadence:overdue <review-by> <reason>. A run that left no bulk record, one that found nothing pending or one done by hand, counts only once it writes the marker $RUN_MARKER (run.md, A run with nothing pending); a quiet week reads as one where the daily report runs, which writes $QUIET_MARKER (report.md)."
+      finding deviation cadence:overdue cadence:overdue "No run or attempt since $lr ($from): $periods $unit$s of this $KNOB_CADENCE host went by with none, $missed window$ws_ closed since, the first $fm (knob.md). A scheduled host is patched only when someone starts its run: run it in the next window, or declare a freeze the owner chose as exception cadence:overdue <review-by> <reason>. A run that left no bulk record, one that found nothing pending or one done by hand, counts only once it writes the marker $RUN_MARKER (run.md, A run with nothing pending); a quiet week reads as one where the daily report runs, which writes $QUIET_MARKER (report.md).$nu"
     fi
   fi
   # Runs that drift off their window (#708): cadence:overdue counts periods,
@@ -2292,6 +2371,8 @@ read_cadence() {
     fi
   fi
   CF_NOT_READ=$((NOT_READ_N - nr0))
+  # After the count: no run record, so it can't clear a miss (CR 4219).
+  [ -z "$NU_WHY" ] || not_read "whether packages were upgraded after the last run on record: $NU_WHY, so a run whose directory was deleted whole can't be told from none (#829)"
 }
 
 read_updates() {
@@ -2419,7 +2500,7 @@ evaluate_posture() {
 
 # --- the pending set --------------------------------------------------------
 PEND=""        # " name ... ": everything apt-get -s would install or upgrade
-SIM_DIST_OUT="" SIM_OK=0 POLICY_OUT=""  # apt-get -s dist-upgrade's and apt-cache policy's output
+SIM_DIST_OUT="" SIM_OK=0 POLICY_OUT=""  # the pending set's simulation (sim_pending) and apt-cache policy's output
 SEC_EXACT=""   # the dry run's selection, when it ran
 R_PHASED=null  # {package: percent} for each phased candidate in the set
 R_PHASING=null  # {knob, deferred, in_phase}: the phased split (#686)
@@ -2428,6 +2509,13 @@ DRY_SECURITY_ONLY=0  # 1 when that selection is security alone
 PK_NAME=() PK_CLASS=() PK_VER=()
 SIM_AMBIG=" "  # each pending package whose release text two repos print alike
 R_PASSED_OVER=null  # {by_class key: n} the dry run passes over (#361)
+# Each package with a newer version apt can't install as things stand (#819):
+# in no lane's selection, so in no count, and named with apt's reason.
+BK_NAME=() BK_VER=() BK_CLASS=() BK_WHY=() BK_DEP=()
+BK_HELD=""     # the packages the owner holds, where one is kept back
+SIM_REMOVES=0  # 1 where dist-upgrade removes something (sim_pending's SP_REMOVES)
+R_BLOCKED=null
+BLOCKED_WHY_MAX=25  # packages asked why: each takes a simulation of its own
 
 pk_class_key() {  # <var> <package>: by_class's key for it, or empty
   local _pk_i _pk_k=""
@@ -2546,7 +2634,7 @@ read_lists_age() {
 # shows only that one, and unattended-upgrade still takes the security one
 # (usa-wa: 178 against 185). --dry-run-into gives the exact count.
 read_simulation() {
-  local out line rest name cls rem="" w t n c tpo="" pk="" seen
+  local out line rest name cls w t n c tpo="" pk="" seen
   local sec=0 upd=0 esm=0 other=0 ns="" nu="" ne="" nt="" no=""
   local -a thirds=() tp=()
   R_BYCLASS=null R_PACKAGES=null R_REMOVALS=null
@@ -2554,13 +2642,13 @@ read_simulation() {
     finding unknown pending:simulate "" "apt-get isn't on PATH, so the pending set is unknown."
     return 0
   fi
-  capture out apt_env apt-get -s -o Debug::NoLocking=1 "${APT_SIM_PHASED[@]}" "${APT_OPTS[@]}" ${LISTS_OPT[@]+"${LISTS_OPT[@]}"} dist-upgrade
-  if [ "$CAP_RC" -ne 0 ]; then
-    finding unknown pending:simulate "" "apt-get -s dist-upgrade failed (exit $CAP_RC${CAP_ERR:+: $CAP_ERR}), so the pending set is unknown."
+  SP_GET=(apt_env apt-get -s -o Debug::NoLocking=1 "${APT_OPTS[@]}" ${LISTS_OPT[@]+"${LISTS_OPT[@]}"})
+  if ! sim_pending out "${APT_SIM_PHASED[@]}"; then
+    finding unknown pending:simulate "" "$SP_WHY, so the pending set is unknown."
     return 0
   fi
   # The one-origin lane's dry run splits it by origin.
-  SIM_DIST_OUT=$out SIM_OK=1
+  SIM_DIST_OUT=$out SIM_OK=1 SIM_REMOVES=$SP_REMOVES
   while IFS= read -r line; do
     case $line in
       "Inst "*)
@@ -2587,9 +2675,6 @@ read_simulation() {
             thirds+=("${cls#third-party:}") ;;
           *) other=$((other + 1)) no="$no $name" ;;
         esac ;;
-      "Remv "*)
-        rest=${line#Remv }
-        jpushs rem "${rest%% *}" ;;
     esac
   done <<<"$out"
   PEND="$PEND "
@@ -2626,8 +2711,101 @@ read_simulation() {
   json_list w "$no"
   jadd pk ubuntu_other "$w"
   R_PACKAGES="{$pk}"
-  R_REMOVALS="[$rem]"
+  json_list R_REMOVALS "$SP_GONE"
+  read_blocked "$SP_KEPT"
   read_phased
+}
+
+# What apt keeps back but the owner's holds, which read_holds reports. Before
+# #819 dist-upgrade's removals hid some, and one stuck with nothing else
+# broken was in no line the probe read.
+# A lane whose origins don't carry a package's candidate takes the newest
+# version they do carry: the security lane, where -updates has a newer one. So
+# where apt can't install the candidate, it can still take an older release of
+# another class, and "no lane takes it" would be false (CR 5367).
+older_release() {  # <var> <package> <the candidate's class> <its apt-cache policy>
+  local _or_v _or_c _or_o _or_l _or_got
+  printf -v "$1" '%s' ""
+  while read -r _or_v; do
+    [ -n "$_or_v" ] || continue
+    # Its class, asked as though it were the candidate.
+    _or_c=${4#*$'\n'"  Candidate: "}
+    policy_classes _or_c "${4%%$'\n'"  Candidate: "*}"$'\n'"  Candidate: $_or_v"$'\n'"${_or_c#*$'\n'}" "$POLICY_OUT"
+    read -r _ _ _or_c <<<"$_or_c" || true
+    if [ -z "$_or_c" ] || [ "$_or_c" = "$3" ]; then continue; fi
+    capture _or_o "${SP_GET[@]}" "${APT_SIM_PHASED[@]}" install --only-upgrade "$2=$_or_v"
+    [ "$CAP_RC" -eq 0 ] || continue
+    _or_got=0
+    while IFS= read -r _or_l; do
+      case $_or_l in "Inst $2 "*) _or_got=1 ;; "Remv "*) _or_got=0 && break ;; esac
+    done <<<"$_or_o"
+    if [ "$_or_got" -eq 1 ]; then
+      printf -v "$1" '%s' "$_or_v"
+      return 0
+    fi
+  done < <(printf '%s\n' "$4" | awk '
+    /^  Candidate: / { c = $2; next }
+    /^ \*\*\* / { exit }
+    /^     [^ ]/ { if (past && $2 >= 500) print $1; if ($1 == c) past = 1 }')
+}
+read_blocked() {  # <each package apt kept back>
+  local out="" held="" classes="" pol="" one old olds="" p v c i=0 w="" e=""
+  local -a stuck=()
+  R_BLOCKED="[]"
+  [ -n "$1" ] || return 0
+  if have apt-mark; then capture held apt_env apt-mark showhold; else CAP_RC=127 CAP_ERR="apt-mark isn't installed"; fi
+  if [ "$CAP_RC" -ne 0 ]; then
+    held=""
+    not_read "which packages the owner holds (apt-mark showhold: ${CAP_ERR:-exit $CAP_RC}): pending.blocked may name one"
+  fi
+  held=${held//$'\n'/ } BK_HELD=$held
+  for p in $1; do in_words "$p" "$held" || stuck+=("$p"); done
+  [ "${#stuck[@]}" -gt 0 ] || return 0
+  if have apt-cache; then
+    capture out apt_env apt-cache "${APT_OPTS[@]}" ${LISTS_OPT[@]+"${LISTS_OPT[@]}"} policy "${stuck[@]}"
+    policy_classes classes "$out" "$POLICY_OUT"
+    pol=$'\n'$out$'\n'
+  fi
+  R_BLOCKED=""
+  for p in "${stuck[@]}"; do
+    i=$((i + 1)) v="" c=""
+    while read -r e w out; do
+      if [ "$e" = "$p" ]; then v=$w c=$out; fi
+    done <<<"$classes"
+    KW_WHY="" KW_DEP="" old=""
+    if [ "$i" -le "$BLOCKED_WHY_MAX" ]; then
+      kept_why "$p" "${stuck[*]}" "${APT_SIM_PHASED[@]}"
+      case $pol in *$'\n'"$p:"$'\n'*)
+        # This package's own block: up to the next line that isn't indented.
+        one=$(printf '%s' "$pol" | awk -v p="$p:" '/^[^ ]/ { on = ($0 == p) } on')
+        older_release old "$p" "$c" "$one" ;;
+      esac
+    fi
+    [ -z "$old" ] || olds="$olds, $p $old"
+    BK_NAME+=("$p") BK_VER+=("$v") BK_CLASS+=("$c") BK_WHY+=("$KW_WHY") BK_DEP+=("$KW_DEP")
+    e=""
+    jadds e package "$p"
+    jaddsn e candidate "$v"
+    jaddsn e class "$c"
+    jaddsn e why "$KW_WHY"
+    jaddsn e older_release "$old"
+    jpush R_BLOCKED "{$e}"
+  done
+  R_BLOCKED="[$R_BLOCKED]"
+  if [ "$i" -gt "$BLOCKED_WHY_MAX" ]; then
+    not_read "why apt keeps back $((i - BLOCKED_WHY_MAX)) of the $i packages in pending.blocked: only the first $BLOCKED_WHY_MAX are asked"
+  fi
+  # The cause itself where one names it, else the first reason there is.
+  w=""
+  for i in "${!BK_NAME[@]}"; do
+    if [ -n "${BK_DEP[$i]}" ]; then w=${BK_WHY[$i]} && break; fi
+    [ -n "$w" ] || w=${BK_WHY[$i]}
+  done
+  [ -z "$w" ] || w=" The reason apt gives: $w."
+  p="${#stuck[@]} packages have" c=them
+  if [ "${#stuck[@]}" -eq 1 ]; then p="1 package has" c=it; fi
+  [ -z "$olds" ] || olds=" apt can install an older release than the candidate: ${olds#, }. A lane that takes that release's origin and not the candidate's takes it, and the class counts leave it out: count the lane with --dry-run-into."
+  finding deviation pending:blocked pending:blocked "$p a newer version that apt can't install as things stand, so no lane takes $c at that version and no count holds $c: ${stuck[*]}.$w$olds Each one's candidate, class and reason is in pending.blocked. The host's own pins usually decide it: the owner moves one, or declares exception pending:blocked <review-by> <reason> (policy.md)."
 }
 
 # Which pending candidates are phased, with their percentage: apt-cache
@@ -2665,9 +2843,8 @@ read_phased() {
 read_phasing() {  # <phased_of's " name=N ... ">
   local out d="" i="" w o=""
   if [ -n "${1// /}" ]; then
-    capture out apt_env apt-get -s -o Debug::NoLocking=1 "${APT_OPTS[@]}" ${LISTS_OPT[@]+"${LISTS_OPT[@]}"} dist-upgrade
-    if [ "$CAP_RC" -ne 0 ]; then
-      not_read "which phased updates apt would defer on this machine: apt-get -s dist-upgrade without Always-Include-Phased-Updates exited $CAP_RC${CAP_ERR:+: $CAP_ERR}"
+    if ! sim_pending out; then
+      not_read "which phased updates apt would defer on this machine: without Always-Include-Phased-Updates, $SP_WHY"
       return 0
     fi
     phased_deferred d "$SIM_DIST_OUT" "$out" "$1"
@@ -3208,6 +3385,13 @@ dry_run_fits() {  # <apt config> <the one origin's packages>: 1 with DRY_KIND an
     origin:*)
       read -r -a w <<<"$2" || true
       what=(install --only-upgrade ${w[@]+"${w[@]}"}) ;;
+    *)
+      # dist-upgrade downloads nothing for what it would remove, so where it
+      # removes something, the pending set is sized by name (CR 5374).
+      if [ "$SIM_REMOVES" -eq 1 ]; then
+        read -r -a w <<<"$PEND" || true
+        if [ "${#w[@]}" -gt 0 ]; then what=(install --only-upgrade "${w[@]}"); fi
+      fi ;;
   esac
   capture out env "APT_CONFIG=$1" apt-get --print-uris -qq -o Debug::NoLocking=1 "${APT_OPTS[@]}" "${APT_SIM_PHASED[@]}" --allow-change-held-packages "${what[@]}"
   if [ "$CAP_RC" -ne 0 ]; then
@@ -3493,6 +3677,11 @@ read_dry_run() {
             Inst:"["*) if in_words "$p" "$lkeep" && ! in_words "$p" "${words[*]-}"; then oleft="$oleft $p"; fi ;;
           esac
         done <<<"$SIM_DIST_OUT"
+        # One apt can't install at all is left too (#819).
+        for i in ${BK_NAME[@]+"${!BK_NAME[@]}"}; do
+          if in_words "${BK_NAME[$i]}" "${words[*]-}"; then continue; fi
+          case "${lnames// /_}" in *"|${BK_CLASS[$i]#third-party:}|"*) oleft="$oleft ${BK_NAME[$i]}" ;; esac
+        done
       fi ;;
   esac
   out=$(cat "$dryrun/max-rss-kib" 2>/dev/null) || out=""
@@ -3968,6 +4157,7 @@ read_pending() {
   if [ -n "$R_SINCE" ]; then jadd o since_run "{$R_SINCE}"; fi
   jadd o packages "$R_PACKAGES"
   jadd o removals "$R_REMOVALS"
+  jadd o blocked "$R_BLOCKED"
   jadd o phased "$R_PHASED"
   jadd o phasing "$R_PHASING"
   jadd o esm "$R_ESM"
@@ -4008,7 +4198,7 @@ read_maps() {
   fi
   if [ -z "${PEND// /}" ]; then
     R_MAPS='{"units": [], "note": "nothing pending"}'
-    return 0
+    [ "${#BK_NAME[@]}" -gt 0 ] || return 0
   fi
   if [ "$P_LIVE" -ne 1 ] || [ "$P_PRIV" = none ] || ! have dpkg-query; then
     not_read "which processes map a library in the set: needs root and a running system"
@@ -4016,7 +4206,9 @@ read_maps() {
   fi
   : >"$P_TMP/libs.tsv"
   : >"$P_TMP/libs.pat"
-  for p in $PEND; do
+  # A package apt keeps back is no part of what a run touches, so no unit
+  # below lists it: check_exposure alone reads which services map it (#820).
+  for p in $PEND ${BK_NAME[@]+"${BK_NAME[@]}"}; do
     capture out dpkgq -L "$p"
     while IFS= read -r f; do
       case $f in
@@ -4049,10 +4241,11 @@ read_maps() {
   while read -r pid pkg; do
     [ -n "$pid" ] || continue
     unit_of_pid u "$pid"
+    MAPS_PAIRS="$MAPS_PAIRS ${u:-unknown}|$pkg|$pid"
+    in_words "$pkg" "$PEND" || continue
     pairs="$pairs ${u:-unknown}|$pkg|$pid"
     in_words "${u:-unknown}" "$ulist" || ulist="$ulist ${u:-unknown}"
   done <<<"$out"
-  MAPS_PAIRS=$pairs
   local byunit=""
   for u in $ulist; do
     pk="" pids="" np=0
@@ -4104,6 +4297,69 @@ read_maps() {
 # daemon or a worker, stands in; a session's .scope, or a process whose unit
 # can't be read, doesn't. The map matches shared objects only, so a runtime
 # that's one executable with none of its own (NodeSource's node) isn't seen.
+# What apt keeps back of an origin's, and the first cause it names.
+EB_N=0 EB_NAMES="" EB_WHY="" EB_DEP=""
+exposure_kept() {  # <origin, _ for spaces>
+  local i
+  EB_N=0 EB_NAMES="" EB_WHY="" EB_DEP=""
+  for i in ${BK_CLASS[@]+"${!BK_CLASS[@]}"}; do
+    [ "${BK_CLASS[$i]}" = "third-party:$1" ] || continue
+    EB_N=$((EB_N + 1)) EB_NAMES="$EB_NAMES ${BK_NAME[$i]}"
+    if [ -z "$EB_DEP" ] && [ -n "${BK_DEP[$i]}" ]; then EB_DEP=${BK_DEP[$i]} EB_WHY=${BK_WHY[$i]}; fi
+    [ -n "$EB_WHY" ] || EB_WHY=${BK_WHY[$i]}
+  done
+}
+
+# One that no lane can close (#820): apt keeps back a package the service
+# maps, so the maintenance lane leaves it, and the origin's own lane is
+# refused (origin_left). Where what it maps upgrades cleanly, the maintenance
+# lane closes it, and that's exposure:<origin> (CR 5371). Reported with what apt waits for and the owner's two decisions, never
+# the lane. The exception stays exposure:<origin>, so one line covers it
+# whichever way the pending set reads.
+exposure_blocked() {  # <origin, _ for spaces> <the knob's key> <units> <mapped packages> <pending>: 1 when it maps none that's kept back
+  local i m names=$EB_NAMES why=$EB_WHY dep=$EB_DEP out="" line cand="" newest="" cls="" have_v="" o=${1//_/ } bn=$EB_N s=s hit=0
+  for i in $4; do
+    if in_words "$i" "$names"; then hit=1; fi
+  done
+  [ "$hit" -eq 1 ] || return 1
+  [ "$bn" -ne 1 ] || s=""
+  m="Running services map the third-party origin $o's $4: $3. So its pending set is a security exposure, not maintenance (impact.md), and no lane can close it: apt keeps back $bn package$s of its,$names${why:+ ($why)}."
+  if [ -n "$dep" ] && have apt-cache; then
+    capture out apt_env apt-cache "${APT_OPTS[@]}" ${LISTS_OPT[@]+"${LISTS_OPT[@]}"} policy "$dep"
+    # apt lists the versions newest first, whatever a pin prefers.
+    while IFS= read -r line; do
+      case $line in
+        "  Installed: "*) have_v=${line#  Installed: } ;;
+        "  Candidate: "*) cand=${line#  Candidate: } ;;
+        " *** "* | "     "[!\ ]*)
+          line=${line# \*\*\*}
+          read -r newest line <<<"$line"
+          break ;;
+      esac
+    done <<<"$out"
+    if [ -n "$newest" ] && [ "$newest" != "$cand" ]; then
+      policy_classes cls "${out/  Candidate: $cand/  Candidate: $newest}" "$POLICY_OUT"
+      read -r _ _ cls <<<"$cls"
+      cls=${cls#third-party:}
+      cls=${cls//_/ }
+    fi
+  fi
+  if [ -n "$cand" ] && [ -n "$newest" ] && [ "$newest" != "$cand" ]; then
+    m="$m apt lists $dep $newest${cls:+ from $cls}, and the host's pins choose $cand. The owner decides: pin $dep to that source too, which gives every package that uses it that source's build, and its security fixes from there; or"
+  elif [ -n "$dep" ] && in_words "$dep" "$BK_HELD"; then
+    m="$m The owner holds $dep at ${have_v:-its installed release} (apt-mark hold), and apt has ${cand:-a newer one}. The owner decides: release that hold, which upgrades it for every package that uses it; or"
+  elif [ -n "$dep" ] && [ -n "$cand" ] && [ "$cand" != "$have_v" ] && [ "$cand" != "(none)" ]; then
+    m="$m apt has $dep $cand and can't install it either as things stand. The owner decides: change what keeps that back (apt-get -s install $dep says what); or"
+  elif [ -n "$dep" ]; then
+    m="$m No source apt reads has a newer $dep, so it waits on the origin or on a source for one. Until then the owner decides whether to accept it:"
+  else
+    m="$m The owner decides: change the pin or the hold that keeps it back; or"
+  fi
+  m="$m declare exception exposure:$2 <review-by> <reason>, and stay on the installed release until then (policy.md)."
+  if [ "$5" -gt 0 ]; then m="$m The $5 of its packages in the pending set upgrade without it."; fi
+  finding risk "exposure-blocked:$2" "exposure:$2" "$m"
+}
+
 check_exposure() {
   local e u p c i j n key pol val s tpm=" " seen=" "
   local -a eo=() eu=() ep=() f=()
@@ -4116,6 +4372,10 @@ check_exposure() {
     case $c in third-party:?*) c=${c#third-party:} ;; *) continue ;; esac
     if in_words "${c//_/ }" "$FIRST_PARTY_ORIGINS"; then continue; fi
     tpm="$tpm${PK_NAME[$i]}|$c "
+  done
+  for i in ${BK_CLASS[@]+"${!BK_CLASS[@]}"}; do
+    c=${BK_CLASS[$i]}
+    case $c in third-party:?*) tpm="$tpm${BK_NAME[$i]}|${c#third-party:} " ;; esac
   done
   [ -n "${tpm// /}" ] || return 0
   for e in $MAPS_PAIRS; do
@@ -4140,6 +4400,7 @@ check_exposure() {
   done
   for j in ${eo[@]+"${!eo[@]}"}; do
     c=${eo[$j]}
+    exposure_kept "$c"
     n=0
     for i in ${PK_CLASS[@]+"${!PK_CLASS[@]}"}; do
       if [ "${PK_CLASS[$i]}" = "third-party:$c" ]; then n=$((n + 1)); fi
@@ -4157,9 +4418,19 @@ check_exposure() {
     s=s
     [ "$n" -ne 1 ] || s=""
     u=${eu[$j]# } p=${ep[$j]# }
-    e="$n package$s pending from the third-party origin ${c//_/ }, and running services map its ${p% }: ${u% }. So its pending set is a security exposure, not maintenance (impact.md)."
+    # Pinned or held, the line itself is the owner's decision, and says so.
+    case $pol in pin | hold) ;; *)
+      if exposure_blocked "$c" "${key:-$c}" "${u% }" "${p% }" "$n"; then continue; fi ;;
+    esac
+    e="$n package$s pending from the third-party origin ${c//_/ }"
+    [ "$EB_N" -eq 0 ] || e="$e, $EB_N more that apt keeps back (pending.blocked)"
+    e="$e, and running services map its ${p% }: ${u% }. So its pending set is a security exposure, not maintenance (impact.md)."
     case $pol in
-      follow) e="$e The knob follows it, which takes it only in the maintenance lane, at the host's cadence. Expedite it: a dated window line from date -u (#421), then apply.sh --lane origin:$key with the owner's approval (policy.md, a pre-announced security release)." ;;
+      follow) if [ "$EB_N" -gt 0 ]; then
+        e="$e The knob follows it, which takes it only in the maintenance lane, at the host's cadence. Expedite it there: a dated window line from date -u (#421), then apply.sh --lane maintenance with the owner's approval. The origin's own lane is refused while apt keeps back any of its."
+      else
+        e="$e The knob follows it, which takes it only in the maintenance lane, at the host's cadence. Expedite it: a dated window line from date -u (#421), then apply.sh --lane origin:$key with the owner's approval (policy.md, a pre-announced security release)."
+      fi ;;
       pin) e="$e The knob pins it at $val, so no lane takes the set: the exposure stays until the owner moves the pin (policy.md)." ;;
       hold) e="$e The knob holds it ($val), so no lane takes the set: the exposure stays until the owner lifts the hold (policy.md)." ;;
       *) e="$e No knob line names it (the origin:${c//_/ } finding), so no lane takes the set: follow it to have an expedite path (knob.md)." ;;
@@ -6352,13 +6623,18 @@ read_skill() {  # <the run's directory, or empty>
     0) jadd R_SKILL dirty false ;;
     *) jadd R_SKILL dirty null ;;
   esac
+  jaddsn R_SKILL source "$SKILL_SOURCE"
   jaddsn R_SKILL bulk_commit "$_rk_b"
   if [ -n "$SKILL_COMMIT" ] && [ -n "$_rk_b" ] && [ "$SKILL_COMMIT" != "$_rk_b" ]; then
     # The skill's own directory in its checkout: skills/patching-hosts in
     # this repo or a vendored copy of it.
     _rk_p=${_libdir%/*}
     _rk_p=${_rk_p#"$SKILL_CHECKOUT"/}
-    _rk_n="this reading ran ${SKILL_COMMIT:0:12}; the bulk ran ${_rk_b:0:12}: a finding new since may come from the skill, not the host. What changed: git -C $SKILL_CHECKOUT log ${_rk_b:0:12}..${SKILL_COMMIT:0:12} -- $_rk_p"
+    _rk_o="git -C $SKILL_CHECKOUT log ${_rk_b:0:12}..${SKILL_COMMIT:0:12} -- $_rk_p"
+    if [ -z "$SKILL_CHECKOUT" ]; then
+      _rk_o="git log ${_rk_b:0:12}..${SKILL_COMMIT:0:12} -- skills/patching-hosts, in a checkout of the skill's repo (this copy came from git archive)"
+    fi
+    _rk_n="this reading ran ${SKILL_COMMIT:0:12}; the bulk ran ${_rk_b:0:12}: a finding new since may come from the skill, not the host. What changed: $_rk_o"
   fi
   jaddsn R_SKILL notice "$_rk_n"
 }
@@ -6504,19 +6780,85 @@ check_redis_aof() {
 # _TRANSPORT=kernel SYSLOG_PID=1, with no _PID (CR 2775). Present, they're evidence of the
 # shutdown; absent, they're none either way, so that reads unknown, not a
 # failure.
-check_pid1_lines() {
+check_pid1_lines() {  # after previous_boot
   local out ev=""
-  capture out jctl -b -1 _PID=1 + _TRANSPORT=kernel SYSLOG_PID=1 -n 200 -q --no-pager -o cat
+  capture out jctl "${PB_ARGS[@]}" _PID=1 + _TRANSPORT=kernel SYSLOG_PID=1 -n 200 -q --no-pager -o cat
   if [ "$CAP_RC" -ne 0 ]; then
-    check shutdown:pid1-lines "" "PID 1's lines in the previous boot couldn't be read (${CAP_ERR:-exit $CAP_RC})"
+    check shutdown:pid1-lines "" "PID 1's lines in the previous boot couldn't be read (${CAP_ERR:-exit $CAP_RC})$PB_NONE"
     return 0
   fi
   case $out in *"Reached target final.target"*) ev="Reached target final.target" ;; esac
   case $out in *"Shutting down."*) ev="${ev:+$ev, }Shutting down." ;; esac
   if [ -n "$ev" ]; then
-    check shutdown:pid1-lines 1 "the previous boot's journal holds PID 1's own shutdown lines: $ev"
+    check shutdown:pid1-lines 1 "the previous boot's journal holds PID 1's own shutdown lines: $ev$PB_WHERE"
   else
-    check shutdown:pid1-lines "" "the previous boot's journal holds none of PID 1's shutdown lines (Reached target final.target, Shutting down.): a reload may have moved PID 1 to the console before the shutdown, as exeuntu's container-overrides.conf does, so their absence says nothing either way"
+    check shutdown:pid1-lines "" "the previous boot's journal holds none of PID 1's shutdown lines (Reached target final.target, Shutting down.): a reload may have moved PID 1 to the console before the shutdown, as exeuntu's container-overrides.conf does, so their absence says nothing either way$PB_WHERE"
+  fi
+}
+
+# Which journal holds the previous boot (#822). `journalctl -b -1` reads only
+# the directory named for the current /etc/machine-id, and a host whose ID was
+# reset in its last life boots into a new one. So the directory the chain
+# recorded comes first, then -b -1, then the newest other directory. Either
+# directory counts only where its last line is at most PB_SPAN_S before this
+# boot: an older one is another life's. Its last boot is -b 0 there: under -D,
+# -b -1 is the one before (measured on systemd 255).
+PB_SPAN_S=3600
+PB_ARGS=(-b -1) PB_WHERE="" PB_NONE="" PB_OWN=1
+journal_end() {  # <var> <machine ID>: when its last line was logged, where that's just before this boot
+  local _je_o
+  printf -v "$1" '%s' ""
+  [ -n "$BTIME" ] || return 0
+  capture _je_o jctl -D "$P_ROOT/var/log/journal/$2" -n 1 -q --no-pager -o short-unix
+  [ "$CAP_RC" -eq 0 ] || return 0
+  _je_o=${_je_o%%[. ]*}
+  is_int "$_je_o" || return 0
+  # A minute over: the clock can step at the boot.
+  if [ "$_je_o" -ge $((BTIME - PB_SPAN_S)) ] && [ "$_je_o" -le $((BTIME + 60)) ]; then
+    printf -v "$1" '%s' "$_je_o"
+  fi
+}
+
+is_machine_id() {
+  case $1 in *[!0-9a-f]*) return 1 ;; esac
+  [ "${#1}" -eq 32 ]
+}
+
+previous_boot() {
+  local cur="" r out line id="" d at best="" best_at=0
+  if [ -r "$P_ROOT/etc/machine-id" ]; then
+    IFS= read -r cur <"$P_ROOT/etc/machine-id" || true
+  fi
+  post_run_dir r
+  if [ -n "$r" ]; then
+    capture out as_root cat "$P_ROOT$r/reboot-chain.log"
+    if [ "$CAP_RC" -eq 0 ]; then
+      while IFS= read -r line; do
+        case $line in *" journald's open journal: /var/log/journal/"*) id=${line##*/} ;; esac
+      done <<<"$out"
+    fi
+  fi
+  if is_machine_id "$id" && [ "$id" != "$cur" ]; then
+    journal_end at "$id"
+    if [ -n "$at" ]; then
+      PB_ARGS=(-D "$P_ROOT/var/log/journal/$id" -b 0)
+      PB_WHERE=" (read in /var/log/journal/$id, the journal the chain recorded: the machine ID has changed since)"
+      return 0
+    fi
+  fi
+  capture out jctl -b -1 -n 1 -q --no-pager -o cat
+  [ "$CAP_RC" -ne 0 ] || return 0
+  for d in "$P_ROOT"/var/log/journal/*; do
+    id=${d##*/}
+    if ! is_machine_id "$id" || [ "$id" = "$cur" ]; then continue; fi
+    journal_end at "$id"
+    if [ -n "$at" ] && [ "$at" -gt "$best_at" ]; then best=$id best_at=$at; fi
+  done
+  if [ -n "$best" ]; then
+    PB_ARGS=(-D "$P_ROOT/var/log/journal/$best" -b 0) PB_OWN=0
+    PB_WHERE=" (read in /var/log/journal/$best, which ends just before this boot: the current machine ID has no previous boot)"
+  else
+    PB_NONE=", and no other journal directory ends within an hour before this boot"
   fi
 }
 
@@ -6527,13 +6869,20 @@ check_journal_record() {
       check shutdown:journal-stopped "" "the previous boot's journal needs a running system to read"
       return 0
     fi
-    capture out jctl -b -1 -n 20 -q --no-pager -o cat
+    previous_boot
+    capture out jctl "${PB_ARGS[@]}" -n 20 -q --no-pager -o cat
     if [ "$CAP_RC" -ne 0 ]; then
-      check shutdown:journal-stopped "" "the previous boot's journal couldn't be read (${CAP_ERR:-exit $CAP_RC})"
+      check shutdown:journal-stopped "" "the previous boot's journal couldn't be read (${CAP_ERR:-exit $CAP_RC})$PB_NONE"
     else
       case $out in
-        *"Journal stopped"*) check shutdown:journal-stopped 1 "the persistent journal's previous boot ends with Journal stopped" ;;
-        *) check shutdown:journal-stopped 0 "the previous boot's last 20 journal lines have no Journal stopped: the shutdown never reached journald's stop" ;;
+        *"Journal stopped"*) check shutdown:journal-stopped 1 "the persistent journal's previous boot ends with Journal stopped$PB_WHERE" ;;
+        # A clone carries its source's journal, cut off where its disk was
+        # copied, so a directory only its time picked out fails nothing.
+        *) if [ "$PB_OWN" -eq 0 ]; then
+             check shutdown:journal-stopped "" "a journal that ends just before this boot has no Journal stopped in its last 20 lines, and nothing says it's this host's own (a clone carries its source's)$PB_WHERE"
+           else
+             check shutdown:journal-stopped 0 "the previous boot's last 20 journal lines have no Journal stopped: the shutdown never reached journald's stop$PB_WHERE"
+           fi ;;
       esac
     fi
     check_pid1_lines
@@ -6988,6 +7337,7 @@ if [ -n "$cfacts" ]; then
   fact_line _cf reason "$CF_REASON"
   fact_line _cf no_run "$CF_NO_RUN"
   fact_line _cf off_window "$CF_OFF"
+  fact_line _cf newer_upgrades "$CF_NEWER"
   fact_line _cf unchecked_why "$CF_WHY"
   fact_line _cf not_read "$CF_NOT_READ"
   fact_line _cf end 1

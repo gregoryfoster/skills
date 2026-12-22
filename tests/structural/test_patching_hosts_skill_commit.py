@@ -160,6 +160,11 @@ def _repo(top: Path) -> Path:
     (scripts / "probe.sh").chmod(0o755)
     _write(top / "README.md", "outside the skill\n")
     subprocess.run(["git", "init", "-q", str(top)], check=True, env=clean_env())
+    _commit_all(top, "skill")
+    return scripts
+
+
+def _commit_all(top: Path, message: str) -> None:
     _git(top, "add", "-A")
     _git(
         top,
@@ -174,9 +179,8 @@ def _repo(top: Path) -> Path:
         "commit",
         "-q",
         "-m",
-        "skill",
+        message,
     )
-    return scripts
 
 
 def test_a_real_checkout_reads_as_git_does(tmp_path):
@@ -295,6 +299,7 @@ def test_outside_a_checkout_the_commit_is_null_with_no_error(tmp_path, monkeypat
     assert skill == {
         "commit": None,
         "dirty": None,
+        "source": None,
         "bulk_commit": None,
         "notice": None,
     }
@@ -315,6 +320,7 @@ def test_dirty_reads_tracked_files_under_the_skill_alone(tmp_path, monkeypatch):
     assert h.run()["probe"]["skill"] == {
         "commit": _git(top, "rev-parse", "HEAD"),
         "dirty": False,
+        "source": "git",
         "bulk_commit": None,
         "notice": None,
     }
@@ -409,3 +415,92 @@ def test_the_recovery_point_records_its_commit(tmp_path):
     h.on("timeout", "*git*", "", rc=128)
     h.recover()
     assert h.record("skill-commits") == f"recovery-point {OLD} -\n"
+
+
+# --- shipped by git archive (#821) ----------------------------------------------
+# A host with no checkout gets the scripts by `git archive`, which leaves no .git
+# to read. `export-subst` writes the commit into scripts/SKILL_COMMIT there.
+
+PLACEHOLDER = "$Format:%H$\n"
+
+
+def _exported(tmp_path: Path, treeish: str = "HEAD", path: str = "skills") -> Path:
+    """The scripts out of `git archive`, from a repo holding this one's own
+    attributes: what an export of this commit would hold."""
+    top = tmp_path / "v"
+    _repo(top)
+    shutil.copy(SKILL.parents[1] / ".gitattributes", top / ".gitattributes")
+    _commit_all(top, "attributes")
+    out = tmp_path / "out"
+    out.mkdir()
+    tar = tmp_path / "x.tar"
+    _git(top, "archive", "-o", str(tar), treeish, *([path] if path else []))
+    subprocess.run(["tar", "-xf", str(tar), "-C", str(out)], check=True, timeout=20)
+    return next(out.rglob("probe.sh")).parent
+
+
+def _probe_at(scripts: Path, tmp_path: Path, monkeypatch) -> _probe.Host:
+    monkeypatch.setattr(_probe, "PROBE", scripts / "probe.sh")
+    return _probe.Host(tmp_path).knob("class production\nposture automatic\n")
+
+
+def test_the_file_is_a_placeholder_git_archive_fills_in():
+    assert (SKILL / "scripts" / "SKILL_COMMIT").read_text() == PLACEHOLDER
+    attrs = (SKILL.parents[1] / ".gitattributes").read_text().splitlines()
+    assert "skills/patching-hosts/scripts/SKILL_COMMIT export-subst" in attrs
+
+
+def test_an_archive_names_its_commit_and_no_dirt(tmp_path, monkeypatch):
+    scripts = _exported(tmp_path)
+    h = _probe_at(scripts, tmp_path, monkeypatch)
+    facts = tmp_path / "facts"
+    skill = h.run("--report-facts", str(facts))["probe"]["skill"]
+    commit = _git(tmp_path / "v", "rev-parse", "HEAD")
+    assert skill["commit"] == commit
+    assert skill["source"] == "archive"
+    # Nothing to compare the files with, so neither clean nor dirty.
+    assert skill["dirty"] is None
+    # The report's facts carry both, and never the source (D4 on #819).
+    lines = facts.read_text().splitlines()
+    assert f"skill_commit={commit}" in lines
+    assert "skill_dirty=" in lines
+    assert not [x for x in lines if "source" in x or "archive" in x]
+
+
+def test_an_archive_unpacked_in_another_checkout_is_still_its_own(tmp_path):
+    scripts = _exported(tmp_path)
+    commit = _git(tmp_path / "v", "rev-parse", "HEAD")
+    _write(tmp_path / "out" / ".git" / "HEAD", OLD + "\n")
+    assert _commit(scripts).stdout == commit
+
+
+def test_an_archive_of_a_bare_tree_names_no_commit(tmp_path):
+    scripts = _exported(tmp_path, "HEAD:skills", "")
+    assert (scripts / "SKILL_COMMIT").read_text() == PLACEHOLDER
+    r = _commit(scripts)
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize("text", ["", PLACEHOLDER, "x" * 40 + "\n", OLD[:12] + "\n"])
+def test_a_checkout_s_own_files_answer_where_the_file_doesn_t(tmp_path, text):
+    _write(tmp_path / "v" / ".git" / "HEAD", NEW + "\n")
+    scripts = _scripts_under(tmp_path / "v")
+    _write(scripts / "SKILL_COMMIT", text)
+    assert _commit(scripts).stdout == NEW
+
+
+def test_an_archive_s_notice_asks_for_a_checkout(tmp_path, monkeypatch):
+    h = _probe_at(_exported(tmp_path), tmp_path, monkeypatch)
+    _run_with(h, f"bulk {OLD} -\n")
+    n = _after(h)["probe"]["skill"]["notice"]
+    commit = _git(tmp_path / "v", "rev-parse", "HEAD")
+    assert f"git log {OLD[:12]}..{commit[:12]} -- skills/patching-hosts" in n
+    assert "in a checkout of the skill's repo" in n
+    assert "git -C" not in n
+
+
+def test_a_step_from_an_archive_records_its_commit(tmp_path):
+    host = _apply._ready(_apply.Host(tmp_path))
+    _write(host.scripts / "SKILL_COMMIT", NEW + "\n")
+    host.run()
+    assert host.record("skill-commits") == f"bulk {NEW} -\n"

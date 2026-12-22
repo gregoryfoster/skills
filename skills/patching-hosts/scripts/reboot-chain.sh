@@ -613,6 +613,12 @@ write_chain() {
   c ''
   c '# 4.'
   c 'journalctl --sync'
+  c "# Which journal this life's lines are in: journald's own open file, since"
+  c '# /etc/machine-id can already hold the ID the next boot writes under (#822).'
+  c 'PROC=/proc'
+  c 'p=$(systemctl show -p MainPID --value systemd-journald.service 2>/dev/null) || p=""'
+  c 'j=$(ls -l "$PROC/${p:-0}/fd" 2>/dev/null | sed -n '"'"'s#^.* -> \(/.*\)/system\.journal$#\1#p'"'"' | head -n 1) || j=""'
+  c 'if [ -n "$j" ]; then say "journald'"'"'s open journal: $j"; else say "journald'"'"'s open journal couldn'"'"'t be read"; fi'
   c ''
   c '# 5. The volatile journal, last, so it holds every stop line, readable by'
   c '# root only. A persistent one, in /var/log/journal, survives the boot, and'

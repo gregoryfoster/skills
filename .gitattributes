@@ -9,3 +9,7 @@
 # The per-file calibration merges per row (gregoryfoster/skills#237): on a
 # collision each path keeps the row whose bytes match the file in the tree.
 .skills/context-token-counts merge=context-counts
+
+# A host with no checkout ships patching-hosts by `git archive`, which leaves
+# no .git to read the skill's commit from: the export writes it here (#821).
+skills/patching-hosts/scripts/SKILL_COMMIT export-subst

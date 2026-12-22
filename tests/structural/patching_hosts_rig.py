@@ -14,6 +14,7 @@ line.
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -98,6 +99,16 @@ def dispatcher(tmp_path_factory):
     _DISPATCHER.clear()
 
 
+def skill_copy(tmp_path_factory) -> Path:
+    """The skill's scripts and assets, copied out of this checkout: the
+    installers refuse a linked worktree (#829), and these tests often run in
+    one."""
+    at = tmp_path_factory.mktemp("skill") / "patching-hosts"
+    for sub in ("scripts", "assets"):
+        shutil.copytree(SKILL / sub, at / sub)
+    return at.resolve()
+
+
 def pattern(glob: str) -> str:
     """A `case` pattern: `*` stays a wildcard, everything else is literal."""
     return "*".join("'" + part.replace("'", "'\\''") + "'" for part in glob.split("*"))
@@ -110,6 +121,16 @@ class Host:
     # What a stub does when no case matches. timeout runs its command, after
     # its options and the cases a test set.
     FALLBACKS: dict[str, str] = {
+        # What a lane can take where dist-upgrade removes something (#819): as
+        # apt answers it for a removal nothing pending hangs on, and without
+        # Recommends as with them (CR 5366).
+        "apt-get": (
+            'case "$*" in *"--no-install-recommends --with-new-pkgs upgrade") a="$*"; '
+            '"$0" ${a%--no-install-recommends*}--with-new-pkgs upgrade; exit $? ;; '
+            '*"--with-new-pkgs upgrade") a="$*"; '
+            '"$0" ${a%--with-new-pkgs upgrade}dist-upgrade | grep -v "^Remv "; '
+            "exit 0 ;; esac"
+        ),
         "timeout": 'while case $1 in -k | -s) shift 2 ;; -*) shift ;; *) false ;; esac; do :; done; shift; exec "$@"',
         # GNU time, as noble's 1.9 writes its -o file: a failed command's
         # status line, then the format, here with a max RSS of 2048 KiB.
