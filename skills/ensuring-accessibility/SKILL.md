@@ -261,8 +261,9 @@ present an Item / Action / Result table.
 
 ## Out of scope
 
-- **Scheduled scans.** Deferred: power-map's weekly run was always green,
-  and a repo with no gate has no served site to scan (#790 decision 10).
+- **Scheduled scans.** Not planned: power-map's weekly run was always
+  green, and a repo with no gate has no served site to scan (#790 decision
+  10). Propose one only when a repo shows what its gate misses.
 - **Never in a skill run:** billed tools (the WAVE API); `npx` or `pip
   install` at run time (`guard` adds dependencies to the repo's own
   manifest); scanning a production URL.
