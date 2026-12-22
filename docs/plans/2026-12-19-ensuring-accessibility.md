@@ -1,7 +1,7 @@
 ---
 title: A stack-detecting accessibility skill with style, audit and design-review modes (#790)
 date: 2026-12-19
-status: draft
+status: accepted
 ---
 
 # `ensuring-accessibility`: one a11y skill for every stack the cohort runs
@@ -280,7 +280,18 @@ a delimited contract block. It holds three things:
 format and its fix / stet / GH directives. Nothing is filed or amended without
 a directive.
 
-## Decisions (the operator picks; each has a recommendation)
+## Decisions (settled 2026-12-21: all eight as recommended)
+
+The operator took every recommendation on 2026-12-21 and answered the open
+questions:
+- **Shell scripts are in scope by default.** `scripts/*.sh` counts. The
+  contract carries `include:` and `exclude:` paths to change that per repo.
+- **`GH` findings are labelled `a11y`.**
+- **Token contrast is a baseline rule.** wordpress's token-contrast tests
+  become a rule for every repo with design tokens, so the cohort baseline gets
+  its own reference, `baseline.md`, which makes seven references, not six.
+
+The steps assume all of this.
 
 1. **Name: `ensuring-accessibility`** (recommended).
    - It's in gerund form, as `AGENTS.md` requires, and it covers all three
@@ -437,8 +448,8 @@ a directive.
 
    The tests go green.
 3. **The references and the template:**
-   - `standards.md`, `tooling.md`, `manual-checks.md`, `stack-jinja.md`,
-     `stack-blade.md` and `stack-cli.md`;
+   - `standards.md`, `baseline.md`, `tooling.md`, `manual-checks.md`,
+     `stack-jinja.md`, `stack-blade.md` and `stack-cli.md`;
    - `assets/ACCESSIBILITY.md.template`.
 
    Each reference is linked from `SKILL.md` and under its budget.
@@ -471,11 +482,6 @@ a directive.
 
 - **`audit`'s review step is judgment.** Its findings will vary by model. The
   contract's rule list and the stack checklist bound what it checks.
-- **`surface cli bash` will fire on most repos**, because nearly all have
-  `scripts/*.sh`.
-  - The contract's surfaces line is where a repo scopes dev-only scripts out.
-  - Should the default be out of scope unless a script is on `PATH`, or in
-    `bin/`?
-- **The label for `GH` findings:** `accessibility`, created if it's missing?
-- **Should wordpress's token-contrast pattern** become a baseline rule for
-  every repo with design tokens, or stay in `stack-blade.md`?
+- **The shell surface will fire on most repos**, because nearly all have
+  `scripts/*.sh`. That is intended (settled 2026-12-21). A repo scopes paths
+  out with `exclude:` and back in with `include:`.
