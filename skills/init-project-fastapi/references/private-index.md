@@ -44,7 +44,7 @@ bash "<SKILL_DIR>/../deploying-releases/scripts/install.sh" --co-pypi
 
 This writes `scripts/co-pypi.sh`, `scripts/co_pypi_token.py`, the wheel fetcher `scripts/co_pypi_wheels.py` and the closure diff `scripts/co_pypi_closure_diff.py`, all marked, plus `tests/test_co_pypi.py`, which pins the rules in (a) and the markers, and a test for the fetcher and for the diff. A pin move runs the two: deploying-releases' `references/pin-moves.md`. It warns about a missing `co-pypi` group or ruff exclude. Under `LAYOUT=workspace` the code sits in `packages/<member>/src`, not a root `src`, so write `.skills/closure_roots` with each member's `packages/<member>/src` and `scripts`: the diff's default roots would find `scripts` alone.
 
-**The key:** the `co-pypi-reader` service account's JSON key (`roles/artifactregistry.reader` on co-pypi alone), at `/etc/<PROJECT_NAME>/co-pypi-reader.json`, `root:<deploy user> 640`. `CO_PYPI_KEY` overrides the path. Under `LAYOUT=workspace` the root has no `[project].name`, so `CO_PYPI_KEY` is required, in the developer's shell and the deploy user's environment. It's never `GOOGLE_APPLICATION_CREDENTIALS`, which would hand an identity to every Google client in the shell, and it never sits in the repo or a `.env`.
+**The key:** the `co-pypi-reader` service account's JSON key (`roles/artifactregistry.reader` on co-pypi alone), at `/etc/<PROJECT_NAME>/co-pypi-reader.json`, `root:<deploy user> 640`. A key elsewhere is declared in the root `pyproject.toml`, as `key = "<absolute path>"` under `[tool.co-pypi]`; `CO_PYPI_KEY` overrides both for one run. Under `LAYOUT=workspace` the root has no `[project].name`, so declare it there. It's never `GOOGLE_APPLICATION_CREDENTIALS`, which would hand an identity to every Google client in the shell, and it never sits in the repo or a `.env`.
 
 Emit the dev recipe into the README's Setup block and AGENTS.md's Common Commands, **regardless of `DEPLOY_TARGET`**:
 
@@ -112,12 +112,16 @@ CI doesn't run the wrapper: the workflow has no key, and WIF mints the same read
 `uv lock` can't resolve a private name without the token, so probe for a **readable** key first, not a set variable:
 
 ```bash
-KEY="${CO_PYPI_KEY:-/etc/<PROJECT_NAME>/co-pypi-reader.json}"
+# The installed minter's own rule: CO_PYPI_KEY, [tool.co-pypi] key, the default.
+KEY="$(uv run --no-project python -B -c 'import os, sys
+sys.path.insert(0, "scripts")
+from co_pypi_token import key_path
+print(key_path(os.environ))')" || KEY=""
 if [ -r "$KEY" ]; then
   scripts/co-pypi.sh uv lock && scripts/co-pypi.sh uv sync --locked
   # then the "Always run" block; its plain `uv sync` downloads nothing more
 else
-  echo "co-pypi reader key not readable at $KEY: skipping the lock, the sync and every check that needs them"
+  echo "co-pypi reader key not readable at ${KEY:-any path (see the error above)}: skipping the lock, the sync and every check that needs them"
 fi
 ```
 
@@ -129,7 +133,7 @@ Add these to `## Follow-ups`:
 
 1. If Phase 12 skipped the lock: "`uv.lock` was never written. Run `scripts/co-pypi.sh uv lock` with the reader key before the first feature PR."
 2. Unless `GITHUB_CI=no`: "Add this repo to the `GCP_WIF_PROVIDER` org variable's repository access, and have the provider's attribute condition admit it." A new repo inherits neither, and CI's auth fails until both are done.
-3. On each host that deploys or develops: "Install the `co-pypi-reader` key at `/etc/<PROJECT_NAME>/co-pypi-reader.json`, `root:<deploy user> 640`."
+3. On each host that deploys or develops: "Install the `co-pypi-reader` key at `/etc/<PROJECT_NAME>/co-pypi-reader.json` (or the path `[tool.co-pypi] key` declares), `root:<deploy user> 640`."
 4. If the repo adopts Dependabot (`adopting-dependabot`): "An org owner admits the repo to the org's co-pypi registry before its `dependabot.yml` change merges (cannobserv `docs/DEPENDABOT.md` § Onboarding a consumer)."
 
 ## Invariants

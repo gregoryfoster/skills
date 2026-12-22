@@ -2,7 +2,8 @@
 
 The wrapper (``assets/co-pypi/co-pypi.sh``) and its minter (``co_pypi_token.py``)
 are extracted from CannObserv/broker at ``bbf1c72f``, made byte-identical across
-repos: the key is ``CO_PYPI_KEY``, else ``/etc/<[project].name>/co-pypi-reader.json``.
+repos: the key is ``CO_PYPI_KEY``, else ``pyproject.toml``'s ``[tool.co-pypi] key``
+(version 4, #835), else ``/etc/<[project].name>/co-pypi-reader.json``.
 Version 2 adds the wheel fetcher (``co_pypi_wheels.py``, #652), lifted from
 CannObserv/replicator at ``a8900f5``, and version 3 the import-closure diff
 (``co_pypi_closure_diff.py``, #454) that reads the fetched wheels. All four are
@@ -35,6 +36,7 @@ import pytest
 from tests.structural.deploying_releases_rig import INSTALL, SKILL, clean_env
 from tests.utils.nested_pytest import nested_pytest_env
 
+INIT = SKILL.parent / "init-project-fastapi"
 ASSETS = SKILL / "assets" / "co-pypi"
 WRAPPER = ASSETS / "co-pypi.sh"
 MINTER = ASSETS / "co_pypi_token.py"
@@ -45,7 +47,7 @@ DIFF = ASSETS / "co_pypi_closure_diff.py"
 DIFF_TEST = ASSETS / "test_co_pypi_closure_diff.py"
 SET = [WRAPPER, MINTER, FETCHER, DIFF]
 #: The set's version, as each file's marker line names it and install.sh reports it.
-VERSION = 3
+VERSION = 4
 MARK = "# deploying-releases-co-pypi"
 URL = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/"
 TOKEN = "ya29.sentinel-never-printed"
@@ -95,6 +97,13 @@ def pyproject(tmp_path: Path, name: str | None = "acme") -> Path:
     path.write_text(
         f'[project]\nname = "{name}"\n' if name is not None else "[tool.x]\n"
     )
+    return path
+
+
+def declared(tmp_path: Path, body: str, name: str | None = "acme") -> Path:
+    """A pyproject.toml whose [tool.co-pypi] table holds *body* (#835)."""
+    path = pyproject(tmp_path, name)
+    path.write_text(path.read_text() + f"\n[tool.co-pypi]\n{body}\n")
     return path
 
 
@@ -197,6 +206,59 @@ class TestTheKey:
         rc, minted, _ = run_main(minter, tmp_path, pyproject=tmp_path / "absent.toml")
         assert rc == 1 and minted == []
         assert "CO_PYPI_KEY" in capsys.readouterr().err
+
+    def test_a_declared_key_is_read_in_place_of_the_default(self, minter, tmp_path):
+        path = declared(tmp_path, 'key = "/etc/acme-deploy/reader.json"')
+        rc, minted, _ = run_main(minter, tmp_path, pyproject=path)
+        assert rc is None and minted == ["/etc/acme-deploy/reader.json"]
+
+    def test_co_pypi_key_wins_over_a_declared_key(self, minter, tmp_path):
+        path = declared(tmp_path, 'key = "/etc/acme-deploy/reader.json"')
+        environ = {"CO_PYPI_KEY": "/k.json"}
+        _, minted, _ = run_main(minter, tmp_path, environ=environ, pyproject=path)
+        assert minted == ["/k.json"]
+
+    @pytest.mark.parametrize("name", [None, "", "../etc", "a/b", ".hidden"])
+    def test_a_declared_key_needs_no_project_name(self, minter, tmp_path, name):
+        """A workspace root has no [project].name; the name only fills the default."""
+        path = declared(tmp_path, 'key = "/etc/acme-deploy/reader.json"', name)
+        _, minted, _ = run_main(minter, tmp_path, pyproject=path)
+        assert minted == ["/etc/acme-deploy/reader.json"]
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            'key = "etc/reader.json"',
+            'key = "~/reader.json"',
+            'key = ""',
+            'key = "  "',
+            "key = 3",
+            "key = true",
+            'key = ["/etc/acme/reader.json"]',
+            "",
+            'keys = "/etc/acme/reader.json"',
+        ],
+    )
+    def test_an_unusable_declared_key_is_refused_never_the_default(
+        self, minter, tmp_path, body, capsys
+    ):
+        path = declared(tmp_path, body)
+        rc, minted, execvpe = run_main(minter, tmp_path, pyproject=path)
+        assert rc == 1 and minted == [] and execvpe.calls == []
+        assert "[tool.co-pypi]" in capsys.readouterr().err
+
+    def test_a_co_pypi_that_is_no_table_is_refused(self, minter, tmp_path, capsys):
+        path = pyproject(tmp_path)
+        path.write_text(path.read_text() + '[tool]\nco-pypi = "/etc/reader.json"\n')
+        rc, minted, _ = run_main(minter, tmp_path, pyproject=path)
+        assert rc == 1 and minted == []
+        assert "[tool.co-pypi]" in capsys.readouterr().err
+
+    def test_other_tool_tables_leave_the_default(self, minter, tmp_path):
+        path = pyproject(tmp_path)
+        path.write_text(path.read_text() + "[tool.ruff]\nline-length = 88\n")
+        _, minted, _ = run_main(minter, tmp_path, pyproject=path)
+        assert minted == ["/etc/acme/co-pypi-reader.json"]
 
     def test_the_default_reads_the_checkouts_own_pyproject(self, minter):
         assert minter.PYPROJECT == MINTER.resolve().parent.parent / "pyproject.toml"
@@ -973,6 +1035,78 @@ def test_nothing_in_the_set_is_one_repos():
             "/etc/<name>/co-pypi-reader.json",
         }, paths
         assert not re.findall(r"\b[A-Z]+_CO_PYPI_(?:KEY|CREDENTIALS)\b", text)
+
+
+#: Every file that tells a reader where the key is.
+KEY_RULE = [
+    WRAPPER,
+    MINTER,
+    FETCHER,
+    SKILL / "SKILL.md",
+    SKILL / "references" / "retrofit.md",
+    SKILL / "assets" / "DEPLOYMENT.md.tmpl",
+    INIT / "SKILL.md",
+    INIT / "references" / "private-index.md",
+]
+
+
+@pytest.mark.parametrize("path", KEY_RULE, ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_each_file_that_states_the_key_rule_names_the_table(path):
+    text = path.read_text()
+    assert "CO_PYPI_KEY" in text and "[tool.co-pypi]" in text
+
+
+class TestThePrivateIndexProbe:
+    """init-project-fastapi's Phase 12 probe finds the key where the minter does."""
+
+    def probe(self, repo: Path, environ: dict[str, str]) -> str:
+        text = (INIT / "references" / "private-index.md").read_text()
+        section = text.split("## (e) Verify", 1)[1]
+        block = section.split("```bash\n", 1)[1].split("```", 1)[0]
+        block = block.replace("<PROJECT_NAME>", "acme")
+        (repo / "scripts").mkdir()
+        shutil.copy(MINTER, repo / "scripts")
+        wrapper = repo / "scripts" / "co-pypi.sh"
+        wrapper.write_text('#!/bin/sh\necho "wrapped $*"\n')
+        wrapper.chmod(0o755)
+        stubs = repo / "stubs"
+        stubs.mkdir()
+        uv = stubs / "uv"
+        uv.write_text(
+            '#!/bin/sh\nwhile [ "$1" != python ]; do shift; done; shift\n'
+            f'exec "{sys.executable}" "$@"\n'
+        )
+        uv.chmod(0o755)
+        env = {k: v for k, v in clean_env().items() if k != "CO_PYPI_KEY"}
+        env |= {"PATH": f"{stubs}:{env['PATH']}", **environ}
+        result = subprocess.run(
+            ["bash", "-c", block], cwd=repo, env=env, capture_output=True, text=True
+        )
+        assert not list((repo / "scripts").glob("__pycache__"))
+        return result.stdout
+
+    def test_a_readable_declared_key_runs_the_lock(self, tmp_path):
+        key = tmp_path / "reader.json"
+        key.write_text("{}")
+        declared(tmp_path, f'key = "{key}"')
+        assert "wrapped uv lock" in self.probe(tmp_path, {})
+
+    def test_the_variable_wins(self, tmp_path):
+        declared(tmp_path, f'key = "{tmp_path / "absent.json"}"')
+        key = tmp_path / "reader.json"
+        key.write_text("{}")
+        assert "wrapped uv lock" in self.probe(tmp_path, {"CO_PYPI_KEY": str(key)})
+
+    def test_an_absent_key_is_named_and_skips(self, tmp_path):
+        absent = tmp_path / "absent.json"
+        declared(tmp_path, f'key = "{absent}"')
+        out = self.probe(tmp_path, {})
+        assert "wrapped" not in out and str(absent) in out
+
+    def test_no_path_at_all_skips(self, tmp_path):
+        pyproject(tmp_path, None)
+        out = self.probe(tmp_path, {})
+        assert "wrapped" not in out and "skipping the lock" in out
 
 
 def test_the_wrapper_parses_and_its_python_compiles():

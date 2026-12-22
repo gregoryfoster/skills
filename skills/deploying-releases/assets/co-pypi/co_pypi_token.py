@@ -1,6 +1,6 @@
 # scripts/co_pypi_token.py — the co-pypi wrapper's minter (deploying-releases).
-# deploying-releases-co-pypi: version 3
-# deploying-releases-co-pypi-sha256: 5375bda1169531365860f28d665eb755972c7f52cfdca5727e91c83d053c939f
+# deploying-releases-co-pypi: version 4
+# deploying-releases-co-pypi-sha256: 45b3365e634eac6508ed1d0f66b95bd3f321cd226ed157ccb72118b230683eed
 """Run one ``uv`` command with a co-pypi access token in its environment.
 
     bash scripts/co-pypi.sh uv sync --locked --group dev
@@ -19,11 +19,13 @@ host has no gcloud, so this mints the token from the read-only
 ``co-pypi-reader`` key (``roles/artifactregistry.reader`` on co-pypi alone) and
 ``exec``s the command with the pair in that child's environment alone.
 
-**The key:** ``CO_PYPI_KEY`` when set, else ``/etc/<name>/co-pypi-reader.json``,
-``<name>`` being ``[project].name`` in the ``pyproject.toml`` beside this
-script's directory. Never ``GOOGLE_APPLICATION_CREDENTIALS``: set shell-wide,
-that names an identity to every Google client in the shell. The key path is
-explicit, so google-auth's ADC search never runs.
+**The key,** first found: ``CO_PYPI_KEY``; then ``key`` in ``[tool.co-pypi]``
+of the ``pyproject.toml`` beside this script's directory, an absolute path;
+then ``/etc/<name>/co-pypi-reader.json``, ``<name>`` being its
+``[project].name``. A ``[tool.co-pypi]`` with no usable ``key`` is refused,
+never passed over for the default. Never ``GOOGLE_APPLICATION_CREDENTIALS``:
+set shell-wide, that names an identity to every Google client in the shell. The
+key path is explicit, so google-auth's ADC search never runs.
 
 **The caller's environment never reaches uv:** ``scripts/co-pypi.sh`` starts
 the outer ``uv run`` from an allowlist and :func:`child_environment` cuts the
@@ -63,7 +65,8 @@ USERNAME_VAR = "UV_INDEX_CO_PYPI_USERNAME"
 PASSWORD_VAR = "UV_INDEX_CO_PYPI_PASSWORD"
 USERNAME = "oauth2accesstoken"
 KEY_VAR = "CO_PYPI_KEY"
-# The host's key: root:<deploy user> 640, beside the project's settings.
+# The host's key: root:<deploy user> 640, beside the project's settings, unless
+# pyproject.toml's [tool.co-pypi] key names it elsewhere (skills#835).
 KEY_PATH = "/etc/{name}/co-pypi-reader.json"
 PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
 # Artifact Registry's documented scope for a token-as-password read; the
@@ -93,13 +96,30 @@ def child_environment(environ: Mapping[str, str]) -> dict[str, str]:
 
 
 def key_path(environ: Mapping[str, str], pyproject: Path = PYPROJECT) -> str:
-    """``CO_PYPI_KEY``, else the project's default; raises when neither is known."""
+    """``CO_PYPI_KEY``, else ``[tool.co-pypi] key``, else the project's default.
+
+    Raises LookupError when a declared key is unusable, or none is known.
+    """
     explicit = environ.get(KEY_VAR, "").strip()
     if explicit:
         return explicit
     try:
-        name = tomllib.loads(pyproject.read_text())["project"]["name"]
-    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError) as exc:
+        config = tomllib.loads(pyproject.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise LookupError(f"{KEY_VAR} is unset and {pyproject}: {exc}") from exc
+    tool = config.get("tool")
+    if isinstance(tool, dict) and "co-pypi" in tool:
+        # Declared, so [project].name is never read: a workspace root has none.
+        table = tool["co-pypi"]
+        key = table.get("key") if isinstance(table, dict) else None
+        if not isinstance(key, str) or not key.startswith("/"):
+            raise LookupError(
+                f"{pyproject}'s [tool.co-pypi] needs key, an absolute path, not {key!r}"
+            )
+        return key
+    try:
+        name = config["project"]["name"]
+    except (KeyError, TypeError) as exc:
         raise LookupError(
             f"{KEY_VAR} is unset and {pyproject} names no [project].name"
         ) from exc
@@ -145,7 +165,11 @@ def main(
     try:
         path = key_path(environ, pyproject)
     except LookupError as exc:
-        print(f"error: no co-pypi-reader key: {exc}. Set {KEY_VAR}.", file=sys.stderr)
+        print(
+            f"error: no co-pypi-reader key: {exc}."
+            f" Set [tool.co-pypi] key in pyproject.toml, or {KEY_VAR}.",
+            file=sys.stderr,
+        )
         return 1
     try:
         token = mint(path)
@@ -153,7 +177,8 @@ def main(
         # The exception is the token endpoint's or the key file's, never the token.
         print(
             f"error: could not mint a co-pypi access token from {path}:"
-            f" {type(exc).__name__}: {exc}. Set {KEY_VAR}, or install the reader key there.",
+            f" {type(exc).__name__}: {exc}. Install the reader key there, or name its"
+            f" path: [tool.co-pypi] key in pyproject.toml, or {KEY_VAR}.",
             file=sys.stderr,
         )
         return 1
