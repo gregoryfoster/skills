@@ -1,0 +1,136 @@
+# ensuring-accessibility guard asset test_a11y_cli.py v1
+"""Command-line output a screen reader and a log can read: the CLI tier.
+
+Copied unedited by the ensuring-accessibility skill's `guard` mode. For each
+`[project.scripts]` entry in the repo's `pyproject.toml`, and each command
+the drafted `conftest.py` lists in `a11y_cli_commands` (`{name: argv}`), it
+runs `--help` twice and asserts:
+
+- **piped**, with a colour-capable `TERM`: no ANSI escape (`\\x1b[`) and no
+  carriage-return redraw (`\\r`), since neither belongs off a terminal;
+- **under a pty with `NO_COLOR=1`**: no ANSI escape (no-color.org). Click
+  doesn't read `NO_COLOR` itself, so pass `color=False` when it's set.
+
+`a11y_cli_skip` (`{script name: reason}`) leaves out a script that can't
+answer `--help`. A command that exits non-zero fails, and a project with no
+command at all fails rather than passing empty. Needs POSIX for the pty.
+"""
+
+import os
+import pty
+import select
+import subprocess
+import sys
+import time
+import tomllib
+from pathlib import Path
+
+ESC = b"\x1b["
+TIMEOUT = 30
+STRIPPED = ("NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "TERM")
+
+
+def _root() -> Path:
+    out = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        cwd=Path(__file__).resolve().parent,
+        capture_output=True,
+        text=True,
+    )
+    return Path(out.stdout.strip()) if out.returncode == 0 else Path.cwd()
+
+
+def _entry_argv(name: str, target: str) -> list:
+    module, _, attr = target.partition(":")
+    code = (
+        "import importlib, sys\n"
+        f"sys.argv[0] = {name!r}\n"
+        f"obj = importlib.import_module({module.strip()!r})\n"
+        f"for part in {attr.strip()!r}.split('.'):\n"
+        "    obj = getattr(obj, part)\n"
+        "sys.exit(obj())\n"
+    )
+    return [sys.executable, "-c", code]
+
+
+def _commands(root: Path, extra: dict, skip: dict) -> dict:
+    commands = {}
+    pyproject = root / "pyproject.toml"
+    if pyproject.exists():
+        with pyproject.open("rb") as f:
+            scripts = tomllib.load(f).get("project", {}).get("scripts", {})
+        for name, target in scripts.items():
+            if name not in skip:
+                commands[name] = _entry_argv(name, target)
+    commands.update(extra)
+    return commands
+
+
+def _env(**extra) -> dict:
+    env = {k: v for k, v in os.environ.items() if k not in STRIPPED}
+    env.update(extra)
+    return env
+
+
+def _piped(argv: list, root: Path) -> tuple:
+    r = subprocess.run(
+        [*argv, "--help"],
+        cwd=root,
+        capture_output=True,
+        env=_env(TERM="xterm-256color"),
+        timeout=TIMEOUT,
+    )
+    return r.returncode, r.stdout + r.stderr
+
+
+def _in_pty(argv: list, root: Path) -> tuple:
+    leader, follower = pty.openpty()
+    proc = subprocess.Popen(
+        [*argv, "--help"],
+        cwd=root,
+        stdin=follower,
+        stdout=follower,
+        stderr=follower,
+        env=_env(TERM="xterm-256color", NO_COLOR="1"),
+        close_fds=True,
+    )
+    os.close(follower)
+    out, deadline = b"", time.monotonic() + TIMEOUT
+    try:
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([leader], [], [], 0.1)
+            if ready:
+                try:
+                    chunk = os.read(leader, 65536)
+                except OSError:  # the follower closed: Linux reports EIO
+                    break
+                if not chunk:
+                    break
+                out += chunk
+            elif proc.poll() is not None:
+                break
+        else:
+            proc.kill()
+    finally:
+        os.close(leader)
+    return proc.wait(timeout=TIMEOUT), out
+
+
+def test_commands_honour_the_terminal_and_no_color(a11y_cli_commands, a11y_cli_skip):
+    root = _root()
+    commands = _commands(root, a11y_cli_commands, a11y_cli_skip)
+    assert commands, "no command found in [project.scripts] or a11y_cli_commands"
+    problems = []
+    for name, argv in sorted(commands.items()):
+        rc, out = _piped(argv, root)
+        if rc != 0:
+            problems.append(f"{name}: --help exit {rc}: {out[-300:]!r}")
+            continue
+        if ESC in out:
+            problems.append(f"{name}: piped output carries an ANSI escape")
+        if b"\r" in out:
+            problems.append(f"{name}: piped output carries a \\r redraw")
+        rc, out = _in_pty(argv, root)
+        if ESC in out:
+            problems.append(f"{name}: NO_COLOR under a pty still prints an escape")
+    assert not problems, "\n".join(problems)

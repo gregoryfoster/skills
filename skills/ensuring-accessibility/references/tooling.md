@@ -25,12 +25,12 @@ Two things follow:
 |---|---|---|---|---|
 | **axe-core** | 4.14.1, MPL-2.0 | script injected into a real page | most of WCAG 2.0/2.1 A/AA that a DOM can show: names, roles, contrast on flat backgrounds, `lang`, titles | `target-size` (2.5.8), its **only** WCAG 2.2 rule, is off unless tagged `wcag22aa` ([rules](https://github.com/dequelabs/axe-core/blob/develop/doc/rule-descriptions.md)). No rule for 2.4.11, 2.5.7, 3.2.6, 3.3.7, 3.3.8 |
 | `@axe-core/playwright` | 4.14.1, MPL-2.0 | Node Playwright | as axe | as axe |
-| axe-playwright-python | 0.1.10, MIT, Python ≥ 3.11 | pytest with Playwright for Python; bundles axe 4.14.1 | as axe, with no Node | the bundled axe moves with the package version |
-| Vendored `axe.min.js` | the copy you pin | `page.add_script_tag`, from any Playwright | as axe; no package at all (power-map's shape) | updates are manual: re-download, re-hash |
+| axe-playwright-python | 0.1.10, MIT, Python ≥ 3.11 | pytest with Playwright for Python; bundles axe 4.14.1 | as axe, with no Node | the bundled axe moves with the package version; one `page.evaluate`, so **no iframe** is scanned; a `context` holding `True` or `None` becomes invalid JS (Python `repr()`); one maintainer ([source](https://github.com/pamelafox/axe-playwright-python/blob/main/axe_playwright_python/base.py)) |
+| Vendored `axe.min.js` | the copy you pin | `page.add_script_tag`, from any Playwright | as axe; no package at all (power-map's shape, and `guard`'s: `fetch-axe.sh` plus `axe_check.py`, per frame) | updates are a re-fetch, checked against the registry's sha512 and the skill's sha256 |
 | Playwright aria snapshots | `toMatchAriaSnapshot` since 1.49; Python `to_match_aria_snapshot` | an assertion in a test | role, name, state and order of a subtree, held against regressions, which is good after an HTMX swap | only what you assert |
 | pa11y / pa11y-ci | 10.0.0 / 5.0.0, LGPL-3.0, Node ≥ 22.13 | CLI against URLs | HTML_CodeSniffer by default, or axe | its axe is pinned to `~4.13`; its README never mentions 2.2 |
-| html-validate | 11.29.0, MIT | CLI on **rendered** HTML | the `html-validate:a11y` preset: missing labels, hidden focusable elements, WCAG H30/H32/H37/H63/H67/H71 | template source (Jinja, Blade) |
-| djlint | 1.54.9, GPL-3.0 | CLI on Jinja source (`--profile=jinja`) | a shallow list: `lang`, `img alt`, `<title>`, iframe title, aria-hidden on a focusable element, viewport zoom | anything that needs a render |
+| html-validate | 11.30.0, MIT, Node `^22.22 \|\| >=24.8` | CLI on **rendered** HTML | the `html-validate:a11y` preset: missing labels, hidden focusable elements, WCAG H30/H32/H37/H63/H67/H71 | template source in its core. [`html-validate-blade`](https://github.com/Agnes-HQ/html-validate-templates) 0.1.1 (2026-11-18) transforms Blade, but it is weeks old with one maintainer, and lints only the first branch of a conditional |
+| djlint | 1.54.9, GPL-3.0 | CLI on Jinja source (`--profile=jinja`) | H005 `lang`, H013 `img alt`, H016 `<title>`, H042 `label for` with no id, H045 iframe title, H046 positive tabindex, H047 aria-hidden on a focusable element, H048 unknown `aria-*`, H049 viewport zoom, H051 invalid role, H052 meta refresh, H053 duplicate id, H054 nested interactive, H055 invalid `lang`, H057 video captions ([rules](https://github.com/djlint/djLint/blob/v1.54.9/src/djlint/rules.yaml)) | control names; Blade; anything that needs a render |
 | Nu HTML Checker | vnu-jar 26.12.17, MIT, Java ≥ 17 | CLI or Docker | markup validity, which still bears on 1.3.1 and 4.1.2 | a11y as such |
 | `@double-great/stylelint-a11y` | 3.8.4, MIT | Stylelint | `media-prefers-reduced-motion`, `no-outline-none`, `selector-pseudo-class-focus` | everything outside CSS. The original `stylelint-a11y` is dead (last release 2020) |
 | eslint-plugin-jsx-a11y | 6.10.2 | ESLint | JSX | not Blade, not Jinja. `@wordpress/eslint-plugin` 30.0.1 bundles it for block and editor code |
@@ -55,7 +55,10 @@ axe.run(document, {
 ```
 
 - **Without `wcag22aa`, 2.5.8 is never checked.** An untagged `axe.run`
-  leaves it off too, because the rule is disabled by default.
+  leaves it off too, because the rule is disabled by default. (Strictly, a
+  tag `runOnly` turns on any rule carrying a listed tag, so `wcag258` or
+  `EN-301-549v4` would also run it, as would `rules: {'target-size':
+  {enabled: true}}`; listing `wcag22aa` is the clear way.)
 - **`best-practice` is a choice.** Keep it, but report those violations
   without a criterion.
 - **A 2.1 AA contract** drops `wcag22aa`, and says so in the doc.
@@ -67,12 +70,12 @@ covers what the one before it can't.
 
 | Tier | What it runs on | Typical runs-at | Example |
 |---|---|---|---|
-| `lint` | template or CSS source, no render | `commit` | a pytest that greps templates for `title=` and unlabelled controls; djlint; stylelint-a11y |
-| `render` | rendered HTML from the app's test client, no browser | `commit` or `ship` | lxml over every GET route: names resolve, `id` references resolve |
+| `lint` | template or CSS source, no render | `commit` | `guard`'s `test_a11y_static.py` (names, icon-only controls, `title=`, `alt`); djlint; stylelint-a11y |
+| `render` | rendered HTML from the app's test client, no browser | `commit` or `ship` | `guard`'s `test_a11y_render.py` over every GET route: names resolve, `id` references resolve (power-map does it with lxml) |
 | `browser` | a real browser on every full page | `ship` | axe over each route in headless Chromium |
 | `interaction` | states no route renders | `ship` | open the modal, the edit row or the swapped list, then run axe; aria snapshots |
 | `contrast` | colour tokens, or painted pixels | `commit` (tokens), `ship` (pages) | a unit test over the palette; a Playwright pass that composites backgrounds |
-| `other` | anything else | any | a CLI output test (see [stack-cli.md](stack-cli.md)) |
+| `other` | anything else | any | a CLI output test: `guard`'s `test_a11y_cli.py` (see [stack-cli.md](stack-cli.md)) |
 
 Runs-at is where the guard actually runs: `commit` (pre-commit or the unit
 tier), `ship` (the repo's `scripts/pre-ship.sh`), `ci`, or `manual` (only when

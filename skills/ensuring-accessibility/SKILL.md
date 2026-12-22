@@ -1,11 +1,11 @@
 ---
 name: ensuring-accessibility
-description: Keeps a repo's web pages and command-line output accessible, for any stack it renders (Jinja2 with HTMX, WordPress Blade, static HTML, Click and bash CLIs). Style mode documents the repo's a11y practice in docs/ACCESSIBILITY.md with a machine-read contract (target WCAG 2.2 AA, surfaces in scope, the guard that holds each rule) and reports gaps against the target and the cohort baseline. Audit mode requires that contract, runs the repo's own guards, reviews templates and scripts against the rules, and lists the manual checks owed. Design-review mode drafts a11y done-when lines for issues before they are built. Findings use numbered fix/stet/GH directives. Use when the user says "a11y", "accessibility", "WCAG", "a11y style", "a11y audit", or "accessibility design review".
-compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires bash, git and awk; gh for design-review and GH findings. Runs only the guards a repo already carries; installs nothing.
+description: Keeps a repo's web pages and command-line output accessible, for any stack it renders (Jinja2 with HTMX, WordPress Blade, static HTML, Click and bash CLIs). Style mode documents the repo's a11y practice in docs/ACCESSIBILITY.md with a machine-read contract (target WCAG 2.2 AA, surfaces in scope, the guard that holds each rule) and reports gaps against the target and the cohort baseline. Audit mode requires that contract, runs the repo's own guards, reviews templates and scripts against the rules, and lists the manual checks owed. Guard mode installs the missing test tiers (template lint, rendered pages, SHA-pinned axe, CLI colour) as a reviewed diff. Design-review mode drafts a11y done-when lines for issues. Findings use numbered fix/stet/GH directives. Use when the user says "a11y", "accessibility", "WCAG", "a11y style", "a11y audit", "a11y guard", or "accessibility design review".
+compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires bash, git, awk and python3; gh for design-review and GH findings; curl and tar once, for guard's axe download. Audit runs only the guards a repo carries; guard installs them as a diff.
 metadata:
   author: gregoryfoster
-  version: "1.0"
-  triggers: a11y, accessibility, WCAG, a11y style, a11y audit, accessibility design review
+  version: "2.0"
+  triggers: a11y, accessibility, WCAG, a11y style, a11y audit, a11y guard, accessibility design review
 ---
 
 # Ensuring Accessibility
@@ -19,12 +19,12 @@ person, and the procedure loads one reference per surface.
 Each `references/` doc is held to the 10,000-token per-doc budget.
 
 **Activation triggers:** "a11y", "accessibility", "WCAG", "a11y style", "a11y
-audit", "accessibility design review".
+audit", "a11y guard", "accessibility design review".
 
 ## The Iron Law
 
 ```
-NO AUDIT WITHOUT A CONTRACT: read-contract.sh MUST EXIT 0
+NO AUDIT OR GUARD WITHOUT A CONTRACT: read-contract.sh MUST EXIT 0
 NO COMMIT, ISSUE, COMMENT OR AMENDMENT WITHOUT A REPORT AND A DIRECTIVE
 NO GUARD OR MANUAL CHECK COUNTS AS PASSED UNLESS IT RAN
 ```
@@ -40,13 +40,14 @@ NO GUARD OR MANUAL CHECK COUNTS AS PASSED UNLESS IT RAN
 | "The browser tier skipped, but nothing failed" | A skip is **not run**, and the guard is a finding. |
 | "No one will screen-read this, so call it done" | A manual check nobody did is reported **not done**. |
 | "These are just dev scripts" | Shell scripts are in scope unless the contract excludes them. |
+| "I'll tweak the copied test for this repo" | Copies stay unedited; the repo's part goes in its conftest. `check-copies.sh` reports an edited copy. |
 
 ## Script path resolution
 
 <!-- skill:required id=skill-scripts -->
 ```bash
 N=ensuring-accessibility
-for S in detect-stack.sh detect-surface.sh read-contract.sh; do SD=
+for S in detect-stack.sh detect-surface.sh read-contract.sh check-copies.sh fetch-axe.sh; do SD=
   for d in scripts ".claude/skills/$N/scripts" "$HOME/.claude/skills/$N/scripts"; do
     [ -f "$d/$S" ] && { SD="$d"; break; }
   done
@@ -55,11 +56,11 @@ for S in detect-stack.sh detect-surface.sh read-contract.sh; do SD=
 done
 ```
 
-`<detect-stack.sh>`, `<detect-surface.sh>` and `<read-contract.sh>` are
-**placeholders** for the literal paths printed here, not shell variables.
-`detect-stack.sh` is a byte-equal copy of `shipping-work`'s.
-[assets/ACCESSIBILITY.md.template](assets/ACCESSIBILITY.md.template) is
-beside `scripts/`.
+`<detect-stack.sh>`, `<read-contract.sh>` and the rest are **placeholders**
+for the literal paths printed here, not shell variables. `detect-stack.sh` is
+a byte-equal copy of `shipping-work`'s. `<assets>` is the `assets/` directory
+beside that `scripts/`: it holds
+[ACCESSIBILITY.md.template](assets/ACCESSIBILITY.md.template) and `guard/`.
 
 ## Step 0 — Detect (every mode)
 
@@ -83,7 +84,8 @@ Load the references the surfaces need, from `references/` beside this file:
 | `surface jinja` or `htmx` | [stack-jinja.md](references/stack-jinja.md) |
 | `surface blade` | [stack-blade.md](references/stack-blade.md) |
 | `surface shell` or `python-cli`, or `framework click` | [stack-cli.md](references/stack-cli.md) |
-| `style` or `audit` | [tooling.md](references/tooling.md) |
+| `style`, `audit` or `guard` | [tooling.md](references/tooling.md) |
+| `guard`, or `audit` finding a copied asset | [guard.md](references/guard.md) |
 | `audit` or `design-review` | [manual-checks.md](references/manual-checks.md) |
 
 **No surface line and no contract:** say "nothing here is read by a
@@ -93,8 +95,9 @@ repo holds itself to. When they disagree with what's detected, that's a
 `style` finding, and `audit` reviews the declared surfaces.
 
 **Picking the mode:** "a11y style" or "document a11y" means `style`. "a11y
-audit" or "audit accessibility" means `audit`. "accessibility design review
-#N" means `design-review`. If the request is ambiguous, ask.
+audit" or "audit accessibility" means `audit`. "a11y guard" or "install a11y
+tests" means `guard`. "accessibility design review #N" means
+`design-review`. If the request is ambiguous, ask.
 
 ## Mode: `style`
 
@@ -119,7 +122,7 @@ configuration: there is no `.skills/` knob.
    `detect-surface.sh` must report the contract as `present`.
 5. **Report the gaps** (format below). One finding for each of these:
    - a baseline rule the repo lacks;
-   - a rule with no guard;
+   - a rule with no guard, proposing the `guard` tier that would hold it;
    - a guard whose runs-at is `manual`;
    - a detected surface the contract doesn't declare, or a declared one
      nothing in scope has;
@@ -150,23 +153,58 @@ configuration: there is no `.skills/` knob.
    A guard that ran zero checks, or skipped to green, is a finding. So is a
    command or path that no longer exists, and a failure that is really
    infrastructure is reported as infrastructure. Each failing check becomes
-   a finding.
+   a finding. Then run `bash "<check-copies.sh>"`: each copied asset that
+   isn't `current` is a 🟡 finding ([guard.md](references/guard.md)).
 4. **Review the scoped templates and scripts** against three sources, in
    order:
    - the doc's rules;
    - the stack reference, ending with its "findings `audit` looks for" list;
    - the baseline, where the doc is silent (mark those "baseline").
 
-   Cite `file:line`.
+   Start the template review with `python3 "<assets>/guard/a11y_html.py"
+   --template <the scoped templates>`; it works on Jinja, Blade and HTML
+   alike. Each `finding` line is a finding, and a `skipped` tag still gets
+   read. Cite `file:line`.
 5. **List the manual checks** the scoped changes owe
    ([manual-checks.md](references/manual-checks.md), *When a manual pass is
    owed*). Each one is **not done** until the operator reports it.
 6. **Report, then wait for directives.**
 
+## Mode: `guard`
+
+Installs the tiers the contract lacks, as a diff, from
+[guard.md](references/guard.md).
+
+1. **Check the contract** as `audit` does. Pick the tiers its surfaces need
+   and its `guard:` rows don't hold.
+2. **Report the plan** as findings, one per tier: the files it would copy,
+   the fixtures it would draft, the dependency, and the contract row. Wait
+   for directives.
+3. **Install what was approved:**
+   - copy each asset unedited from `<assets>/guard/`, and `read-contract.sh`
+     beside `a11y-gate.sh`;
+   - draft `tests/a11y/conftest.py` (or `a11y-screens.json`);
+   - add pinned dependencies through the repo's own tool;
+   - for axe: `bash "<fetch-axe.sh>" --dest tests/a11y/vendor`. Its exit 3
+     is a refusal: stop, never work around it.
+4. **Fill and record.**
+   - Run each installed tier once and set its floor to the count it
+     reported.
+   - Add the `trigger:` and `guard:` rows, and the gate call in the repo's
+     `scripts/pre-ship.sh`.
+   - Re-run `read-contract.sh` and `check-copies.sh`.
+
+   A tier that can't reach a verdict here (no browser, no database) is
+   recorded with what it needs, never as passing.
+5. **Commit** the install as one change, with an Item / Action / Result
+   table.
+
 ## Mode: `design-review`
 
 1. **Read each issue:** `gh issue view N --comments`. For an epic, read its
-   children.
+   children. From `writing-plans`, the subject is the plan file: read it
+   instead, and in step 5 fold the done-when lines into its steps, in place
+   of the `post` and `amend` directives.
 2. **Read the rules.** Read `docs/ACCESSIBILITY.md` when the contract reads
    exit 0. Otherwise use [baseline.md](references/baseline.md), and say so in
    every draft.
@@ -223,7 +261,8 @@ present an Item / Action / Result table.
 
 ## Out of scope
 
-- **Release 2.** A `guard` mode that installs tiers; scheduled scans; and
-  running `design-review` from `writing-plans` and `coordinating-epics`.
+- **Scheduled scans.** Deferred: power-map's weekly run was always green,
+  and a repo with no gate has no served site to scan (#790 decision 10).
 - **Never in a skill run:** billed tools (the WAVE API); `npx` or `pip
-  install` at run time; scanning a production URL.
+  install` at run time (`guard` adds dependencies to the repo's own
+  manifest); scanning a production URL.

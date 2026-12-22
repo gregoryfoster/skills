@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# ensuring-accessibility guard asset read-contract.sh v1
 # read-contract.sh: print the a11y contract in a repo's docs/ACCESSIBILITY.md
 # as TSV (#790). `style` writes the block, `audit` refuses to run without it,
 # and detect-surface.sh scopes its counts by it.
@@ -9,11 +10,16 @@
 #   - target: WCAG 2.2 AA
 #   - surface: jinja
 #   - exclude: scripts/dev/
+#   - trigger: src/templates/
 #   - guard: lint | commit | uv run pytest tests/test_a11y_lint.py
 #   <!-- /a11y:contract -->
 #
 # A malformed block is exit 2, never "absent": an audit that read half a
 # contract would take the guards it could parse for the whole set.
+#
+# `guard` mode copies this file, unedited, beside a11y-gate.sh in a repo's
+# scripts/a11y/ (release 2 decision 7); check-copies.sh compares the copy by
+# the header line above.
 set -euo pipefail
 
 usage() {
@@ -28,10 +34,11 @@ in document order:
   surface  jinja|blade|html|htmx|cli|none  one or more
   include  <path>                          puts a path back in scope
   exclude  <path>                          takes a path out of scope
+  trigger  <path>                          a change here runs the ship guards
   guard    <tier> <runs-at> <command>      a check that holds the rules
   manual   <text>                          a pointer to a manual checklist
 
-A path ending in / is a directory prefix; any other is an exact path. Paths
+include, exclude and trigger take a path. A path ending in / is a directory prefix; any other is an exact path. Paths
 are repo-relative and literal: no spaces, no leading ./, no // and no . or ..
 segment, and no glob characters (* ? [).
 
@@ -189,7 +196,7 @@ while IFS= read -r LINE <&3 || [[ -n $LINE ]]; do
       SURFACES=$((SURFACES + 1))
       [[ $VAL != none ]] || NONE=1
       OUT+="surface"$'\t'"$VAL"$'\n' ;;
-    include|exclude)
+    include|exclude|trigger)
       check_path "$N" "$KEY" "$VAL"
       OUT+="$KEY"$'\t'"$VAL"$'\n' ;;
     guard)
@@ -211,7 +218,7 @@ while IFS= read -r LINE <&3 || [[ -n $LINE ]]; do
     manual)
       OUT+="manual"$'\t'"$VAL"$'\n' ;;
     *)
-      fail "$N" "unknown key '$KEY' (target, surface, include, exclude, guard, manual)" ;;
+      fail "$N" "unknown key '$KEY' (target, surface, include, exclude, trigger, guard, manual)" ;;
   esac
 done
 exec 3<&-

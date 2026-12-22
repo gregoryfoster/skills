@@ -67,8 +67,9 @@ echo "${RED}ERROR:${RESET} no config at $path" >&2   # the word is there either 
 - **Click's own handling.** `click.echo` and `click.secho` strip ANSI styles
   when the output isn't a terminal, unless `color=True` forces them.
   - Don't force colour.
-  - Check the Click version you pin for `NO_COLOR`. If it doesn't honour it,
-    pass `color=False` when `NO_COLOR` is set.
+  - Click doesn't read `NO_COLOR`: 8.5.1's `should_strip_ansi` checks only
+    whether the stream is a terminal. Pass `color=False` when `NO_COLOR` is
+    set. `guard`'s `test_a11y_cli.py` checks this under a pty.
 - **Progress bars.**
   - A `click.progressbar` or `rich` progress bar must not redraw when the
     stream isn't a terminal.
