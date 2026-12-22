@@ -30,7 +30,7 @@ The cohort's rules:
 
 | Rule | Criterion |
 |---|---|
-| **Avoid `hx-boost` for navigation.** A boosted page swap doesn't move screen-reader position or announce the new page. If a repo keeps it: on `htmx:afterSettle` of a boosted request, set `document.title` and move focus to the new page's `h1` or main region | 2.4.3, 4.1.3 |
+| **Avoid `hx-boost` for navigation.** A boosted page swap doesn't move screen-reader position or announce the new page. htmx already updates `document.title` from the response's `<title>` (unless `htmx.config.ignoreTitle`). If a repo keeps it: on `htmx:afterSettle` of a boosted request, move focus to the new page's `h1` or main region | 2.4.3, 4.1.3 |
 | **Never swap the element that holds focus.** Swap its container's contents instead, and keep the trigger outside the target; or put focus back on purpose after `htmx:afterSettle`. A heading button that re-renders keeps its `id`, so focus can be restored by id (power-map #936) | 2.4.3 |
 | **A list region is not a live region** (power-map #971). Keep one `role="status"` line outside the swapped region, and update its *text* out of band with `hx-swap-oob` on an inner node, not by replacing the region element. A region that is re-inserted may not be announced | 4.1.3 |
 | **Live regions whose whole content is the message stay live**: the flash region, an inline validation status | 4.1.3 |

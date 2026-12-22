@@ -64,7 +64,15 @@ beside `scripts/`.
 ## Step 0 — Detect (every mode)
 
 Run `bash "<detect-stack.sh>"` and `bash "<detect-surface.sh>"` (`--help`
-documents each line). An exit 2 is reported, and the mode stops.
+documents each line). An exit 2 is reported. If the cause is a malformed
+contract, `read-contract.sh`'s error names the line, and the next step
+depends on the mode:
+- `audit` stops;
+- `style` repairs the contract first, reports the repair as finding 1, and
+  re-runs;
+- `design-review` goes on with the baseline.
+
+Any other exit 2 stops every mode.
 
 Load the references the surfaces need, from `references/` beside this file:
 
@@ -78,9 +86,11 @@ Load the references the surfaces need, from `references/` beside this file:
 | `style` or `audit` | [tooling.md](references/tooling.md) |
 | `audit` or `design-review` | [manual-checks.md](references/manual-checks.md) |
 
-**No surface line:** say "nothing here is read by a person", and stop
-without writing anything. That's the case for a service with no HTML and no
-scripts, or one whose contract says `surface: none`.
+**No surface line and no contract:** say "nothing here is read by a
+person", and stop without writing anything. That's the case for a service
+with no HTML and no scripts. A contract's `surface:` lines declare what the
+repo holds itself to. When they disagree with what's detected, that's a
+`style` finding, and `audit` reviews the declared surfaces.
 
 **Picking the mode:** "a11y style" or "document a11y" means `style`. "a11y
 audit" or "audit accessibility" means `audit`. "accessibility design review
@@ -111,6 +121,8 @@ configuration: there is no `.skills/` knob.
    - a baseline rule the repo lacks;
    - a rule with no guard;
    - a guard whose runs-at is `manual`;
+   - a detected surface the contract doesn't declare, or a declared one
+     nothing in scope has;
    - each 2.2 criterion over a 2.1 target;
    - an engine pin four or more minor versions behind, or axe run without
      `wcag22aa`;
@@ -125,7 +137,9 @@ configuration: there is no `.skills/` knob.
    - exit 2: show the error and stop.
 2. **Set the scope,** in this order: what the user named (paths, a commit
    range, a PR), else the branch's changes against the default branch, else
-   the whole repo. Then filter by the contract's `include` and `exclude`.
+   the whole repo. Then filter as `detect-surface.sh` scopes: skip the
+   default directories its `--help` lists and tracked symlinks, apply the
+   contract's `exclude`, and put back what its `include` names.
 3. **Run the guards.** Show each guard's command, then run it from the repo
    root. Record one of three results:
    - **passed**, with how many checks ran;

@@ -38,10 +38,10 @@ contrast. A rule with no guard is a rule an unrelated commit can undo.
 |---|---|---|
 | **Focus is always visible**: `:focus-visible` with a solid outline and offset. `outline: none` only alongside its replacement | 2.4.7 | stylelint `no-outline-none`, then manual |
 | **Focus is never hidden under sticky chrome**: one `scroll-padding-top` on `html`, covering every sticky bar, and no per-anchor `scroll-margin-top` on top of it (wordpress #1543) | 2.4.11 | a test pinning the rule, then a manual tab-through |
-| **A skip link** is the first focusable element and targets the main landmark | 2.4.1 | browser (`bypass`) |
+| **A skip link** is the first focusable element and targets the main landmark | 2.4.1 | lint (the base template's first link targets `#main-content`), then interaction (the first Tab lands on it). axe's `bypass` passes on any heading or landmark, so it can't hold this rule |
 | **Modals trap focus and give it back.** On open, focus moves into the modal. Tab and Shift-Tab cycle inside it, Escape closes it, and on close focus returns to the element that opened it. The modal has a name | 2.1.2, 2.4.3, 4.1.2 | interaction: axe on the open state, plus a keyboard test |
 | **A closed surface takes no Tab.** A collapsed or off-canvas panel is `inert` (with no `aria-hidden` beside it), or `[hidden]` when nothing animates. Script lifts `inert` before moving focus in (wordpress #1587) | 2.4.3 | interaction |
-| **Targets are at least 44×44 CSS px** (the cohort's own rule; WCAG 2.2's minimum is 24×24) | 2.5.8 | browser, with axe tagged `wcag22aa` |
+| **Targets are at least 44×44 CSS px** (the cohort's own rule; WCAG 2.2's minimum is 24×24) | 2.5.8 | interaction: measure each control's bounding box. axe's `target-size` (tagged `wcag22aa`) holds only the 24 px minimum |
 
 ### Motion, structure and language
 
@@ -51,7 +51,7 @@ contrast. A rule with no guard is a rule an unrelated commit can undo.
 | **One `h1`, and an outline with no skipped levels.** A visually hidden `h1` is fine | 1.3.1, 2.4.6 | browser (`heading-order` is a best practice) |
 | **`<html lang>` is set** in the base template | 3.1.1 | lint |
 | **Tables use `<th scope>`.** A sortable header's label is a `<button>` inside the `<th>`, with `aria-sort` on the active column only and never `aria-sort="none"` (power-map #895) | 1.3.1, 4.1.2 | lint, then manual |
-| **No reflow break down to 320 CSS px**: no horizontal scroll at any width (wordpress #1322) | 1.4.10 | browser at a 320 px viewport, then manual zoom |
+| **No reflow break down to 320 CSS px**: no horizontal scroll at any width. wordpress pins its own floor, at 360 px, with a test (#1322) | 1.4.10 | browser at a 320 px viewport, then manual zoom |
 
 ### Content swapped in without a page load
 

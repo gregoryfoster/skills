@@ -47,8 +47,8 @@ WordPress and Blade, and how to guard it.
 | **Motion goes through `motion-safe:` and `motion-reduce:`**, or a `prefers-reduced-motion` block for any transition over 100 ms | 2.2.2 |
 | **Colour comes from tokens, never from a raw utility on text.** A `text-gray-400` on a white surface is how a palette rule gets bypassed | 1.4.3 |
 | **Sticky chrome pads the scroll**: one `scroll-padding-top` on `html`, resolved from the admin bar plus the sticky header (wordpress #1543) | 2.4.11 |
-| **Targets are 44×44 px**, with `min-h-11 min-w-11` or the component's own padding | 2.5.8 |
-| **No horizontal scroll down to 360 px** (the repo's floor; WCAG's is 320 CSS px) | 1.4.10 |
+| **Targets are 44×44 px**, with `min-h-11 min-w-11` or the component's own padding. Measure them in a browser test: axe's `target-size` holds only 24 px | 2.5.8 |
+| **No horizontal scroll down to 320 CSS px**, which is 1.4.10's floor. wordpress tests down to 360 px today, which leaves a gap for `style` to name | 1.4.10 |
 
 ## Authored content
 
