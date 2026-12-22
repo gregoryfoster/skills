@@ -1,0 +1,134 @@
+# Guard: installing the tiers a contract is missing
+
+`guard` mode's detail (#790 release 2). It installs automated a11y tiers into
+a repo as a reviewable diff: files that are the same in every repo are
+**copied unedited** from `assets/guard/`, the repo's own knowledge is
+**drafted once** into a conftest or JSON file the repo then owns, and each
+installed tier is **recorded** as a `guard:` row in the contract, so `audit`
+runs it from then on.
+
+Everything here is built from power-map's tiers (`tests/api/admin/`, read
+2026-12-21) and cannabis.observer-wordpress's Playwright suite, generalised.
+
+## What each tier installs
+
+Paths are the defaults. A Python repo's copies go in `tests/a11y/`, and a
+Node Playwright repo's go in its config's `testDir`.
+
+| Tier (contract) | Copied unedited | Drafted | Dependency | Row runs at |
+|---|---|---|---|---|
+| lint | `a11y_html.py`, `test_a11y_static.py` | `a11y_template_paths`, `a11y_static_allow` | none (stdlib) | commit |
+| render | `a11y_html.py`, `test_a11y_render.py` | `a11y_urls`, `a11y_request`, `a11y_min_controls` | none; the repo's own test client | commit, or ship when pages need a database |
+| browser (Python) | `axe_check.py`, `test_a11y_axe.py`, `vendor/axe-core-4.14.1.min.js` via `fetch-axe.sh` | `a11y_base_url`, `a11y_axe_tags`, `a11y_prepare_page`, `a11y_min_pages` | `playwright==1.66.1`, plus `playwright install chromium` | ship |
+| browser (Blade, Node) | `a11y-axe.spec.js` | `a11y-screens.json` | `@axe-core/playwright@4.14.1`, `@playwright/test@1.66.1` (Node ≥ 22.12) | ship, or manual where no site is served |
+| other (CLI) | `test_a11y_cli.py` | `a11y_cli_commands`, `a11y_cli_skip` | none (stdlib, POSIX) | commit |
+| (the gate) | `a11y-gate.sh`, plus `read-contract.sh` from `scripts/` | `trigger:` rows | none | ship, from the repo's `scripts/pre-ship.sh` |
+
+The drafted fixtures all live in one `tests/a11y/conftest.py`, started from
+[conftest.py.template](../assets/guard/conftest.py.template). Delete the
+fixtures of a tier you don't install. A Blade repo starts from
+[a11y-screens.json.template](../assets/guard/a11y-screens.json.template).
+
+**Tags.** Draft `a11y_axe_tags`, or the JSON's `tags`, with
+`python3 <assets>/axe_check.py --tags "<the contract's target>"`. For 2.2 AA
+that prints `wcag2a wcag2aa wcag21a wcag21aa wcag22aa best-practice`. The
+last tag keeps axe's best-practice rules, which power-map's untagged run
+catches and a tag `runOnly` would drop. `wcag22aa` is what turns on
+`target-size` ([tooling.md](tooling.md)).
+
+**djlint** (Jinja only) is offered beside the lint tier as its own row, never
+copied: `djlint --lint --profile=jinja <dir>` at 1.54.9. It lints style as
+well as a11y. A repo adopting it for a11y lists the codes it doesn't want
+under `[tool.djlint] ignore`. Its a11y codes are in
+[stack-jinja.md](stack-jinja.md).
+
+## Drafting the repo's part
+
+- **`a11y_template_paths`:** the template directories `detect-surface.sh`
+  counted, minus what the contract excludes.
+- **`a11y_urls`:** every page a person reaches. For FastAPI, start from the
+  app's GET routes with no path parameters. Fill parametrised ones from a
+  seeded fixture, as power-map's `param_values` does. Never list a
+  production URL.
+- **`a11y_request`:** the repo's own test client with redirects off. Add the
+  auth and `HX-Request` headers an HTMX-only route needs. When pages need a
+  database, have this fixture skip unless `A11Y_TIERS` names `render`, so the
+  default suite stays fast, and record the row at `ship` with
+  `A11Y_TIERS=render` in its command.
+- **`a11y_base_url`:** the template starts uvicorn on a free port and waits
+  for any HTTP answer. Change the app path; `A11Y_BASE_URL` points it at a
+  server that is already up.
+- **Floors** (`a11y_min_controls`, `a11y_min_pages`, `minScreens`): the
+  template fails until they're set. After the directives, run the tier once
+  and set each floor to the count it reported. power-map's floors (250
+  controls, 20 pages) are what keep a sweep that rendered less from passing.
+- **`a11y_cli_commands`:** the in-scope shell commands that answer `--help`,
+  as `{name: [argv]}`. `[project.scripts]` entries are found without it.
+
+## Contract rows
+
+```
+- trigger: src/templates/
+- trigger: src/app/main.py
+- trigger: tests/a11y/
+- trigger: scripts/a11y/
+- guard: lint | commit | uv run pytest tests/a11y/test_a11y_static.py
+- guard: render | commit | uv run pytest tests/a11y/test_a11y_render.py
+- guard: browser | ship | A11Y_TIERS=browser uv run pytest tests/a11y/test_a11y_axe.py
+- guard: other | commit | uv run pytest tests/a11y/test_a11y_cli.py
+```
+
+The `trigger:` rows draft from the surface paths, the app entry point, the
+tier directories and the vendored axe. A contract with no `trigger:` runs
+the ship guards on every change.
+
+## Wiring the gate
+
+`a11y-gate.sh` runs every `ship` row when a change touches a `trigger:`
+path, and reads each tier's verdict:
+- exit 0 with no `N passed` line is **vacuous**, and so is pytest's exit 5;
+- exit 1 reporting only errors is **infra**, exit 2.
+
+`PRE_SHIP_A11Y=on` forces a run, and `PRE_SHIP_A11Y_BASE` names the base.
+Its `--help` has the rest.
+
+Call it from the repo's `scripts/pre-ship.sh` wrapper, before the wrapper
+`exec`s the vendored gate. A repo with no wrapper writes one from the recipe
+in the comment block at the top of `shipping-work`'s `pre-ship.sh`. A repo
+with no gate at all records the rows at `ci` or `manual` instead, and `style`
+reports that as a finding.
+
+## Keeping copies current
+
+Every copied file carries `ensuring-accessibility guard asset <name> v<N>`
+in its first five lines. `audit` runs `check-copies.sh`, which reports each
+copy as one of:
+- `current`;
+- `modified`: edited in the repo;
+- `stale`: an older version;
+- `newer`: the skill is behind;
+- `unknown`.
+
+Each copy that isn't `current` is a 🟡 finding that proposes re-running
+`guard` for that tier. Edits a repo needs belong in its conftest, which
+carries no header.
+
+An axe bump is a skill release. It updates the sha256 in both `fetch-axe.sh`
+and `axe_check.py`, and every repo re-runs `fetch-axe.sh` and re-copies the
+helper. 4.13 and 4.14 each moved results (ElementInternals,
+`label-content-name-mismatch` on by default, `color-contrast` stacking), so
+treat a bump as a baseline re-check.
+
+## Known limits
+
+- **The stdlib parser reads source, not a browser's DOM.** A tag built by
+  template syntax (`<input {{ attrs }}>`, a Blade `@if` inside a tag) and a
+  control with a templated `id` are skipped and counted, and a label that
+  sits across an `{% include %}` isn't seen. The render tier, on real
+  output, closes most of that gap.
+- **`--help` is a narrow probe of a CLI.** It proves the colour switch, not
+  every message. [stack-cli.md](stack-cli.md)'s rules still apply in review.
+- **The Blade spec doesn't composite contrast.** wordpress's
+  `tests/visual/contrast-probe.js` does: it scores gradients, opacity stacks
+  and dark themes that axe's `color-contrast` returns as incomplete. A Blade
+  repo with themes adopts that pattern as a `contrast` row of its own.

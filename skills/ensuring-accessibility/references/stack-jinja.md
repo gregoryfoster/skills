@@ -59,15 +59,18 @@ no app and no browser. Scan for:
 - a placeholder that says "(optional)" with no `aria-describedby`.
 
 A lint is a heuristic per file: keep its known blind spots in its docstring.
-`djlint --profile=jinja` (1.54.9) adds `lang`, `alt`, `<title>` and
-aria-hidden-on-focusable checks.
+`guard` installs this tier as `test_a11y_static.py` over the stdlib
+`a11y_html.py` ([guard.md](guard.md)). `djlint --profile=jinja` (1.54.9)
+adds fifteen a11y codes, from `lang` and `alt` to duplicate ids and nested
+interactive elements ([tooling.md](tooling.md)), and lints style too.
 
 **render** (`runs-at: commit` or `ship`):
 - **Fetching.** The app's own test client (`httpx.AsyncClient` with
   `ASGITransport`) fetches **every GET route, enumerated from
   `app.routes`**. Path parameters are filled from one seeded row per entity,
   and a route that can't be filled fails rather than being skipped.
-- **Checking.** lxml then checks the resolved HTML: every control has a
+- **Checking.** A parser (lxml in power-map, the stdlib in `guard`'s
+  `a11y_html.py`) then checks the resolved HTML: every control has a
   name, through real label ancestry; every `for`, `aria-labelledby` and
   `aria-describedby` resolves, on full documents only (`<!doctype` or
   `<html`). A fragment may point at its page.
@@ -79,10 +82,11 @@ aria-hidden-on-focusable checks.
   ephemeral port, in a `browser` dependency group. On each full-page route,
   run axe with the tags in [tooling.md](tooling.md).
 - **Two ways to load axe**, both pinned:
-  - `axe-playwright-python==0.1.10`, which bundles axe 4.14.1 and needs
-    Python ≥ 3.11;
   - a vendored `axe.min.js`, injected with `page.add_script_tag`, its
-    SHA-256 checked at import (power-map's shape: no package, one pin).
+    SHA-256 checked at import (power-map's shape, and what `guard`
+    installs, run per frame);
+  - `axe-playwright-python==0.1.10`, which bundles axe 4.14.1 and needs
+    Python ≥ 3.11, but scans no iframe and has one maintainer.
 
 **interaction** (`runs-at: ship`):
 - **What it drives.** Playwright opens each state no route renders: a modal,

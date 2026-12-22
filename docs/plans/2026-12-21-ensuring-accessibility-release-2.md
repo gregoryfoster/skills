@@ -1,7 +1,7 @@
 ---
 title: ensuring-accessibility release 2 — guard mode, and design-review without a knob (#790)
 date: 2026-12-21
-status: proposed
+status: accepted
 ---
 
 # `ensuring-accessibility` release 2: a `guard` mode that installs the tiers
@@ -122,6 +122,14 @@ Each install appends `guard:` rows to the contract, so `audit` runs them from
 then on. Design-review needs no knob, because the contract is the opt-in.
 
 ## Decisions
+
+**Settled 2026-12-21: all eleven as recommended** ("proceed on all eleven as
+recommended; build release 2"). Two details changed in the build:
+- decisions 2 and 3 are one module, `a11y_html.py`, with a template entry and
+  a document entry, rather than two files;
+- the copied tests read their paths and tags from the drafted conftest, not
+  from the contract, which would mean copying `detect-surface.sh`'s scoping
+  too. `guard` drafts the conftest from the contract.
 
 1. **Guard's shape: copy what is generic, draft what is the repo's, record it
    in the contract** (recommended).

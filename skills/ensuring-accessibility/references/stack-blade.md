@@ -67,8 +67,8 @@ not as code changes.
 |---|---|---|
 | lint | commit | PHPUnit tests that scan every Blade template for one rule each, e.g. `DecorativeIconAriaHiddenTest`. Plus `@double-great/stylelint-a11y` (3.8.4) in the Vite CSS pipeline |
 | contrast (tokens) | commit | PHPUnit over the palette, as authored (OKLCH or hex), converted to sRGB: WCAG ratio ≥ 4.5:1 for each foreground/background pair in each theme, and CIEDE2000 ≥ 12 between category colours (`tests/Support/ColorMath.php`) |
-| contrast (painted) | ship | a Playwright spec that scores every visible text against AA in light, OS dark and toggled dark, compositing backgrounds and opacity as the browser paints them (`tests/visual/contrast.spec.js`). It can't see `::before`/`::after` text, so pseudo-element labels need a token test |
-| browser | ship | `@axe-core/playwright` (4.14.1) with the tags in [tooling.md](tooling.md), on each seeded screen of a running Bedrock site. wordpress doesn't run axe today. That's the gap `style` names |
+| contrast (painted) | manual: wordpress runs it locally (`dev.sh visual`), and neither CI nor pre-ship serves a site | a Playwright spec that scores every visible text against AA in light, OS dark and toggled dark, compositing backgrounds and opacity as the browser paints them (`tests/visual/contrast.spec.js`). It can't see `::before`/`::after` text, so pseudo-element labels need a token test |
+| browser | ship | `@axe-core/playwright` (4.14.1) with the tags in [tooling.md](tooling.md), on each seeded screen of a running Bedrock site. wordpress doesn't run axe today. That's the gap `style` names, and `guard` installs `a11y-axe.spec.js` for it ([guard.md](guard.md)) |
 | other | commit | a test pinning one structural rule, e.g. `StickyChromeScrollPaddingTest` (2.4.11), `HorizontalOverflowTest` (1.4.10) |
 
 Node and Composer each check their own tree. The repo's gate runs both

@@ -92,6 +92,8 @@ Copy [`assets/plan-template.md`](assets/plan-template.md) to `<plans-dir>/YYYY-M
 - **Steps** — a numbered list. Each step independently verifiable (a reader should be able to tell, mid-execution, whether step N is done). Aim for 3–10 steps; if you have 20, the plan is too granular or the work is too large.
 - **Open questions / risks** — anything the user must decide before or during execution. Empty is fine; pretending none exist is not.
 
+When the repo's `docs/ACCESSIBILITY.md` holds an `a11y:contract` block and the plan changes what a person reads (a template, a page, CLI output), run the `ensuring-accessibility` skill's `design-review` mode on it and fold its done-when lines into the steps.
+
 Keep the plan short. A reader should consume it in under 5 minutes. If it doesn't fit, split the work.
 
 ### Phase 3 — Request review

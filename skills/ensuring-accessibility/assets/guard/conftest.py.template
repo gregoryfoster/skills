@@ -1,0 +1,127 @@
+"""a11y guard fixtures: drafted by the ensuring-accessibility skill, yours to edit.
+
+The copied tests beside this file (`test_a11y_*.py`) read only these fixtures.
+`guard` drafts them from what it can see; anything it couldn't fill fails with
+`pytest.fail` until you do, so a forgotten draft never passes empty. Delete the
+fixtures of a tier you didn't install.
+"""
+
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+import pytest
+
+# --- lint tier: test_a11y_static.py ------------------------------------------
+
+
+@pytest.fixture
+def a11y_template_paths():
+    """Repo-relative template paths to scan; a trailing / is a directory."""
+    return ["src/templates/"]
+
+
+@pytest.fixture
+def a11y_static_allow():
+    """{"<path>:<rule>": "<reason>"}; an entry matching nothing fails as stale."""
+    return {}
+
+
+# --- render tier: test_a11y_render.py ----------------------------------------
+
+
+@pytest.fixture
+def a11y_urls():
+    """The pages to check, as paths. List every page a person reaches."""
+    pytest.fail("draft: list the app's pages in a11y_urls (tests/a11y/conftest.py)")
+
+
+@pytest.fixture
+def a11y_request():
+    """A callable: path -> (status, html), with no redirect followed."""
+    from fastapi.testclient import TestClient  # or your framework's client
+
+    from app.main import app  # draft: the app's import path
+
+    client = TestClient(app, follow_redirects=False)
+
+    def get(path):
+        response = client.get(path)
+        return response.status_code, response.text
+
+    return get
+
+
+@pytest.fixture
+def a11y_min_controls():
+    """Fewer controls than this across every page fails as a vacuous sweep."""
+    pytest.fail("draft: set a11y_min_controls from a first green run")
+
+
+# --- browser tier: test_a11y_axe.py ------------------------------------------
+
+
+@pytest.fixture
+def a11y_axe_tags():
+    """The contract target's tags: `python3 axe_check.py --tags "WCAG 2.2 AA"`."""
+    return ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"]
+
+
+@pytest.fixture
+def a11y_prepare_page():
+    """Run on the new page before the sweep: log in, set a cookie."""
+    return lambda page: None
+
+
+@pytest.fixture
+def a11y_min_pages():
+    """Sweeping fewer pages than this fails as vacuous."""
+    pytest.fail("draft: set a11y_min_pages")
+
+
+@pytest.fixture(scope="session")
+def a11y_base_url():
+    """A live server for the browser; A11Y_BASE_URL points at one already up."""
+    if os.environ.get("A11Y_BASE_URL"):
+        yield os.environ["A11Y_BASE_URL"]
+        return
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    cmd = [sys.executable, "-m", "uvicorn", "app.main:app", "--port", str(port)]  # draft
+    server = subprocess.Popen(cmd)
+    url = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(url + "/", timeout=1)
+                break
+            except urllib.error.HTTPError:  # any HTTP answer means it is up
+                break
+            except OSError:
+                time.sleep(0.1)
+        else:
+            pytest.fail(f"the live server never answered at {url}")
+        yield url
+    finally:
+        server.terminate()
+        server.wait(timeout=10)
+
+
+# --- CLI tier: test_a11y_cli.py ----------------------------------------------
+
+
+@pytest.fixture
+def a11y_cli_commands():
+    """{name: argv} for commands outside [project.scripts] that answer --help."""
+    return {}
+
+
+@pytest.fixture
+def a11y_cli_skip():
+    """{script name: reason} for [project.scripts] entries not to run."""
+    return {}

@@ -21,6 +21,7 @@ would report the guards it could parse as the whole set.
 """
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -384,3 +385,55 @@ class TestCodeReview:
             p.chmod(0o644)
         assert r.returncode == 2, (r.stdout, r.stderr)
         assert r.stdout == ""
+
+
+class TestTrigger:
+    """Release 2 decision 7: `trigger:` names the paths whose change makes
+    `a11y-gate.sh` run the contract's `ship` guards. Same grammar as
+    `include`: literal and repo-relative, and a trailing `/` is a prefix."""
+
+    def test_trigger_lines_print_in_document_order(self, repo):
+        _doc(
+            repo,
+            _contract(
+                "- target: WCAG 2.2 AA",
+                "- surface: jinja",
+                "- trigger: src/templates/",
+                "- trigger: src/app/main.py",
+            ),
+        )
+        r = _run(repo)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.splitlines()[-2:] == [
+            "trigger\tsrc/templates/",
+            "trigger\tsrc/app/main.py",
+        ]
+
+    @pytest.mark.parametrize(
+        "path", ["/abs/", "./src/", "src//x", "src/*.html", "a b/"]
+    )
+    def test_a_trigger_is_held_to_the_path_grammar(self, repo, path):
+        _doc(
+            repo,
+            _contract(
+                "- target: WCAG 2.2 AA", "- surface: jinja", f"- trigger: {path}"
+            ),
+        )
+        r = _run(repo)
+        assert r.returncode == 2, (path, r.stdout)
+        assert "trigger" in r.stderr
+
+    def test_help_documents_trigger(self, repo):
+        r = _run(repo, "--help")
+        assert "trigger" in r.stdout
+
+    def test_the_script_carries_its_guard_asset_header(self):
+        # guard copies read-contract.sh beside a11y-gate.sh (decision 7), and
+        # check-copies.sh finds every copy by this line (decision 9).
+        head = SCRIPT.read_text().splitlines()[:5]
+        assert any(
+            re.fullmatch(
+                r"# ensuring-accessibility guard asset read-contract\.sh v\d+", h
+            )
+            for h in head
+        ), head
