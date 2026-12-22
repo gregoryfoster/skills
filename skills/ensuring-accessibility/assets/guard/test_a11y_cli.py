@@ -25,7 +25,6 @@ import time
 import tomllib
 from pathlib import Path
 
-
 ESC = b"\x1b["
 TIMEOUT = 30
 STRIPPED = ("NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "TERM")

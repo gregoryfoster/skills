@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.utils.nested_pytest import nested_pytest_env
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GUARD = REPO_ROOT / "skills" / "ensuring-accessibility" / "assets" / "guard"
 
@@ -88,7 +90,8 @@ def _project(
 
 
 def _pytest(proj: Path) -> subprocess.CompletedProcess:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    base = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = nested_pytest_env(proj.parent, base)
     for k in ("NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE"):
         env.pop(k, None)
     return subprocess.run(

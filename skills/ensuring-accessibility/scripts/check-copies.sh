@@ -78,7 +78,12 @@ header() {  # $1 file; prints "<name> <version>" or nothing
 
 TMP=$(mktemp -d) || die "cannot make a temp directory"
 trap 'rm -rf "$TMP"' EXIT
-git -C "$ROOT" ls-files -z >"$TMP/files" || die "git ls-files failed in $ROOT"
+# Only files that hold the line anywhere are read further: one git grep over
+# the tracked tree, rather than a read of every file. Exit 1 is "no match".
+GREP_RC=0
+git -C "$ROOT" grep -lzI -E 'ensuring-accessibility guard asset [^[:space:]]+ v[0-9]+' \
+  >"$TMP/files" || GREP_RC=$?
+[[ $GREP_RC -le 1 ]] || die "git grep failed in $ROOT (exit $GREP_RC)"
 
 OUT=""
 while IFS= read -r -d '' REL; do

@@ -34,6 +34,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.utils.nested_pytest import nested_pytest_env
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "skills" / "ensuring-accessibility"
 FETCH = SKILL / "scripts" / "fetch-axe.sh"
@@ -336,7 +338,8 @@ class TestCopiedAxeTest:
         return proj
 
     def _pytest(self, proj, extra_env):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        base = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env = nested_pytest_env(proj.parent, base)
         env.pop("A11Y_TIERS", None)
         env.update(extra_env)
         return subprocess.run(

@@ -57,7 +57,11 @@ under `[tool.djlint] ignore`. Its a11y codes are in
   `A11Y_TIERS=render` in its command.
 - **`a11y_base_url`:** the template starts uvicorn on a free port and waits
   for any HTTP answer. Change the app path; `A11Y_BASE_URL` points it at a
-  server that is already up.
+  server that is already up. The browser bypasses the app's
+  Content-Security-Policy, as axe's own bindings do, because axe goes in as an
+  inline script. A page that redirects fails: log in through
+  `a11y_prepare_page`, never by letting a protected URL land on the login
+  form.
 - **Floors** (`a11y_min_controls`, `a11y_min_pages`, `minScreens`): the
   template fails until they're set. After the directives, run the tier once
   and set each floor to the count it reported. power-map's floors (250
@@ -85,9 +89,12 @@ the ship guards on every change.
 ## Wiring the gate
 
 `a11y-gate.sh` runs every `ship` row when a change touches a `trigger:`
-path, and reads each tier's verdict:
-- exit 0 with no `N passed` line is **vacuous**, and so is pytest's exit 5;
-- exit 1 reporting only errors is **infra**, exit 2.
+path, and reads each tier's verdict. A pytest guard is read from a JUnit
+report the gate adds through `PYTEST_ADDOPTS`, so a quiet `-qq` can't hide
+its counts; anything else from its exit and output:
+- nothing passed (all skipped, none collected) is **vacuous**;
+- errors with no failure, or a Playwright `webServer` that never started, is
+  **infra**, exit 2.
 
 `PRE_SHIP_A11Y=on` forces a run, and `PRE_SHIP_A11Y_BASE` names the base.
 Its `--help` has the rest.

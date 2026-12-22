@@ -15,6 +15,11 @@ Fixtures from the drafted `conftest.py`:
 - `a11y_prepare_page`: a callable run on each new page before the sweep (log
   in, set a cookie); a no-op when nothing is needed;
 - `a11y_min_pages`: the floor; sweeping fewer pages fails as vacuous.
+
+The page bypasses the app's Content-Security-Policy, as axe's own Playwright
+bindings do: axe is injected as an inline script, which a `script-src 'self'`
+or nonce policy would block in every frame. A redirect fails, because the
+page reached (a login form, usually) isn't the page named.
 """
 
 import importlib.util
@@ -56,13 +61,16 @@ def test_pages_have_no_axe_violations(request):
     with sync_api.sync_playwright() as p:
         browser = p.chromium.launch()
         try:
-            page = browser.new_page()
+            page = browser.new_page(bypass_csp=True)
             a11y_prepare_page(page)
             for url in a11y_urls:
                 response = page.goto(a11y_base_url.rstrip("/") + url)
                 status = response.status if response else None
                 if status != 200:
                     problems.append(f"{url}: status {status}, not 200")
+                    continue
+                if response.request.redirected_from is not None:
+                    problems.append(f"{url}: redirected to {page.url}")
                     continue
                 violations = helper.axe_violations(page, source, a11y_axe_tags)
                 if violations:

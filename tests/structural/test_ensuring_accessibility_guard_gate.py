@@ -23,9 +23,12 @@ run that layout in throwaway repos.
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+from tests.utils.nested_pytest import nested_pytest_env
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "skills" / "ensuring-accessibility"
@@ -264,3 +267,67 @@ class TestInterface:
     def test_an_unknown_force_value_is_exit_2(self, make):
         repo, _ = make([PASS])
         assert _gate(repo, PRE_SHIP_A11Y="yes").returncode == 2
+
+
+class TestCodeReview:
+    """CR 5334 and 5340 (#790 release 2)."""
+
+    def test_5334_a_long_change_list_is_not_a_broken_pipe(self, make):
+        # The match sorts first and 6,000 paths follow it: an awk that exits
+        # on the first hit leaves tr writing into a closed pipe.
+        repo, base = make([PASS], triggers=("a/",))
+        (repo / "a").mkdir()
+        (repo / "a" / "new.html").write_text("<p>n</p>\n")
+        many = repo / "zz"
+        many.mkdir()
+        for i in range(6000):
+            (many / f"f{i:05d}-{'x' * 40}.txt").write_text("x")
+        r = _gate(repo, PRE_SHIP_A11Y_BASE=base)
+        assert r.returncode == 0, r.stderr
+        assert _rows(r)[0][:2] == ["decision", "run"]
+
+    def _pytest_guard(self, make, tmp_path, body: str) -> subprocess.CompletedProcess:
+        cmd = (
+            f"{sys.executable} -m pytest -qq -p no:cacheprovider -p no:xdist t_guard.py"
+        )
+        repo, _ = make([f"browser | ship | {cmd}"])
+        (repo / "t_guard.py").write_text(body)
+        env = nested_pytest_env(tmp_path, _env(PRE_SHIP_A11Y="on"))
+        return subprocess.run(
+            ["bash", "scripts/a11y/a11y-gate.sh"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+    def test_5340_a_quiet_green_pytest_is_passed(self, make, tmp_path):
+        r = self._pytest_guard(make, tmp_path, "def test_ok():\n    assert True\n")
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert _rows(r)[1][2] == "passed"
+
+    def test_5340_a_quiet_failing_pytest_is_failed(self, make, tmp_path):
+        r = self._pytest_guard(make, tmp_path, "def test_no():\n    assert False\n")
+        assert r.returncode == 1 and _rows(r)[1][2] == "failed"
+
+    def test_5340_a_quiet_all_skipped_pytest_is_vacuous(self, make, tmp_path):
+        body = "import pytest\n\ndef test_s():\n    pytest.skip('no browser')\n"
+        r = self._pytest_guard(make, tmp_path, body)
+        assert r.returncode == 1 and _rows(r)[1][2] == "vacuous"
+
+    def test_5340_a_fixture_error_is_infra(self, make, tmp_path):
+        body = (
+            "import pytest\n\n@pytest.fixture\ndef db():\n    raise RuntimeError('no db')\n\n"
+            "def test_x(db):\n    pass\n"
+        )
+        r = self._pytest_guard(make, tmp_path, body)
+        assert r.returncode == 2 and _rows(r)[1][2] == "infra"
+
+    def test_5340_a_playwright_setup_error_is_infra(self, make):
+        repo, _ = make(
+            [
+                'browser | ship | echo "Error: Process from config.webServer was not able to start."; exit 1'
+            ]
+        )
+        r = _gate(repo, PRE_SHIP_A11Y="on")
+        assert r.returncode == 2 and _rows(r)[1][2] == "infra"

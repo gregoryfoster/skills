@@ -202,7 +202,9 @@ Installs the tiers the contract lacks, as a diff, from
 ## Mode: `design-review`
 
 1. **Read each issue:** `gh issue view N --comments`. For an epic, read its
-   children.
+   children. From `writing-plans`, the subject is the plan file: read it
+   instead, and in step 5 fold the done-when lines into its steps, in place
+   of the `post` and `amend` directives.
 2. **Read the rules.** Read `docs/ACCESSIBILITY.md` when the contract reads
    exit 0. Otherwise use [baseline.md](references/baseline.md), and say so in
    every draft.

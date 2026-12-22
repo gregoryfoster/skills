@@ -17,6 +17,7 @@ The drafted files (`conftest.py.template`, `a11y-screens.json.template`) are
 the repo's to edit, so they carry no header and are never compared.
 """
 
+import hashlib
 import os
 import re
 import shutil
@@ -24,6 +25,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
+
+from tests.structural import test_python_lint as lint
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL = REPO_ROOT / "skills" / "ensuring-accessibility"
@@ -209,3 +212,100 @@ class TestCheckCopies:
         shutil.copy(GUARD / "test_a11y_cli.py", dst / "test_a11y_cli.py")
         subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, env=_env())
         assert _rows(_run(repo))[0][-1] == "current"
+
+
+# CR 5346: the bytes of each released (name, version), append-only. Changing
+# an asset without a new row fails here, so a consumer's unedited copy of the
+# old bytes can't read as `modified`, "edited in the repo". To change one:
+# bump the header's v<N>, then add the new row; never edit a row.
+RELEASED = {
+    (
+        "a11y_html.py",
+        1,
+    ): "d51284808d9738ef1478c4a1290a4419a9495e1a69dc7f0fe54cd3df03659b78",
+    (
+        "test_a11y_static.py",
+        1,
+    ): "0ebbe986e61730f7a122d77821f3f41207e0478b92d737fb47a4388708aff89d",
+    (
+        "test_a11y_render.py",
+        1,
+    ): "25fa3a5d36b3c4c2d92efd42f5e4d349e532054dbfdaf88b7e9c0b9bd24cdd97",
+    (
+        "axe_check.py",
+        1,
+    ): "862bba2bf0b44f384fe9c79fbb50cb8bdb969716d22e90b97d795d4623e884ac",
+    (
+        "test_a11y_axe.py",
+        1,
+    ): "1c683c80dbc56dbd25810ecc40e991a86a180ffadd94be115203ebc946272ac6",
+    (
+        "test_a11y_cli.py",
+        1,
+    ): "0ce9f52f357a89b5c1852f26a1e5644ee72b5bdaa5f36decc6077a2ab6bf4098",
+    (
+        "a11y-gate.sh",
+        1,
+    ): "8ff20ca996e3d53e9f56162c352c26dfa2ef928f1d80756319ef6e784c9351ac",
+    (
+        "a11y-axe.spec.js",
+        1,
+    ): "f4117bfcfb9b42a2b59c2d1bff1c05c17cf5fd5498a07f64b0f40e98c95eb170",
+    (
+        "read-contract.sh",
+        1,
+    ): "ed673b67d480bcc73221b47bb6f3647bf156440386f7160fe46b9f1aa0e0f6a1",
+}
+
+
+class TestCodeReview:
+    @pytest.mark.parametrize("name", sorted(COPIED | {"read-contract.sh"}))
+    def test_5346_each_asset_matches_its_released_bytes(self, name):
+        path = GUARD / name if name in COPIED else SKILL / "scripts" / name
+        key = _header(path)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert key in RELEASED, f"{key} has no RELEASED row: add one"
+        assert RELEASED[key] == digest, (
+            f"{name} changed without a version bump: raise its header to "
+            f"v{key[1] + 1} and add a RELEASED row (sha256 {digest})"
+        )
+
+    def test_5339_copied_python_passes_a_consumers_import_check(self):
+        problem = lint._ruff_problem()
+        if problem is not None:
+            if lint._RUFF_REQUIRED:
+                pytest.fail(problem)
+            pytest.skip(problem)
+        files = sorted(str(p) for p in GUARD.glob("*.py"))
+        r = subprocess.run(
+            [
+                lint._RUFF_BIN,
+                "check",
+                "--isolated",
+                "--select",
+                "I,F,E,W",
+                "--target-version",
+                "py311",
+                "--line-length",
+                "100",
+                *files,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert r.returncode == 0, r.stdout + r.stderr
+
+    def test_5343_candidates_come_from_one_git_grep(self):
+        assert 'git -C "$ROOT" grep -lzI' in SCRIPT.read_text()
+
+    def test_5333_5335_the_browser_tier_bypasses_csp_and_refuses_redirects(self):
+        src = (GUARD / "test_a11y_axe.py").read_text()
+        assert "new_page(bypass_csp=True)" in src
+        assert "redirected_from is not None" in src
+        spec = (GUARD / "a11y-axe.spec.js").read_text()
+        assert "redirectedFrom()" in spec
+
+    def test_5341_the_spec_needs_no_es_module_project(self):
+        spec = (GUARD / "a11y-axe.spec.js").read_text()
+        assert "import.meta" not in spec
+        assert "with { type: 'json' }" in spec

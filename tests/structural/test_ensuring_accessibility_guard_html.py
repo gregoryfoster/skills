@@ -26,6 +26,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.utils.nested_pytest import nested_pytest_env
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 GUARD = REPO_ROOT / "skills" / "ensuring-accessibility" / "assets" / "guard"
 CHECKER = GUARD / "a11y_html.py"
@@ -270,8 +272,8 @@ def _project(tmp_path: Path, conftest: str, files: dict) -> Path:
 
 
 def _pytest(proj: Path, test: str) -> subprocess.CompletedProcess:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.pop("PYTEST_ADDOPTS", None)
+    base = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = nested_pytest_env(proj.parent, base)
     return subprocess.run(
         [
             sys.executable,
@@ -397,3 +399,102 @@ class TestCopiedRenderTest:
         proj = _project(tmp_path, _render_conftest({"/": self.GOOD}, 50), {})
         r = _pytest(proj, "test_a11y_render.py")
         assert r.returncode == 1 and "floor" in r.stdout
+
+
+class TestCodeReview:
+    """CR 5336–5338, 5342, 5344, 5345 and 5348 (#790 release 2)."""
+
+    def test_5336_omitted_end_tags_close_and_never_exhaust_the_stack(self, h):
+        options = "<option>x" * 600
+        page = f'<html><body><select aria-label="s">{options}</select></body></html>'
+        assert h.check_document(page) == []
+        rows = "<tr><td>x" * 600
+        found, _ = h.check_template(f"<table>{rows}</table>")
+        assert found == []
+
+    def test_5336_an_implied_end_closes_what_is_open_inside_it(self, h):
+        # A browser closes the first <li>, and the label open inside it, so
+        # the second item's input is not wrapped by that label.
+        src = "<ul><li><label>Pick <li><input></ul>"
+        found, _ = h.check_template(src)
+        assert _rules(found) == ["control-name"]
+
+    def test_5336_an_inner_list_item_stays_inside_its_own_list(self, h):
+        src = "<ul><li><label>Outer<ul><li>x</ul> <input></label></ul>"
+        assert h.check_template(src)[0] == []
+
+    def test_5337_a_hidden_input_takes_no_label(self, h):
+        src = (
+            '<label><input type="hidden" name="r" value="0">'
+            '<input type="checkbox" name="r"> Remember me</label>'
+        )
+        assert h.check_template(src) == ([], [])
+        assert h.check_document(f"<html><body>{src}</body></html>") == []
+
+    @pytest.mark.parametrize(
+        ("src", "rules"),
+        [
+            ('<button @click="open = !open"><svg></svg></button>', ["icon-only-name"]),
+            ('<input type="text" @input.debounce="search">', ["control-name"]),
+            ('<input :aria-label="label">', []),
+            ('<input x-bind:aria-labelledby="id">', []),
+            ('<button x-text="label"></button>', []),
+            ('<img :alt="photo.caption" :src="photo.url">', []),
+        ],
+    )
+    def test_5338_alpine_attributes_are_attributes(self, h, src, rules):
+        found, skipped = h.check_template(src)
+        assert _rules(found) == rules and skipped == [], src
+
+    def test_5338_a_blade_directive_in_a_tag_is_still_skipped(self, h):
+        found, skipped = h.check_template("<input @disabled($locked)>")
+        assert found == [] and len(skipped) == 1
+
+    def test_5338_a_bound_id_is_unjudgeable(self, h):
+        found, skipped = h.check_template('<input :id="field.id">')
+        assert found == [] and len(skipped) == 1
+
+    @pytest.mark.parametrize(
+        "src",
+        [
+            '<link rel="alternate" type="application/rss+xml" title="Feed" href="/f">',
+            '<abbr title="Web Content Accessibility Guidelines">WCAG</abbr>',
+            '<style title="print">a{}</style>',
+        ],
+    )
+    def test_5342_metadata_and_abbr_titles_are_not_tooltips(self, h, src):
+        found, _ = h.check_template(src)
+        assert found == [], src
+
+    def test_5344_an_unreadable_file_does_not_hide_the_others(self, tmp_path):
+        (tmp_path / "a.html").write_text("<input>")
+        (tmp_path / "b.blade.php").write_bytes("<p>caf\xe9</p>".encode("latin-1"))
+        r = subprocess.run(
+            [
+                sys.executable,
+                str(CHECKER),
+                "--template",
+                str(tmp_path / "a.html"),
+                str(tmp_path / "b.blade.php"),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        assert r.returncode == 2
+        assert "control-name" in r.stdout and "b.blade.php" in r.stderr
+
+    def test_5345_a_doctype_makes_a_full_document(self, h):
+        page = '<!doctype html><title>x</title><main><input aria-describedby="gone" aria-label="Q">'
+        assert h.is_full_document(page) is True
+        assert _rules(h.check_document(page)) == ["dangling-ref"]
+
+    def test_5348_angle_brackets_inside_template_tags_are_not_markup(self, h):
+        src = '{% if a<b %}<label for="x">X</label>{% endif %}<input id="x">'
+        assert h.check_template(src)[0] == []
+
+    def test_5348_a_slash_does_not_close_an_html_element(self, h):
+        assert h.check_template('<label for="a"/>Name<input id="a">')[0] == []
+
+    def test_5348_a_slash_does_close_an_svg_element(self, h):
+        src = '<button><svg><path d="M0 0"/></svg>Close</button>'
+        assert h.check_template(src)[0] == []

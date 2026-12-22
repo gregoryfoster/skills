@@ -28,11 +28,20 @@ When it runs:
   - the change can't be measured (no base, no merge-base), or the contract
     has no `trigger:` line: it runs, since skipping would be a guess.
 
-Verdicts, from the exit code and the output:
-  passed   exit 0 and an "N passed" line
-  vacuous  exit 0 with nothing passed, or exit 5 (nothing collected)
-  failed   exit 1 with a failed test
-  infra    exit 1 reporting only errors, or any other exit
+Verdicts. A pytest guard is read from a JUnit report the gate asks for
+(PYTEST_ADDOPTS gains --junitxml), so -qq or a quiet addopts can't hide its
+counts:
+  failed   a test failed
+  infra    errors and no failure (fixture or collection setup), or a
+           non-zero exit with neither (usage, interrupted)
+  passed   exit 0 and at least one test passed
+  vacuous  exit 0 or 5 with nothing passed (all skipped, none collected)
+Any other command (Playwright, a script) is read from its exit and output:
+  passed   exit 0 and an "N passed" line; exit 0 without one is vacuous
+  vacuous  exit 5
+  failed   exit 1 with an "N failed" line
+  infra    exit 1 without one (a webServer that never started, no tests
+           found), or any other exit
 
 Every ship guard runs before the verdict; a failing one's output goes to
 stderr.
@@ -110,12 +119,14 @@ else
   HIT_RC=0
   HIT=$(tr '\0' '\n' <"$TMP/changed" | awk -v tf="$TMP/triggers" '
     BEGIN { while ((getline t < tf) > 0) trig[++n] = t }
-    {
+    # No early exit: under pipefail, tr would die of SIGPIPE on a long list.
+    hit == "" {
       for (i = 1; i <= n; i++) {
         t = trig[i]
-        if (substr(t, length(t)) == "/" ? index($0, t) == 1 : $0 == t) { print; exit }
+        if (substr(t, length(t)) == "/" ? index($0, t) == 1 : $0 == t) { hit = $0; break }
       }
-    }') || HIT_RC=$?
+    }
+    END { if (hit != "") print hit }') || HIT_RC=$?
   [[ $HIT_RC -eq 0 ]] || die "cannot match the changed paths against the triggers"
   if [[ -z $HIT ]]; then
     printf 'decision\tskip\tno change under a trigger path\n'
@@ -125,24 +136,53 @@ else
 fi
 printf 'decision\trun\t%s\n' "$WHY"
 
+junit_counts() {  # $1 report; prints "tests failures errors skipped"
+  command -v python3 >/dev/null || return 1
+  python3 - "$1" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+root = ET.parse(sys.argv[1]).getroot()
+suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+keys = ("tests", "failures", "errors", "skipped")
+print(*(sum(int(s.get(k, 0)) for s in suites) for k in keys))
+PY
+}
+
 WORST=0
 N=0
 while IFS=$'\t' read -r TIER CMD; do
   N=$((N + 1))
   LOG=$TMP/guard-$N.log
+  JUNIT=$TMP/guard-$N.xml
   echo "a11y-gate: running the $TIER guard: $CMD" >&2
   GRC=0
-  bash -c "$CMD" >"$LOG" 2>&1 </dev/null || GRC=$?
-  if [[ $GRC -eq 0 ]]; then
+  PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} '--junitxml=$JUNIT'" bash -c "$CMD" >"$LOG" 2>&1 </dev/null \
+    || GRC=$?
+  COUNTS=""
+  if [[ -s $JUNIT ]]; then
+    COUNTS=$(junit_counts "$JUNIT") || COUNTS=""
+  fi
+  if [[ -n $COUNTS ]]; then
+    read -r T F E S <<<"$COUNTS"
+    P=$((T - F - E - S))
+    if [[ $F -gt 0 ]]; then
+      VERDICT=failed
+    elif [[ $E -gt 0 ]]; then
+      VERDICT=infra
+    elif [[ $GRC -eq 0 && $P -gt 0 ]]; then
+      VERDICT=passed
+    elif [[ $GRC -eq 0 || $GRC -eq 5 ]]; then
+      VERDICT=vacuous
+    else
+      VERDICT=infra
+    fi
+  elif [[ $GRC -eq 0 ]]; then
     if grep -Eq '[0-9]+ passed' "$LOG"; then VERDICT=passed; else VERDICT=vacuous; fi
   elif [[ $GRC -eq 5 ]]; then
     VERDICT=vacuous
-  elif [[ $GRC -eq 1 ]]; then
-    if grep -Eq '[0-9]+ errors?([^[:alnum:]]|$)' "$LOG" && ! grep -Eq '[0-9]+ failed' "$LOG"; then
-      VERDICT=infra
-    else
-      VERDICT=failed
-    fi
+  elif [[ $GRC -eq 1 ]] && grep -Eq '[0-9]+ failed' "$LOG"; then
+    VERDICT=failed
   else
     VERDICT=infra
   fi

@@ -72,8 +72,8 @@ interactive elements ([tooling.md](tooling.md)), and lints style too.
 - **Checking.** A parser (lxml in power-map, the stdlib in `guard`'s
   `a11y_html.py`) then checks the resolved HTML: every control has a
   name, through real label ancestry; every `for`, `aria-labelledby` and
-  `aria-describedby` resolves, on full documents only (`<!doctype` or
-  `<html`). A fragment may point at its page.
+  `aria-describedby` resolves, on full documents only (a doctype, `<html>`
+  or `<body>`). A fragment may point at its page.
 - **Floors.** Hold a floor on how many routes ran and how many controls
   were checked.
 
