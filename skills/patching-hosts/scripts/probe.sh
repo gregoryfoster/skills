@@ -6576,19 +6576,85 @@ check_redis_aof() {
 # _TRANSPORT=kernel SYSLOG_PID=1, with no _PID (CR 2775). Present, they're evidence of the
 # shutdown; absent, they're none either way, so that reads unknown, not a
 # failure.
-check_pid1_lines() {
+check_pid1_lines() {  # after previous_boot
   local out ev=""
-  capture out jctl -b -1 _PID=1 + _TRANSPORT=kernel SYSLOG_PID=1 -n 200 -q --no-pager -o cat
+  capture out jctl "${PB_ARGS[@]}" _PID=1 + _TRANSPORT=kernel SYSLOG_PID=1 -n 200 -q --no-pager -o cat
   if [ "$CAP_RC" -ne 0 ]; then
-    check shutdown:pid1-lines "" "PID 1's lines in the previous boot couldn't be read (${CAP_ERR:-exit $CAP_RC})"
+    check shutdown:pid1-lines "" "PID 1's lines in the previous boot couldn't be read (${CAP_ERR:-exit $CAP_RC})$PB_NONE"
     return 0
   fi
   case $out in *"Reached target final.target"*) ev="Reached target final.target" ;; esac
   case $out in *"Shutting down."*) ev="${ev:+$ev, }Shutting down." ;; esac
   if [ -n "$ev" ]; then
-    check shutdown:pid1-lines 1 "the previous boot's journal holds PID 1's own shutdown lines: $ev"
+    check shutdown:pid1-lines 1 "the previous boot's journal holds PID 1's own shutdown lines: $ev$PB_WHERE"
   else
-    check shutdown:pid1-lines "" "the previous boot's journal holds none of PID 1's shutdown lines (Reached target final.target, Shutting down.): a reload may have moved PID 1 to the console before the shutdown, as exeuntu's container-overrides.conf does, so their absence says nothing either way"
+    check shutdown:pid1-lines "" "the previous boot's journal holds none of PID 1's shutdown lines (Reached target final.target, Shutting down.): a reload may have moved PID 1 to the console before the shutdown, as exeuntu's container-overrides.conf does, so their absence says nothing either way$PB_WHERE"
+  fi
+}
+
+# Which journal holds the previous boot (#822). `journalctl -b -1` reads only
+# the directory named for the current /etc/machine-id, and a host whose ID was
+# reset in its last life boots into a new one. So the directory the chain
+# recorded comes first, then -b -1, then the newest other directory. Either
+# directory counts only where its last line is at most PB_SPAN_S before this
+# boot: an older one is another life's. Its last boot is -b 0 there: under -D,
+# -b -1 is the one before (measured on systemd 255).
+PB_SPAN_S=3600
+PB_ARGS=(-b -1) PB_WHERE="" PB_NONE="" PB_OWN=1
+journal_end() {  # <var> <machine ID>: when its last line was logged, where that's just before this boot
+  local _je_o
+  printf -v "$1" '%s' ""
+  [ -n "$BTIME" ] || return 0
+  capture _je_o jctl -D "$P_ROOT/var/log/journal/$2" -n 1 -q --no-pager -o short-unix
+  [ "$CAP_RC" -eq 0 ] || return 0
+  _je_o=${_je_o%%[. ]*}
+  is_int "$_je_o" || return 0
+  # A minute over: the clock can step at the boot.
+  if [ "$_je_o" -ge $((BTIME - PB_SPAN_S)) ] && [ "$_je_o" -le $((BTIME + 60)) ]; then
+    printf -v "$1" '%s' "$_je_o"
+  fi
+}
+
+is_machine_id() {
+  case $1 in *[!0-9a-f]*) return 1 ;; esac
+  [ "${#1}" -eq 32 ]
+}
+
+previous_boot() {
+  local cur="" r out line id="" d at best="" best_at=0
+  if [ -r "$P_ROOT/etc/machine-id" ]; then
+    IFS= read -r cur <"$P_ROOT/etc/machine-id" || true
+  fi
+  post_run_dir r
+  if [ -n "$r" ]; then
+    capture out as_root cat "$P_ROOT$r/reboot-chain.log"
+    if [ "$CAP_RC" -eq 0 ]; then
+      while IFS= read -r line; do
+        case $line in *" journald's open journal: /var/log/journal/"*) id=${line##*/} ;; esac
+      done <<<"$out"
+    fi
+  fi
+  if is_machine_id "$id" && [ "$id" != "$cur" ]; then
+    journal_end at "$id"
+    if [ -n "$at" ]; then
+      PB_ARGS=(-D "$P_ROOT/var/log/journal/$id" -b 0)
+      PB_WHERE=" (read in /var/log/journal/$id, the journal the chain recorded: the machine ID has changed since)"
+      return 0
+    fi
+  fi
+  capture out jctl -b -1 -n 1 -q --no-pager -o cat
+  [ "$CAP_RC" -ne 0 ] || return 0
+  for d in "$P_ROOT"/var/log/journal/*; do
+    id=${d##*/}
+    if ! is_machine_id "$id" || [ "$id" = "$cur" ]; then continue; fi
+    journal_end at "$id"
+    if [ -n "$at" ] && [ "$at" -gt "$best_at" ]; then best=$id best_at=$at; fi
+  done
+  if [ -n "$best" ]; then
+    PB_ARGS=(-D "$P_ROOT/var/log/journal/$best" -b 0) PB_OWN=0
+    PB_WHERE=" (read in /var/log/journal/$best, which ends just before this boot: the current machine ID has no previous boot)"
+  else
+    PB_NONE=", and no other journal directory ends within an hour before this boot"
   fi
 }
 
@@ -6599,13 +6665,20 @@ check_journal_record() {
       check shutdown:journal-stopped "" "the previous boot's journal needs a running system to read"
       return 0
     fi
-    capture out jctl -b -1 -n 20 -q --no-pager -o cat
+    previous_boot
+    capture out jctl "${PB_ARGS[@]}" -n 20 -q --no-pager -o cat
     if [ "$CAP_RC" -ne 0 ]; then
-      check shutdown:journal-stopped "" "the previous boot's journal couldn't be read (${CAP_ERR:-exit $CAP_RC})"
+      check shutdown:journal-stopped "" "the previous boot's journal couldn't be read (${CAP_ERR:-exit $CAP_RC})$PB_NONE"
     else
       case $out in
-        *"Journal stopped"*) check shutdown:journal-stopped 1 "the persistent journal's previous boot ends with Journal stopped" ;;
-        *) check shutdown:journal-stopped 0 "the previous boot's last 20 journal lines have no Journal stopped: the shutdown never reached journald's stop" ;;
+        *"Journal stopped"*) check shutdown:journal-stopped 1 "the persistent journal's previous boot ends with Journal stopped$PB_WHERE" ;;
+        # A clone carries its source's journal, cut off where its disk was
+        # copied, so a directory only its time picked out fails nothing.
+        *) if [ "$PB_OWN" -eq 0 ]; then
+             check shutdown:journal-stopped "" "a journal that ends just before this boot has no Journal stopped in its last 20 lines, and nothing says it's this host's own (a clone carries its source's)$PB_WHERE"
+           else
+             check shutdown:journal-stopped 0 "the previous boot's last 20 journal lines have no Journal stopped: the shutdown never reached journald's stop$PB_WHERE"
+           fi ;;
       esac
     fi
     check_pid1_lines
