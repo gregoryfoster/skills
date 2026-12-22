@@ -50,8 +50,9 @@ mode 0600).
 Exit codes:
   0  installed, or with --check, up to date
   1  --check: a unit differs; or a write failed
-  2  usage error, not root, no report line for the host, or a path a unit
-     file can't hold as written
+  2  usage error, not root, no report line for the host, a path a unit file
+     can't hold as written, or this script or the knob in a linked worktree,
+     whose removal would break the units
 USAGE
 }
 
@@ -123,6 +124,14 @@ fi
 for _v in "$_libdir/report.sh" "$config" "$host" "$KNOB_REPORT_KEY"; do
   if ! unit_value_ok "$_v"; then
     echo "ERROR a unit file can't hold this path or name as written (whitespace, a quote, a backslash, % or \$): ${_v//[![:print:]]/?}" >&2
+    exit 2
+  fi
+done
+
+for _v in "$_libdir/report.sh" "$config"; do
+  unit_worktree_why _w "$_v"
+  if [ -n "$_w" ]; then
+    echo "ERROR $_w" >&2
     exit 2
   fi
 done

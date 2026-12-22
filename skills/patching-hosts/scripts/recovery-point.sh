@@ -1672,7 +1672,9 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
   _aa=""
   approval_args _aa "$planf" "$standing" "$lane"
   NEXT+=("bash \"$_libdir/apply.sh\" --approve$_aa --step bulk --run \"$run\" --dry-run <DIR>: approval 2")
-  NEXT+=("Delete every file in $run on $retain, the retention stated here.")
+  # The directory is what the probe dates the last run by, and steps dates
+  # it by its bulk: deleted whole, the run reads as never taken (#829).
+  NEXT+=("On $retain, the retention stated here, delete what $run holds but its steps file, and keep the directory: it's the run's record, which the probe dates the last run by. sudo find \"$run\" -mindepth 1 ! -path \"$run/steps\" -delete")
 fi
 emit
 [ "${#FAILED[@]}" -eq 0 ] || exit 1

@@ -33,7 +33,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.structural.patching_hosts_rig import SKILL, clean_env
+from tests.structural.patching_hosts_rig import SKILL, clean_env, skill_copy
 
 INSTALL = SKILL / "scripts" / "install-report.sh"
 KNOB = (
@@ -41,13 +41,29 @@ KNOB = (
     "[host web-1]\nreport web-1 http://inventory.example.ts.net:8000 /etc/patching-hosts/inventory-key\n"
 )
 UNITS = "etc/systemd/system"
+# The skill as the tests install it: a copy outside this checkout.
+AT: dict[str, Path] = {}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _outside_a_worktree(tmp_path_factory):
+    AT["scripts"] = skill_copy(tmp_path_factory) / "scripts"
+    yield
+    AT.clear()
 
 
 def _install(tmp: Path, *args: str, knob: str = KNOB, rc: int = 0, root: bool = True):
     knob_path = tmp / "repo" / ".skills" / "patching-hosts"
     knob_path.parent.mkdir(parents=True, exist_ok=True)
     knob_path.write_text(knob)
-    cmd = ["bash", str(INSTALL), "--host", "web-1", "--config", str(knob_path)]
+    cmd = [
+        "bash",
+        str(AT["scripts"] / INSTALL.name),
+        "--host",
+        "web-1",
+        "--config",
+        str(knob_path),
+    ]
     if root:
         cmd += ["--root", str(tmp / "root")]
     r = subprocess.run(
@@ -112,7 +128,7 @@ def _install_at(tmp_path, knob):
     return subprocess.run(
         [
             "bash",
-            str(INSTALL),
+            str(AT["scripts"] / INSTALL.name),
             "--host",
             "web-1",
             "--config",
@@ -146,7 +162,7 @@ def test_the_service_is_a_sandboxed_oneshot_with_its_key_as_a_credential(tmp_pat
     svc = _unit(tmp_path, "patching-hosts-report.service")
     lines = svc.splitlines()
     knob = tmp_path / "repo" / ".skills" / "patching-hosts"
-    report = (SKILL / "scripts" / "report.sh").resolve()
+    report = AT["scripts"] / "report.sh"
     for want in (
         "Type=oneshot",
         "User=root",
@@ -249,7 +265,7 @@ def test_a_path_a_unit_file_cant_hold_refuses(tmp_path):
     r = subprocess.run(
         [
             "bash",
-            str(INSTALL),
+            str(AT["scripts"] / INSTALL.name),
             "--host",
             "web-1",
             "--config",

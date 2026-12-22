@@ -455,3 +455,26 @@ def test_help_names_the_kinds_and_exit_codes():
     for word in ("ok", "due", "missed", "no-run", "unreadable", "knob", "test"):
         assert word in out
     assert "--print" in out and "--test-alert" in out
+
+
+# --- a run whose directory was deleted whole (#829) ------------------------------
+
+
+def test_a_miss_names_upgrades_newer_than_the_last_run_on_record(broker):
+    _sim(broker, SIM_SEC)
+    broker.write(
+        "var/log/dpkg.log",
+        "2026-12-05 06:10:02 upgrade libc6:amd64 2.39-1 2.39-2\n",
+    )
+    b = broker.checkin("2026-12-08T05:01")
+    # Still a miss: an upgrade by hand is logged the same.
+    assert (b["status"], _kind(b)) == ("alert", "missed")
+    for word in ("/var/log/dpkg.log", "2026-12-05", "deleted"):
+        assert word in b["variables"]["body"], word
+
+
+def test_a_miss_with_no_newer_upgrade_says_nothing_of_the_log(broker):
+    _sim(broker, SIM_SEC)
+    b = broker.checkin("2026-12-08T05:01")
+    assert _kind(b) == "missed"
+    assert "dpkg.log" not in b["variables"]["body"]

@@ -705,6 +705,7 @@ CADENCE_KEYS = {
     "periods_missed",
     "windows_missed",
     "first_missed",
+    "newer_upgrades",
     "unchecked_why",
     # #627: a reboot a standing line deferred, owed since.
     "reboot_owed_since",

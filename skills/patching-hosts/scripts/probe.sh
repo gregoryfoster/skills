@@ -133,8 +133,9 @@ Options:
                       JSON. Its last line is end=1, so a file without it
                       is a reading that didn't finish. Not with --post-boot
   --cadence-only      read the cadence alone (#625): the knob, the run
-                      directories and the two markers, and nothing of apt,
-                      dpkg, needrestart, systemd or the environment. Prints
+                      directories and the two markers, dpkg.log where the
+                      cadence is overdue, and nothing else of apt, dpkg,
+                      needrestart, systemd or the environment. Prints
                       probe, knob, cadence (the full reading's
                       updates.cadence), the cadence:* findings and
                       exceptions, and not_read. Takes none of
@@ -2101,7 +2102,7 @@ R_CADENCE=""
 # What --cadence-facts writes (#625), set by read_cadence: the JSON's values
 # as text, empty for null, and what only the facts carry.
 CF_LAST="" CF_FROM="" CF_PERIODS="" CF_MISSED="" CF_FIRST="" CF_OPENED="" CF_CLOSES=""
-CF_WINDOWS="" CF_DUE=0 CF_WHY="" CF_NOT_READ=0 CF_LAST_CLOSED="" CF_OWED=""
+CF_WINDOWS="" CF_DUE=0 CF_WHY="" CF_NOT_READ=0 CF_LAST_CLOSED="" CF_OWED="" CF_NEWER=""
 # A reboot a standing line deferred (#627, defer-reboot) is owed from the
 # oldest run that deferred one since the host last booted: apply.sh writes
 # reboot-deferred in that run's directory. The cadence counts windows from
@@ -2128,8 +2129,62 @@ reboot_owed() {  # <deferring runs' epochs, space-separated>
   done
 }
 
+# A run directory is the run's record, so one deleted whole, with its
+# recovery point, leaves last_run an older run and the count too long (#829):
+# co-index read 7 weeks missed with two runs in between, both in dpkg.log.
+# So an overdue reading names the newest day dpkg.log holds an upgrade on,
+# where that's after the last run. It never changes the count: an upgrade by
+# hand is logged the same. A run is dated by its bulk's start, and its held
+# steps and reboot follow within the day, so a batch counts as newer only
+# past RUN_SPAN_S. Rotated logs are read newest first, up to the first that
+# holds an upgrade. dpkg logs local time, read at the offset of now: an hour
+# out across a DST change, which the span absorbs.
+RUN_SPAN_S=86400
+NU_ON="" NU_N="" NU_LOG="" NU_WHY=""
+newer_upgrades() {  # <the last run's epoch>: NU_ON, its day; NU_N, how many packages; NU_LOG; all empty for none. NU_WHY, where a log couldn't be read
+  local _nu_i _nu_f _nu_o _nu_d="" _nu_t="" _nu_n="" _nu_e _nu_z _nu_seen=0
+  NU_ON="" NU_N="" NU_LOG="" NU_WHY=""
+  for ((_nu_i = 0; _nu_i <= 24; _nu_i++)); do
+    _nu_f=/var/log/dpkg.log
+    [ "$_nu_i" -eq 0 ] || _nu_f=$_nu_f.$_nu_i
+    if [ -f "$P_ROOT$_nu_f" ]; then
+      capture _nu_o as_reader cat -- "$P_ROOT$_nu_f"
+    elif [ -f "$P_ROOT$_nu_f.gz" ]; then
+      _nu_f=$_nu_f.gz
+      capture _nu_o as_reader gzip -dc -- "$P_ROOT$_nu_f"
+    else
+      continue
+    fi
+    _nu_seen=1
+    if [ "$CAP_RC" -ne 0 ]; then
+      NU_WHY="$_nu_f couldn't be read (${CAP_ERR:-exit $CAP_RC})"
+      return 0
+    fi
+    # "2026-11-13 06:10:02 upgrade libc6:amd64 <old> <new>"
+    read -r _nu_d _nu_t _nu_n < <(awk '$3 == "upgrade" { if ($1 != d) { d = $1; n = 0 } n++; t = $2 }
+      END { print d, t, n }' <<<"$_nu_o") || true
+    [ -z "$_nu_n" ] || break
+  done
+  if [ "$_nu_seen" -eq 0 ]; then
+    NU_WHY="there's no /var/log/dpkg.log"
+    return 0
+  fi
+  [ -n "$_nu_n" ] || return 0
+  stamp_epoch _nu_e "${_nu_d//-/}T${_nu_t//:/}Z"
+  _nu_z=$(date +%z 2>/dev/null) || _nu_z=""
+  if [ -z "$_nu_e" ] || ! [[ $_nu_z =~ ^([+-])([0-9]{2})([0-9]{2})$ ]]; then
+    NU_WHY="$_nu_f's newest upgrade, $_nu_d $_nu_t, couldn't be dated"
+    return 0
+  fi
+  _nu_z=$((10#${BASH_REMATCH[2]} * 3600 + 10#${BASH_REMATCH[3]} * 60))
+  if [ "${BASH_REMATCH[1]}" = - ]; then _nu_z=$((-_nu_z)); fi
+  _nu_e=$((_nu_e - _nu_z))
+  if [ "$_nu_e" -le $(($1 + RUN_SPAN_S)) ] || [ "$_nu_e" -gt $((P_NOW + RUN_CLOCK_SLACK_S)) ]; then return 0; fi
+  NU_ON=$_nu_d NU_N=$_nu_n NU_LOG=$_nu_f
+}
+
 read_cadence() {
-  local t e last="" from="" m="" r d os oe missed="" first="" why="" recurring=0 iso
+  local t e last="" from="" m="" r d os oe missed="" first="" why="" recurring=0 iso nu="" nuj=""
   local nr0=$NOT_READ_N
   local real="" quiet="" lo deferred=""
   local periods="" prev pfloor unit wl="" b1="" b2="" by1="" by2=""
@@ -2230,6 +2285,21 @@ read_cadence() {
   jaddn R_CADENCE windows_missed "$missed"
   iso_utc iso "$first"
   jaddsn R_CADENCE first_missed "$iso"
+  NU_ON="" NU_N="" NU_LOG="" NU_WHY=""
+  if is_int "$periods" && [ "$periods" -gt 0 ]; then newer_upgrades "$last"; fi
+  CF_NEWER=""
+  if [ -n "$NU_ON" ]; then
+    CF_NEWER="$NU_ON $NU_N $NU_LOG"
+    jadds nuj on "$NU_ON"
+    jaddn nuj packages "$NU_N"
+    jadds nuj log "$NU_LOG"
+    jadd R_CADENCE newer_upgrades "{$nuj}"
+    t=s
+    [ "$NU_N" -ne 1 ] || t=""
+    nu=" But $NU_LOG holds $NU_N package$t upgraded on $NU_ON, after that run: the directory of a run since may have been deleted whole, or they were upgraded by hand, so this count may be too long. Read the host's records before acting on it."
+  else
+    jadd R_CADENCE newer_upgrades null
+  fi
   jaddsn R_CADENCE unchecked_why "$why"
   # The window open now (#625): a scheduled host's weekday or #N line, so the
   # patch-due check can say a run is due while it's open.
@@ -2264,9 +2334,9 @@ read_cadence() {
     iso_utc fm "$first"
     if [ -n "$OWED" ]; then
       iso_utc iso "$OWED"
-      finding deviation cadence:overdue cadence:overdue "A reboot a standing line deferred (defer-reboot) has been owed since $iso, and the host hasn't booted since: $periods $unit$s of this $KNOB_CADENCE host went by with it owed, $missed window$ws_ closed since, the first $fm, though the last run was $lr ($from) (knob.md, standing). Take the reboot in a plan or the owner's session: reboot-chain.sh without --standing."
+      finding deviation cadence:overdue cadence:overdue "A reboot a standing line deferred (defer-reboot) has been owed since $iso, and the host hasn't booted since: $periods $unit$s of this $KNOB_CADENCE host went by with it owed, $missed window$ws_ closed since, the first $fm, though the last run was $lr ($from) (knob.md, standing). Take the reboot in a plan or the owner's session: reboot-chain.sh without --standing.$nu"
     else
-      finding deviation cadence:overdue cadence:overdue "No run or attempt since $lr ($from): $periods $unit$s of this $KNOB_CADENCE host went by with none, $missed window$ws_ closed since, the first $fm (knob.md). A scheduled host is patched only when someone starts its run: run it in the next window, or declare a freeze the owner chose as exception cadence:overdue <review-by> <reason>. A run that left no bulk record, one that found nothing pending or one done by hand, counts only once it writes the marker $RUN_MARKER (run.md, A run with nothing pending); a quiet week reads as one where the daily report runs, which writes $QUIET_MARKER (report.md)."
+      finding deviation cadence:overdue cadence:overdue "No run or attempt since $lr ($from): $periods $unit$s of this $KNOB_CADENCE host went by with none, $missed window$ws_ closed since, the first $fm (knob.md). A scheduled host is patched only when someone starts its run: run it in the next window, or declare a freeze the owner chose as exception cadence:overdue <review-by> <reason>. A run that left no bulk record, one that found nothing pending or one done by hand, counts only once it writes the marker $RUN_MARKER (run.md, A run with nothing pending); a quiet week reads as one where the daily report runs, which writes $QUIET_MARKER (report.md).$nu"
     fi
   fi
   # Runs that drift off their window (#708): cadence:overdue counts periods,
@@ -2292,6 +2362,8 @@ read_cadence() {
     fi
   fi
   CF_NOT_READ=$((NOT_READ_N - nr0))
+  # After the count: no run record, so it can't clear a miss (CR 4219).
+  [ -z "$NU_WHY" ] || not_read "whether packages were upgraded after the last run on record: $NU_WHY, so a run whose directory was deleted whole can't be told from none (#829)"
 }
 
 read_updates() {
@@ -6988,6 +7060,7 @@ if [ -n "$cfacts" ]; then
   fact_line _cf reason "$CF_REASON"
   fact_line _cf no_run "$CF_NO_RUN"
   fact_line _cf off_window "$CF_OFF"
+  fact_line _cf newer_upgrades "$CF_NEWER"
   fact_line _cf unchecked_why "$CF_WHY"
   fact_line _cf not_read "$CF_NOT_READ"
   fact_line _cf end 1

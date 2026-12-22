@@ -14,6 +14,7 @@ line.
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -96,6 +97,16 @@ def dispatcher(tmp_path_factory):
     _DISPATCHER[:] = [p]
     yield
     _DISPATCHER.clear()
+
+
+def skill_copy(tmp_path_factory) -> Path:
+    """The skill's scripts and assets, copied out of this checkout: the
+    installers refuse a linked worktree (#829), and these tests often run in
+    one."""
+    at = tmp_path_factory.mktemp("skill") / "patching-hosts"
+    for sub in ("scripts", "assets"):
+        shutil.copytree(SKILL / sub, at / sub)
+    return at.resolve()
 
 
 def pattern(glob: str) -> str:

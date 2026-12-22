@@ -4,12 +4,12 @@ A `scheduled` host is patched only when someone starts its run. #592 gave the pr
 
 ## What it reads
 
-Each hour, `probe.sh --cadence-only`: the knob, the run directories and the two markers, and nothing of apt, dpkg, needrestart or systemd ([readings.md](readings.md#what-updates-this-host)). It costs about 0.05 s and 11 MB (measured in `ubuntu:24.04`, 2026-12-14), against a full reading's 12.3 s and 105 MB (#486's measurement).
+Each hour, `probe.sh --cadence-only`: the knob, the run directories and the two markers, `dpkg.log` where the cadence is overdue, and nothing else of apt, dpkg, needrestart or systemd ([readings.md](readings.md#what-updates-this-host)). It costs about 0.05 s and 11 MB (measured in `ubuntu:24.04`, 2026-12-14), against a full reading's 12.3 s and 105 MB (#486's measurement).
 
 When a weekday or `#N` window has closed with nothing on record after it, or nothing is on record at all, the check takes **one full reading**, the daily report's own: `probe.sh --refresh-into <its temp dir> --no-language --report-facts`. It refreshes the lists into its temp dir, so a host whose apt timers are masked, as `scheduled` wants them, isn't read on stale lists. The reading says which week it was:
 
 - **Quiet:** nothing a lane takes was pending and no reboot was due ([report.md](report.md#a-quiet-week)). The check writes the quiet marker, `/var/lib/patching-hosts-report/quiet-reading`, which the probe dates the last run by, and checks in `ok`. A marker that couldn't be written settles nothing: the body says so, and the next hour reads again. A host with no daily report needs no report for this.
-- **Owed:** something a lane takes is pending, or a reboot is due: `missed`, or `no-run` with nothing on record.
+- **Owed:** something a lane takes is pending, or a reboot is due: `missed`, or `no-run` with nothing on record. A `missed` body also names upgrades `dpkg.log` holds after the last run on record: a run whose directory was deleted whole reads as none (#829).
 - **Unread:** the reading failed, or something it needs couldn't be read (the refresh, the simulation, needrestart, PID 1's maps): `unreadable`, and the next hour reads again.
 
 What a reading settled is kept in `/var/lib/patching-hosts-due/settled`, keyed on the last run, the windows missed and the last window closed, so each closed window costs one reading, not one an hour, a host with no run on record included. A run, a marker or the next window closing changes the key.
@@ -57,7 +57,7 @@ Every step that changes the host needs the owner's approval, given in the host's
    sudo install -D -m 0600 -o root -g root /dev/null /etc/patching-hosts/status-checkin.key
    sudoedit /etc/patching-hosts/status-checkin.key
    ```
-4. **The units:** `sudo bash "<install-due.sh>" --host <name>`. It refuses a host with no `patch-due` line, not `scheduled`, or with no weekday or `#N` window, never enables the timer, and prints `key_file_ok`.
+4. **The units:** `sudo bash "<install-due.sh>" --host <name>`. It refuses a host with no `patch-due` line, not `scheduled`, or with no weekday or `#N` window, never enables the timer, and prints `key_file_ok`. **Run it from the deploy checkout:** the units keep the paths it ran from, so it also refuses a linked worktree, whose removal would leave them pointing at nothing.
 5. **The first reading:** `sudo bash "<patch-due.sh>" --host <name> --print`. **A disabled monitor still pages on an alert** (found on CannObserv/processor#118): where it reads `missed` or `no-run`, run the catch-up first, in a dated window if need be ([knob.md](knob.md)).
 6. **The first check-in, then the monitor, then the timer:** `sudo systemctl start patching-hosts-due.service`, and read `checked in ok (…): HTTP 202` in `sudo journalctl -u patching-hosts-due.service -n 5`. Then enable the monitor, then:
 
@@ -65,7 +65,7 @@ Every step that changes the host needs the owner's approval, given in the host's
    sudo systemctl enable --now patching-hosts-due.timer
    ```
 
-   **On a host up more than five minutes, that runs the check again at once** (#783): `OnBootSec=` is already past, so the timer elapses as it starts, and co-status gets a second check-in within a second of the enable. It's harmless, since a check-in is idempotent, but the newer journal line, the timer's run, is the one co-status holds.
+   **On a host up more than five minutes, that runs the check again at once** (#783): `OnBootSec=` is already past, so the timer elapses as it starts, and co-status gets a second check-in within a second of the enable. It's harmless, since a check-in is idempotent, but the newer journal line, the timer's run, is the one co-status holds. **After a catch-up that rebooted, there may be no second check-in:** on a host up less than five minutes, the timer's first run is `OnBootSec=`'s, five minutes after the boot (co-index, 2026-12-22).
 7. **The rehearsal**, a real page; the next hourly check clears it:
 
    ```bash
@@ -74,7 +74,7 @@ Every step that changes the host needs the owner's approval, given in the host's
      /bin/bash <patch-due.sh> --host <name> --config <knob> --test-alert
    ```
 
-   Success is `checked in alert (test): HTTP 202`.
+   Success is `checked in alert (test): HTTP 202`, **on the terminal only**: `--pipe` sends the output to the caller, so no journal holds it. Copy the line into the record from there.
 
 A host that runs a check of its own (CannObserv/processor#118) retires it onto this one in the same change that turns this one on, so the monitor hears one check.
 

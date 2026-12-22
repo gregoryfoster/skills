@@ -298,6 +298,7 @@ else
     rp_fact C_OFF off_window
     rp_fact C_WHY unchecked_why
     rp_fact C_NOT_READ not_read
+    rp_fact C_NEWER newer_upgrades
     LAST=${C_LAST:-none} WINDOW=${C_WINDOWS:-none}
     if [ "$C_POSTURE" != scheduled ]; then
       verdict knob "$host's posture is $C_POSTURE: no window to miss, and this check is for a scheduled host. Put the posture back, or remove the patch-due line and turn the timer off (due.md)."
@@ -313,6 +314,13 @@ else
       verdict ok "Within its $C_CADENCE cadence: the last run $LAST ($C_FROM)."
     fi
     if [ "$C_OFF" = 1 ]; then BODY="$BODY The newest two runs started outside every weekday and #N window (cadence:off-window, knob.md)."; fi
+    # Upgrades after the last run on record (#829): a run whose directory was
+    # deleted whole reads as none, so a miss says the count may be too long.
+    case $KIND:$C_NEWER in
+      missed:?* | unreadable:?*)
+        read -r _on _n _log <<<"$C_NEWER"
+        BODY="$BODY $_log holds upgrades on $_on ($_n), after that run: a run since may have had its directory deleted, or they were by hand, so the count may be too long (due.md)." ;;
+    esac
     # A run record the probe couldn't count (CR 4219): dated past its clock,
     # or a marker whose first line isn't a stamp. It may be the run that
     # would clear a miss, so a miss is unreadable, and any other body names it.
