@@ -84,6 +84,15 @@ verify() {
 }
 """
 
+# First in every stub: its whole command line, and each GitHub token variable it
+# inherited, by name (#845: a value reaches neither a command line nor a child).
+WATCH = r"""
+printf '%s\n' "$(basename "$0") $*" >> "$(dirname "$FAKE_LOG")/argv.log"
+for v in DEPLOY_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN; do
+  [[ -z "${!v:-}" ]] || echo "$(basename "$0") $v" >> "$(dirname "$FAKE_LOG")/leaks.log"
+done
+"""
+
 STUB_CO_PYPI = r"""#!/usr/bin/env bash
 echo "co-pypi $PWD $*" >> "$FAKE_LOG"
 [[ -z "${FAKE_MINT_FAIL:-}" ]] || { echo "error: could not mint a token" >&2; exit 1; }
@@ -292,6 +301,11 @@ STUB_CURL = r"""#!/usr/bin/env bash
 url="${@: -1}"
 echo "curl $url" >> "$FAKE_LOG"
 ci="$(dirname "$FAKE_LOG")/ci"
+# Each header file (-H @<file>): the URL, the file's mode, what it holds.
+for arg in "$@"; do
+  [[ "$arg" == @* ]] || continue
+  printf '%s\t%s\t%s\n' "$url" "$(stat -c %a "${arg#@}")" "$(cat "${arg#@}")" >> "$(dirname "$FAKE_LOG")/signed.log"
+done
 if [[ "$url" == http://127.0.0.1:9000/health ]]; then
   [[ -z "${FAKE_HEALTH_DOWN:-}" ]] || exit 7
   # FAKE_HEALTH_DEGRADED: 503 with the right build in the body, as curl
@@ -310,7 +324,8 @@ if [[ "$url" == http://127.0.0.1:9000/health ]]; then
   exit 0
 fi
 if [[ -n "${FAKE_CI_ERROR:-}" ]]; then
-  [[ " $* " == *" --fail-with-body "* ]] && echo "{\"message\":\"$FAKE_CI_ERROR\"}"
+  [[ " $* " == *" --fail-with-body "* ]] &&
+    echo "{\"message\":\"$FAKE_CI_ERROR\",\"status\":\"${FAKE_CI_STATUS:-403}\"}"
   exit 22
 fi
 case "$url" in
@@ -411,13 +426,28 @@ def unit(
     user: str | None = "acme",
 ) -> str:
     if name.endswith(".timer"):
-        return f"[Timer]\n# {name} {version}\nOnUnitActiveSec=10min\n"
+        return (
+            f"[Timer]\n# {name} {version}\nOnUnitActiveSec=10min\n"
+            "[Install]\nWantedBy=timers.target\n"
+        )
     lines = ["[Service]", f"# {name} {version}", f"Type={kind}"]
     if user:
         lines.append(f"User={user}")
     if workdir is not None:
         lines.append(f"WorkingDirectory={workdir}")
+    # As assets/units/ has them: a oneshot or a template has nothing to enable.
+    if kind != "oneshot" and "@." not in name:
+        lines += ["[Install]", "WantedBy=multi-user.target"]
     return "\n".join(lines) + "\n"
+
+
+def watched(stub: str) -> str:
+    """The stub, with WATCH ahead of its body."""
+    shebang, body = stub.split("\n", 1)
+    return shebang + WATCH + body
+
+
+TOKENS = ("DEPLOY_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN")
 
 
 class World:
@@ -476,7 +506,7 @@ class World:
         scripts = self.checkout / "scripts"
         scripts.mkdir()
         shutil.copy(CORE, scripts / "deploy.sh")
-        (scripts / "co-pypi.sh").write_text(STUB_CO_PYPI)
+        (scripts / "co-pypi.sh").write_text(watched(STUB_CO_PYPI))
         (scripts / "co-pypi.sh").chmod(0o755)
         self.hooks(HOOKS)
 
@@ -496,7 +526,7 @@ class World:
             ("fake-python", STUB_PYTHON),
         ):
             stub = self.stubs / name
-            stub.write_text(body)
+            stub.write_text(watched(body))
             stub.chmod(0o755)
 
     @staticmethod
@@ -573,6 +603,8 @@ class World:
                 "FAKE_BACKUP_STATE": str(self.backup_state),
                 "FAKE_PYTHON": str(self.stubs / "fake-python"),
                 "FAKE_USERS": "acme",
+                # Never the caller's own: a case passes the stand-in it needs.
+                **dict.fromkeys(TOKENS, ""),
                 **fake,
             }
         )
@@ -684,6 +716,11 @@ class World:
 
     def calls(self) -> list[str]:
         return self.log.read_text().splitlines()
+
+    def watch(self, name: str) -> list[str]:
+        """A record WATCH or the curl stub keeps: argv, leaks or signed."""
+        path = self.tmp / f"{name}.log"
+        return path.read_text().splitlines() if path.exists() else []
 
     def root_owned(self, path: Path) -> bool:
         for line in self.owned.read_text().splitlines():

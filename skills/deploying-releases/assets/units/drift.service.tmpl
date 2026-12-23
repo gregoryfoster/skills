@@ -26,8 +26,9 @@ TimeoutStartSec=90
 # no key and exits 1.
 LoadCredential=status-checkin-key:/etc/<PROJECT>/status-checkin.key
 SetCredential=status-checkin-key:\n
-# A private repo (auth = "token"): a read-only token, or the check refuses to
-# start (exit 2) before it asks GitHub anything.
+# auth = "token", for a private repo or one whose host shares its anonymous
+# budget: a read-only token, or the check refuses to start (exit 2) before it
+# asks GitHub anything.
 #LoadCredential=github-token:/etc/<PROJECT>/github-token
 #SetCredential=github-token:\n
 
