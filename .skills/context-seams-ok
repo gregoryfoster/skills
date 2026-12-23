@@ -99,11 +99,6 @@ skills/orchestrating-issue-backlog/references/shared-backing-services.md :: Step
 skills/orchestrating-issue-backlog/references/shared-files.md :: Loaded from [`SKILL.md`](../SKILL.md) Step 5 (item 2) whenever two issues touch
 skills/orchestrating-issue-backlog/references/shared-files.md :: the policy file included. Step numbers refer to `SKILL.md`.
 
-# Text that moved WITH its titles uses the phrases in its own prose: execution.md
-# and recovery.md name sections beside them.
-skills/orchestrating-issue-backlog/references/execution.md :: When Rule 6 fires — or a worker's pre-flight isolation check (Worker step 2) doe
-skills/orchestrating-issue-backlog/references/recovery.md :: The 2026-05-22 cannabis.observer-wordpress incident (Process Log entry of that d
-
 # Judged for #838, 2026-12-22, against SKILL.md as it stood: Q4 links
 # cloud-workers.md for its cloud-session answer, Step 8 is the design doc step,
 # and execution.md is read for Rule 1 at Step 0 and whole at Step 8. The session
