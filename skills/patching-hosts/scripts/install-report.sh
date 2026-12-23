@@ -37,15 +37,16 @@ Options:
                  none, it's daily, spread over an hour. A re-run without
                  --at renders the knob's time, so put a lasting time there
   --check        write nothing: exit 0 when the installed units match, 1
-                 when they'd change
+                 when they'd change, in a comment alone too: directives says
   --root DIR     install under DIR, reloading nothing: for fixtures
   -h, --help     show this help
 
 Prints one JSON object: service, timer, host, vm, at (the timer's HH:MM, or
 null for daily), changed (the units written, or with --check, those that
-differ), timer_enabled (systemctl is-enabled's
-word, or null), key_file, and key_file_ok (there, a regular file, root's,
-mode 0600).
+differ), directives (for each of those, the names that differ, as
+Timer.OnCalendar, or ? for one this script doesn't render; [] when only
+comments or blank lines do, null when it wasn't installed), timer_enabled (systemctl is-enabled's word, or null),
+key_file, and key_file_ok (there, a regular file, root's, mode 0600).
 
 Exit codes:
   0  installed, or with --check, up to date
@@ -184,6 +185,8 @@ if [ "$check" -eq 1 ]; then
 else
   for _u in ${UNIT_CHANGED[@]+"${UNIT_CHANGED[@]}"}; do changed="$changed${changed:+, }$(js "$_u")"; done
 fi
+directives=""
+unit_directives_json directives
 enabled=null
 if [ -z "$root" ]; then
   _e=$(systemctl is-enabled patching-hosts-report.timer 2>/dev/null) || true
@@ -198,10 +201,13 @@ if [ -f "$_k" ] && [ ! -L "$_k" ] && [ -n "$(find "$_k" -maxdepth 0 -perm 0600 -
 fi
 at_json=null
 [ -z "$at" ] || at_json=$(js "$at")
-printf '{"service": "patching-hosts-report.service", "timer": "patching-hosts-report.timer", "host": %s, "vm": %s, "at": %s, "changed": [%s], "timer_enabled": %s, "key_file": %s, "key_file_ok": %s}\n' \
-  "$(js "$host")" "$(js "$KNOB_REPORT_VM")" "$at_json" "$changed" "$enabled" "$(js "$KNOB_REPORT_KEY")" "$key_ok"
+printf '{"service": "patching-hosts-report.service", "timer": "patching-hosts-report.timer", "host": %s, "vm": %s, "at": %s, "changed": [%s], "directives": %s, "timer_enabled": %s, "key_file": %s, "key_file_ok": %s}\n' \
+  "$(js "$host")" "$(js "$KNOB_REPORT_VM")" "$at_json" "$changed" "$directives" "$enabled" "$(js "$KNOB_REPORT_KEY")" "$key_ok"
 if [ "$key_ok" = false ]; then
   echo "NOTE the key file isn't there yet as root's, mode 0600: the service fails until it is" >&2
+fi
+if [ "$check" -eq 1 ] && unit_only_comments; then
+  echo "NOTE only comments or blank lines differ: the installed units do the same, so the install can wait" >&2
 fi
 if [ "$check" -eq 1 ] && [ "${#UNIT_DIFFERS[@]}" -gt 0 ]; then exit 1; fi
 exit 0

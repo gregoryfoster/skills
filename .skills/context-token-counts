@@ -222,7 +222,7 @@
 14328 5242 skills/patching-hosts/SKILL.md
 13528 5145 skills/patching-hosts/references/datastores.md
 4864 1677 skills/patching-hosts/references/downloads-and-space.md
-9538 3583 skills/patching-hosts/references/due.md
+9682 3629 skills/patching-hosts/references/due.md
 24340 9753 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
 4496 1769 skills/patching-hosts/references/environments/exe-dev-tailscale.md
 19328 6861 skills/patching-hosts/references/executor.md
@@ -287,8 +287,8 @@
 12985 4586 skills/patching-hosts/references/pruning.md
 25430 9487 skills/patching-hosts/references/readings.md
 12477 4626 skills/patching-hosts/references/reboot-and-record.md
-11214 4224 skills/patching-hosts/references/report.md
-26240 9615 skills/patching-hosts/references/run.md
+11313 4254 skills/patching-hosts/references/report.md
+26462 9680 skills/patching-hosts/references/run.md
 9632 3742 skills/pruning-dead-code/SKILL.md
 4030 1573 skills/pruning-dead-code/references/false-positives.md
 3333 1304 skills/pruning-dead-code/references/triage.md
