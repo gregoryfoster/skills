@@ -119,6 +119,17 @@ Options:
                    with it, or a PATH :: entry whose PATH is neither markdown
                    nor under the docs root, and is part of no doc's path or
                    the policy file's (`RUNBOOK ::` can hit docs/RUNBOOK.md).
+
+                   This file is shared by every --file target, and a sweep
+                   reads one. So an unused entry is said to have matched
+                   NOTHING, and to be pruned, only when its text has gone from
+                   every live file it can reach, or the file has gone, or was
+                   archived. One naming files the sweep did not read is counted
+                   as NOT COVERED. One whose text is still in a file it read was
+                   judged for another target, and is listed to check there
+                   first. A DUPLICATE of an earlier entry, and one REDUNDANT
+                   because it covers only journal lines (below), are listed as
+                   that (#836).
   -h, --help       Show this help and exit 0.
 
 What it reports, in four classes:
@@ -184,6 +195,13 @@ What it reports, in four classes:
                    anything binary or over 500 KB.
 
 Sections whose titles still exist in the policy file are not reported as moved.
+
+A DATED JOURNAL is not counted for two of these. In a doc under
+process-log/<4-digit year>/, back-references and provenance headings are left
+out of both counts, and the report says how many: an entry records what a file
+said that day, so neither can go stale (#838). Moved-title and duplicate-heading
+hits there are still reported. A journal kept at any other path is swept like
+any live doc, as is the root index, process-log.md.
 
 WHAT THE BASE CHANGES, and what it does not: back-references and the heading
 defects are read off the live surface and are a STANDING count, the same under
@@ -458,14 +476,16 @@ fi
 
 RC=0
 python3 - "$TMP/base_policy" "$REL" "$TMP/docs" "$ACK_FILE" "$TMP/src" \
-  "$SWEEP_SOURCE" "$BASE" "$SEAM_INTERVAL" "$DOCS_DIR" "$BASE_SHA" <<'PY' || RC=$?
+  "$SWEEP_SOURCE" "$BASE" "$SEAM_INTERVAL" "$DOCS_DIR" "$BASE_SHA" \
+  "$CTX_ARCHIVAL" <<'PY' || RC=$?
 import os
 import re
 import subprocess
 import sys
 
 (base_policy_path, policy_rel, docs_list, ack_file, src_list,
- sweep_source, base_ref, seam_interval, docs_dir, base_sha) = sys.argv[1:11]
+ sweep_source, base_ref, seam_interval, docs_dir, base_sha,
+ archival) = sys.argv[1:12]
 base_sha = base_sha.lower()
 # The swept file as a `file=` names it, normalised as prove-no-loss.sh
 # normalises its own (CR 2378).
@@ -955,6 +975,34 @@ if src and (moved or relocated):
                               line.strip()))
                 break
 
+# --- a dated journal (#838) -------------------------------------------------
+# An entry under process-log/<year>/ records what a file said on a day, and its
+# heading carries issue numbers by design. Neither can go stale, yet each new
+# entry added hits to acknowledge: 28 of one skill's 32 unjudged hits were
+# journal lines, and a new hit in a live reference hid behind them.
+#
+# So the two STANDING classes that only describe are left out there, before the
+# acknowledgements are read, and the report says how many. moved-title stays: a
+# link to a section that moved is broken wherever it sits. duplicate-heading
+# stays: it asks whether a block was appended twice.
+#
+# Not the CTX_ARCHIVAL list, which would drop the journal from the budget and
+# link checks too. And only this path: a journal of another shape is swept as
+# before, because guessing at one would hide live docs. The root index,
+# process-log.md, is live: it says where each promoted rule is now.
+JOURNAL = re.compile(r"(?:^|/)process-log/[0-9]{4}/")
+JOURNAL_CLASSES = ("back-reference", "provenance-heading")
+
+
+def in_journal(seam):
+    path = seam[1].rsplit(":", 1)[0]
+    return seam[0] in JOURNAL_CLASSES and JOURNAL.search(path) is not None
+
+
+journal = [s for s in seams if in_journal(s)]
+seams = [s for s in seams if not in_journal(s)]
+
+
 # A GROUP acknowledgement: one judged entry for every filename mention under a
 # path, for a repo whose tracked source is ABOUT policy files (#321). This
 # repo's own suite names AGENTS.md ~700 times as fixtures and code paths, so any
@@ -1208,6 +1256,111 @@ def dormant_why(p):
     return None
 
 
+# Every other unused entry was called stale outright, "the line has changed or
+# gone; prune", and for most that was false (#836). The ack file is shared by
+# every --file target while a sweep reads one, so an AGENTS.md sweep of this
+# repo advised pruning 120 live entries. So the advice to prune is held to what
+# it claims, that the text has gone from every live file the entry can reach:
+#
+#   uncovered  its PATH names no file this sweep read, or only a file it did
+#              not read holds the text. PATH is a substring, so `docs/OPS.md`
+#              reaches a package's docs/OPS.md too, and that one lacking the
+#              text settles nothing (CR 5516).
+#   standing   a file this sweep read still holds the text. It was judged for
+#              another target over the same docs — a doc split's own --file
+#              sweep — so PATH alone cannot clear it.
+#   duplicate  an earlier entry took the hit it matches.
+#   redundant  it matches only journal lines this sweep left out (#838).
+#   stale      none of those: the text has gone, or its file has.
+#
+# LIVE is what keeps an entry expiring. No sweep reads a deleted doc, an
+# archival one, or a symlink's own name (hits carry the resolved path), so an
+# entry that reaches only those would read uncovered on every run (CR 5520).
+#
+# A plain entry names its file only by convention, `<class> <path> <line>`, so
+# it is judged by its text, with and without that prefix (CR 5519).
+swept_files = {policy_rel, *docs}
+if source_opened:
+    swept_files |= set(src)
+_ARCHIVAL = set(archival.split())
+_TEXT, _LIVE = {}, []
+
+
+def is_live(path):
+    return (os.path.isfile(path) and not os.path.islink(path)
+            and not path.startswith(".skills/")
+            and _ARCHIVAL.isdisjoint(path.split("/")))
+
+
+def live_files():
+    """Every file some sweep could read, listed once and only when asked for."""
+    if not _LIVE:
+        r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others",
+                            "--exclude-standard"], capture_output=True)
+        if r.returncode != 0:
+            print("ERROR git ls-files failed: "
+                  + r.stderr.decode("utf-8", "replace").strip(),
+                  file=sys.stderr)
+            sys.exit(2)
+        names = r.stdout.decode("utf-8", "surrogateescape").split("\0")
+        _LIVE.append(swept_files | {n for n in names if n and is_live(n)})
+    return _LIVE[0]
+
+
+def holds(path, text):
+    if path not in _TEXT:
+        # source_lines() skips binaries and oversized blobs.
+        lines = doc_lines(path) if path.endswith(".md") else source_lines(path)
+        _TEXT[path] = [line.strip() for line in lines]
+    return any(text in line for line in _TEXT[path])
+
+
+def readings(p):
+    """(PATH, CONTENT) pairs an entry may mean. A plain one may be bare text,
+    or open with a class, a path, or both."""
+    if " :: " in p:
+        return [tuple(p.split(" :: ", 1))]
+    found, rest = [("", p)], p
+    first, _, tail = rest.partition(" ")
+    if first in CLASSES:
+        rest = tail
+        found.append(("", rest))
+    first, _, tail = rest.partition(" ")
+    if tail and ("/" in first or first.endswith(".md")):
+        found.append((first, tail))
+    return [(path, text) for path, text in found if text]
+
+
+def matches_any(p, hits):
+    return any(matches(p, cls, loc.rsplit(":", 1)[0], full)
+               for cls, loc, _, full in hits)
+
+
+def unused_kind(p):
+    if matches_any(p, seams):
+        return "duplicate"
+    left_out = matches_any(p, journal)
+    pairs = readings(p)
+
+    def stands(files):
+        # Its journal copy is the one left out, so look for the text elsewhere.
+        return any(path in f and holds(f, text) for path, text in pairs
+                   for f in files if not (left_out and JOURNAL.search(f)))
+
+    if stands(swept_files):
+        return "standing"
+    if left_out:
+        return "uncovered" if stands(live_files()) else "redundant"
+    if " :: " in p:
+        path = pairs[0][0]
+        if not any(path in f for f in swept_files):
+            # is_live() on the PATH itself covers a doc inside a submodule,
+            # which git lists as one entry.
+            return ("uncovered" if is_live(path)
+                    or any(path in f for f in live_files()) else "stale")
+    return "uncovered" if stands(live_files()) else "stale"
+
+
 groups = [g for g in groups if g["swept"] == policy_rel]
 # What a group must decline: every title a line could use to name content that
 # moved. The moved titles, on the tier rule class 2 uses, and the sections a
@@ -1316,6 +1469,13 @@ if new:
     print("below goes on the ledger row via --seams.")
 else:
     print("OK — no unacknowledged cross-reference seams.")
+if journal:
+    by_class = ", ".join(
+        f"{sum(1 for j in journal if j[0] == c)} {c}" for c in JOURNAL_CLASSES
+        if any(j[0] == c for j in journal))
+    print(f"\n{len(journal)} journal hit(s) not counted ({by_class}) — a dated "
+          "entry under\nprocess-log/<year>/ records what a file said that day, "
+          "so neither class can go stale there.")
 if n_grouped or declined:
     # Counted, not listed: the judgement is the entry, and listing hundreds of
     # fixture lines would bury the one thing to read — the reason.
@@ -1350,23 +1510,58 @@ if acked:
             print(f"    WARN this pattern is broad ({len(locs)} hits across "
                   f"{len(files)} file(s)) — an acknowledgement should cover ONE "
                   "judged line; split it or re-judge")
-    unused = [p for p in patterns if not matched_by[p]]
-    dormant = [(p, dormant_why(p)) for p in unused if dormant_why(p)]
-    stale = [p for p in unused if not dormant_why(p)]
-    if stale:
-        print(f"\n  {len(stale)} entry(ies) matched nothing — the line each "
-              "acknowledged has changed or gone; re-judge and prune:")
-        for p in stale:
-            print(f"    {p[:70]}")
-    if dormant:
-        print(f"\n  {len(dormant)} entry(ies) dormant — the class each can "
-              "match did not run on this sweep,\n  so matching nothing says "
-              "nothing about them; keep them:")
-        for p, why in dormant:
-            print(f"    {p[:70]}")
-            print(f"      ({why})")
-# A run group that sat this sweep out (#579). Outside the block above, because
-# whether they apply has nothing to do with whether anything else was acked.
+# Entries this sweep used for nothing. Outside the block above, because a sweep
+# that acknowledged nothing of its own still has something to say about the file
+# it read: inside it, a target with no acks hid every stale entry it had (#836).
+unused = [p for p in patterns if not matched_by[p]]
+dormant = [(p, dormant_why(p)) for p in unused if dormant_why(p)]
+stale, standing, uncovered, redundant, duplicate = [], [], [], [], []
+for p in unused:
+    if not dormant_why(p):
+        {"stale": stale, "standing": standing,
+         "uncovered": uncovered, "redundant": redundant,
+         "duplicate": duplicate}[unused_kind(p)].append(p)
+if stale:
+    print(f"\n{len(stale)} entry(ies) matched nothing — the line each "
+          "acknowledged has changed or gone; re-judge and prune:")
+    for p in stale:
+        print(f"  {p[:160]}")
+if redundant:
+    # "Unless": a moved title in a journal is still counted, by the sweep of
+    # the target or interval it left, and may share a line with a left-out hit.
+    print(f"\n{len(redundant)} entry(ies) redundant — each covers only journal "
+          "lines left out above; prune,\nunless it was judged for a moved "
+          "title, on another target's sweep or from an earlier base:")
+    for p in redundant:
+        print(f"  {p[:160]}")
+if duplicate:
+    print(f"\n{len(duplicate)} entry(ies) duplicate — an earlier entry took "
+          "every hit each matches here. Keep one of\nthe two, but keep both if "
+          "a `# @run` header holds the earlier one to this sweep:")
+    for p in duplicate:
+        print(f"  {p[:160]}")
+if standing:
+    print(f"\n{len(standing)} entry(ies) matched no hit, but the text each "
+          "names is still in a file this sweep read —\njudged for another "
+          "--file target, or for a moved title or duplicate heading now "
+          "settled.\nDo not prune on this run alone: sweep the entry's own "
+          "target first.")
+    for p in standing:
+        print(f"  {p[:160]}")
+if uncovered:
+    # Counted, not listed: there is nothing to do about them here, and this
+    # repo's AGENTS.md sweep would print 120 lines of it.
+    print(f"\n{len(uncovered)} entry(ies) not covered by this sweep — the "
+          "files they name are ones it did not read,\nso it says nothing about "
+          "them.")
+if dormant:
+    print(f"\n{len(dormant)} entry(ies) dormant — the class each can "
+          "match did not run on this sweep,\nso matching nothing says "
+          "nothing about them; keep them:")
+    for p, why in dormant:
+        print(f"  {p[:70]}")
+        print(f"    ({why})")
+# A run group that sat this sweep out (#579).
 if scoped_out:
     print(f"\n{len(scoped_out)} entry(ies) scoped to another target by "
           f"`# @run file=` — not consulted for {policy_rel}:")

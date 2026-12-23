@@ -157,6 +157,51 @@ tell an ack that cannot match from one that went stale:
   `@mentions` lines ignore the header.
   Unstamped entries read exactly as before.
 
+## A journal isn't counted
+
+In a doc under `process-log/<year>/`, back-references and provenance headings
+are left out of both counts, and the report says how many. An entry there
+records what a file said on a day, and its title carries issue numbers by
+design, so neither can go stale. Counted, they buried the hits that could: 28
+of one skill's 32 unjudged hits were journal lines, and each new entry added
+more ([#838](https://github.com/gregoryfoster/skills/issues/838)).
+
+- **Still reported there:** moved-title and duplicate-heading hits. A pointer
+  to a section that moved is broken wherever it sits.
+- **Still swept:** the root index `process-log.md`, which says where each rule
+  lives now, and a journal of any other shape (`docs/journal/`, a flat
+  `process-log/`). A repo with no journal sees no change.
+- **The risk:** live guidance kept under `process-log/<year>/` is left out too.
+  The printed count is the only sign, so keep guidance out of there.
+
+**It breaks the series at v1.33.** On a surface with a journal, `seams` and
+`seams_acked` both fall with no curation behind it: this skill's own repo went
+from 32 and 71 to 4 and 11 on one skill before anything was judged. Don't read
+a fall across that version as an improvement; `skill_version` on the row says
+which side it is on. A surface with no journal is unaffected, and a policy-file
+row over `docs/` usually has none.
+
+## An entry this sweep didn't use
+
+Every sweep target shares `.skills/context-seams-ok`, and a sweep reads only
+one target and its docs. Until v1.33 the report told you to prune every unused
+entry, so one repo's `AGENTS.md` sweep advised pruning 120 live ones
+([#836](https://github.com/gregoryfoster/skills/issues/836)). It now says what
+it can tell from the files it read:
+
+| The report says | What it found | Do |
+|---|---|---|
+| matched nothing | the text has gone from every live file the entry can reach, or the file was deleted or archived | re-judge, then prune |
+| matched no hit, text still there | judged for another `--file` target over the same docs, or for a moved title or duplicate heading now settled | sweep that target first; prune if that doesn't reach it either |
+| duplicate | an earlier entry took every hit it matches | keep one, or both if a `# @run` header holds the earlier one to this sweep |
+| redundant | it covers only journal lines the sweep left out | prune, unless it was judged for a moved title on another target's sweep or from an earlier base |
+| not covered by this sweep | the files it names are ones this sweep didn't read; a count only | nothing |
+| dormant | the entry's class didn't run | nothing |
+
+An entry with no `PATH ::` could match anywhere, so it is judged by its text
+alone, and a short one that still stands somewhere never expires. Write the
+PATH.
+
 ## Bare digits the count gate passes over (optional, TypeSafe)
 
 `check-counts.sh` never reports a bare digit: in a policy file one is nearly
