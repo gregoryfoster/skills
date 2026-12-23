@@ -64,7 +64,8 @@ When a long-running unit is new or renamed. A plain run would exit 0 having prov
 ## 6. Cleanup
 
 - Remove what the way back kept: the old copies of the credentials, and a renamed unit's old files.
-- Delete `.skills/worktree_venv` (its `.pth` hazard shrinks once no unit runs the checkout's venv), and set `.skills/deploy_command` to `scripts/deploy.sh`.
+- Keep `.skills/worktree_venv` at `none`, or set it, and rewrite its reason, since no unit runs the checkout any more. The checkout's `.venv` still runs the repo's tests, hooks and operator scripts. Without the file, every new worktree links it: code run there can import the primary checkout's, and a `uv sync` there repoints the primary's `.venv` ([#853](https://github.com/gregoryfoster/skills/issues/853)).
+- Set `.skills/deploy_command` to `scripts/deploy.sh`.
 - Rewrite any installed-unit parity test to compare with the **live release**, never the working tree, or it goes red on every merge not yet deployed (CannObserv/archiver#330).
 - Remove the hand-run production steps from AGENTS.md, CLAUDE.md and the README.
 - Retire any agent memory or doc line that says the checkout runs the timers.

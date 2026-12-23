@@ -47,7 +47,7 @@ DIFF = ASSETS / "co_pypi_closure_diff.py"
 DIFF_TEST = ASSETS / "test_co_pypi_closure_diff.py"
 SET = [WRAPPER, MINTER, FETCHER, DIFF]
 #: The set's version, as each file's marker line names it and install.sh reports it.
-VERSION = 4
+VERSION = 5
 MARK = "# deploying-releases-co-pypi"
 URL = "https://us-west1-python.pkg.dev/co-gcs/co-pypi/simple/"
 TOKEN = "ya29.sentinel-never-printed"
