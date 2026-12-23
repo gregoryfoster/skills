@@ -37,9 +37,10 @@ It runs the same code as live, and shares nothing that live reads, writes or con
 - `WorkingDirectory=/srv/<PROJECT>/dev`;
 - `EnvironmentFile=/etc/<PROJECT>/dev.env`, naming the dev database;
 - its own source for each `LoadCredential=`, such as `/etc/<PROJECT>/credentials/dev_database_url`;
-- `RuntimeDirectory=<PROJECT>-dev`, and `/run/<PROJECT>-dev/build-id` in the `ExecStartPre=` that writes it.
+- `RuntimeDirectory=<PROJECT>-dev`, and `/run/<PROJECT>-dev/build-id` in the `ExecStartPre=` that writes it, and its own `StateDirectory=` where live has one;
+- its own port in `ExecStart=`, and that port's URL in the hooks' `verify`: on live's, live would answer for it.
 
-`test_deploy_units.py` fails a dev unit that loads any file a live unit loads, a `-` prefix or not. To share one on purpose, say why on the line above it, in the dev unit:
+`test_deploy_units.py` fails a dev unit that loads any file a live unit loads, a `-` prefix or not. A `releases/%i` migration counts as live's unless its name ends in `-dev`. The test doesn't check the last two. To share one on purpose, say why on the line above it, in the dev unit:
 
 ```ini
 # shared with live: feature flags only, no database or key

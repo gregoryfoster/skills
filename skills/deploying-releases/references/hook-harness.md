@@ -60,9 +60,10 @@ h.health(f"{base}/health", unit, body=health)
 h.health(f"{base}/ready", unit, body={"status": "ready", "db": True})
 ```
 
-`h.health_on(build, url, body)` answers otherwise on one build, and `None` refuses the connection. The build before it still answers, so the deploy switches back onto it with exit 1:
+A URL takes one `body`: a second call for it is refused. `h.health_on(build, url, body)` answers otherwise on one build, and `None` refuses the connection. The build before it still answers, so the deploy switches back onto it with exit 1:
 
 ```python
+assert h.deploy().returncode == 0                    # a build to switch back to
 build = h.build(h.push())
 h.health_on(build, f"{base}/ready", None)            # up, but not ready
 assert h.deploy().returncode == 1

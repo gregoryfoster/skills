@@ -1,6 +1,6 @@
 # tests/deploy/deploy_harness.py — the deploy core's hook harness (deploying-releases).
 # deploying-releases-harness: version 3
-# deploying-releases-harness-sha256: ff283e9de9b22f8182e285e7bfcb311b32672e0ae2f145c1b9b89bd2491c35f1
+# deploying-releases-harness-sha256: 7d255e362beb37596059dd665c4468e83e8a093ab826cd3a333d897a644f32dd
 """Run this repo's own deploy hooks through its installed core, on a throwaway world.
 
 Installed by deploying-releases' ``install.sh --harness`` (gregoryfoster/skills#640)
@@ -606,9 +606,13 @@ class Harness:
 
         ``{"status": "ok", <field>: <the served build>}``, or *body* as given,
         each value that is :attr:`BUILD`, at any depth, being the served build.
+        A URL's first call wins; :meth:`health_on` changes its answer for a build.
         """
         if body is not None and field != "revision":
             raise ValueError(f"health({url}): a body names its own field, not field=")
+        table = (self.fake / "health.tsv").read_text().splitlines()
+        if body is not None and url in {line.split("\t")[0] for line in table}:
+            raise ValueError(f"health({url}): already registered; see health_on()")
         row = [url, unit, field]
         # JSON escapes a tab and a newline, so a row stays one line of four fields.
         row += [] if body is None else [json.dumps(body)]

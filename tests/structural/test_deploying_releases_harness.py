@@ -628,7 +628,20 @@ class TestTheHealthBody:
         h, _, build, body = self.deployed(make, "a nested build")
         with pytest.raises(ValueError, match="field"):
             h.health(self.HEALTH, self.UNIT, field="build", body=body)
+        with pytest.raises(ValueError, match="already"):  # the first row wins
+            h.health(self.READY, self.UNIT, body={"db": False})
         with pytest.raises(ValueError, match="health"):
             h.health_on(build, "http://127.0.0.1:8000/typo", None)
         with pytest.raises(subprocess.CalledProcessError):
             h.health_on("0123456789ab", self.READY, None)
+
+    def test_the_pages_example_runs_as_written(self, make):
+        """CR 5719: hook-harness.md's own snippets, in order, on a fresh harness."""
+        page = (SKILL / "references" / "hook-harness.md").read_text()
+        section = page.split("### A health body", 1)[1].split("\nEach `FAKE_", 1)[0]
+        blocks = re.findall(r"```python\n(.*?)```", section, flags=re.S)
+        assert len(blocks) == 2
+        h = make('.data.build == $want and .data.environment == "production"')
+        (h.fake / "health.tsv").write_text("")  # the page registers both itself
+        base = self.HEALTH.removesuffix("/health")
+        exec("\n".join(blocks), {"h": h, "base": base, "unit": self.UNIT})

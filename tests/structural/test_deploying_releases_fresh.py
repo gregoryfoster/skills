@@ -35,13 +35,14 @@ def render(template: Path, **values: str) -> str:
 
 
 def as_dev(unit: str) -> str:
-    """The dev unit fresh.md step 3 describes: its own target, env file and
-    runtime directory (#852)."""
+    """The dev unit fresh.md describes: its own target, env file, runtime
+    directory and port (#852)."""
     for old, new in (
         ("/srv/acme/live", "/srv/acme/dev"),
         ("/etc/acme/acme.env", "/etc/acme/dev.env"),
         ("RuntimeDirectory=acme", "RuntimeDirectory=acme-dev"),
         ("/run/acme/", "/run/acme-dev/"),
+        ("--port 8000", "--port 8001"),
     ):
         assert old in unit, old
         unit = unit.replace(old, new)
@@ -515,8 +516,65 @@ def test_a_dev_unit_may_load(repo, old, new):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_a_migration_from_a_release_belongs_to_no_target(repo):
-    """`migrate@` runs from releases/%i, so its live env file is neither's (#858)."""
-    unit = (repo / "deploy" / "acme-migrate@.service").read_text()
-    assert f"{LOADS}acme.env" in unit
-    assert run_tests(repo).returncode == 0
+@pytest.mark.parametrize(
+    "line",
+    [
+        "EnvironmentFile = /etc/acme/acme.env",
+        "  EnvironmentFile=/etc/acme/acme.env",
+        "EnvironmentFile=/etc/acme/*.env",
+        "EnvironmentFile=/etc/acme//acme.env",
+        "EnvironmentFile=/etc/acme/x/../acme.env",
+        "EnvironmentFile=\\\n  /etc/acme/acme.env",
+        "LoadCredential=all:/etc/acme/credentials",
+    ],
+    ids=["spaced", "indented", "glob", "slashes", "dotdot", "continued", "directory"],
+)
+def test_each_way_to_spell_lives_file_fails(repo, line):
+    """CR 5716: systemd reads these as live's file; so must the test."""
+    credential = f"{LOADS}acme.env\nLoadCredential=dsn:/etc/acme/credentials/dsn"
+    edit(repo, "acme-api.service", f"{LOADS}acme.env", credential)
+    edit(repo, "acme-api-dev.service", f"{LOADS}dev.env", f"{LOADS}dev.env\n{line}")
+    result = run_tests(repo)
+    assert result.returncode == 1, result.stdout
+    assert SHARED in result.stdout, result.stdout
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "EnvironmentFile=/etc/acme/%N.env",
+        "EnvironmentFile=/etc/acme/%p.env",
+        "EnvironmentFile=/etc/acme/%n",
+        "LoadCredential=dsn:/etc/acme/credentials/%N",
+    ],
+)
+def test_the_same_line_in_both_may_name_two_files(repo, line):
+    """CR 5717: %N is the unit's own name, so live's and dev's differ."""
+    for name, own in (("acme-api.service", "acme"), ("acme-api-dev.service", "dev")):
+        edit(repo, name, f"{LOADS}{own}.env", line)
+    result = run_tests(repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_a_migration_from_a_release_is_lives_unless_its_name_says_dev(repo):
+    """CR 5721: `migrate@` runs from releases/%i, a target of neither name, and holds
+    live's database credential (#858). A dev unit may not load it; a dev
+    migration, named so, has its own."""
+    dsn = "LoadCredential=database_url:/etc/acme/credentials/database_url"
+    migrate = (repo / "deploy" / "acme-migrate@.service").read_text()
+    assert dsn in migrate and "WorkingDirectory=/srv/acme/releases/%i" in migrate
+    for old, new in ((dsn, dsn.replace("/database", "/dev_database")),
+                     ("/etc/acme/acme.env", "/etc/acme/dev.env")):  # fmt: skip
+        migrate = migrate.replace(old, new)
+    own = repo / "deploy" / "acme-migrate-dev@.service"
+    own.write_text(migrate)
+    result = run_tests(repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+    own.write_text(migrate.replace("/dev_database", "/database"))
+    result = run_tests(repo)
+    assert result.returncode == 1 and "acme-migrate@.service" in result.stdout
+    own.unlink()
+    edit(repo, "acme-api-dev.service", f"{LOADS}dev.env", f"{LOADS}dev.env\n{dsn}")
+    result = run_tests(repo)
+    assert result.returncode == 1, result.stdout
+    assert SHARED in result.stdout and "acme-migrate@.service" in result.stdout
