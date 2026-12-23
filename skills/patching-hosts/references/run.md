@@ -108,6 +108,7 @@ Unattended-Upgrade::Origins-Pattern {
 Unattended-Upgrade::Package-Blacklist {  // under phasing respect (#686)
   "^<each phased update apt defers here>$";
 };
+Dir::Cache::archives "/var/cache/apt/patching-hosts/";  // in every lane, security too (#818)
 ```
 
 `APT_CONFIG` is read before `apt.conf.d`, and its list adds to the host's own (unattended-upgrade 2.9.1 on noble, 2026-10-02), so the lane takes everything the security lane takes, plus `-updates` and the followed origins, less, under the knob's `phasing respect`, what apt defers on this machine ([knob.md](knob.md)): run alone, it covers both. **Never use a bare `apt-get upgrade`**: it takes every upgradable package from every origin, including those whose policy is *hold*. The lane never names a *hold* or *pin* origin, and the step refuses when the host's own origins could take one (a wider entry `uu:origins` let through), when apt doesn't read the file, and when a held step's knob follows other origins than its bulk's did.

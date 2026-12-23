@@ -535,7 +535,8 @@ pattern_names() {  # <var> <entry>
 # file. A held step runs its bulk's lane: the knob must follow the same
 # origins now. The one-origin lane's skip list is the bulk's (do_bulk).
 LANE_CONF=""
-# 1 when a security lane's run reads lane.conf: its phased blacklist.
+# 1 when a security lane's run reads lane.conf: its phased blacklist, and the
+# run's own archives (#818).
 LANE_FILE=0
 gate_lane() {
   local o="" a="" p r v n names stops="" out got="" missing="" l
@@ -546,8 +547,8 @@ gate_lane() {
   fi
   jadds o name "$LANE"
   if [ "$LANE" = security ]; then
-    # Its held steps read the bulk's phased blacklist, when it wrote one
-    # (CR 2805).
+    # Its held steps read the bulk's lane.conf, when it wrote one: its phased
+    # blacklist (CR 2805), and the run's own archives (#818).
     if [ "$step" != bulk ] && root_has "$run/lane.conf"; then LANE_FILE=1; fi
     jadd o patterns "[]"
     jadd J_GATE lane "{$o}"
