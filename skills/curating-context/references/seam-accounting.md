@@ -191,14 +191,16 @@ it can tell from the files it read:
 
 | The report says | What it found | Do |
 |---|---|---|
-| matched nothing | the entry's text has gone from the files PATH names, or the file has gone from the repo | re-judge, then prune |
-| matched no hit, text still there | judged for another `--file` target over the same docs, or for a title that moved before this base | sweep that target first |
-| redundant | it covers only journal lines the sweep left out | prune, unless it was judged for a moved title on another target's sweep |
-| not covered by this sweep | no file it read matches PATH; a count only | nothing |
+| matched nothing | the text has gone from every live file the entry can reach, or the file was deleted or archived | re-judge, then prune |
+| matched no hit, text still there | judged for another `--file` target over the same docs, or for a moved title or duplicate heading now settled | sweep that target first; prune if that doesn't reach it either |
+| duplicate | an earlier entry took every hit it matches | keep one, or both if a `# @run` header holds the earlier one to this sweep |
+| redundant | it covers only journal lines the sweep left out | prune, unless it was judged for a moved title on another target's sweep or from an earlier base |
+| not covered by this sweep | the files it names are ones this sweep didn't read; a count only | nothing |
 | dormant | the entry's class didn't run | nothing |
 
-An entry with no `PATH ::` could match anywhere, so it is only ever dormant or
-matched nothing. Write the PATH.
+An entry with no `PATH ::` could match anywhere, so it is judged by its text
+alone, and a short one that still stands somewhere never expires. Write the
+PATH.
 
 ## Bare digits the count gate passes over (optional, TypeSafe)
 

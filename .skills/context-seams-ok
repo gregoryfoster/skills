@@ -5,7 +5,7 @@
 # is part of the pattern.
 #
 # BEFORE PRUNING: every sweep target shares this file. A sweep says "matched
-# nothing ... prune" only when an entry's text, or its file, has gone. One it
+# nothing ... prune" only when no live file the entry reaches has its text. One it
 # lists as "still in a file this sweep read" needs its own target swept first
 # (--file with that skill's --docs-dir), or, for a title that moved in a run
 # that is on main, that run's sweep replayed with its own --base.

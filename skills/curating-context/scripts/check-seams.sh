@@ -121,11 +121,15 @@ Options:
                    the policy file's (`RUNBOOK ::` can hit docs/RUNBOOK.md).
 
                    This file is shared by every --file target, and a sweep
-                   reads one. So an unused PATH :: entry is advised for pruning
-                   only when its text, or the file itself, has gone. One whose
-                   PATH names no file the sweep read is counted as NOT COVERED.
-                   One whose text is still in a file it read was judged for
-                   another target, and is listed to check there first (#836).
+                   reads one. So an unused entry is said to have matched
+                   NOTHING, and to be pruned, only when its text has gone from
+                   every live file it can reach, or the file has gone, or was
+                   archived. One naming files the sweep did not read is counted
+                   as NOT COVERED. One whose text is still in a file it read was
+                   judged for another target, and is listed to check there
+                   first. A DUPLICATE of an earlier entry, and one REDUNDANT
+                   because it covers only journal lines (below), are listed as
+                   that (#836).
   -h, --help       Show this help and exit 0.
 
 What it reports, in four classes:
@@ -472,14 +476,16 @@ fi
 
 RC=0
 python3 - "$TMP/base_policy" "$REL" "$TMP/docs" "$ACK_FILE" "$TMP/src" \
-  "$SWEEP_SOURCE" "$BASE" "$SEAM_INTERVAL" "$DOCS_DIR" "$BASE_SHA" <<'PY' || RC=$?
+  "$SWEEP_SOURCE" "$BASE" "$SEAM_INTERVAL" "$DOCS_DIR" "$BASE_SHA" \
+  "$CTX_ARCHIVAL" <<'PY' || RC=$?
 import os
 import re
 import subprocess
 import sys
 
 (base_policy_path, policy_rel, docs_list, ack_file, src_list,
- sweep_source, base_ref, seam_interval, docs_dir, base_sha) = sys.argv[1:11]
+ sweep_source, base_ref, seam_interval, docs_dir, base_sha,
+ archival) = sys.argv[1:12]
 base_sha = base_sha.lower()
 # The swept file as a `file=` names it, normalised as prove-no-loss.sh
 # normalises its own (CR 2378).
@@ -1253,49 +1259,76 @@ def dormant_why(p):
 # Every other unused entry was called stale outright, "the line has changed or
 # gone; prune", and for most that was false (#836). The ack file is shared by
 # every --file target while a sweep reads one, so an AGENTS.md sweep of this
-# repo advised pruning 120 live entries. What a sweep can say depends on what it
-# read, by the same substring rule matches() uses for PATH:
+# repo advised pruning 120 live entries. So the advice to prune is held to what
+# it claims, that the text has gone from every live file the entry can reach:
 #
-#   uncovered  PATH names no file it read. No evidence either way.
-#   standing   PATH names a file it read, and the text is still there. It was
-#              judged for another target over the same docs — a doc split's own
-#              --file sweep — so PATH alone cannot clear it.
-#   stale      the text has gone from the files PATH names, or those files have
-#              gone from the repo. That last is why uncovered is not simply
-#              "not read": no sweep reads a deleted doc, so its entries would
-#              read uncovered on every run and never expire.
-#
+#   uncovered  its PATH names no file this sweep read, or only a file it did
+#              not read holds the text. PATH is a substring, so `docs/OPS.md`
+#              reaches a package's docs/OPS.md too, and that one lacking the
+#              text settles nothing (CR 5516).
+#   standing   a file this sweep read still holds the text. It was judged for
+#              another target over the same docs — a doc split's own --file
+#              sweep — so PATH alone cannot clear it.
+#   duplicate  an earlier entry took the hit it matches.
 #   redundant  it matches only journal lines this sweep left out (#838).
+#   stale      none of those: the text has gone, or its file has.
 #
-# An entry with no PATH could match anywhere, and one whose hit went to an
-# earlier entry is a duplicate. Both keep the prune advice.
-swept_files = [policy_rel] + [d for d in docs if d != policy_rel]
+# LIVE is what keeps an entry expiring. No sweep reads a deleted doc, an
+# archival one, or a symlink's own name (hits carry the resolved path), so an
+# entry that reaches only those would read uncovered on every run (CR 5520).
+#
+# A plain entry names its file only by convention, `<class> <path> <line>`, so
+# it is judged by its text, with and without that prefix (CR 5519).
+swept_files = {policy_rel, *docs}
 if source_opened:
-    swept_files += src
+    swept_files |= set(src)
+_ARCHIVAL = set(archival.split())
+_TEXT, _LIVE = {}, []
 
 
-def _repo_files():
-    """Tracked and untracked files on disk, or None when git cannot say."""
-    r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others",
-                        "--exclude-standard"], capture_output=True)
-    if r.returncode != 0:
-        print("WARN git ls-files failed, so an entry for a deleted file reads "
-              "as not covered: "
-              f"{r.stderr.decode('utf-8', 'replace').strip()}", file=sys.stderr)
-        return None
-    names = r.stdout.decode("utf-8", "surrogateescape").split("\0")
-    return [n for n in names if n and os.path.exists(n)]
+def is_live(path):
+    return (os.path.isfile(path) and not os.path.islink(path)
+            and not path.startswith(".skills/")
+            and _ARCHIVAL.isdisjoint(path.split("/")))
 
 
-_REPO_FILES = []
+def live_files():
+    """Every file some sweep could read, listed once and only when asked for."""
+    if not _LIVE:
+        r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others",
+                            "--exclude-standard"], capture_output=True)
+        if r.returncode != 0:
+            print("ERROR git ls-files failed: "
+                  + r.stderr.decode("utf-8", "replace").strip(),
+                  file=sys.stderr)
+            sys.exit(2)
+        names = r.stdout.decode("utf-8", "surrogateescape").split("\0")
+        _LIVE.append(swept_files | {n for n in names if n and is_live(n)})
+    return _LIVE[0]
 
 
-def in_repo(p_path):
-    if os.path.exists(p_path):
-        return True
-    if not _REPO_FILES:
-        _REPO_FILES.append(_repo_files())
-    return _REPO_FILES[0] is None or any(p_path in f for f in _REPO_FILES[0])
+def holds(path, text):
+    if path not in _TEXT:
+        # source_lines() skips binaries and oversized blobs.
+        lines = doc_lines(path) if path.endswith(".md") else source_lines(path)
+        _TEXT[path] = [line.strip() for line in lines]
+    return any(text in line for line in _TEXT[path])
+
+
+def readings(p):
+    """(PATH, CONTENT) pairs an entry may mean. A plain one may be bare text,
+    or open with a class, a path, or both."""
+    if " :: " in p:
+        return [tuple(p.split(" :: ", 1))]
+    found, rest = [("", p)], p
+    first, _, tail = rest.partition(" ")
+    if first in CLASSES:
+        rest = tail
+        found.append(("", rest))
+    first, _, tail = rest.partition(" ")
+    if tail and ("/" in first or first.endswith(".md")):
+        found.append((first, tail))
+    return [(path, text) for path, text in found if text]
 
 
 def matches_any(p, hits):
@@ -1304,22 +1337,28 @@ def matches_any(p, hits):
 
 
 def unused_kind(p):
-    if matches_any(p, journal):
-        return "redundant"
-    if " :: " not in p:
-        return "stale"
-    p_path, p_content = p.split(" :: ", 1)
-    reached = [f for f in swept_files if p_path in f]
-    if not reached:
-        return "uncovered" if in_repo(p_path) else "stale"
     if matches_any(p, seams):
-        return "stale"
-    # source_lines() for a source file: it skips binaries and oversized blobs.
-    for f in reached:
-        lines = source_lines(f) if f in src else doc_lines(f)
-        if any(p_content in line.strip() for line in lines):
-            return "standing"
-    return "stale"
+        return "duplicate"
+    left_out = matches_any(p, journal)
+    pairs = readings(p)
+
+    def stands(files):
+        # Its journal copy is the one left out, so look for the text elsewhere.
+        return any(path in f and holds(f, text) for path, text in pairs
+                   for f in files if not (left_out and JOURNAL.search(f)))
+
+    if stands(swept_files):
+        return "standing"
+    if left_out:
+        return "uncovered" if stands(live_files()) else "redundant"
+    if " :: " in p:
+        path = pairs[0][0]
+        if not any(path in f for f in swept_files):
+            # is_live() on the PATH itself covers a doc inside a submodule,
+            # which git lists as one entry.
+            return ("uncovered" if is_live(path)
+                    or any(path in f for f in live_files()) else "stale")
+    return "uncovered" if stands(live_files()) else "stale"
 
 
 groups = [g for g in groups if g["swept"] == policy_rel]
@@ -1476,37 +1515,45 @@ if acked:
 # it read: inside it, a target with no acks hid every stale entry it had (#836).
 unused = [p for p in patterns if not matched_by[p]]
 dormant = [(p, dormant_why(p)) for p in unused if dormant_why(p)]
-stale, standing, uncovered, redundant = [], [], [], []
+stale, standing, uncovered, redundant, duplicate = [], [], [], [], []
 for p in unused:
     if not dormant_why(p):
         {"stale": stale, "standing": standing,
-         "uncovered": uncovered, "redundant": redundant}[
-             unused_kind(p)].append(p)
+         "uncovered": uncovered, "redundant": redundant,
+         "duplicate": duplicate}[unused_kind(p)].append(p)
 if stale:
     print(f"\n{len(stale)} entry(ies) matched nothing — the line each "
           "acknowledged has changed or gone; re-judge and prune:")
     for p in stale:
         print(f"  {p[:160]}")
 if redundant:
-    # "Unless": a doc split's sweep still counts a moved title in a journal,
-    # and its entry may sit on a line this sweep left out for another class.
+    # "Unless": a moved title in a journal is still counted, by the sweep of
+    # the target or interval it left, and may share a line with a left-out hit.
     print(f"\n{len(redundant)} entry(ies) redundant — each covers only journal "
-          "lines left out above; prune,\nunless it was judged for a moved title "
-          "on another target's sweep:")
+          "lines left out above; prune,\nunless it was judged for a moved "
+          "title, on another target's sweep or from an earlier base:")
     for p in redundant:
+        print(f"  {p[:160]}")
+if duplicate:
+    print(f"\n{len(duplicate)} entry(ies) duplicate — an earlier entry took "
+          "every hit each matches here. Keep one of\nthe two, but keep both if "
+          "a `# @run` header holds the earlier one to this sweep:")
+    for p in duplicate:
         print(f"  {p[:160]}")
 if standing:
     print(f"\n{len(standing)} entry(ies) matched no hit, but the text each "
           "names is still in a file this sweep read —\njudged for another "
-          "--file target, or for a title that moved before this base. Do not "
-          "prune\non this run alone; sweep the entry's own target first:")
+          "--file target, or for a moved title or duplicate heading now "
+          "settled.\nDo not prune on this run alone: sweep the entry's own "
+          "target first.")
     for p in standing:
         print(f"  {p[:160]}")
 if uncovered:
     # Counted, not listed: there is nothing to do about them here, and this
     # repo's AGENTS.md sweep would print 120 lines of it.
-    print(f"\n{len(uncovered)} entry(ies) not covered by this sweep — it read "
-          "no file their PATH names, so it says\nnothing about them.")
+    print(f"\n{len(uncovered)} entry(ies) not covered by this sweep — the "
+          "files they name are ones it did not read,\nso it says nothing about "
+          "them.")
 if dormant:
     print(f"\n{len(dormant)} entry(ies) dormant — the class each can "
           "match did not run on this sweep,\nso matching nothing says "

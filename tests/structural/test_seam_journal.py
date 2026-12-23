@@ -175,7 +175,20 @@ class TestRedundantEntries:
         assert _trailer(split) == (0, 1), split.stdout
         r = _sweep(repo)
         assert f"1 entry(ies) {REDUNDANT}" in r.stdout, r.stdout
-        assert "unless it was judged for a moved title" in r.stdout, r.stdout
+        said = " ".join(r.stdout.split())
+        assert (
+            "unless it was judged for a moved title, on another target's sweep "
+            "or from an earlier base" in said
+        ), r.stdout
+
+    def test_an_entry_with_no_path_that_is_live_elsewhere(self, repo: Path):
+        """A journal quoted a line that another skill's reference still has."""
+        _write(repo, JOURNAL, ENTRY)
+        _write(repo, "skills/y/references/b.md", f"# B\n\n{BACK_REF}\n")
+        _write(repo, ACK, BACK_REF + "\n")
+        r = _sweep(repo)
+        assert REDUNDANT not in r.stdout, r.stdout
+        assert "1 entry(ies) not covered by this sweep" in r.stdout, r.stdout
 
     def test_an_entry_that_still_takes_a_hit_is_not(self, repo: Path):
         """No PATH, so it covers the live line as well as the journal's."""

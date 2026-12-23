@@ -9,14 +9,18 @@ What this file pins, by what the sweep can actually say about the entry:
 
 - **PATH reaches no file it read**: counted as not covered, never advised for
   pruning, and not listed.
-- **PATH reaches no file in the repo at all**: still listed to prune, or an
-  entry for a deleted doc would never expire.
+- **PATH reaches no file any sweep could read** — deleted, archived, or a
+  symlink, whose hits carry the resolved path: still listed to prune, or the
+  entry would never expire.
 - **PATH reaches a file it read, and the text is still there**: judged for
   another target that shares the file (a doc split's `--file` sweep), so it is
   listed with "don't prune on this run alone".
-- **PATH reaches a file it read, and the text has gone**: listed to prune.
-- **A duplicate of an entry that took the hit** keeps the prune advice.
-- **No PATH**: could match anywhere, so it keeps the prune advice.
+- **PATH reaches a file it read, and the text has gone**: listed to prune,
+  unless a same-named file it didn't read still holds the text.
+- **A duplicate of an entry that took the hit** is named as one, not as text
+  that has gone.
+- **No PATH**, or the `<class> <path> <line>` form: judged by whether the text
+  still stands in any live file.
 - **It prints when nothing was acknowledged**, which used to hide the block.
 - **The counts and the exit code don't move**, whatever is unused.
 - **This repo's own sweeps** advise pruning nothing that is live.
@@ -144,6 +148,46 @@ class TestAnotherTargetsEntry:
         assert _count(r.stdout, UNCOVERED) == 1, r.stdout
         assert STALE not in r.stdout, r.stdout
 
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            "Loaded from SKILL.md when needed",
+            "skills/x/references/a.md Loaded from SKILL.md",
+            "back-reference skills/x/references/a.md Loaded from SKILL.md",
+        ],
+    )
+    def test_the_plain_form_is_judged_by_its_text(self, repo: Path, entry: str):
+        """Live on the skill's sweep, so not "gone" on this one."""
+        _write(repo, ACK, OPS_ACK + entry + "\n")
+        assert "seams_acked: 1" in _sweep_skill(repo).stdout
+        r = _sweep(repo)
+        assert STALE not in r.stdout, r.stdout
+        assert _count(r.stdout, UNCOVERED) == 1, r.stdout
+
+    def test_a_file_git_does_not_list_is_found_by_its_full_path(self, repo: Path):
+        """An ignored doc, or one inside a submodule: some sweep can read it."""
+        _write(repo, ".gitignore", "gen/\n")
+        _write(repo, "gen/n.md", "# N\n\nSee AGENTS.md here.\n")
+        _write(repo, ACK, OPS_ACK + "gen/n.md :: See AGENTS.md here\n")
+        r = _sweep(repo)
+        assert STALE not in r.stdout, r.stdout
+        assert _count(r.stdout, UNCOVERED) == 1, r.stdout
+
+    def test_a_same_named_file_it_did_read_does_not_settle_it(self, repo: Path):
+        """PATH is a substring, so the root's `docs/OPS.md` also reaches a
+        package's own docs/OPS.md. That file lacking the text proves nothing."""
+        _write(repo, "packages/api/AGENTS.md", "# API\n\nBuild it.\n")
+        _write(repo, "packages/api/docs/OPS.md", "# Ops\n\nNothing here.\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "package")
+        _write(repo, ACK, OPS_ACK)
+        r = _sweep(
+            repo, "--file", "packages/api/AGENTS.md", "--docs-dir", "packages/api/docs"
+        )
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert STALE not in r.stdout, r.stdout
+        assert _count(r.stdout, UNCOVERED) == 1, r.stdout
+
 
 class TestStillAdvisedForPruning:
     def test_a_line_that_changed_in_a_swept_doc(self, repo: Path):
@@ -188,18 +232,32 @@ class TestStillAdvisedForPruning:
         assert _count(r.stdout, STALE) == 1, r.stdout
         assert UNCOVERED not in r.stdout, r.stdout
 
-    def test_an_entry_with_no_path(self, repo: Path):
-        _write(repo, ACK, OPS_ACK + "Loaded from SKILL.md\n")
+    def test_an_entry_with_no_path_whose_text_is_nowhere(self, repo: Path):
+        _write(repo, ACK, OPS_ACK + "Loaded from GUIDE.md\n")
+        r = _sweep(repo)
+        assert _count(r.stdout, STALE) == 1, r.stdout
+
+    def test_a_doc_moved_to_an_archival_directory(self, repo: Path):
+        _write(repo, "docs/plans/p.md", "# P\n\nSee AGENTS.md first.\n")
+        _write(repo, ACK, OPS_ACK + "docs/plans/p.md :: See AGENTS.md first\n")
+        r = _sweep(repo)
+        assert _count(r.stdout, STALE) == 1, r.stdout
+
+    def test_a_symlink_whose_hits_carry_the_resolved_path(self, repo: Path):
+        (repo / "CLAUDE.md").symlink_to("AGENTS.md")
+        _write(repo, ACK, OPS_ACK + "CLAUDE.md :: Run make.\n")
         r = _sweep(repo)
         assert _count(r.stdout, STALE) == 1, r.stdout
 
     def test_a_duplicate_of_the_entry_that_took_the_hit(self, repo: Path):
-        """Its text stands and its hit is real, but another entry covers it:
-        one of the two should go, so this isn't another target's entry."""
-        _write(repo, ACK, OPS_ACK + "docs/OPS.md :: short rules live\n")
+        """Its line hasn't gone and its hit is real, so neither "changed or
+        gone" nor another target's entry: one of the two should go."""
+        dup = "docs/OPS.md :: short rules live"
+        _write(repo, ACK, OPS_ACK + dup + "\n")
         r = _sweep(repo)
-        assert _count(r.stdout, STALE) == 1, r.stdout
-        assert STANDING not in r.stdout, r.stdout
+        assert _count(r.stdout, "duplicate") == 1, r.stdout
+        assert dup in r.stdout
+        assert STALE not in r.stdout and STANDING not in r.stdout, r.stdout
 
 
 class TestTextStillThere:
@@ -222,6 +280,20 @@ class TestTextStillThere:
         assert r.returncode == 0, r.stdout + r.stderr
         assert "seams_acked: 1" in r.stdout
         assert _count(r.stdout, STANDING) == 1, r.stdout
+
+    def test_a_source_line_still_there(self, repo: Path):
+        """Read once the source sweep opens, and the entry was judged for a
+        title that moved in an earlier interval."""
+        ack = "src/app.py :: the release checklist is in a.md"
+        _write(repo, "src/app.py", "# the release checklist is in a.md\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "source")
+        _write(repo, ACK, OPS_ACK + ack + "\n")
+        _write(repo, "AGENTS.md", "# Guide\n\nRun make.\n")
+        r = _sweep(repo)
+        assert "swept 1 tracked source file(s)" in r.stdout, r.stdout
+        assert _count(r.stdout, STANDING) == 1, r.stdout
+        assert ack in r.stdout
 
     def test_once_the_text_goes_it_is_stale(self, repo: Path):
         _write(repo, ACK, SKILL_ACK + self.SPLIT_ACK)
