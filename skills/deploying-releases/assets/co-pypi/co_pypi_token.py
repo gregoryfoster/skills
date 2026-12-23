@@ -1,6 +1,6 @@
 # scripts/co_pypi_token.py — the co-pypi wrapper's minter (deploying-releases).
-# deploying-releases-co-pypi: version 4
-# deploying-releases-co-pypi-sha256: 45b3365e634eac6508ed1d0f66b95bd3f321cd226ed157ccb72118b230683eed
+# deploying-releases-co-pypi: version 5
+# deploying-releases-co-pypi-sha256: 6ddcadc7a3b5c781e7f378604b43c577631bde8b312456f67c77e153c8c6a199
 """Run one ``uv`` command with a co-pypi access token in its environment.
 
     bash scripts/co-pypi.sh uv sync --locked --group dev

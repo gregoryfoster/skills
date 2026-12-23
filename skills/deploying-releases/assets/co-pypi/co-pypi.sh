@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# deploying-releases-co-pypi: version 4
-# deploying-releases-co-pypi-sha256: 750ec8357994d0a107ef14d6da58c30f815cfb92d42f83f7dbffda78f9043f79
+# deploying-releases-co-pypi: version 5
+# deploying-releases-co-pypi-sha256: 42cceea61ec2c23e34c77f4485c9d4f06874e1fa32eeb643597ba1020f6c4fc8
 #
 # Run one uv command with a co-pypi access token in its environment
 # (gregoryfoster/skills#632). Installed by deploying-releases' install.sh
