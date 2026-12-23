@@ -182,3 +182,19 @@ skills/curating-context/references/cohort-patterns.md :: the rendered file `cade
 skills/curating-context/references/telemetry.md :: When the weekly [cadence](cadence.md) appends to the default branch while a
 skills/curating-context/references/telemetry.md :: ([cadence.md](cadence.md#the-delta-check)).
 @mentions skills/curating-context/references/cadence.md tests/fixtures/typesafe-eval :: frozen eval data keyed to cadence.md lines at a fixed commit (skills:ac2025f:...), a record of what the file said then, which a later split cannot falsify
+
+# --- patching-hosts, judged 2026-12-23 (#516 Rank C6; left by #838) ---
+# Each checked against the file it names. SKILL.md holds the resolution block
+# knob.md points at; process-log.md names the skill and says where a promoted
+# rule goes; pruning.md's link is to maintaining-host-disk, another skill.
+skills/patching-hosts/references/knob.md :: ([SKILL.md](../SKILL.md) has its resolution block)
+skills/patching-hosts/references/process-log.md :: What each run of the [`patching-hosts`](../SKILL.md) skill taught it
+skills/patching-hosts/references/process-log.md :: Runs are appended in date order. A pattern that recurs is promoted
+skills/patching-hosts/references/pruning.md :: aren't a dormant component and have no class here
+# Redis's own section and Qdrant's, each under its engine's heading.
+skills/patching-hosts/references/datastores.md :: ### The recovery point
+skills/patching-hosts/references/datastores.md :: ### After a restart
+# Live rules, not records: executor.md's heading is linked by this anchor from
+# due.md, readings.md and policy.md.
+skills/patching-hosts/references/executor.md :: A run with nobody present (#627)
+skills/patching-hosts/references/policy.md :: Who applies each class, and when (#627)
