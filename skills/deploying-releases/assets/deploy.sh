@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploying-releases-core: version 3
-# deploying-releases-core-sha256: 9fc14217b0050ed335c93744da3b2904005110dda1c2ee76d7e06e52c376beef
+# deploying-releases-core-sha256: f1a1d7daa05a2797cd92786ab0855070ce75b2673ff6f105b3f15d0fc6956688
 #
 # The cohort's one release-deploy core (gregoryfoster/skills#372), installed by
 # deploying-releases' install.sh. Do not edit it here: configure it in
@@ -960,8 +960,11 @@ install_units() { # <target>
   for name in "${added[@]}"; do list+=" $name (new)"; done
   say "units installed from $build for $t: ${list# }"
   for name in "${added[@]}"; do
-    if enabled_when_verified "$name"; then
+    if enabled_when_verified "$name" && ((!no_restart)); then
       note "$name is new here: enabled once this deploy verifies"
+    elif enabled_when_verified "$name"; then
+      # Nor does the --verify after it, which adds no unit.
+      note "$name is new here, and --no-restart enables nothing: sudo systemctl enable --now $name"
     elif run_by_timer "$name"; then
       # Its timer is the unit to enable, and has its own line.
       continue

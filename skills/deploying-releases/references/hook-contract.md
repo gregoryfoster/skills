@@ -73,7 +73,7 @@ All optional except `PROJECT`, and `GITHUB_REPO` when `CI=github`.
 | `REQUIRED_ARTIFACTS` | `()` | Paths every release must have after `build_extra` |
 | `HOST_CONFIGS` | `()` | `"<file>=<installed path>"`, compared byte for byte with the host; a unit not named for `PROJECT` too |
 | `DERIVED_CONFIGS` | `()` | `"<file>"` alone, compared with the previous release's |
-| `ENABLE_NEW` | `()` | New units enabled once a deploy verifies (D3: empty by default). Only a unit that deploy adds: one already installed is enabled by hand, so an operator's `disable` sticks |
+| `ENABLE_NEW` | `()` | New units enabled once a deploy verifies (D3: empty by default). Only a unit that deploy adds: one already installed is enabled by hand, so an operator's `disable` sticks. `--no-restart` enables none, and says so |
 | `KEEP` | `5` | Releases kept besides the linked and the replaced |
 
 Env knobs, as `<P>_DEPLOY_<NAME>`: `ROOT` (`/srv/<p>`), `HOST` (a test's tree), `KEEP`, `PYTHON`, `CI_WAIT_SECONDS` (600), `CI_POLL_SECONDS` (30), `VERIFY_SECONDS` (120), `TICK_SECONDS` (900), `RUN_WAIT_SECONDS` (660), `POLL_SECONDS` (10).

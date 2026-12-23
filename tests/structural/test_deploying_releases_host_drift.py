@@ -639,7 +639,7 @@ systemctl() { :; }
 PROJECT=acme ROOT=/srv/acme UNITS_DIR=deploy build=b only_target=""
 release=$1 work=$2 HOST=$3
 UNIT_DIR="$HOST/etc/systemd/system"
-ENABLE_NEW=() DERIVED_CONFIGS=()
+ENABLE_NEW=() DERIVED_CONFIGS=() no_restart=0
 HOST_CONFIGS=(@CONFIGS@)
 @RULES@
 @FUNCTIONS@

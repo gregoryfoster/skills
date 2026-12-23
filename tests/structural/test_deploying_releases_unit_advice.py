@@ -127,6 +127,18 @@ class TestEnabling:
         (line,) = about(result, DRIFT)
         assert "ENABLE_NEW enables only" in line
 
+    def test_no_restart_promises_nothing(self, world):
+        """CR 5566: --no-restart enables nothing, and the --verify after it adds
+        no unit, so a unit ENABLE_NEW names is the operator's there."""
+        world.hooks(HOOKS + NAMED)
+        world.push(drift_units(world))
+        result = world.run("--no-restart", FAKE_INACTIVE=TIMER)
+        assert_ok(result)
+        assert TIMER not in world.enabled()
+        (line,) = about(result, TIMER)
+        assert "once this deploy verifies" not in line
+        assert commands(result, "enable") == [TIMER]
+
 
 class TestAUnitTheReleaseDropped:
     @pytest.fixture
