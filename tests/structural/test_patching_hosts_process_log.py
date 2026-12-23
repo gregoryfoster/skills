@@ -16,8 +16,9 @@ A Debian version is recognised by the shapes the archive's own versions take:
 an `ubuntu<N>` or `build<N>` revision, a `~24.04`-style backport suffix, an
 epoch (`5:7.0.15`), a PGDG suffix, or an upstream version with a Debian
 revision (`2.39-0ubuntu8`, `16.10-0`), or a bare three-part upstream version
-(`28.2.2`). Calendar dates, durations, counts and a four-part IP address don't
-match. A two-part version (`16.13`) reads like a decimal (`0.30 s`), so it
+(`28.2.2`). Calendar dates, durations, counts, a four-part IP address and a time with
+tenths of a second (`06:15:55.4`, whose minutes follow a colon, which an
+epoch never does: #799) don't match. A two-part version (`16.13`) reads like a decimal (`0.30 s`), so it
 stays the author's to leave out.
 """
 
@@ -44,7 +45,7 @@ VERSION = re.compile(
     r"ubuntu\d"
     r"|build\d"
     r"|~\d{2}\.\d{2}"
-    r"|\b\d+:\d+\.\d+"
+    r"|(?<![\w:])\d+:\d+\.\d+"
     r"|pgdg"
     r"|\b\d+(?:\.\d+)+-\d"
     r"|(?<![\d.])\d+\.\d+\.\d+(?![\d.])"
@@ -84,6 +85,12 @@ def test_no_entry_carries_a_package_version(doc: Path) -> None:
         ("0.39–4.36 s", False),
         ("2026-09-29", False),
         ("21:33, 266 MiB", False),
+        # #799: a time with tenths of a second has a colon before its
+        # minutes, which an epoch never has.
+        ("shut down at 06:15:55.4", False),
+        ("from 06:19:18.3 to 06:19:33.4", False),
+        ("1:2.39-0", True),
+        ("epoch 2:9.1", True),
         ("PostgreSQL 16", False),
         ("a major docker.io bump", False),
     ],
