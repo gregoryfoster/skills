@@ -1087,6 +1087,25 @@ def test_sizes_the_dry_run_cant_read_are_a_finding(host):
     assert out["pending"]["dry_run"]["space"] is None
 
 
+def test_a_dry_run_an_address_failed_names_it_and_says_count_again(host):
+    # #818: address-validator's hit one of three that lagged (2026-12-16).
+    host.on(
+        "unattended-upgrade",
+        "--dry-run -d",
+        "\rErr http://mirror.test/ubuntu noble-security/main arm64 demo-c all 2:2.0        \n"
+        "\r  404  Not Found [IP: 91.189.91.82 80]              \n"
+        "An error occurred: 404  Not Found [IP: 91.189.91.82 80]\n"
+        "The URI http://mirror.test/ubuntu/pool/demo-c_2.0_all.deb failed to download, aborting\n",
+        1,
+    )
+    scratch = host.tmp / "dry"
+    out = host.run(*host.refreshed(), "--dry-run-into", str(scratch))
+    [f] = [f for f in out["findings"] if f["id"] == "dry-run"]
+    assert f["message"].count("demo-c (404 Not Found [IP: 91.189.91.82 80])") == 1
+    assert "count again" in f["message"]
+    assert f"{scratch}/archives is kept" in f["message"]
+
+
 def test_the_dry_run_records_the_version_it_counted_of_each_held_package(host):
     # #383: broker's tailscale step took a release published between the dry
     # run and the apply. The summary keeps what the dry run counted, for the

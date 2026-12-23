@@ -219,10 +219,11 @@
 5010 1729 skills/orchestrating-issue-backlog/references/recovery.md
 5751 2169 skills/orchestrating-issue-backlog/references/shared-backing-services.md
 4771 1596 skills/orchestrating-issue-backlog/references/shared-files.md
-14158 5186 skills/patching-hosts/SKILL.md
+14328 5242 skills/patching-hosts/SKILL.md
 12707 4881 skills/patching-hosts/references/datastores.md
+4576 1588 skills/patching-hosts/references/downloads-and-space.md
 9538 3583 skills/patching-hosts/references/due.md
-24255 9715 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
+24340 9753 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
 4496 1769 skills/patching-hosts/references/environments/exe-dev-tailscale.md
 19328 6861 skills/patching-hosts/references/executor.md
 9289 3330 skills/patching-hosts/references/impact.md
@@ -285,9 +286,9 @@
 17505 7172 skills/patching-hosts/references/process-log/2026/index.md
 12985 4586 skills/patching-hosts/references/pruning.md
 25430 9487 skills/patching-hosts/references/readings.md
-12432 4610 skills/patching-hosts/references/reboot-and-record.md
+12477 4626 skills/patching-hosts/references/reboot-and-record.md
 11214 4224 skills/patching-hosts/references/report.md
-27053 9911 skills/patching-hosts/references/run.md
+26146 9573 skills/patching-hosts/references/run.md
 9632 3742 skills/pruning-dead-code/SKILL.md
 4030 1573 skills/pruning-dead-code/references/false-positives.md
 3333 1304 skills/pruning-dead-code/references/triage.md

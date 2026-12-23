@@ -66,9 +66,15 @@ The primitives these scripts reach a host through:
                             free, beyond what the run counts it needs
   fs_reading PATH           FS_FREE, FS_USED (KiB) and FS_MOUNT from df -Pk,
                             at PATH's nearest existing directory; 1 when unread
+  own_archives FILE         SS_ARCHIVES := ARCHIVES, the run's own archive
+                            directory, where apt takes it; 1 with OA_WHY
+  fetch_failures VAR LOG    VAR := each .deb unattended-upgrade's LOG says
+                            didn't download, with the address that refused it
   step_space PKG...         SS_DOWNLOAD, SS_GROWTH, SS_PEAK (KiB) and SS_N: what
                             upgrading PKGs writes, from apt's metadata, through
-                            SS_APT_GET, SS_APT_CACHE and SS_DPKGQ; 1 with SS_WHY
+                            SS_APT_GET, SS_APT_CACHE and SS_DPKGQ, less what
+                            SS_ARCHIVES holds, and SS_KEYS := each package as
+                            <name>:<arch>=<version>; 1 with SS_WHY
   disk_gc_conf              GC_STATE (absent, ok or bad), GC_ALERT, GC_MOUNT and
                             GC_WHY, from the canonical disk GC's config
   space_gate WHAT           SPACE_WHY, SPACE_KIND and SPACE_ID: where the SS_*
@@ -894,6 +900,15 @@ policy_classes() {  # <var> <apt-cache policy <packages>'s output> <apt-cache po
 # noble, 2026-10-26), and a generic kernel's initrd is larger: 128 MiB.
 SPACE_FLOOR_KIB=131072
 APT_ARCHIVES=/var/cache/apt/archives
+# A run's own archive directory (#818). apt's cache isn't one to keep a set
+# in: an image's docker-clean empties it after every dpkg run, and
+# unattended-upgrade installs in small steps, so each later step fetched its
+# packages again, from whichever address it reached. One that lagged then
+# left the set half-installed (noble, 2026-12-23).
+ARCHIVES=/var/cache/apt/patching-hosts
+# Where the run's download lands: ARCHIVES once own_archives says apt takes
+# it there, and apt's own cache otherwise.
+SS_ARCHIVES=$APT_ARCHIVES
 # The canonical disk GC's config (maintaining-host-disk). Its sensor pages
 # at [sensor] alert_at_percent of [sensor] mount; a key it leaves out takes
 # the GC's own default in VERSION 2 to 5 (load_config): 85 and /.
@@ -914,6 +929,74 @@ trim() {  # <var> <text>: VAR := TEXT without leading or trailing blanks
   _tr=${_tr#"${_tr%%[![:space:]]*}"}
   _tr=${_tr%"${_tr##*[![:space:]]}"}
   printf -v "$1" '%s' "$_tr"
+}
+
+# Whether apt takes ARCHIVES from an APT_CONFIG file, FILE, which this
+# writes. apt reads that before apt.conf.d, so a host's own
+# Dir::Cache::archives there wins, and only apt-config can say.
+OA_WHY=""
+own_archives() {  # <file>: SS_ARCHIVES := ARCHIVES; 1 with OA_WHY when apt doesn't take it
+  local _oa
+  OA_WHY=""
+  printf 'Dir::Cache::archives "%s/";\n' "$ARCHIVES" >"$1"
+  capture _oa env APT_CONFIG="$1" apt-config shell A Dir::Cache::archives/d
+  if [ "$CAP_RC" -ne 0 ]; then
+    OA_WHY="apt-config couldn't say whether apt takes $ARCHIVES${CAP_ERR:+ ($CAP_ERR)}"
+    return 1
+  elif [ "$_oa" != "A='$ARCHIVES/'" ]; then
+    OA_WHY="the host's own apt configuration sets Dir::Cache::archives (${_oa#A=})"
+    return 1
+  fi
+  SS_ARCHIVES=$ARCHIVES
+}
+
+# Each .deb a log of unattended-upgrade's says didn't download, with why: an
+# address that lags answers 404, and names itself. Three shapes (2.9.1):
+#   Err <uri> <suite>/<component> <arch> <package> <arch> <version>, and the
+#     reason on the next line: python-apt's progress, under -d;
+#   An error occurred: <reason>, then The URI <uri> failed to download,
+#     aborting: the fetch before anything is installed;
+#   ... Failed to fetch <uri> <reason>: a fetch between two install steps.
+fetch_failures() {  # <var> <log text>: VAR := "<package> (<reason>), ...", empty when none
+  local _ff_l _ff_n="" _ff_e="" _ff_r="" _ff_s=" " _ff_o=""
+  local -a _ff_w=()
+  while IFS= read -r _ff_l; do
+    if [ -n "$_ff_n" ]; then
+      _ff_e=$_ff_l
+    else
+      case $_ff_l in
+        *"Err "* | *"An error occurred: "* | "The URI "*" failed to download"* | *"Failed to fetch "*) ;;
+        *) continue ;;
+      esac
+      _ff_l=${_ff_l//$'\r'/}
+      case $_ff_l in
+        "Err "*)
+          read -r -a _ff_w <<<"$_ff_l" || true
+          _ff_n=${_ff_w[1]:-?}
+          if [ "${#_ff_w[@]}" -ge 7 ]; then _ff_n=${_ff_w[4]}; fi
+          continue ;;
+        "An error occurred: "*) _ff_r=${_ff_l#An error occurred: } && continue ;;
+        "The URI "*)
+          _ff_n=${_ff_l#The URI }
+          _ff_n=${_ff_n%% *} _ff_e=$_ff_r ;;
+        *"Failed to fetch "*)
+          _ff_l=${_ff_l#*Failed to fetch }
+          _ff_n=${_ff_l%% *} _ff_e=${_ff_l#* } ;;
+        *) continue ;;
+      esac
+      # The file's name to its package's.
+      _ff_n=${_ff_n##*/}
+      _ff_n=${_ff_n%%_*}
+    fi
+    trim _ff_e "${_ff_e//$'\r'/}"
+    _ff_e=${_ff_e//  / }
+    if ! in_words "$_ff_n" "$_ff_s"; then
+      _ff_s="$_ff_s$_ff_n "
+      _ff_o="$_ff_o${_ff_o:+, }$_ff_n (${_ff_e:-no reason logged})"
+    fi
+    _ff_n=""
+  done <<<"$2"
+  printf -v "$1" '%s' "$_ff_o"
 }
 
 # A path that isn't there yet is read where it would be made: its nearest
@@ -938,10 +1021,12 @@ fs_reading() {  # <path>: FS_FREE and FS_USED in KiB, and FS_MOUNT; 1 when df ca
 # The step's change set comes from apt's own resolution of its packages:
 # `apt-get -s install --only-upgrade`, which adds what they pull in, and
 # simulates a held package's upgrade as the step that releases it takes it.
-step_space() {  # <package>...: SS_DOWNLOAD, SS_GROWTH, SS_PEAK in KiB, SS_N; 1 with SS_WHY when unread
+SS_KEYS=()
+step_space() {  # <package>...: SS_DOWNLOAD, SS_GROWTH, SS_PEAK in KiB, SS_N, SS_KEYS; 1 with SS_WHY when unread
   local _ss_out _ss_l _ss_r _ss_n _ss_b _ss_a _ss_o _ss_v _ss_k _ss_x _ss_want=" " _ss_up=" "
   local _ss_db=" " _ss_p="" _ss_pa="" _ss_pv="" _ss_sz="" _ss_is="" _ss_got=" " _ss_f _ss_bytes=0
-  local -a _ss_q=() _ss_keys=()
+  local -a _ss_q=()
+  SS_KEYS=()
   SS_DOWNLOAD=0 SS_GROWTH=0 SS_PEAK=0 SS_N=0 SS_WHY=""
   [ "$#" -gt 0 ] || return 0
   capture _ss_out "${SS_APT_GET[@]}" "${APT_SIM_PHASED[@]}" install --only-upgrade "$@"
@@ -972,11 +1057,11 @@ step_space() {  # <package>...: SS_DOWNLOAD, SS_GROWTH, SS_PEAK in KiB, SS_N; 1 
     _ss_k="$_ss_b:$_ss_a=$_ss_v"
     in_words "$_ss_k" "$_ss_want" && continue
     _ss_want="$_ss_want$_ss_k "
-    _ss_keys+=("$_ss_k")
+    SS_KEYS+=("$_ss_k")
     if [ -n "$_ss_o" ]; then _ss_up="$_ss_up$_ss_k "; fi
     _ss_q+=("$_ss_n=$_ss_v")
   done <<<"$_ss_out"
-  SS_N=${#_ss_keys[@]}
+  SS_N=${#SS_KEYS[@]}
   [ "$SS_N" -gt 0 ] || return 0
   capture _ss_out "${SS_APT_CACHE[@]}" show "${_ss_q[@]}"
   if [ "$CAP_RC" -ne 0 ]; then
@@ -985,7 +1070,7 @@ step_space() {  # <package>...: SS_DOWNLOAD, SS_GROWTH, SS_PEAK in KiB, SS_N; 1 
   fi
   # Exit 1 is a package dpkg doesn't have: a new one, which grows by all of
   # its Installed-Size.
-  capture _ss_x "${SS_DPKGQ[@]}" -W -f "$DPKG_SIZES" "${_ss_keys[@]%%=*}"
+  capture _ss_x "${SS_DPKGQ[@]}" -W -f "$DPKG_SIZES" "${SS_KEYS[@]%%=*}"
   if [ "$CAP_RC" -gt 1 ]; then
     SS_WHY="dpkg-query -W exited $CAP_RC${CAP_ERR:+: $CAP_ERR}"
     return 1
@@ -1011,7 +1096,7 @@ step_space() {  # <package>...: SS_DOWNLOAD, SS_GROWTH, SS_PEAK in KiB, SS_N; 1 
           esac
           _ss_got="$_ss_got$_ss_k "
           # Already in the cache at its size: apt fetches nothing for it.
-          _ss_f="$P_ROOT$APT_ARCHIVES/${_ss_p}_${_ss_pv//:/%3a}_$_ss_pa.deb"
+          _ss_f="$P_ROOT$SS_ARCHIVES/${_ss_p}_${_ss_pv//:/%3a}_$_ss_pa.deb"
           _ss_x=""
           if [ -f "$_ss_f" ]; then _ss_x=$(wc -c <"$_ss_f" 2>/dev/null) || _ss_x=""; fi
           trim _ss_x "$_ss_x"
@@ -1029,7 +1114,7 @@ step_space() {  # <package>...: SS_DOWNLOAD, SS_GROWTH, SS_PEAK in KiB, SS_N; 1 
         _ss_p="" _ss_pa="" _ss_pv="" _ss_sz="" _ss_is="" ;;
     esac
   done <<<"$_ss_out"$'\n'
-  for _ss_k in "${_ss_keys[@]}"; do
+  for _ss_k in "${SS_KEYS[@]}"; do
     in_words "$_ss_k" "$_ss_got" && continue
     SS_WHY="apt-cache show printed no record of $_ss_k"
     return 1
@@ -1171,10 +1256,10 @@ space_gate() {  # <the step, as the messages name it>
   local _sp_o="" _sp_a="" _sp_e="" _sp_n _sp_add=0 _sp_den _sp_pct
   SPACE_WHY=() SPACE_KIND=() SPACE_ID=() SPACE_JSON=""
   [ "$_sp_g" -gt 0 ] || _sp_g=0
-  if fs_reading "$P_ROOT$APT_ARCHIVES"; then
+  if fs_reading "$P_ROOT$SS_ARCHIVES"; then
     _sp_cf=$FS_FREE _sp_cm=$FS_MOUNT _sp_cu=$FS_USED
   else
-    space_short unknown space:apt-cache "the free space under $APT_ARCHIVES couldn't be read (df -Pk), so whether $_sp_w's download fits is unknown"
+    space_short unknown space:apt-cache "the free space under $SS_ARCHIVES couldn't be read (df -Pk), so whether $_sp_w's download fits is unknown"
   fi
   if fs_reading "$P_ROOT/"; then
     _sp_rf=$FS_FREE _sp_rm=$FS_MOUNT _sp_ru=$FS_USED
@@ -1187,14 +1272,14 @@ space_gate() {  # <the step, as the messages name it>
   jaddn _sp_o floor_kib "$SPACE_FLOOR_KIB"
   if [ -n "$_sp_cf" ] && [ -n "$_sp_rf" ] && [ "$_sp_cm" = "$_sp_rm" ]; then
     _sp_n=$((SS_DOWNLOAD + _sp_g + SS_PEAK + SPACE_FLOOR_KIB))
-    space_fs _sp_a "$_sp_rm" "$APT_ARCHIVES /" "$_sp_rf" "$_sp_n"
+    space_fs _sp_a "$_sp_rm" "$SS_ARCHIVES /" "$_sp_rf" "$_sp_n"
     if [ "$_sp_rf" -lt "$_sp_n" ]; then
       space_short risk space:disk "$_sp_w needs $_sp_n KiB free on $_sp_rm, which holds apt's cache and /, and it has $_sp_rf: $SS_DOWNLOAD to download, $_sp_g of install growth, $SS_PEAK for the largest upgrade unpacked beside its old files, and the $SPACE_FLOOR_KIB KiB floor. Free space there first"
     fi
   else
     if [ -n "$_sp_cf" ]; then
       _sp_n=$((SS_DOWNLOAD + SPACE_FLOOR_KIB))
-      space_fs _sp_a "$_sp_cm" "$APT_ARCHIVES" "$_sp_cf" "$_sp_n"
+      space_fs _sp_a "$_sp_cm" "$SS_ARCHIVES" "$_sp_cf" "$_sp_n"
       if [ "$_sp_cf" -lt "$_sp_n" ]; then
         space_short risk space:apt-cache "$_sp_w needs $_sp_n KiB free on $_sp_cm, which holds apt's cache, and it has $_sp_cf: $SS_DOWNLOAD to download, and the $SPACE_FLOOR_KIB KiB floor. Free space there first"
       fi
