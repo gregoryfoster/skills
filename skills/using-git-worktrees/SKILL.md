@@ -70,12 +70,15 @@ A worktree inherits no virtualenv, so `worktree-create.sh` symlinks the main che
 echo none > .skills/worktree_venv    # `link` (default) | `none`
 ```
 
-Set it to `none` when **the main checkout is also a running service's `WorkingDirectory=`** (with `.skills/deploy_command` set, the service runs what the deploy built, so this holds only if something still runs `uv` here). The symlink then hands every worktree one shared *mutable* environment while isolating it in every other respect, and the service's own tooling rewrites that environment under a worktree's test run. Two symptoms identify the case (uv 0.10.4; the shape generalizes to any tool whose *run* verb reinstalls the project):
+Set it to `none` when **the main checkout is also a running service's `WorkingDirectory=`**. The symlink then hands every worktree one shared *mutable* environment while isolating it in every other respect, and the service's own tooling rewrites that environment under a worktree's test run. Two symptoms identify the case (uv 0.10.4; the shape generalizes to any tool whose *run* verb reinstalls the project):
 
 - **`uv run` reinstalls the project.** A readiness timer running `uv run …` in the main checkout restamps `importlib.metadata.version(...)` to *main's* version mid-run, so a worktree suite on a bumped version fails `assert '0.38.0' == '0.37.0'` in a full run and passes in isolation.
 - **`uv sync` prunes groups it was not asked for.** An `ExecStartPre=uv sync` deletes an opt-in dependency group whose test modules `pytest.importorskip` at module scope. Those become skips, not errors: hundreds of tests silently stop running against a suite that still reports green.
 
-The hazard runs both ways: a worktree's own `uv sync` mutates what the live workers import from. It needs no service: an editable project's `uv sync` there points the main checkout's imports at the worktree's code, then at nothing once it is removed, so set `none` wherever that `.venv` runs anything (operator scripts, a hook; CannObserv/status#146).
+With `.skills/deploy_command` set, the service runs what the deploy built, but an editable project still needs `none` wherever that `.venv` runs anything (tests, a hook, a script):
+
+- **A worktree runs the primary's code:** a console script, `python -I` or a `src/` layout imports it ([#853](https://github.com/gregoryfoster/skills/issues/853)).
+- **A worktree breaks the primary:** its `uv sync` points the main checkout's imports at the worktree, then at nothing once it is removed (CannObserv/status#146).
 
 With `none`, `worktree-create.sh` creates no `.venv` and says so on stderr; provision one (`uv sync`) — sub-second against a warm cache.
 
