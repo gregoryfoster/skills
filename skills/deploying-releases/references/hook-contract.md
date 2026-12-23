@@ -37,12 +37,12 @@ It's one pass with no wait, under `CI_AUTH`. A deploy costs 2 requests, plus 1 f
 
 ### Asking GitHub
 
-GitHub counts anonymous requests per outbound address, 60 an hour. The cohort's hosts share one, so other machines can spend a deploy's requests: deploys on two hosts were refused that way in December 2026 ([#845](https://github.com/gregoryfoster/skills/issues/845)). `CI_AUTH=token` asks with a token's own budget (5,000 an hour):
+GitHub counts anonymous requests per outbound address, 60 an hour. The cohort's hosts share one, so other machines can spend a deploy's requests: deploys on two hosts were refused that way in December 2026 ([#845](https://github.com/gregoryfoster/skills/issues/845)). `CI_AUTH=token` asks on the budget of the token's account, 5,000 an hour, which all of that account's tokens share:
 
 - **The token** is `DEPLOY_GITHUB_TOKEN` from the deploying shell, else `GH_TOKEN`. Actions: read on the one repo is enough, so a fine-grained token minted for `DEPLOY_GITHUB_TOKEN` is the narrow choice; `GH_TOKEN` can usually write. An agent's shell has `GH_TOKEN` when the repo has the `using-github-cli` hook, and an operator's own shell may not.
 - **No token is a refusal,** before GitHub is asked. It never asks anonymously instead. `--skip-ci` and `CI=none` need none.
 - **Nothing the deploy runs sees it** but `git fetch`, since `gh` as git's credential helper reads `GH_TOKEN`. curl reads the header from a `0600` file, deleted when the gate ends. A hook that calls `gh` therefore has no `GH_TOKEN` under this mode.
-- **A refusal names the cause:** the shared anonymous budget, the token's own budget, or the token itself (a 401 or 403). A 404 is a token that can't read the repo, or a `CI_WORKFLOW` that isn't there. The journal's "CI passed" line says how GitHub was asked.
+- **A refusal names the cause:** the shared anonymous budget, the account's budget, a limit on bursts, or the token itself (a 401 or 403). A 404 is a token that can't read the repo, or a `CI_WORKFLOW` that isn't there. The journal's "CI passed" line says how GitHub was asked.
 
 ### Upgrading from version 2
 

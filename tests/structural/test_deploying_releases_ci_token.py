@@ -313,14 +313,24 @@ class TestARefusalNamesTheBudget:
         assert "GH_TOKEN" in said and "CI_WORKFLOW=ci.yml" in said
         assert "itself" not in said
 
-    def test_a_tokens_own_quota_is_not_a_bad_token(self, world):
+    def test_the_accounts_quota_is_not_a_bad_token(self, world):
+        """CR 5567: GitHub counts a user's tokens together, so another token of
+        the same account is no way out."""
         said = self.refused(
             world,
             FAKE_CI_ERROR="API rate limit exceeded for user ID 1.",
             DEPLOY_GITHUB_TOKEN=NARROW,
         )
-        assert "DEPLOY_GITHUB_TOKEN's own" in said
+        assert "the account behind DEPLOY_GITHUB_TOKEN" in said
         assert "itself" not in said
+
+    def test_a_secondary_limit_is_not_the_hourly_one(self, world):
+        said = self.refused(
+            world,
+            FAKE_CI_ERROR="You have exceeded a secondary rate limit.",
+            GH_TOKEN=WIDE,
+        )
+        assert "a few minutes" in said and "hour" not in said
 
     def test_githubs_own_failure_is_not_a_bad_token(self, world):
         said = self.refused(

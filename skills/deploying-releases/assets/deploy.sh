@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploying-releases-core: version 3
-# deploying-releases-core-sha256: f1a1d7daa05a2797cd92786ab0855070ce75b2673ff6f105b3f15d0fc6956688
+# deploying-releases-core-sha256: 0f62010c71d656cf6e5eb7510e9366ff077ebc3b4a0e59a4dd55d2255c502242
 #
 # The cohort's one release-deploy core (gregoryfoster/skills#372), installed by
 # deploying-releases' install.sh. Do not edit it here: configure it in
@@ -378,9 +378,12 @@ asked_as() { # how GitHub was asked, for the journal: never the token, only its 
 # Which budget ran out, or that the token was refused: what a refusal is for.
 # GitHub's error body carries its status.
 why_refused() { # <message> <status>
-  if [[ "${1,,}" == *"rate limit"* ]]; then
+  if [[ "${1,,}" == *"secondary rate limit"* ]]; then
+    echo "That is a limit on bursts of requests: deploy again in a few minutes."
+  elif [[ "${1,,}" == *"rate limit"* ]]; then
     case "$CI_AUTH" in
-      token) echo "That is $token_var's own hourly budget: deploy again after it resets." ;;
+      # Counted per account, so another of its tokens is no way out.
+      token) echo "That is the hourly budget of the account behind $token_var, all its tokens together: deploy again after it resets." ;;
       anonymous)
         echo "Anonymous requests share 60 an hour with every host behind the same outbound address:" \
           "set CI_AUTH=token in $HOOKS, or deploy again after the reset."
@@ -401,7 +404,7 @@ github() { # <path under repos/<repo>/>: GitHub's JSON answer, or a refusal nami
       "repos/$GITHUB_REPO/$1")" || rc=$?
   else
     # anonymous: a public repo, and 60 requests an hour, which every host behind
-    # the same outbound address shares (#845). token: 5,000, the token's own.
+    # the same outbound address shares (#845). token: 5,000, its account's.
     [[ -z "$token_file" ]] || auth=(-H "@$token_file")
     out="$(curl -sS --fail-with-body --max-time 10 "${auth[@]}" \
       -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/$GITHUB_REPO/$1")" || rc=$?
