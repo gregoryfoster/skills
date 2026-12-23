@@ -3710,7 +3710,7 @@ read_dry_run() {
   if fs_reading "$P_ROOT/var/backups"; then w=$FS_FREE; fi
   jaddn o free_kib_run_dir "$w"
   jadds o log "$dryrun/dry-run.log"
-  jadds o cache "$dryrun/archives, root-owned: remove it when done"
+  jadds o cache "$dryrun/archives, root-owned: the bulk installs from it, so remove it after"
   DRY_SECURITY_ONLY=$secure
   jadds o lane "$lane"
   jaddb o security_only "$DRY_SECURITY_ONLY"
@@ -3821,6 +3821,8 @@ read_dry_run() {
     SS_APT_GET=(apt_env apt-get -s -o Debug::NoLocking=1 "${APT_OPTS[@]}" ${LISTS_OPT[@]+"${LISTS_OPT[@]}"})
     SS_APT_CACHE=(apt_env apt-cache "${APT_OPTS[@]}" ${LISTS_OPT[@]+"${LISTS_OPT[@]}"})
     SS_DPKGQ=(dpkgq)
+    # Sized where the run will put its archives (#818), or in apt's cache.
+    own_archives "$P_TMP/archives.conf" || true
     if step_space ${words[@]+"${words[@]}"}; then
       space_gate "the run"
       jadd o space "$SPACE_JSON"
@@ -3887,6 +3889,9 @@ read_dry_run() {
   if [ "$rc" -ne 0 ]; then
     w=""
     if [ -n "$prompts" ]; then w=" It passed over${prompts} at a conffile prompt: see each dry-run:conffile finding."; fi
+    out=$(cat "$dryrun/dry-run.log" 2>/dev/null) || out=""
+    fetch_failures line "$out"
+    if [ -n "$line" ]; then w="$w It couldn't download $line. A mirror address that lags answers 404 for a package it doesn't have yet, so count again: what this run fetched into $dryrun/archives is kept."; fi
     finding unknown dry-run "" "unattended-upgrade --dry-run exited $rc: read $dryrun/dry-run.log. The security count stays a lower bound.$w"
   elif [ -z "$n" ]; then
     finding unknown dry-run "" "unattended-upgrade --dry-run exited 0, but its log has neither a \"Packages that will be upgraded\" line nor \"No packages found\": read $dryrun/dry-run.log. The security count stays a lower bound."

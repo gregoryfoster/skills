@@ -16,7 +16,8 @@ it, and records it as root in the run's directory. Until every check
 passes it changes nothing, and prints why.
 
 Steps:
-  bulk         refreshes apt's lists, records the before-versions, holds the
+  bulk         refreshes apt's lists, records the before-versions, downloads
+               everything the run takes (#818), holds the
                pending packages of every hold group that its lane takes (the
                dry run's selection, or one whose candidate moved since it;
                #488), runs unattended-upgrade on the rest, and polls the
@@ -136,7 +137,7 @@ more than 24 hours old, counted against lists more than 24 hours old or of
 unknown age, or counted another lane, or in the one-origin lane,
 nothing or not all of the origin's upgrades; when dpkg --audit isn't
 clean; when what the step writes wouldn't fit (#390): its download in
-apt's cache, and its install growth plus its largest upgrade, unpacked
+the run's archives, and its install growth plus its largest upgrade, unpacked
 beside the files it replaces, on /, each filesystem keeping 131072 KiB
 free, or a step that would take the disk GC's [sensor] mount to its
 alert_at_percent or past it, as its sensor reads use (df's Use%, rounded
@@ -176,7 +177,8 @@ one database, the backup line must name the databases it takes, as
 
 The run's directory is root-only: 0700, and each file 0600.
   recovery-point   written before the bulk (run.md section 2 has its lines)
-  lane.conf        another lane's APT_CONFIG, which each step reads
+  lane.conf        the run's APT_CONFIG, which each step reads: another
+                   lane's origins, and the run's own archives (#818)
   dry-run          the dry run's summary, for the held steps' gate
   knob-<sha12>     each --config knob a step ran under, by its sha256 (#681)
   before-versions, before-showhold, before-showauto
@@ -191,15 +193,17 @@ The run's directory is root-only: 0700, and each file 0600.
                    ran from, - unread, and dirty, clean or - for its tracked
                    files (#720). recovery-point.sh and reboot-chain.sh add
                    their lines; a probe with the run compares the bulk's
-  apt-get-update.log, <step>.log, <step>.max-rss-kib, <step>-health.log,
+  apt-get-update.log, download.log, <step>.log, <step>.max-rss-kib, <step>-health.log,
   probe-after-<step>.json and .err
 
 Output: one JSON object on stdout, for exits 0, 1 and 3. Keys: apply,
 refused, gate (gate.space: the step's download, growth and peak in KiB from
 apt's metadata, each filesystem's free and need, and the GC's headroom line,
 null without its config), then what the step did: holds (the bulk's with each held
-package's candidate against the dry run's version), installed (what a held
-step installed of its group), upgrade, health, recovery (a held step's
+package's candidate against the dry run's version), archives (the bulk's, #818: how
+many .debs it reused from the dry run, how many it fetched, and each it
+wouldn't reuse; dir null, and why, where it downloads as it installs
+instead), installed (what a held step installed of its group), upgrade, health, recovery (a held step's
 recovery lines, each run once after its health checks where it restarted a
 declared data store: what restarted, what couldn't be read, each line's
 exit and whether all passed, or why none ran), qdrant
@@ -403,7 +407,7 @@ SS_APT_GET=(as_root apt-get -s "${SIM_NOLOG[@]}")
 # returns non-zero stops the script under errexit, wherever it is called
 # plainly.
 NEXT=()
-J_GATE="" J_HOLDS=null J_UPGRADE=null J_HEALTH=null J_RESTARTERS=null J_QDRANT=null J_REDIS=null J_INSTALLED=null
+J_GATE="" J_HOLDS=null J_ARCHIVES=null J_UPGRADE=null J_HEALTH=null J_RESTARTERS=null J_QDRANT=null J_REDIS=null J_INSTALLED=null
 J_RECOVERY=null
 # A held group's version that differs from the dry run's (#383).
 VERSION_MOVED=()
@@ -531,7 +535,8 @@ pattern_names() {  # <var> <entry>
 # file. A held step runs its bulk's lane: the knob must follow the same
 # origins now. The one-origin lane's skip list is the bulk's (do_bulk).
 LANE_CONF=""
-# 1 when a security lane's run reads lane.conf: its phased blacklist.
+# 1 when a security lane's run reads lane.conf: its phased blacklist, and the
+# run's own archives (#818).
 LANE_FILE=0
 gate_lane() {
   local o="" a="" p r v n names stops="" out got="" missing="" l
@@ -542,8 +547,8 @@ gate_lane() {
   fi
   jadds o name "$LANE"
   if [ "$LANE" = security ]; then
-    # Its held steps read the bulk's phased blacklist, when it wrote one
-    # (CR 2805).
+    # Its held steps read the bulk's lane.conf, when it wrote one: its phased
+    # blacklist (CR 2805), and the run's own archives (#818).
     if [ "$step" != bulk ] && root_has "$run/lane.conf"; then LANE_FILE=1; fi
     jadd o patterns "[]"
     jadd J_GATE lane "{$o}"
@@ -1904,7 +1909,8 @@ gate_recovery() {
 # line (#390): _probe-lib.sh's step_space and space_gate. A held step reads
 # the lists its bulk refreshed, so it's gated here; the bulk's figures are
 # right only once it has refreshed them, so do_bulk reads its own after.
-SPACE_REASONS=()
+# ARCH_OWN: whether the run has its own archives (#818, below).
+SPACE_REASONS=() BULK_DOWNLOAD="" ARCH_OWN=0
 space_check() {  # <the step> <package>...: SPACE_REASONS := why it can't run
   local what=$1
   shift
@@ -1914,6 +1920,8 @@ space_check() {  # <the step> <package>...: SPACE_REASONS := why it can't run
     jadd J_GATE space null
     return 0
   fi
+  # The bulk downloads for its held steps too (#818).
+  if [ -n "$BULK_DOWNLOAD" ]; then SS_DOWNLOAD=$BULK_DOWNLOAD; fi
   space_gate "$what"
   jadd J_GATE space "$SPACE_JSON"
   SPACE_REASONS=(${SPACE_WHY[@]+"${SPACE_WHY[@]}"})
@@ -1924,6 +1932,10 @@ gate_space() {
   local -a pk=()
   [ "$step" != bulk ] || return 0
   [ "$P_PRIV" != none ] || return 0
+  # What the bulk fetched for this step is in the run's own archives (#818).
+  if root_read r "$run/lane.conf" && [[ $r == *"Dir::Cache::archives \"$ARCHIVES/\";"* ]]; then
+    ARCH_OWN=1 LANE_FILE=1 SS_ARCHIVES=$ARCHIVES
+  fi
   for i in ${RUN_HOLD_STEP[@]+"${!RUN_HOLD_STEP[@]}"}; do
     [ "${RUN_HOLD_STEP[$i]}" != "$step" ] || pk+=("${RUN_HOLD_PKG[$i]}")
   done
@@ -1975,6 +1987,7 @@ emit() {
   jadd o gate "{$J_GATE}"
   jadd o holds "$J_HOLDS"
   jadd o installed "$J_INSTALLED"
+  jadd o archives "$J_ARCHIVES"
   jadd o upgrade "$J_UPGRADE"
   jadd o health "$J_HEALTH"
   jadd o recovery "$J_RECOVERY"
@@ -2084,9 +2097,137 @@ read_origin_left() {
   done <<<"$out"
 }
 
+# The run's own archives (#818): a directory docker-clean doesn't empty
+# between two install steps, holding everything the run takes before it holds
+# or installs anything. ARCH_OWN, set at the space gate, is 1 where the
+# run's lane.conf points apt at it.
+# Root's, but for partial/, which apt's sandbox user downloads into; without
+# that user, apt downloads as root. The script runs as root, in sh: its
+# expansions are its own.
+# shellcheck disable=SC2016
+archives_make() {  # keep or empty
+  as_root sh -c 'umask 022
+    mkdir -p -- "$1/partial" && chmod 755 "$1" && chmod 700 "$1/partial" || exit 1
+    chown _apt "$1/partial" 2>/dev/null || :
+    [ "$2" = keep ] || rm -f -- "$1"/*.deb "$1"/partial/*.deb "$1/.taking"' sh "$ARCHIVES" "$1"
+}
+
+# Copies in each of the dry run's downloads the refreshed index still lists,
+# by the index's own sha256. apt trusts a file already in its archives at its
+# size and never hashes it again (2.8.4), and the dry run's directory is the
+# session user's, so the copy is what's hashed, after it's root's.
+# ARCH_TOOK counts them, and ARCH_LEFT names each one not taken.
+ARCH_TOOK=0 ARCH_LEFT="" ARCH_WHY=""
+# The script runs as root, in sh: its expansions are its own. capture calls it.
+# shellcheck disable=SC2016,SC2329
+archives_copy() {
+  as_root sh -c 'umask 077
+    while read -r h f; do
+      [ -f "$2/$f" ] || continue
+      if cp -- "$2/$f" "$1/.taking" && x=$(sha256sum <"$1/.taking") && [ "${x%% *}" = "$h" ] &&
+        chmod 644 "$1/.taking" && mv -f -- "$1/.taking" "$1/$f"; then
+        echo "took $f"
+      else
+        rm -f -- "$1/.taking"
+        echo "left $f"
+      fi
+    done' sh "$ARCHIVES" "$dryrun/archives"
+}
+archives_take() {  # <name>:<arch>=<version>...
+  local out l k p="" a="" v="" h="" list=""
+  local -a ask=()
+  for k in "$@"; do
+    k=${k%%=*}
+    ask+=("${k%:all}")
+  done
+  [ "${#ask[@]}" -gt 0 ] || return 0
+  # Every version each has: the security lane takes one older than the
+  # candidate, where -updates has a newer.
+  capture out apt-cache show "${ask[@]}"
+  if [ "$CAP_RC" -ne 0 ]; then
+    ARCH_WHY="apt-cache show exited $CAP_RC${CAP_ERR:+: $CAP_ERR}, so nothing the dry run downloaded could be checked"
+    return 0
+  fi
+  while IFS= read -r l; do
+    case $l in
+      "Package: "*) p=${l#Package: } ;;
+      "Architecture: "*) a=${l#Architecture: } ;;
+      "Version: "*) v=${l#Version: } ;;
+      "SHA256: "*) h=${l#SHA256: } ;;
+      "")
+        # The installed version's own record has no hash.
+        if [ -n "$p" ] && [ -n "$a" ] && [ -n "$v" ] && [ -n "$h" ]; then
+          list="$list$h ${p}_${v//:/%3a}_$a.deb"$'\n'
+        fi
+        p="" a="" v="" h="" ;;
+    esac
+  done <<<"$out"$'\n'
+  capture out archives_copy <<<"$list"
+  if [ "$CAP_RC" -ne 0 ]; then ARCH_WHY="copying the dry run's downloads exited $CAP_RC${CAP_ERR:+: $CAP_ERR}"; fi
+  while read -r k l; do
+    case $k in
+      took) ARCH_TOOK=$((ARCH_TOOK + 1)) ;;
+      left) ARCH_LEFT="$ARCH_LEFT $l" ;;
+    esac
+  done <<<"$out"
+}
+
+# Fills them for the whole run, held steps included, before any hold: what
+# the dry run downloaded, then what it didn't, published since, which is the
+# likeliest to lag. unattended-upgrade --download-only selects as the run
+# will, and exits 0 when a .deb doesn't come, or when the fetch itself
+# raises (2.9.1), so its log is read: it must say the fetch completed.
+# Anything less fails the bulk here, with nothing held.
+archives_fill() {  # <name>:<arch>=<version>...
+  local out rc=0 bad="" o="" w f n=0 put=root_append
+  local log=$run/download.log
+  # Added to the file the bulk just wrote for its lane, or its phased
+  # blacklist. Where it wrote none, one there is an earlier try's.
+  if [ "$LANE" = security ] && [ "$LANE_FILE" -eq 0 ]; then put=root_write; fi
+  if ! printf 'Dir::Cache::archives "%s/";\n' "$ARCHIVES" | "$put" "$run/lane.conf"; then
+    fail "$run/lane.conf couldn't be written: nothing was held or upgraded"
+    return 0
+  fi
+  LANE_FILE=1
+  archives_take "$@"
+  echo "apply: downloading what the dry run didn't; the log is $log" >&2
+  root_logged "$log" env "APT_CONFIG=$run/lane.conf" choom -n 0 -- unattended-upgrade --download-only -d || rc=$?
+  root_read out "$log" || out=""
+  fetch_failures bad "$out"
+  for f in "$ARCHIVES"/*.deb; do
+    if [ -f "$f" ]; then n=$((n + 1)); fi
+  done
+  jadds o dir "$ARCHIVES"
+  jaddn o reused "$ARCH_TOOK"
+  jaddn o fetched "$((n > ARCH_TOOK ? n - ARCH_TOOK : 0))"
+  json_words w "$ARCH_LEFT"
+  jadd o not_reused "$w"
+  jaddsn o why "$ARCH_WHY"
+  jadds o log "$log"
+  J_ARCHIVES="{$o}"
+  if [ -n "$bad" ]; then
+    fail "$bad didn't download: nothing was held or upgraded. A mirror address that lags answers 404 for a package it doesn't have yet, so run the bulk again"
+  elif [ "$rc" -ne 0 ]; then
+    fail "unattended-upgrade --download-only exited $rc: read $log. Nothing was held or upgraded"
+  elif [[ $out == *"GetArchives() failed"* || $'\n'$out$'\n' != *$'\n'"fetch.run() result: 0"$'\n'* ]]; then
+    fail "unattended-upgrade --download-only exited 0, but didn't log a completed fetch: read $log. Nothing was held or upgraded"
+  fi
+}
+
+# Emptied once no hold of the run's is left to take from them. It's only
+# space, so a failure is said and fails nothing.
+archives_done() {
+  local i
+  [ "$ARCH_OWN" -eq 1 ] && [ "${#FAILED[@]}" -eq 0 ] || return 0
+  for i in ${RUN_HOLD_STEP[@]+"${!RUN_HOLD_STEP[@]}"}; do
+    in_words "${RUN_HOLD_STEP[$i]}" "$RELEASED" || return 0
+  done
+  archives_make empty || NEXT+=("$ARCHIVES couldn't be emptied: remove its .deb files.")
+}
+
 UU_RC="" UU_WALL="" UU_RSS="" UU_INSTALLED=0 UU_NOTHING=0 UU_UPGRADED="" UU_REMOVED=""
 run_uu() {
-  local log=$run/$step.log rss=$run/$step.max-rss-kib t0 out line o="" w p un="" n
+  local log=$run/$step.log rss=$run/$step.max-rss-kib t0 out line o="" w p un="" n bad=""
   local -a lenv=()
   # Another lane adds its origins to the host's own through APT_CONFIG,
   # read before apt.conf.d.
@@ -2103,6 +2244,10 @@ run_uu() {
   UU_WALL=$((SECONDS - t0))
   if [ "${#TIMER[@]}" -gt 0 ] && root_read out "$rss"; then rss_of UU_RSS "$out"; fi
   root_read out "$log" || out=""
+  if [ "$UU_RC" -ne 0 ]; then
+    fetch_failures bad "$out"
+    [ -z "$bad" ] || bad=". It couldn't download $bad"
+  fi
   while IFS= read -r line; do
     case $line in
       *"All upgrades installed"*) UU_INSTALLED=1 ;;
@@ -2162,7 +2307,7 @@ run_uu() {
   # The verdict: the exit code, the line, and dpkg's own audit. Never a
   # count of "Failed" or "error" lines: a clean apply logged about 100.
   if [ "$UU_RC" -ne 0 ]; then
-    fail "unattended-upgrade exited $UU_RC: read $log"
+    fail "unattended-upgrade exited $UU_RC: read $log$bad"
   elif [ "$UU_INSTALLED" -eq 0 ] && [ "$UU_NOTHING" -eq 0 ]; then
     fail "unattended-upgrade exited 0, but logged neither \"All upgrades installed\" nor \"No packages found\": read $log. Update-Days or InstallOnShutdown can make it skip the run"
   elif [ -n "$ORIGIN_ERR" ]; then
@@ -2557,7 +2702,7 @@ do_bulk() {
   local out pend="" p i r s g o="" a="" names="" e kw rest pol="" polrc polerr onames oskip sim kept="" bv dv="" dseen=0 c d line vout="" va="" outside="" bver=""
   local deferred="" ph newly="" newly_got
   local btake hsteps="" cl
-  local -a f=() w=()
+  local -a f=() w=() akeys=()
   if ! root_has "$run" && ! as_root mkdir -p -m 700 -- "$run"; then
     fail "$run couldn't be made"
     return 0
@@ -2877,10 +3022,34 @@ do_bulk() {
       done ;;
   esac
   btake=${w[*]-}
+  # The run's own archives, where the host's apt takes them (#818): emptied
+  # first, so the gate sizes the whole download, the held steps' with it.
+  if ! own_archives "$P_TMP/archives.conf"; then
+    ARCH_WHY="$OA_WHY, so the bulk downloads there, as it installs"
+  elif ! archives_make empty; then
+    SS_ARCHIVES=$APT_ARCHIVES
+    ARCH_WHY="$ARCHIVES couldn't be made, so the bulk downloads into apt's own cache, as it installs"
+  else
+    ARCH_OWN=1
+    if step_space ${w[@]+"${w[@]}"} ${RUN_HOLD_PKG[@]+"${RUN_HOLD_PKG[@]}"}; then
+      BULK_DOWNLOAD=$SS_DOWNLOAD
+      akeys=(${SS_KEYS[@]+"${SS_KEYS[@]}"})
+    fi
+  fi
+  if [ "$ARCH_OWN" -eq 0 ]; then
+    e=""
+    jadd e dir null
+    jadds e why "$ARCH_WHY"
+    J_ARCHIVES="{$e}"
+  fi
   space_check "the bulk" ${w[@]+"${w[@]}"}
   if [ "${#SPACE_REASONS[@]}" -gt 0 ]; then
     for r in "${SPACE_REASONS[@]}"; do fail "$r"; done
     return 0
+  fi
+  if [ "$ARCH_OWN" -eq 1 ]; then
+    archives_fill ${akeys[@]+"${akeys[@]}"}
+    [ "${#FAILED[@]}" -eq 0 ] || return 0
   fi
   # Written before the hold, so a hold that half-works is still on record.
   if ! printf '%s' "$out" | root_write "$run/holds"; then
@@ -2945,6 +3114,7 @@ do_bulk() {
   jadd o taken_unheld "$e"
   J_HOLDS="{$o}"
   check_holds
+  archives_done
   poll_health
 }
 
@@ -3189,12 +3359,16 @@ do_held() {
     [ "${RUN_HOLD_STEP[$i]}" != "$step" ] || names="$names ${RUN_HOLD_PKG[$i]}"
   done
   read -r -a w <<<"$names" || true
+  # Without partial/, every download fails (noble, 2026-10-01).
+  if [ "$ARCH_OWN" -eq 1 ] && ! archives_make keep; then
+    fail "$ARCHIVES couldn't be made: nothing was released or upgraded"
+  fi
   # Stopped around the restart, so a health timer doesn't restart the app
   # into a database that's down. Stopped before the release, too: a stop
   # that fails then leaves the group held, rather than open to the next
   # automatic upgrade with the step unable to run again.
   for i in ${R_UNIT[@]+"${!R_UNIT[@]}"}; do
-    [ "${R_BEFORE[$i]}" = active ] || continue
+    [ "${R_BEFORE[$i]}" = active ] && [ "${#FAILED[@]}" -eq 0 ] || continue
     if ! as_root systemctl stop -- "${R_UNIT[$i]}"; then
       fail "systemctl stop ${R_UNIT[$i]} failed: nothing was released or upgraded"
       break
@@ -3226,6 +3400,7 @@ do_held() {
     run_uu
     check_holds
     held_installed ${w[@]+"${w[@]}"}
+    archives_done
     poll_health
     qdrant_after
     redis_after
