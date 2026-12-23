@@ -110,7 +110,7 @@ class TestADeploy:
     def test_help_touches_nothing_and_names_the_version(self, world):
         result = world.run("--help")
         assert_ok(result)
-        assert "--target" in result.stdout and "version 2" in result.stdout
+        assert "--target" in result.stdout and "version 3" in result.stdout
         assert world.calls() == []
 
 

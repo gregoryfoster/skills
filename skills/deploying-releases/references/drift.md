@@ -58,7 +58,7 @@ Each run also compares the host with the live release. It reads files only: no G
    | `grace` | `"8h"` | How long code may wait undeployed; hours or minutes (`"90m"`) |
    | `monitor` | none | The co-status monitor's id. Without it, the check runs and sends nothing, so the unit can ship first |
    | `checkin_url` | `http://status:9000/api/v1/monitors` | co-status's monitors base. A wrong one inverts the monitor (healthy reads dead), so it lives in the committed table, never on a host |
-   | `auth` | `"anonymous"` | `"token"` for a private repo |
+   | `auth` | `"anonymous"` | `"token"` for a private repo, or a public one whose host shares [its anonymous budget](#githubs-budget) |
    | `workflow` | `"ci.yml"` | The CI workflow whose push runs date each push; with the core, its `CI_WORKFLOW`. `""` under `CI=none`: each commit is dated by its own commit date, an alert sooner, never later |
    | `units_dir` | `"deploy"` | Where the units are, under the release root; with the core, its `UNITS_DIR`. The units' prefix is that of the one `<p>-drift.service` there that runs `scripts/deploy_drift.py` |
    | `host_configs` | `[]` | Files the operator installs by hand, `"<file>=<installed path>"`, the file under `units_dir` and the path absolute; with the core, its `HOST_CONFIGS` |
@@ -81,7 +81,7 @@ Each run also compares the host with the live release. It reads files only: no G
    A script the *service's own process* runs (replicator's `browser_exec.sh`, which Playwright launches) is in no unit, so the test can't see it: name it in `runtime_paths` by hand.
 6. **With the core, in the hooks:**
    - `verify` returns 2 for `<p>-drift.service`: its exit code is GitHub's state, not the build's.
-   - `ENABLE_NEW` names `<p>-drift.timer` only once the monitor exists.
+   - `ENABLE_NEW` names `<p>-drift.timer` only once the monitor exists. It enables only a unit that deploy adds, read from the checkout's hooks. When the units went in before the monitor, or from a checkout not yet pulled, enable the timer by hand: `sudo systemctl enable --now <p>-drift.timer`.
 
 **From version 1:** `install.sh --drift` (a reviewable diff), then delete `tests/deploy/test_deploy_drift.py` and run it again for the new test, then add `host_configs` (and `units_dir`, if it isn't `deploy`). Nothing changes on the host or in the units. The **From version 2** and **From version 3** notes apply too.
 
@@ -95,13 +95,30 @@ Each run also compares the host with the live release. It reads files only: no G
 - An unstamped alert sends `live: unknown`, as an unstamped release always should. Before, it sent what `REVISION` read as: `dev` when the file is absent, or a value that names no commit.
 - The silent run's record keeps GitHub's `clock`, which it had dropped, and GitHub's body, such as why GitHub didn't answer. Before, the body was the host failure alone.
 
+**The timer's comment,** in a repo that rendered `deploy/<p>-drift.timer` before core version 3 ([#844](https://github.com/gregoryfoster/skills/issues/844)): it says `systemctl disable --now` silences a lag. It doesn't ([below](#silencing-a-lag-kept-on-purpose)). The template reaches no existing repo, so replace the comment with the one in `assets/units/drift.timer.tmpl`. The next deploy reinstalls the timer.
+
+## Silencing a lag kept on purpose
+
+It takes both steps. With the timer alone stopped, the monitor pages `missing` 2.5 h after the last check-in. With the monitor alone paused, co-status still sends an `alert` check-in's notice.
+
+- **Pause:** `sudo systemctl disable --now <p>-drift.timer`, then `PATCH` the monitor to `{"enabled": false}`.
+- **Resume:** `sudo systemctl enable --now <p>-drift.timer`, then `sudo systemctl start <p>-drift.service` for a check-in now, and only then `PATCH` it to `{"enabled": true}`. Enabled before a check-in, it pages `missing`.
+
+The `PATCH` goes to `<checkin_url>/<monitor>` with the check-in key as `X-API-Key`, read from its file on curl's stdin (`-H @-`), never on the command line:
+
+```bash
+sudo sh -c 'printf "X-API-Key: "; cat /etc/<p>/status-checkin.key' |
+  curl -fsS -X PATCH -H @- -H 'Content-Type: application/json' -d '{"enabled": false}' \
+    http://status:9000/api/v1/monitors/<monitor>
+```
+
 ## The operator's prerequisites
 
 In the host's own session:
 
 1. **A co-status monitor** that expects a check-in every 3,600 s with a 5,400 s grace, so one missed run is absorbed and two alarm. Its id goes in `monitor`.
 2. **Its key** at `/etc/<p>/status-checkin.key`, `root 0400`.
-3. **For a private repo,** a read-only token at `/etc/<p>/github-token`, `root 0400`: a fine-grained token with Contents and Actions read on the one repo.
+3. **Under `auth = "token"`,** a read-only token at `/etc/<p>/github-token`, `root 0400`: a fine-grained token with Contents and Actions read on the one repo.
 4. **The tailnet rule** to `status:9000`.
 5. **Prove the channel** with one deliberate alert:
 
@@ -113,14 +130,14 @@ In the host's own session:
 
 ## GitHub's budget
 
-Anonymous requests are 60 an hour per address, shared with the deploy's CI gate. A run costs:
+Anonymous requests are 60 an hour per outbound address, shared with the deploy's CI gate and with every host behind that address. A run costs:
 - 1 request in sync or behind in docs;
 - 2 behind in code;
 - at most 2 + 8 past the grace, walking the pushes.
 
 Past the limit, the clock starts at the first push the walk didn't check, the earliest the code can have come. So its age is the most the code can have waited, and the alert comes sooner, never later. The body says "the push of X **or later** (N h ago; grace G h; walk limit 8 reached)", and `clock` is `walk_limit`. A repo that merges docs often meets this once more than eight undeployed pushes come before `main`'s. Raising the limit would buy a later bound at one request a push, not a measured clock.
 
-A deploy's CI gate spends 2 to about 22, so a host's worst hour is about 32–35. **Not measured:** whether the cohort's VMs share one egress address, and so one budget. A token raises the limit, and a private repo needs one anyway.
+A deploy's CI gate spends 2 to about 22, so a host's own worst hour is about 32–35. **The cohort's hosts share one budget,** as far as it can be read from outside: on two of them, deploys were refused on requests the host hadn't made ([#845](https://github.com/gregoryfoster/skills/issues/845)). When it runs out, the check says nothing that hour, and a second hour running pages `missing`. `auth = "token"` gives the check its own budget, for a public repo as for a private one. The deploy's half is `CI_AUTH=token` ([hook-contract.md](hook-contract.md#asking-github)).
 
 ## Who keeps their own
 

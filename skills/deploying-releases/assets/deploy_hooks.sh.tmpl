@@ -32,8 +32,10 @@ UNITS_DIR=deploy
 # job and at least CI_JOBS. none: this repo's gate is local (a standing switch,
 # not --skip-ci on every run).
 CI=github
-# anonymous (a public repo) or gh (a private one: gh's own login, never a
-# repo .env's GH_TOKEN).
+# anonymous (a public repo; the 60 requests an hour are shared by every host
+# behind the same outbound address), token (DEPLOY_GITHUB_TOKEN, else GH_TOKEN,
+# from the deploying shell; refused when it has neither) or gh (gh's own login,
+# never a repo .env's GH_TOKEN).
 CI_AUTH=anonymous
 CI_WORKFLOW=ci.yml
 GITHUB_REPO="<OWNER>/<REPO>"
@@ -56,12 +58,14 @@ REVISION_PROBE=
 REQUIRED_ARTIFACTS=()
 
 # Files under UNITS_DIR that the operator installs by hand, compared after every
-# deploy, never installed: "<file>=<installed path>".
+# deploy, never installed: "<file>=<installed path>". A unit not named for
+# PROJECT goes here too, or the core names it as skipped.
 HOST_CONFIGS=()
 # Installed derived (rendered, minted): compared with the previous release instead.
 DERIVED_CONFIGS=()
 # The new units a verified deploy enables, by name. Empty: a new unit is
-# installed and named, and enabling it is the operator's decision.
+# installed and named, and enabling it is the operator's decision. Only a unit
+# that deploy adds: one already installed is enabled by hand.
 ENABLE_NEW=()
 # Releases kept besides the ones a target links and the ones it replaced.
 KEEP=5

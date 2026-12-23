@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import fcntl
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -618,6 +619,16 @@ def _cut(start: str, end: str | None = None) -> str:
     return "\n".join(lines[i : j if end else j + 1])
 
 
+def _rules() -> str:
+    """The name rule, and the target rules up to the installs. Between them the
+    core has --build-only's exit, which is no rule."""
+    return (
+        _cut("is_unit_name() {")
+        + "\n"
+        + _cut("units_of() {", "enabled_when_verified() {")
+    )
+
+
 HARNESS = """
 set -uo pipefail
 die() { echo "DIE $*"; exit 0; }
@@ -649,6 +660,9 @@ def _core_says(tmp: Path, release: Path, host: Path) -> list[str]:
         _cut(f"{name}() {{")
         for name in (
             "enabled_when_verified",
+            "can_enable",
+            "run_by_timer",
+            "unit_type",
             "install_units",
             "note_units_not_in_release",
             "compare_host_configs",
@@ -656,7 +670,7 @@ def _core_says(tmp: Path, release: Path, host: Path) -> list[str]:
     )
     script = (
         HARNESS.replace("@CONFIGS@", configs)
-        .replace("@RULES@", _cut("is_unit_name() {", "enabled_when_verified() {"))
+        .replace("@RULES@", _rules())
         .replace("@FUNCTIONS@", functions)
     )
     (tmp / "work").mkdir()
@@ -667,7 +681,12 @@ def _core_says(tmp: Path, release: Path, host: Path) -> list[str]:
         timeout=60,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    return sorted(result.stdout.splitlines())
+    # Which units are left over is the shared rule; what the core advises about
+    # each is its own (test_deploying_releases_unit_advice.py).
+    lines = result.stdout.splitlines()
+    return sorted(
+        re.sub(r"(is installed but not in b's deploy/).*", r"\1", x) for x in lines
+    )
 
 
 def _module_says(release: Path, host: Path, monkeypatch) -> list[str]:
@@ -686,8 +705,7 @@ def _module_says(release: Path, host: Path, monkeypatch) -> list[str]:
             state, []
         )
     said += [
-        f"NOTE {n} is installed but not in b's deploy/; it keeps running. If it should not: "
-        f"sudo systemctl disable --now {n}"
+        f"NOTE {n} is installed but not in b's deploy/"
         for n in drift.leftovers(units, "acme")
     ]
     for rel in CONFIGS:
@@ -751,5 +769,5 @@ def test_the_mixed_set_reaches_every_outcome(tmp_path, monkeypatch):
 )
 def test_the_cut_finds_each_function(name):
     """A renamed or moved core function fails here first, naming itself."""
-    cut = _cut("is_unit_name() {", "enabled_when_verified() {")
+    cut = _rules()
     assert f"\n{name}() {{" in f"\n{cut}\n{_cut(name + '() {')}"

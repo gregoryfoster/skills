@@ -10,14 +10,14 @@ Per target, dev before live. A unit's target is its `WorkingDirectory=`: `<root>
 |---|---|---|
 | 0 | Preflight: bash 4+, the hooks file, `PROJECT`, whole-number knobs, not root, a checkout, the root and `releases/` `root:root` and not group- or world-writable, `flock` on the root. A path seam that is not the host's default is journaled. | exit 1, nothing done |
 | 1 | Resolve: `git fetch`; live takes a commit on `origin/main`; `--target dev` also takes a commit on any pushed branch | exit 1 |
-| 2 | CI (`CI=github`): the newest push run of `CI_WORKFLOW` for the SHA (on `main` for a main commit), every job `success`, at least `CI_JOBS`; a bounded wait; an immediate refusal for a commit behind the tip or pushed by a workflow. A merge commit whose jobs `merge-check` skipped passes on the tested tree alone, [below](#a-merge-commit-merge-check-skipped) | exit 1, nothing built |
-| 3 | Build once, or reuse an intact release: `git archive` of `SERVICE_DIR`; refuse a `.wheelhouse` lock; `uv sync --locked --no-dev --compile-bytecode --link-mode copy --python $PYTHON` through `UV_WRAPPER`; the venv's `home` outside `/home`; `compileall` over `SOURCE_DIRS`; **`build_extra`**; `REQUIRED_ARTIFACTS`; the import probe; read-only, `root:root`; `REVISION` last and read back; **`post_build_check`**. A release a link names is never rebuilt. `--build-only` stops here. | exit 1, nothing switched |
+| 2 | CI (`CI=github`): the newest push run of `CI_WORKFLOW` for the SHA (on `main` for a main commit), every job `success`, at least `CI_JOBS`, asked as [`CI_AUTH`](#asking-github) says; a bounded wait; an immediate refusal for a commit behind the tip or pushed by a workflow. A merge commit whose jobs `merge-check` skipped passes on the tested tree alone, [below](#a-merge-commit-merge-check-skipped) | exit 1, nothing built |
+| 3 | Build once, or reuse an intact release: `git archive` of `SERVICE_DIR`; refuse a `.wheelhouse` lock; `uv sync --locked --no-dev --compile-bytecode --link-mode copy --python $PYTHON` through `UV_WRAPPER`; the venv's `home` outside `/home`; `compileall` over `SOURCE_DIRS`; **`build_extra`**; `REQUIRED_ARTIFACTS`; the import probe; read-only, `root:root`; `REVISION` last and read back; **`post_build_check`**. A release a link names is never rebuilt. Each unit file the core skips by name is named here. `--build-only` stops here. | exit 1, nothing switched |
 | 4 | Every non-`DynamicUser=` unit's `User=` exists; then **`pre_switch_check <target>`** | exit 1, nothing switched |
 | 5 | **`migrate <target>`** | exit 1, nothing switched for that target |
 | 6 | Switch: `ln` to `<link>.new`, `mv -T` over the link | exit 1 |
 | 7 | Install the target's units that differ, each replaced copy kept aside; one `daemon-reload`; each installed service checked as loaded (`NeedDaemonReload=no`, its `WorkingDirectory=`); changed timers `try-restart`ed | switch back |
 | 8 | Restart each long-running service of the target (not `Type=oneshot`) that is enabled or active and runs the moved link or changed: `reset-failed`, `restart`. The drain is the unit's own `TimeoutStopSec=`. Timers are never forced. `--no-restart` stops here, and drops the replaced copies, so a later `--verify` that fails has nothing to switch back to; `--verify` treats every target's link as moved, so a build already live is restarted and proved. | switch back |
-| 9 | Verify each changed service that is meant to run: **`verify <unit> <want>`**; for a restarted unit the hook has no check for, `verify_started_on`. A long-running unit not enabled, or a oneshot whose timer is not active, is named and not verified. | switch back |
+| 9 | Verify each changed service that is meant to run: **`verify <unit> <want>`**; for a restarted unit the hook has no check for, `verify_started_on`. A long-running unit not enabled, or a oneshot whose timer is not active, is not verified; the unit to enable is named (the timer, for a oneshot). | switch back |
 | 10 | Switch back: the link and the units exactly as they were, restart, verify the old build | exit 1 when it answers, 4 when not |
 | 11 | Verified: enable each `ENABLE_NEW` unit this deploy added; **`post_verify <target>`**; name installed units the release lacks; compare `HOST_CONFIGS` (and `DERIVED_CONFIGS` against the previous release); prune to `KEEP` plus every link plus what each target replaced, `REVISION` first | notes only |
 
@@ -31,9 +31,28 @@ From version 2 ([#776](https://github.com/gregoryfoster/skills/issues/776)), ste
 
 Under a step-level local-gate attestation, written as [`github-ci.md`](../../init-project-fastapi/references/github-ci.md#with-the-local-gate-attestation) says, an attested pull request's run states `tested tree attested` instead (skills#800). Under the job-level form, the attested job is skipped, which the core refuses as it does any job that didn't pass. Either way the merge deploys on a full push run, and nothing in the core changes.
 
-It's one pass with no wait, under `CI_AUTH`. Anonymously a deploy costs 2 calls of GitHub's 60 an hour, plus 1 for each poll, and a skipped run adds 2–4. A run with some jobs run and others skipped is refused as partly skipped. So is a workflow with a job beside `merge-check` that doesn't read its output, because the core can't read the workflow. So is a run of more than 100 jobs (one page is read), on either side. The `CI_JOBS` floor still holds. A rollback whose pull request run GitHub no longer lists takes `--skip-ci`.
+It's one pass with no wait, under `CI_AUTH`. A deploy costs 2 requests, plus 1 for each poll, and a skipped run adds 2–4. A run with some jobs run and others skipped is refused as partly skipped. So is a workflow with a job beside `merge-check` that doesn't read its output, because the core can't read the workflow. So is a run of more than 100 jobs (one page is read), on either side. The `CI_JOBS` floor still holds. A rollback whose pull request run GitHub no longer lists takes `--skip-ci`.
 
 **From version 1:** `install.sh --check` reads `drift 1 2`. `install.sh` updates the core: review the diff, and nothing changes on the host. Only then render `merge-check` in `ci.yml` and copy `scripts/ci_tested.sh`, both from [`github-ci.md`](../../init-project-fastapi/references/github-ci.md). `CI_JOBS` stays as it is. The core can land with `merge-check` in one PR, but never after it: a version-1 core refuses every merge commit that `merge-check` skipped.
+
+### Asking GitHub
+
+GitHub counts anonymous requests per outbound address, 60 an hour. The cohort's hosts share one, so other machines can spend a deploy's requests: deploys on two hosts were refused that way in December 2026 ([#845](https://github.com/gregoryfoster/skills/issues/845)). `CI_AUTH=token` asks with a token's own budget (5,000 an hour):
+
+- **The token** is `DEPLOY_GITHUB_TOKEN` from the deploying shell, else `GH_TOKEN`. Actions: read on the one repo is enough, so a fine-grained token minted for `DEPLOY_GITHUB_TOKEN` is the narrow choice; `GH_TOKEN` can usually write. An agent's shell has `GH_TOKEN` when the repo has the `using-github-cli` hook, and an operator's own shell may not.
+- **No token is a refusal,** before GitHub is asked. It never asks anonymously instead. `--skip-ci` and `CI=none` need none.
+- **Nothing the deploy runs sees it** but `git fetch`, since `gh` as git's credential helper reads `GH_TOKEN`. curl reads the header from a `0600` file, deleted when the gate ends. A hook that calls `gh` therefore has no `GH_TOKEN` under this mode.
+- **A refusal names the cause:** the shared anonymous budget, the token's own budget, or the token itself (a 401 or 403). A 404 is a token that can't read the repo, or a `CI_WORKFLOW` that isn't there. The journal's "CI passed" line says how GitHub was asked.
+
+### Upgrading from version 2
+
+`install.sh --check` reads `drift 2 3`. `install.sh` takes the diff, and a repo that touches nothing else changes nothing on its host: the same builds, restarts and refusals. Only messages differ:
+
+- The unit to enable, or to disable, is the one that works: a oneshot's timer, and no command for a unit with no `[Install]` section ([#844](https://github.com/gregoryfoster/skills/issues/844)).
+- Each unit file in `UNITS_DIR` that the core skips is named, unless `HOST_CONFIGS` or `DERIVED_CONFIGS` lists it ([#841](https://github.com/gregoryfoster/skills/issues/841)).
+- "CI passed" says how GitHub was asked, and an anonymous refusal for quota names `CI_AUTH=token`.
+
+To use a token, set `CI_AUTH=token` in the hooks once version 3 is in: version 2 refuses the value. With the hook harness, take its version 2 in the same change ([hook-harness.md](hook-harness.md)). A repo that rendered the drift timer has [a comment to correct](drift.md#silencing-a-lag-kept-on-purpose).
 
 ## The repo's variables
 
@@ -41,19 +60,20 @@ All optional except `PROJECT`, and `GITHUB_REPO` when `CI=github`.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PROJECT` | — | Unit prefix (`<p>.service`, `<p>-*.service`/`.timer`, `<p>@*.service`), journald tag `<p>-deploy`, knob prefix `<P>_DEPLOY_` |
+| `PROJECT` | — | Unit prefix (`<p>.service`/`.timer`, `<p>-*.service`/`.timer`, `<p>@*.service`; any other unit file is skipped, and named), journald tag `<p>-deploy`, knob prefix `<P>_DEPLOY_` |
 | `SERVICE_DIR` | `.` | The subtree `git archive` takes; the release's root is its root (provisioner: `service`) |
 | `UNITS_DIR` | `deploy` | Where the units are, in the release (observo: `infra`) |
 | `CI` | `github` | `github` or `none` (a local gate: a standing switch) |
-| `CI_AUTH` | `anonymous` | `anonymous` (curl, a public repo) or `gh` (gh's own login, `GH_TOKEN`/`GITHUB_TOKEN` unset) |
+| `CI_AUTH` | `anonymous` | `anonymous` (curl, a public repo), `token` ([the deploying shell's](#asking-github)) or `gh` (gh's own login, `GH_TOKEN`/`GITHUB_TOKEN` unset) |
 | `CI_WORKFLOW`, `GITHUB_REPO`, `CI_JOBS` | `ci.yml`, —, `()` | The workflow, `<owner>/<repo>`, the job names a run must have |
 | `PYTHON` | `/usr/bin/python3.12` | The system interpreter every venv runs |
 | `UV_WRAPPER` | empty | The checkout's credential wrapper: `scripts/co-pypi.sh`, installed by `install.sh --co-pypi` (#632) |
 | `SOURCE_DIRS` | `(src)` | Compiled to bytecode in the release |
 | `IMPORT_MODULES`, `REVISION_PROBE` | `()`, empty | Imported, then the build printed (the core reads `REVISION` unless a probe prints it as the app does) |
 | `REQUIRED_ARTIFACTS` | `()` | Paths every release must have after `build_extra` |
-| `HOST_CONFIGS`, `DERIVED_CONFIGS` | `()` | `"<file>=<installed path>"` compared byte for byte; derived ones against the previous release |
-| `ENABLE_NEW` | `()` | New units enabled once a deploy verifies (D3: empty by default) |
+| `HOST_CONFIGS` | `()` | `"<file>=<installed path>"`, compared byte for byte with the host; a unit not named for `PROJECT` too |
+| `DERIVED_CONFIGS` | `()` | `"<file>"` alone, compared with the previous release's |
+| `ENABLE_NEW` | `()` | New units enabled once a deploy verifies (D3: empty by default). Only a unit that deploy adds: one already installed is enabled by hand, so an operator's `disable` sticks |
 | `KEEP` | `5` | Releases kept besides the linked and the replaced |
 
 Env knobs, as `<P>_DEPLOY_<NAME>`: `ROOT` (`/srv/<p>`), `HOST` (a test's tree), `KEEP`, `PYTHON`, `CI_WAIT_SECONDS` (600), `CI_POLL_SECONDS` (30), `VERIFY_SECONDS` (120), `TICK_SECONDS` (900), `RUN_WAIT_SECONDS` (660), `POLL_SECONDS` (10).
