@@ -13,8 +13,8 @@ half-installed. What this file pins:
   run's directory is the session user's. One that doesn't match is named, and
   fetched instead;
 - **a .deb that won't download fails the bulk with nothing held**, naming the
-  package and the address that refused it. --download-only exits 0 then
-  (2.9.1), so its log is what says so;
+  package and the address that refused it. --download-only exits 0 then, and
+  when the fetch itself raises (2.9.1), so its log is what says so;
 - **every step reads the directory from the run's lane.conf**, the security
   lane's too, and it's emptied once no hold is left to take from it;
 - **the space gate sizes the held steps' downloads with the bulk's**, and a
@@ -243,6 +243,25 @@ def test_a_fetch_that_fails_without_naming_a_deb_fails_the_bulk_too(host):
     host.fetches("Lock could not be acquired\n", rc=1)
     out = host.run(rc=1)
     assert "--download-only exited 1" in " ".join(out["verdict"]["why"])
+    assert host.holds() == []
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        "GetArchives() failed: E:Internal Error\nfetch.run() result: 0\n",
+        "fetch.run() result: E:Unable to lock the download directory\n",
+        "",
+    ],
+    ids=["get-archives", "fetch-run", "nothing-logged"],
+)
+def test_a_fetch_that_didnt_run_fails_the_bulk_though_it_exits_0(host, log):
+    # unattended-upgrade logs what either call raises, then exits 0 (2.9.1).
+    host.fetches(log)
+    out = host.run(rc=1)
+    why = " ".join(out["verdict"]["why"])
+    assert "didn't log a completed fetch" in why
+    assert "Nothing was held or upgraded" in why
     assert host.holds() == []
 
 

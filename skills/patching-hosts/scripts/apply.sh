@@ -2174,8 +2174,9 @@ archives_take() {  # <name>:<arch>=<version>...
 # Fills them for the whole run, held steps included, before any hold: what
 # the dry run downloaded, then what it didn't, published since, which is the
 # likeliest to lag. unattended-upgrade --download-only selects as the run
-# will, and exits 0 when a .deb doesn't come (2.9.1), so its log is read.
-# One that doesn't fails the bulk here, with nothing held.
+# will, and exits 0 when a .deb doesn't come, or when the fetch itself
+# raises (2.9.1), so its log is read: it must say the fetch completed.
+# Anything less fails the bulk here, with nothing held.
 archives_fill() {  # <name>:<arch>=<version>...
   local out rc=0 bad="" o="" w f n=0 put=root_append
   local log=$run/download.log
@@ -2207,6 +2208,8 @@ archives_fill() {  # <name>:<arch>=<version>...
     fail "$bad didn't download: nothing was held or upgraded. A mirror address that lags answers 404 for a package it doesn't have yet, so run the bulk again"
   elif [ "$rc" -ne 0 ]; then
     fail "unattended-upgrade --download-only exited $rc: read $log. Nothing was held or upgraded"
+  elif [[ $out == *"GetArchives() failed"* || $'\n'$out$'\n' != *$'\n'"fetch.run() result: 0"$'\n'* ]]; then
+    fail "unattended-upgrade --download-only exited 0, but didn't log a completed fetch: read $log. Nothing was held or upgraded"
   fi
 }
 

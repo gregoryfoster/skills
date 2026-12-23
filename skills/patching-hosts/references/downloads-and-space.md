@@ -14,7 +14,7 @@
 **The hash is the skill's to check.** apt checks a file already in its archives by size alone: one damaged at the same size went to dpkg, which failed mid-run. The dry run's directory is the session user's, so the file is copied as root first, and the copy is what's hashed.
 
 **What the bulk's `archives` says:** how many it `reused` and `fetched`, each file `not_reused` because its hash didn't match, and its `log`. In two cases it changes the outcome:
-- **A `.deb` that won't download stops the bulk with nothing held or upgraded** (exit 1), naming the package and the address that refused it. Run the bulk again: another try may reach an address that has it. `--download-only` exits 0 on a 404, so its log is what's read.
+- **A `.deb` that won't download stops the bulk with nothing held or upgraded** (exit 1), naming the package and the address that refused it. Run the bulk again: another try may reach an address that has it. `--download-only` exits 0 on a 404, and when the fetch itself raises, so its log is what's read: it must say the fetch completed, or the bulk stops the same way.
 - **Where the host's own apt configuration sets `Dir::Cache::archives`,** that wins, since `APT_CONFIG` is read before `apt.conf.d`. `dir` is null, `why` says so, and the bulk downloads as it installs, with the risk above.
 
 The directory is emptied again once the last held step is done. After a failed run it stays until the next bulk; it's only space.
