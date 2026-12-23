@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploying-releases-core: version 3
-# deploying-releases-core-sha256: 1591e40a832234671a986f001f039feddf99063379b72f19bad721228cb65e27
+# deploying-releases-core-sha256: 7df51c352c928d069545ead274fae5f0f61cf5068e3373ff1a0a0ff8711c9232
 #
 # The cohort's one release-deploy core (gregoryfoster/skills#372), installed by
 # deploying-releases' install.sh. Do not edit it here: configure it in
@@ -1327,6 +1327,11 @@ enable_new_units() { # <target>
   while read -r name; do
     enabled_when_verified "$name" || continue
     if sudo -n systemctl enable --now "$name"; then
+      # Exit 0 without an [Install] section too, having only started it (#844).
+      if ! can_enable "$name"; then
+        say "$name started once, with nothing to enable. In ENABLE_NEW, name ${name%.service}.timer if a timer runs it"
+        continue
+      fi
       say "$name enabled; its first run: journalctl -u ${name%.timer} -n 5"
     else
       note "systemctl enable --now $name failed; enable it by hand"

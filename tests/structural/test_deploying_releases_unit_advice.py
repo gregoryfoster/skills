@@ -139,6 +139,16 @@ class TestEnabling:
         assert "once this deploy verifies" not in line
         assert commands(result, "enable") == [TIMER]
 
+    def test_enable_new_naming_the_service_is_no_success(self, world):
+        """CR 5569: it starts the oneshot once and leaves the schedule off."""
+        world.hooks(HOOKS + f"ENABLE_NEW=({DRIFT})\n")
+        world.push(drift_units(world))
+        result = world.run(FAKE_INACTIVE=TIMER)
+        assert_ok(result)
+        assert not [x for x in about(result, DRIFT) if x.startswith(f"{DRIFT} enabled")]
+        (line,) = [x for x in about(result, DRIFT) if "nothing to enable" in x]
+        assert f"name {TIMER}" in line
+
 
 class TestAUnitTheReleaseDropped:
     @pytest.fixture
