@@ -38,6 +38,8 @@ from tests.utils.nested_pytest import nested_pytest_env
 HARNESS = SKILL / "assets" / "harness" / "deploy_harness.py"
 STARTER = SKILL / "assets" / "harness" / "test_deploy_hooks.py"
 MARK_VERSION = "# deploying-releases-harness: version "
+# Version 2 hands each deploy a stand-in GitHub token, for CI_AUTH=token (#845).
+VERSION = 2
 MARK_SHA = "# deploying-releases-harness-sha256: "
 ZEROS = "0" * 64
 DEST = Path("tests") / "deploy" / "deploy_harness.py"
@@ -81,7 +83,7 @@ def repo(tmp_path) -> Path:
 
 class TestTheMarker:
     def test_line_two_names_the_version(self):
-        assert HARNESS.read_text().splitlines()[1] == f"{MARK_VERSION}1"
+        assert HARNESS.read_text().splitlines()[1] == f"{MARK_VERSION}{VERSION}"
 
     def test_the_recorded_sha256_is_the_files_own(self):
         text = HARNESS.read_text()
@@ -98,7 +100,7 @@ class TestInstall:
     def test_installs_the_harness_and_the_starter(self, repo):
         result = install(repo, "--harness")
         assert result.returncode == 0, result.stderr
-        assert result.stdout == "installed\t-\t1\n"
+        assert result.stdout == f"installed\t-\t{VERSION}\n"
         assert (repo / DEST).read_bytes() == HARNESS.read_bytes()
         assert (repo / DEST).stat().st_mode & 0o777 == 0o644
         assert (repo / ONCE).read_bytes() == STARTER.read_bytes()
@@ -115,7 +117,10 @@ class TestInstall:
         install(repo, "--harness")
         (repo / ONCE).write_text("# mine\n")
         result = install(repo, "--harness")
-        assert result.returncode == 0 and result.stdout == "current\t1\t1\n"
+        assert (
+            result.returncode == 0
+            and result.stdout == f"current\t{VERSION}\t{VERSION}\n"
+        )
         assert (repo / ONCE).read_text() == "# mine\n"
 
     def test_a_current_harness_with_no_starter_gets_it(self, repo):
@@ -125,20 +130,24 @@ class TestInstall:
         assert (repo / ONCE).read_bytes() == STARTER.read_bytes()
 
     def test_an_older_harness_is_updated(self, repo):
-        older = HARNESS.read_text().replace(f"{MARK_VERSION}1", f"{MARK_VERSION}0", 1)
+        older = HARNESS.read_text().replace(
+            f"{MARK_VERSION}{VERSION}", f"{MARK_VERSION}1", 1
+        )
         older = older.replace(recorded_sha(older), body_sha(older), 1)
         (repo / DEST).parent.mkdir(parents=True)
         (repo / DEST).write_text(older)
-        assert install(repo, "--harness", "--check").stdout == "drift\t0\t1\n"
+        assert install(repo, "--harness", "--check").stdout == f"drift\t1\t{VERSION}\n"
         result = install(repo, "--harness")
-        assert result.returncode == 0 and result.stdout == "updated\t0\t1\n"
+        assert result.returncode == 0 and result.stdout == f"updated\t1\t{VERSION}\n"
         assert (repo / DEST).read_bytes() == HARNESS.read_bytes()
 
     def test_a_hand_edited_harness_is_refused(self, repo):
         install(repo, "--harness")
         (repo / DEST).write_text((repo / DEST).read_text() + "# a local fix\n")
         result = install(repo, "--harness")
-        assert result.returncode == 2 and result.stdout.startswith("edited\t1\t")
+        assert result.returncode == 2 and result.stdout.startswith(
+            f"edited\t{VERSION}\t"
+        )
         assert (repo / DEST).read_text().endswith("# a local fix\n")
         assert "tests/deploy/deploy_harness.py" in result.stderr
 
@@ -161,8 +170,10 @@ class TestInstall:
         assert install(repo).returncode == 0
         assert install(repo, "--harness", "--check").stdout.startswith("missing\t")
         assert install(repo, "--harness").returncode == 0
-        assert install(repo, "--check").stdout == "current\t2\t2\n"  # core v2 (#776)
-        assert install(repo, "--harness", "--check").stdout == "current\t1\t1\n"
+        assert install(repo, "--check").stdout == "current\t3\t3\n"  # core v3 (#845)
+        assert install(repo, "--harness", "--check").stdout == (
+            f"current\t{VERSION}\t{VERSION}\n"
+        )
 
 
 class TestCheck:
@@ -187,7 +198,7 @@ class TestCheck:
                 dest.write_text(dest.read_text() + "#\n")
             elif setup == "older":
                 older = dest.read_text().replace(
-                    f"{MARK_VERSION}1", f"{MARK_VERSION}0", 1
+                    f"{MARK_VERSION}{VERSION}", f"{MARK_VERSION}1", 1
                 )
                 dest.write_text(older.replace(recorded_sha(older), body_sha(older), 1))
         before = {
@@ -440,3 +451,56 @@ def test_a_service_that_dies_fails_its_health_check_and_switches_back(tmp_path):
         assert h.active("acme-api.service"), "switched back onto the build that answers"
     finally:
         h.cleanup()
+
+
+class TestCiAuthToken:
+    """#845: a consumer on CI_AUTH=token has no token in its own CI, and every
+    case would be refused there; an agent's shell has a real one, which no
+    throwaway deploy should be handed."""
+
+    ECHO = (
+        'migrate() {{ echo "${{DEPLOY_GITHUB_TOKEN:-}}/${{GH_TOKEN:-}}/'
+        '${{GITHUB_TOKEN:-}}" > "{out}"; }}\n'
+    )
+
+    @pytest.fixture
+    def harness(self, tmp_path, monkeypatch):
+        require_linux_tools()
+        for name in ("DEPLOY_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+            monkeypatch.delenv(name, raising=False)
+        repo = harnessed(tmp_path / "c")
+        self.hooks = repo / "scripts" / "deploy_hooks.sh"
+        with self.hooks.open("a") as f:
+            f.write("CI_AUTH=token\n")
+        self.build = lambda: load(repo / DEST).Harness(repo, tmp_path / "h")
+        made = []
+
+        def make():
+            made.append(self.build())
+            return made[-1]
+
+        yield make
+        for h in made:
+            h.cleanup()
+
+    def test_a_shell_with_no_token_deploys(self, harness):
+        result = harness().deploy()
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "asked with DEPLOY_GITHUB_TOKEN" in result.stderr
+
+    def test_a_case_can_play_a_host_with_none(self, harness):
+        result = harness().deploy(DEPLOY_GITHUB_TOKEN="")
+        assert result.returncode == 1
+        assert "neither DEPLOY_GITHUB_TOKEN nor GH_TOKEN" in result.stderr
+
+    def test_the_callers_own_never_reaches_a_deploy(
+        self, harness, tmp_path, monkeypatch
+    ):
+        """Read from a hook under anonymous, where the core leaves them alone."""
+        out = tmp_path / "seen"
+        with self.hooks.open("a") as f:
+            f.write("CI_AUTH=anonymous\n" + self.ECHO.format(out=out))
+        for name in ("DEPLOY_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"):
+            monkeypatch.setenv(name, "ghp_the_callers_own")
+        assert harness().deploy().returncode == 0
+        assert out.read_text() == "harness-stand-in//\n"

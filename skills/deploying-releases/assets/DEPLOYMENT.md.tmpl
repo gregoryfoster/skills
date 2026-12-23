@@ -29,6 +29,8 @@ Exit 0: deployed and verified. 1: refused, or failed and switched back to a buil
 5. The first deploy, when no unit is enabled yet: units installed and nothing restarted. A failed `--verify` puts nothing back. (Units already running this service from a checkout are a retrofit: `scripts/deploy.sh` alone, which puts them back if it fails.)
    `scripts/deploy.sh --no-restart`, then `sudo systemctl enable --now <unit>` for each unit, then `scripts/deploy.sh --verify <sha12>`, which restarts and verifies every unit on that build (a plain re-run verifies nothing: the link didn't move).
 
+Under `CI_AUTH=token` in the hooks, the shell that deploys needs `DEPLOY_GITHUB_TOKEN` (Actions: read is enough) or `GH_TOKEN`; without one the deploy is refused before it builds.
+
 The deploy user needs `sudo -n` (no password prompt) for `install`, `ln`, `mv`, `chmod`, `chown`, `tee`, `touch`, `rm` under `/srv/<PROJECT>` and `/etc/systemd/system`, `readlink` under `/proc`, and `systemctl`.
 
 ## What a deploy never does

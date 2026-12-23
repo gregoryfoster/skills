@@ -1,6 +1,6 @@
 # tests/deploy/deploy_harness.py — the deploy core's hook harness (deploying-releases).
-# deploying-releases-harness: version 1
-# deploying-releases-harness-sha256: 91fe5b295c4692a92782e0166c1da9eccbe509f7be114fff35a6df9ad00f638e
+# deploying-releases-harness: version 2
+# deploying-releases-harness-sha256: 9d9b32298863c3019be7fda280b42bcde0ed97cb7e04b01ac4a33f93ab867cb9
 """Run this repo's own deploy hooks through its installed core, on a throwaway world.
 
 Installed by deploying-releases' ``install.sh --harness`` (gregoryfoster/skills#640)
@@ -47,6 +47,10 @@ separated; a pattern is a shell glob:
   on), ``FAKE_TICK_FAIL_ON`` (a build a tick fails on);
 - ``FAKE_HEALTH_DOWN``, ``FAKE_HEALTH_STALE_ON`` (a build health misreports);
 - ``FAKE_INACTIVE`` (units ``is-active`` denies: a stopped timer).
+
+A deploy is handed a stand-in ``DEPLOY_GITHUB_TOKEN``, for ``CI_AUTH=token``, and
+never the caller's own GitHub tokens. ``DEPLOY_GITHUB_TOKEN=""`` plays a shell
+with none.
 
 Anything else a hook runs is the host's own command; :meth:`Harness.stub`
 replaces it (``npm``, or ``fake-python``, the release venv's interpreter).
@@ -663,6 +667,10 @@ class Harness:
                 "FAKE_UNIT_DIR": str(self.unit_dir),
                 "FAKE_PROC": str(self.proc),
                 "FAKE_USERS": " ".join(sorted(self.users)),
+                # The caller's shell may hold real ones (an agent's GH_TOKEN).
+                "DEPLOY_GITHUB_TOKEN": "harness-stand-in",
+                "GH_TOKEN": "",
+                "GITHUB_TOKEN": "",
                 **fake,
             }
         )

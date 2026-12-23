@@ -22,7 +22,7 @@ It is a copy, never imported from `skills-vendor/`: a repo's gate checks only it
 3. Installs every unit as the tree has it, enables each one with `[Install]`, and starts each enabled long-running service: the host after the operator's one-time steps.
 4. Stubs `uv`, `sudo`, `systemctl`, `journalctl`, `stat`, `curl`, `gh`, `getent`, `logger` and the release venv's `python` on `PATH`. Each records its call; root is a ledger of what root owns. `sudo -n -u <user>` runs as the caller.
 
-The CI gate answers one green push run whose jobs are `CI_JOBS`, unless `ci_answers()` says otherwise.
+The CI gate answers one green push run whose jobs are `CI_JOBS`, unless `ci_answers()` says otherwise. From version 2 ([#845](https://github.com/gregoryfoster/skills/issues/845)), each deploy is handed a stand-in `DEPLOY_GITHUB_TOKEN` and never the caller's own GitHub tokens, so `CI_AUTH=token` deploys in a CI job that has none. `deploy(DEPLOY_GITHUB_TOKEN="")` plays a shell without one. A repo needs version 2 only when it sets `CI_AUTH=token`; `install.sh --harness` takes the diff, and its tests stay as they are.
 
 ## What a consumer writes
 

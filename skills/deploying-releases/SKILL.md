@@ -12,7 +12,7 @@ metadata:
 
 Moves a repo's systemd units off its checkout and onto releases, through one core shared by the cohort. Built from [#372](https://github.com/gregoryfoster/skills/issues/372) to the plan in [docs/plans/2026-11-13-deploying-releases.md](../../docs/plans/2026-11-13-deploying-releases.md). The core is extracted from CannObserv/broker's `scripts/deploy.sh` at `bbf1c72f`, the newest of the six copies that each pilot ran on its own.
 
-**Status: in development. No repo runs the core yet; CannObserv/replicator (replicator#151) is to adopt it first. `init-project-fastapi` delegates its deploy to fresh mode (Part B).**
+**Status: in production.** Four repos hold the core (December 2026): CannObserv/replicator, notifier, power-map and wslcb-licensing-tracker. `init-project-fastapi` delegates its deploy to fresh mode.
 
 **Activation triggers:** "deploy from releases", "release deploy", "install the deploy core", "update the deploy core", "deploy hooks", "retrofit the deploy".
 
@@ -78,7 +78,7 @@ The core's steps, its variables and env knobs, each hook's arguments and exit co
 
 1. `bash "<install.sh>" --check` from the consumer's root. It prints `<state> <installed> <vendored>`: `missing`, `foreign` (the repo's own deploy), `edited`, `drift`, or `current`.
 2. `bash "<install.sh>"` installs or updates. It refuses `edited` (move the change into the hooks, or raise it here) and `foreign` without `--replace`. Replace a repo's own deploy only once its behaviour is in the hooks, row by row against [the contract](references/hook-contract.md).
-3. Review the diff of `scripts/deploy.sh` as a production change, then commit it with the hooks. Version 2 deploys a merge commit `merge-check` skipped, on its tested tree; from version 1, the core lands before `merge-check` ([the contract](references/hook-contract.md#a-merge-commit-merge-check-skipped)).
+3. Review the diff of `scripts/deploy.sh` as a production change, then commit it with the hooks. Version 2 deploys a merge commit `merge-check` skipped, on its tested tree; from version 1, the core lands before `merge-check` ([the contract](references/hook-contract.md#a-merge-commit-merge-check-skipped)). Version 3 adds `CI_AUTH=token` and corrects the core's advice about units ([upgrading](references/hook-contract.md#upgrading-from-version-2)).
 4. Under `--harness` (and `--co-pypi`), the same three steps, one mode per run.
 5. A test a mode ships is written once and never overwritten, so one that changed within a version reaches the repo only by delete-and-reinstall, or by a hand merge where the repo edited its copy. `--check` and each install name a test that is absent or differs, and say which applies ([#805](https://github.com/gregoryfoster/skills/issues/805)). The harness's starter test is the repo's to fill in, so it is never compared.
 
@@ -88,7 +88,7 @@ Fill in `scripts/deploy_hooks.sh`: `PROJECT` and `GITHUB_REPO` at least. Delete 
 
 - **The service user** is dedicated for a new repo and `exedev` for a retrofit, and releases are owned by root in every case (D2, D7). The user is a unit's `User=`; the core refuses a release whose `User=` doesn't exist.
 - **`ENABLE_NEW`** is empty unless a unit should start the moment a deploy verifies (D3).
-- **`CI=none`** for a repo whose gate is local; `CI_AUTH=gh` for a private repo.
+- **`CI=none`** for a repo whose gate is local; `CI_AUTH=gh` for a private repo; `CI_AUTH=token` where other hosts can spend the anonymous 60 requests an hour, as the cohort's do ([the contract](references/hook-contract.md#asking-github)).
 - **The drift check** reports a merge never deployed, and a host whose units or host configs differ from the live release, hourly, to a co-status monitor: `bash "<install.sh>" --drift`, a table in `pyproject.toml`, and two units. Inputs, verdicts and the operator's prerequisites: [references/drift.md](references/drift.md).
 - **`UV_WRAPPER=scripts/co-pypi.sh`** when a dependency is private ([#632](https://github.com/gregoryfoster/skills/issues/632)). `bash "<install.sh>" --co-pypi` installs the wrapper, its minter, the wheel fetcher ([#652](https://github.com/gregoryfoster/skills/issues/652)) and the import-closure diff ([#454](https://github.com/gregoryfoster/skills/issues/454)) under the same markers and `--check`, and a test for each of the three tools once. Every pin move fetches both versions' wheels and diffs what the service loads between them: [references/pin-moves.md](references/pin-moves.md). An older install reads `drift`, and an install updates it; one beside a fetcher of the repo's own reads `foreign` and takes `--replace` ([references/retrofit.md](references/retrofit.md)). The repo's ruff excludes the minter, the fetcher and the diff. The key is `CO_PYPI_KEY`, else `pyproject.toml`'s `[tool.co-pypi] key`, else `/etc/<[project].name>/co-pypi-reader.json`; the minter's `google-auth` is `pyproject.toml`'s locked `co-pypi` group. A lock that resolves from `./.wheelhouse` is refused.
 
