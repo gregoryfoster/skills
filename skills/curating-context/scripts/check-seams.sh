@@ -119,6 +119,13 @@ Options:
                    with it, or a PATH :: entry whose PATH is neither markdown
                    nor under the docs root, and is part of no doc's path or
                    the policy file's (`RUNBOOK ::` can hit docs/RUNBOOK.md).
+
+                   This file is shared by every --file target, and a sweep
+                   reads one. So an unused PATH :: entry is advised for pruning
+                   only when its text, or the file itself, has gone. One whose
+                   PATH names no file the sweep read is counted as NOT COVERED.
+                   One whose text is still in a file it read was judged for
+                   another target, and is listed to check there first (#836).
   -h, --help       Show this help and exit 0.
 
 What it reports, in four classes:
@@ -1208,6 +1215,70 @@ def dormant_why(p):
     return None
 
 
+# Every other unused entry was called stale outright, "the line has changed or
+# gone; prune", and for most that was false (#836). The ack file is shared by
+# every --file target while a sweep reads one, so an AGENTS.md sweep of this
+# repo advised pruning 120 live entries. What a sweep can say depends on what it
+# read, by the same substring rule matches() uses for PATH:
+#
+#   uncovered  PATH names no file it read. No evidence either way.
+#   standing   PATH names a file it read, and the text is still there. It was
+#              judged for another target over the same docs — a doc split's own
+#              --file sweep — so PATH alone cannot clear it.
+#   stale      the text has gone from the files PATH names, or those files have
+#              gone from the repo. That last is why uncovered is not simply
+#              "not read": no sweep reads a deleted doc, so its entries would
+#              read uncovered on every run and never expire.
+#
+# An entry with no PATH could match anywhere, and one whose hit went to an
+# earlier entry is a duplicate. Both keep the prune advice.
+swept_files = [policy_rel] + [d for d in docs if d != policy_rel]
+if source_opened:
+    swept_files += src
+
+
+def _repo_files():
+    """Tracked and untracked files on disk, or None when git cannot say."""
+    r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others",
+                        "--exclude-standard"], capture_output=True)
+    if r.returncode != 0:
+        print("WARN git ls-files failed, so an entry for a deleted file reads "
+              "as not covered: "
+              f"{r.stderr.decode('utf-8', 'replace').strip()}", file=sys.stderr)
+        return None
+    names = r.stdout.decode("utf-8", "surrogateescape").split("\0")
+    return [n for n in names if n and os.path.exists(n)]
+
+
+_REPO_FILES = []
+
+
+def in_repo(p_path):
+    if os.path.exists(p_path):
+        return True
+    if not _REPO_FILES:
+        _REPO_FILES.append(_repo_files())
+    return _REPO_FILES[0] is None or any(p_path in f for f in _REPO_FILES[0])
+
+
+def unused_kind(p):
+    if " :: " not in p:
+        return "stale"
+    p_path, p_content = p.split(" :: ", 1)
+    reached = [f for f in swept_files if p_path in f]
+    if not reached:
+        return "uncovered" if in_repo(p_path) else "stale"
+    if any(matches(p, cls, loc.rsplit(":", 1)[0], full)
+           for cls, loc, _, full in seams):
+        return "stale"
+    # source_lines() for a source file: it skips binaries and oversized blobs.
+    for f in reached:
+        lines = source_lines(f) if f in src else doc_lines(f)
+        if any(p_content in line.strip() for line in lines):
+            return "standing"
+    return "stale"
+
+
 groups = [g for g in groups if g["swept"] == policy_rel]
 # What a group must decline: every title a line could use to name content that
 # moved. The moved titles, on the tier rule class 2 uses, and the sections a
@@ -1350,23 +1421,41 @@ if acked:
             print(f"    WARN this pattern is broad ({len(locs)} hits across "
                   f"{len(files)} file(s)) — an acknowledgement should cover ONE "
                   "judged line; split it or re-judge")
-    unused = [p for p in patterns if not matched_by[p]]
-    dormant = [(p, dormant_why(p)) for p in unused if dormant_why(p)]
-    stale = [p for p in unused if not dormant_why(p)]
-    if stale:
-        print(f"\n  {len(stale)} entry(ies) matched nothing — the line each "
-              "acknowledged has changed or gone; re-judge and prune:")
-        for p in stale:
-            print(f"    {p[:70]}")
-    if dormant:
-        print(f"\n  {len(dormant)} entry(ies) dormant — the class each can "
-              "match did not run on this sweep,\n  so matching nothing says "
-              "nothing about them; keep them:")
-        for p, why in dormant:
-            print(f"    {p[:70]}")
-            print(f"      ({why})")
-# A run group that sat this sweep out (#579). Outside the block above, because
-# whether they apply has nothing to do with whether anything else was acked.
+# Entries this sweep used for nothing. Outside the block above, because a sweep
+# that acknowledged nothing of its own still has something to say about the file
+# it read: inside it, a target with no acks hid every stale entry it had (#836).
+unused = [p for p in patterns if not matched_by[p]]
+dormant = [(p, dormant_why(p)) for p in unused if dormant_why(p)]
+stale, standing, uncovered = [], [], []
+for p in unused:
+    if not dormant_why(p):
+        {"stale": stale, "standing": standing,
+         "uncovered": uncovered}[unused_kind(p)].append(p)
+if stale:
+    print(f"\n{len(stale)} entry(ies) matched nothing — the line each "
+          "acknowledged has changed or gone; re-judge and prune:")
+    for p in stale:
+        print(f"  {p[:160]}")
+if standing:
+    print(f"\n{len(standing)} entry(ies) matched no hit, but the text each "
+          "names is still in a file this sweep read —\njudged for another "
+          "--file target, or for a title that moved before this base. Do not "
+          "prune\non this run alone; sweep the entry's own target first:")
+    for p in standing:
+        print(f"  {p[:160]}")
+if uncovered:
+    # Counted, not listed: there is nothing to do about them here, and this
+    # repo's AGENTS.md sweep would print 120 lines of it.
+    print(f"\n{len(uncovered)} entry(ies) not covered by this sweep — it read "
+          "no file their PATH names, so it says\nnothing about them.")
+if dormant:
+    print(f"\n{len(dormant)} entry(ies) dormant — the class each can "
+          "match did not run on this sweep,\nso matching nothing says "
+          "nothing about them; keep them:")
+    for p, why in dormant:
+        print(f"  {p[:70]}")
+        print(f"    ({why})")
+# A run group that sat this sweep out (#579).
 if scoped_out:
     print(f"\n{len(scoped_out)} entry(ies) scoped to another target by "
           f"`# @run file=` — not consulted for {policy_rel}:")

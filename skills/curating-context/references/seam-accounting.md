@@ -157,6 +157,24 @@ tell an ack that cannot match from one that went stale:
   `@mentions` lines ignore the header.
   Unstamped entries read exactly as before.
 
+## An entry this sweep didn't use
+
+Every sweep target shares `.skills/context-seams-ok`, and a sweep reads only
+one target and its docs. Until v1.33 the report told you to prune every unused
+entry, so one repo's `AGENTS.md` sweep advised pruning 120 live ones
+([#836](https://github.com/gregoryfoster/skills/issues/836)). It now says what
+it can tell from the files it read:
+
+| The report says | What it found | Do |
+|---|---|---|
+| matched nothing | the entry's text has gone from the files PATH names, or the file has gone from the repo | re-judge, then prune |
+| matched no hit, text still there | judged for another `--file` target over the same docs, or for a title that moved before this base | sweep that target first |
+| not covered by this sweep | no file it read matches PATH; a count only | nothing |
+| dormant | the entry's class didn't run | nothing |
+
+An entry with no `PATH ::` could match anywhere, so it is only ever dormant or
+matched nothing. Write the PATH.
+
 ## Bare digits the count gate passes over (optional, TypeSafe)
 
 `check-counts.sh` never reports a bare digit: in a policy file one is nearly

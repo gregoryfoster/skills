@@ -4,13 +4,11 @@
 # which is when it should be re-judged. Comments start the line; an inline #
 # is part of the pattern.
 #
-# BEFORE PRUNING: "matched nothing" on ONE sweep does not mean spent. Every sweep
-# target shares this file, so a run on AGENTS.md reports the entries judged for
-# a skill as unmatched. Sweep an entry's own target first (--file with that
-# skill's --docs-dir). It is spent when no target's sweep reaches it: its line
-# changed, or the title it names moved in a run that is on main (replay that
-# run's sweep with its own --base to tell). #817 pruned 34 that way, out of about
-# 120 that one sweep had listed.
+# BEFORE PRUNING: every sweep target shares this file. A sweep says "matched
+# nothing ... prune" only when an entry's text, or its file, has gone. One it
+# lists as "still in a file this sweep read" needs its own target swept first
+# (--file with that skill's --docs-dir), or, for a title that moved in a run
+# that is on main, that run's sweep replayed with its own --base.
 #
 # All four below verified 2026-08-07: each names content that is still where
 # the reference says it is.
