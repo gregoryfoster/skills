@@ -251,6 +251,16 @@ class TestNothingTheDeployRunsSeesIt:
         assert f"GH_TOKEN={WIDE}" in (out / "migrate").read_text()
         assert world.watch("signed") == []
 
+    def test_a_traced_run_prints_none_of_it(self, world):
+        """CR 5568: bash -x is how a refused deploy is debugged."""
+        core = world.checkout / "scripts" / "deploy.sh"
+        text = core.read_text()
+        core.write_text(text.replace("env bash", "env -S bash -x", 1))
+        result = world.run(DEPLOY_GITHUB_TOKEN=NARROW, GH_TOKEN=WIDE)
+        assert_ok(result)
+        assert "+ ci_gate" in result.stderr, "still traced after the token's block"
+        assert_unshown(world, result)
+
     def test_a_kept_work_directory_has_no_token_in_it(self, world):
         """Interrupted after the units went in, the deploy keeps its work
         directory, for the operator to put them back from."""

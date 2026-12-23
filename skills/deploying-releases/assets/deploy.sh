@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploying-releases-core: version 3
-# deploying-releases-core-sha256: 0f62010c71d656cf6e5eb7510e9366ff077ebc3b4a0e59a4dd55d2255c502242
+# deploying-releases-core-sha256: 1591e40a832234671a986f001f039feddf99063379b72f19bad721228cb65e27
 #
 # The cohort's one release-deploy core (gregoryfoster/skills#372), installed by
 # deploying-releases' install.sh. Do not edit it here: configure it in
@@ -325,8 +325,12 @@ hook() { # <hook> [<arg>...]
 # header from, so it is never on a command line. Then each is unset, and the
 # value never copied to a variable: a hook's subshell would have that too. No
 # token is a refusal, never an anonymous request.
+# Not traced either: bash -x would print it.
 token_file=""
 token_var=""
+traced=0
+[[ $- != *x* ]] || traced=1
+{ set +x; } 2>/dev/null
 if [[ "$CI_AUTH" == token ]]; then
   if [[ "$CI" == github ]] && ((!skip_ci)); then
     if [[ -n "${DEPLOY_GITHUB_TOKEN:-}" ]]; then
@@ -348,6 +352,7 @@ if [[ "$CI_AUTH" == token ]]; then
   fi
   unset DEPLOY_GITHUB_TOKEN GH_TOKEN GITHUB_TOKEN
 fi
+((!traced)) || set -x
 sha="$(git -C "$SRC" rev-parse --verify --quiet "${ref}^{commit}")" || die "cannot resolve $ref"
 on_main=0
 git -C "$SRC" merge-base --is-ancestor "$sha" origin/main && on_main=1
