@@ -158,8 +158,8 @@ record stays. A refused attempt leaves an earlier record as it was.
 Exit codes:
   0  the recovery point is taken and recorded
   1  it failed, and recorded nothing: the run's directory couldn't be made,
-     an earlier record couldn't be removed, a dump, the roles' dump or the
-     backup failed, or the record couldn't be written
+     an earlier record couldn't be removed, a count, a dump, the roles'
+     dump or the backup failed, or the record couldn't be written
   2  usage error, an unreadable knob, or a library missing: nothing on
      stdout
   3  refused: nothing was changed
@@ -1705,7 +1705,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then jaddb _o ok 1; else jaddb _o ok 0; fi
 jadd _o why "[$_a]"
 J_VERDICT="{$_o}"
 if [ "${#FAILED[@]}" -gt 0 ]; then
-  NEXT+=("Nothing was recorded, so apply.sh's bulk refuses: fix what failed, then take the recovery point again. The files written so far are under dumps and local: delete them, or keep them to $retain.")
+  NEXT+=("Nothing was recorded, so apply.sh's bulk refuses: fix what failed, then take the recovery point again. The files written so far are under dumps, local and backup[].counted_first: delete them, or keep them to $retain.")
 else
   for _i in ${BACKUP_SVCS[@]+"${!BACKUP_SVCS[@]}"}; do
     # The log is what the unit said it wrote: the attestation stays the

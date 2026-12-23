@@ -227,6 +227,8 @@ def test_a_count_that_cant_be_read_starts_no_backup(host):
     [b] = out["backup"]
     assert b["ok"] is False
     assert b["counted_first"][0]["ok"] is False
+    # Where the files it did write are.
+    assert "backup[].counted_first" in out["next"][0]
     assert _starts(host) == []
     assert _no_record(host)
 
