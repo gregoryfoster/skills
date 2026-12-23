@@ -192,6 +192,13 @@ What it reports, in four classes:
 
 Sections whose titles still exist in the policy file are not reported as moved.
 
+A DATED JOURNAL is not counted for two of these. In a doc under
+process-log/<4-digit year>/, back-references and provenance headings are left
+out of both counts, and the report says how many: an entry records what a file
+said that day, so neither can go stale (#838). Moved-title and duplicate-heading
+hits there are still reported. A journal kept at any other path is swept like
+any live doc, as is the root index, process-log.md.
+
 WHAT THE BASE CHANGES, and what it does not: back-references and the heading
 defects are read off the live surface and are a STANDING count, the same under
 any base. moved-title, and the source classes, are scoped to what left the
@@ -962,6 +969,34 @@ if src and (moved or relocated):
                               line.strip()))
                 break
 
+# --- a dated journal (#838) -------------------------------------------------
+# An entry under process-log/<year>/ records what a file said on a day, and its
+# heading carries issue numbers by design. Neither can go stale, yet each new
+# entry added hits to acknowledge: 28 of one skill's 32 unjudged hits were
+# journal lines, and a new hit in a live reference hid behind them.
+#
+# So the two STANDING classes that only describe are left out there, before the
+# acknowledgements are read, and the report says how many. moved-title stays: a
+# link to a section that moved is broken wherever it sits. duplicate-heading
+# stays: it asks whether a block was appended twice.
+#
+# Not the CTX_ARCHIVAL list, which would drop the journal from the budget and
+# link checks too. And only this path: a journal of another shape is swept as
+# before, because guessing at one would hide live docs. The root index,
+# process-log.md, is live: it says where each promoted rule is now.
+JOURNAL = re.compile(r"(?:^|/)process-log/[0-9]{4}/")
+JOURNAL_CLASSES = ("back-reference", "provenance-heading")
+
+
+def in_journal(seam):
+    path = seam[1].rsplit(":", 1)[0]
+    return seam[0] in JOURNAL_CLASSES and JOURNAL.search(path) is not None
+
+
+journal = [s for s in seams if in_journal(s)]
+seams = [s for s in seams if not in_journal(s)]
+
+
 # A GROUP acknowledgement: one judged entry for every filename mention under a
 # path, for a repo whose tracked source is ABOUT policy files (#321). This
 # repo's own suite names AGENTS.md ~700 times as fixtures and code paths, so any
@@ -1230,6 +1265,8 @@ def dormant_why(p):
 #              "not read": no sweep reads a deleted doc, so its entries would
 #              read uncovered on every run and never expire.
 #
+#   redundant  it matches only journal lines this sweep left out (#838).
+#
 # An entry with no PATH could match anywhere, and one whose hit went to an
 # earlier entry is a duplicate. Both keep the prune advice.
 swept_files = [policy_rel] + [d for d in docs if d != policy_rel]
@@ -1261,15 +1298,21 @@ def in_repo(p_path):
     return _REPO_FILES[0] is None or any(p_path in f for f in _REPO_FILES[0])
 
 
+def matches_any(p, hits):
+    return any(matches(p, cls, loc.rsplit(":", 1)[0], full)
+               for cls, loc, _, full in hits)
+
+
 def unused_kind(p):
+    if matches_any(p, journal):
+        return "redundant"
     if " :: " not in p:
         return "stale"
     p_path, p_content = p.split(" :: ", 1)
     reached = [f for f in swept_files if p_path in f]
     if not reached:
         return "uncovered" if in_repo(p_path) else "stale"
-    if any(matches(p, cls, loc.rsplit(":", 1)[0], full)
-           for cls, loc, _, full in seams):
+    if matches_any(p, seams):
         return "stale"
     # source_lines() for a source file: it skips binaries and oversized blobs.
     for f in reached:
@@ -1387,6 +1430,13 @@ if new:
     print("below goes on the ledger row via --seams.")
 else:
     print("OK — no unacknowledged cross-reference seams.")
+if journal:
+    by_class = ", ".join(
+        f"{sum(1 for j in journal if j[0] == c)} {c}" for c in JOURNAL_CLASSES
+        if any(j[0] == c for j in journal))
+    print(f"\n{len(journal)} journal hit(s) not counted ({by_class}) — a dated "
+          "entry under\nprocess-log/<year>/ records what a file said that day, "
+          "so neither class can go stale there.")
 if n_grouped or declined:
     # Counted, not listed: the judgement is the entry, and listing hundreds of
     # fixture lines would bury the one thing to read — the reason.
@@ -1426,15 +1476,24 @@ if acked:
 # it read: inside it, a target with no acks hid every stale entry it had (#836).
 unused = [p for p in patterns if not matched_by[p]]
 dormant = [(p, dormant_why(p)) for p in unused if dormant_why(p)]
-stale, standing, uncovered = [], [], []
+stale, standing, uncovered, redundant = [], [], [], []
 for p in unused:
     if not dormant_why(p):
         {"stale": stale, "standing": standing,
-         "uncovered": uncovered}[unused_kind(p)].append(p)
+         "uncovered": uncovered, "redundant": redundant}[
+             unused_kind(p)].append(p)
 if stale:
     print(f"\n{len(stale)} entry(ies) matched nothing — the line each "
           "acknowledged has changed or gone; re-judge and prune:")
     for p in stale:
+        print(f"  {p[:160]}")
+if redundant:
+    # "Unless": a doc split's sweep still counts a moved title in a journal,
+    # and its entry may sit on a line this sweep left out for another class.
+    print(f"\n{len(redundant)} entry(ies) redundant — each covers only journal "
+          "lines left out above; prune,\nunless it was judged for a moved title "
+          "on another target's sweep:")
+    for p in redundant:
         print(f"  {p[:160]}")
 if standing:
     print(f"\n{len(standing)} entry(ies) matched no hit, but the text each "
