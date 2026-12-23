@@ -1,6 +1,6 @@
 # scripts/co_pypi_wheels.py — the co-pypi wheel fetcher (deploying-releases).
-# deploying-releases-co-pypi: version 3
-# deploying-releases-co-pypi-sha256: b075bac4937411ff65e59a9fd1c41efe2aae8738861f80d1d9a06f127f4a7a2f
+# deploying-releases-co-pypi: version 4
+# deploying-releases-co-pypi-sha256: 91b835c734c4554d53e2d06c3d4b8f1ee63162c4c9ed70d030f7c244b69c701c
 """Download each package's ``py3-none-any`` wheel at each version from co-pypi.
 
     bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py \\
@@ -15,8 +15,8 @@ cache, hold unpacked trees. A tool that reads wheel files (an import-closure
 diff across a pin move, say) needs the files themselves, so this fetches them.
 
 **Run under the co-pypi wrapper, and it handles no key.** The wrapper mints the
-token from the co-pypi-reader key (``CO_PYPI_KEY``, else
-``/etc/<[project].name>/co-pypi-reader.json``) and hands
+token from the co-pypi-reader key (``CO_PYPI_KEY``, else ``pyproject.toml``'s
+``[tool.co-pypi] key``, else ``/etc/<[project].name>/co-pypi-reader.json``) and hands
 ``UV_INDEX_CO_PYPI_USERNAME`` / ``UV_INDEX_CO_PYPI_PASSWORD`` to the uv it
 runs, from an allowlisted environment; ``uv run`` hands them on to this. So
 this reads the pair uv would, and holds nothing the wrapper doesn't. Run

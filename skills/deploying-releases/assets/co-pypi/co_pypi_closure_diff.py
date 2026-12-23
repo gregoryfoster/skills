@@ -1,6 +1,6 @@
 # scripts/co_pypi_closure_diff.py — the co-pypi import-closure diff (deploying-releases).
-# deploying-releases-co-pypi: version 3
-# deploying-releases-co-pypi-sha256: 965b4646c076dc41b5fc1540678dc27eeffad2b9da8c3bc97a04e060a797009d
+# deploying-releases-co-pypi: version 4
+# deploying-releases-co-pypi-sha256: 178311ed25f3655c17d5f1aee67e36cf9104cb43bb74cd8337b9079c8f240374
 """Diff the import closure of a pin move: what the service loads, at two versions.
 
     bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py \\

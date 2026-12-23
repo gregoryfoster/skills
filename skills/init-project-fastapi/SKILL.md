@@ -407,7 +407,7 @@ Then present the completion table from [`references/completion-report.md`](refer
 - When `DB_BACKED=yes`: `tests/conftest.py` must reject `TEST_DATABASE_URL == DATABASE_URL` (production-URL safety check) — `Base.metadata.drop_all` runs on teardown and would destroy any production table mapped to the project's models.
 - When `ADMIN_UI=htmx`: `require_admin` fails closed (unconfigured `ADMIN_AUTH_HEADER` → 503, never open); the admin router mounts with `include_in_schema=False`; `htmx.min.js` is copied from this skill's assets (provenance = `<SKILL_SHA>`) — never hot-linked from a CDN.
 - `uv.lock` must be committed alongside `pyproject.toml`.
-- When `PRIVATE_INDEX=co-pypi`: the token reaches one `uv` and nothing else. The key sits at `/etc/<PROJECT_NAME>/co-pypi-reader.json` (or `CO_PYPI_KEY`), never in `GOOGLE_APPLICATION_CREDENTIALS`, the repo or a `.env`, and CI is keyless WIF. The installed pair is never edited.
+- When `PRIVATE_INDEX=co-pypi`: the token reaches one `uv` and nothing else. The key sits at `/etc/<PROJECT_NAME>/co-pypi-reader.json` (or `[tool.co-pypi] key`, or `CO_PYPI_KEY`), never in `GOOGLE_APPLICATION_CREDENTIALS`, the repo or a `.env`, and CI is keyless WIF. The installed pair is never edited.
 
 **Self-budget:** held to a **14,700-token ratchet (estimate and exact)** by
 `tests/structural/test_skill_self_budget.py` — a named exception to the repo's

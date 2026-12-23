@@ -7,7 +7,7 @@ The core is tested once, in this skill's repo. A consumer's own hooks are not: a
 `bash "<install.sh>" --harness` (resolved as SKILL.md shows), from the consumer's root:
 
 - `tests/deploy/deploy_harness.py`: the harness. Installed, never edited: line 2 is its version, line 3 the sha256 of the file with that digest zeroed. `--harness --check` reports it as the core's `--check` does.
-- `tests/deploy/test_deploy_hooks.py`: written once, the repo's after. It checks the harness's marker, then runs two starter cases: a deploy of `main` verifies, and a service that dies on the new build switches back with exit 1.
+- `tests/deploy/test_deploy_hooks.py`: written once, the repo's after. It checks the harness's marker, then runs three starter cases: a deploy of `main` verifies, a service that dies on the new build switches back with exit 1, and a retrofit's first deploy that fails puts the checkout's units back ([#837](https://github.com/gregoryfoster/skills/issues/837)). A repo that already has the file adds the third by hand, from `assets/harness/test_deploy_hooks.py`.
 
 Exclude the harness from the repo's ruff, as `install.sh` says on every run until `[tool.ruff]`'s `extend-exclude` lists `tests/deploy/deploy_harness.py`: a `--fix` or format pass would otherwise edit it, and its marker test would fail.
 
