@@ -45,6 +45,7 @@ def harness(tmp_path):
     h = deploy_harness.Harness(REPO, tmp_path)
     # One fake per verify helper the hooks' verify() calls, for example:
     #   h.health("http://127.0.0.1:8000/health", f"{h.project}-api.service")
+    #   h.health(url, unit, body={"data": {"build": h.BUILD}}), for a hook's own jq
     #   h.journal(f"{h.project}-probe.service", "Probe summary")
     #   h.forced_run(f"{h.project}-backup.service", tmp_path / "backup.json")
     yield h

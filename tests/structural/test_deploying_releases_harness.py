@@ -38,8 +38,10 @@ from tests.utils.nested_pytest import nested_pytest_env
 HARNESS = SKILL / "assets" / "harness" / "deploy_harness.py"
 STARTER = SKILL / "assets" / "harness" / "test_deploy_hooks.py"
 MARK_VERSION = "# deploying-releases-harness: version "
-# Version 2 hands each deploy a stand-in GitHub token, for CI_AUTH=token (#845).
-VERSION = 2
+# Version 2 hands each deploy a stand-in GitHub token, for CI_AUTH=token (#845);
+# version 3 lets a test give a health URL's whole body, and another for one build
+# (#852).
+VERSION = 3
 MARK_SHA = "# deploying-releases-harness-sha256: "
 ZEROS = "0" * 64
 DEST = Path("tests") / "deploy" / "deploy_harness.py"
@@ -504,3 +506,129 @@ class TestCiAuthToken:
             monkeypatch.setenv(name, "ghp_the_callers_own")
         assert harness().deploy().returncode == 0
         assert out.read_text() == "harness-stand-in//\n"
+
+
+class TestTheHealthBody:
+    """#852: a hook may check any jq expression, so the fake answers any body.
+    The shapes are the three adopters': a second field (CannObserv/notifier), a
+    nested build (wslcb-licensing-tracker), a /ready that names no build."""
+
+    HEALTH = "http://127.0.0.1:8000/health"
+    READY = "http://127.0.0.1:8000/ready"
+    UNIT = "acme-api.service"
+    #: Per shape: the hook's jq for /health, and the body that satisfies it.
+    SHAPES = {
+        "a second field": (
+            '.build == $want and .environment == "production"',
+            {"status": "ok", "build": "<build>", "environment": "production"},
+        ),
+        "a nested build": (
+            ".data.build == $want",
+            {"status": "ok", "data": {"db": "ok", "build": "<build>"}},
+        ),
+    }
+
+    @pytest.fixture
+    def make(self, tmp_path):
+        require_linux_tools()
+        made = []
+
+        def make(expr: str):
+            repo = harnessed(tmp_path / "c")
+            hooks = repo / "scripts" / "deploy_hooks.sh"
+            check = (
+                f"    {self.UNIT}) verify_http_health {self.HEALTH} \"$2\" '{expr}' &&\n"
+                f"      verify_http_health {self.READY} \"$2\" '.db == true' ;;\n"
+                "    *) return 2 ;;"
+            )
+            text = hooks.read_text()
+            assert "    *) return 2 ;;" in text
+            hooks.write_text(text.replace("    *) return 2 ;;", check, 1))
+            h = load(repo / DEST).Harness(repo, tmp_path / "h")
+            made.append(h)
+            h.health(self.READY, self.UNIT, body={"status": "ready", "db": True})
+            return h
+
+        yield make
+        for h in made:
+            h.cleanup()
+
+    def deployed(self, make, shape: str):
+        """A harness whose first build is live, and a second one pushed."""
+        expr, body = self.SHAPES[shape]
+        h = make(expr)
+        h.health(self.HEALTH, self.UNIT, body=body)
+        result = h.deploy("--target", "live")
+        assert result.returncode == 0, result.stdout + result.stderr
+        return h, h.target("live"), h.build(h.push()), body
+
+    def switches_back(self, h, before: str, url: str):
+        result = h.deploy("--target", "live")
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert f"{url} did not answer" in result.stderr
+        assert h.target("live") == before
+        return result
+
+    @pytest.mark.parametrize("shape", sorted(SHAPES))
+    def test_a_body_that_satisfies_the_hook_verifies(self, make, shape):
+        h, before, build, _ = self.deployed(make, shape)
+        result = h.deploy("--target", "live")
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert h.target("live") == f"releases/{build}" != before
+
+    def test_up_but_wrong_on_one_build_switches_back(self, make):
+        h, before, build, body = self.deployed(make, "a second field")
+        h.health_on(build, self.HEALTH, {**body, "environment": "development"})
+        result = self.switches_back(h, before, self.HEALTH)
+        assert '"environment":"development"' in result.stderr, "it was up, and wrong"
+
+    def test_one_url_down_on_one_build_switches_back(self, make):
+        """power-map's case: /health answers, and /ready can't reach the database."""
+        h, before, build, _ = self.deployed(make, "a nested build")
+        h.health_on(build, self.READY, None)
+        result = self.switches_back(h, before, self.READY)
+        assert "it said: nothing" in result.stderr
+
+    def test_a_full_sha_names_the_same_build(self, make):
+        h, before, _, _ = self.deployed(make, "a nested build")
+        h.health_on(h.main[-1], self.READY, None)
+        self.switches_back(h, before, self.READY)
+
+    def test_the_last_answer_for_a_build_wins(self, make):
+        h, _, build, body = self.deployed(make, "a second field")
+        h.health_on(build, self.HEALTH, None)
+        h.health_on(build, self.HEALTH, body)
+        assert h.deploy("--target", "live").returncode == 0
+
+    def test_stale_on_misreports_the_build_inside_a_body(self, make):
+        h, before, build, _ = self.deployed(make, "a nested build")
+        result = h.deploy("--target", "live", FAKE_HEALTH_STALE_ON=build)
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert '"build":"stale"' in result.stderr
+        assert h.target("live") == before
+
+    def test_a_body_survives_tabs_quotes_and_backslashes(self, make):
+        h = make(r'.build == $want and .note == "a\tb \"c\" \\d"')
+        body = {"build": h.BUILD, "note": 'a\tb "c" \\d'}
+        h.health(self.HEALTH, self.UNIT, body=body)
+        result = h.deploy("--target", "live")
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_dropping_a_urls_line_still_takes_it_down(self, make):
+        """CannObserv/power-map's test edits health.tsv: one line per URL (#852)."""
+        h, _, _, _ = self.deployed(make, "a nested build")
+        table = h.fake / "health.tsv"
+        lines = table.read_text().splitlines(keepends=True)
+        assert len(lines) == 2
+        table.write_text("".join(x for x in lines if "/ready" not in x))
+        result = h.deploy("--target", "live")
+        assert result.returncode == 4, "down for both builds, so neither verifies"
+
+    def test_a_mistake_in_a_test_is_refused(self, make):
+        h, _, build, body = self.deployed(make, "a nested build")
+        with pytest.raises(ValueError, match="field"):
+            h.health(self.HEALTH, self.UNIT, field="build", body=body)
+        with pytest.raises(ValueError, match="health"):
+            h.health_on(build, "http://127.0.0.1:8000/typo", None)
+        with pytest.raises(subprocess.CalledProcessError):
+            h.health_on("0123456789ab", self.READY, None)

@@ -9,6 +9,10 @@ PROJECT, UNITS_DIR, SERVICE_DIR and HOST_CONFIGS from scripts/deploy_hooks.sh.
   target, and a -dev name says dev.
 - An @ template runs on a target, or on releases/%i, the release its instance
   names (<project>-migrate@<sha12>), and then nothing from another tree.
+- No service on dev loads a file a service on live loads, by EnvironmentFile= or
+  LoadCredential=: that is how a dev unit reaches live's database (#852). One
+  shared on purpose has "# shared with live: <reason>" on the line above it, in
+  the dev unit.
 - No service starts python through live or dev: Python takes sys.prefix from
   that path, so a process draining after the switch imports the next
   release's packages (#649). A venv entry point is safe: its shebang names
@@ -106,6 +110,32 @@ def long_running() -> list[Path]:
     ]
 
 
+def target(path: Path) -> str:
+    """live or dev, by WorkingDirectory=; "" for neither (a releases/%i template)."""
+    workdir = (directive(path, "WorkingDirectory", "Service") or [""])[-1].lstrip("-")
+    return {f"{ROOT}/live": "live", f"{ROOT}/dev": "dev"}.get(workdir, "")
+
+
+def loaded(path: Path) -> list[tuple[str, str]]:
+    """Each file a service loads, with the line above: its env files, "-" or not,
+    and its credentials' sources. An empty assignment clears the ones before it."""
+    env: list[tuple[str, str]] = []
+    credentials: list[tuple[str, str]] = []
+    above = ""
+    for line in section(path.read_text(), "Service").splitlines():
+        found = re.match(r"^(EnvironmentFile|LoadCredential(?:Encrypted)?)=(.*)$", line)
+        if found:
+            is_env = found.group(1) == "EnvironmentFile"
+            value, into = found.group(2).strip(), env if is_env else credentials
+            name, _, source = value.partition(":")
+            if not value:
+                into.clear()
+            else:
+                into.append((value.lstrip("-") if is_env else source or name, above))
+        above = line
+    return env + credentials
+
+
 def test_there_are_units():
     assert units(), f"no {PROJECT}-*.service or .timer under {UNITS}"
 
@@ -152,6 +182,19 @@ def test_a_template_runs_a_target_or_the_release_its_instance_names(path):
             assert used.startswith(f"{release}/"), (
                 f"{path.name} runs {used}, not the release its instance names"
             )
+
+
+@pytest.mark.parametrize(
+    "path", [p for p in services() if target(p) == "dev"], ids=lambda p: p.name
+)
+def test_a_dev_unit_loads_none_of_lives_files(path):
+    live = {f: p.name for p in services() if target(p) == "live" for f, _ in loaded(p)}
+    for source, above in loaded(path):
+        reason = re.match(r"^#\s*shared with live:\s*\S", above)
+        assert source not in live or reason, (
+            f"{path.name} loads {source}, as {live[source]} does: give the dev unit its "
+            'own, or say why on the line above it, "# shared with live: <reason>" (#852)'
+        )
 
 
 @pytest.mark.parametrize("path", services(), ids=lambda p: p.name)
