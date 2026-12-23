@@ -1,6 +1,6 @@
 # scripts/co_pypi_closure_diff.py — the co-pypi import-closure diff (deploying-releases).
-# deploying-releases-co-pypi: version 4
-# deploying-releases-co-pypi-sha256: 178311ed25f3655c17d5f1aee67e36cf9104cb43bb74cd8337b9079c8f240374
+# deploying-releases-co-pypi: version 5
+# deploying-releases-co-pypi-sha256: ca77cce9af4a694b00aaa910079e1b8b82450e11cb40f1da29f04056eb81c1d9
 """Diff the import closure of a pin move: what the service loads, at two versions.
 
     bash scripts/co-pypi.sh uv run --no-project python scripts/co_pypi_wheels.py \\
@@ -19,7 +19,9 @@ from the repo's roots through every module of the named packages it reaches, and
 compares the two versions file by file. The output is Markdown for the pin
 comment: the file count at each version, one line per file that isn't
 ``identical``, the Requires-Dist delta, the closure's third-party imports, and
-every place the walk could not see through.
+every place the walk could not see through. ``--diff`` adds the code of each
+``changed`` file, which is private source: such a report opens with a warning,
+and never goes in a public repo (version 5, #847).
 
 **The walk.** Each version is walked on its own, so a module that joins or
 leaves the closure shows as ``added`` or ``removed``, not ``changed``. Every
@@ -83,6 +85,8 @@ LIMITS = (
     " through a literal `__all__` only; only `.py` files are compared as code;"
     " namespace packages count as resolved._"
 )
+# The first line of a report that holds a diff: the report is what gets pasted.
+PRIVATE = "> **Contains private source** (`--diff`): don't post it in a public repo."
 
 
 class MissingWheelError(Exception):
@@ -615,8 +619,9 @@ def build_report(
         out += ["", "**Not `.py`, not compared as code:**", ""]
         out += [f"- `{v}` {p}" for p, v in other.items()]
 
-    if show_diff:
-        changed = [p for p, v in moved.items() if v == "changed"]
+    changed = [p for p, v in moved.items() if v == "changed"]
+    if show_diff and changed:
+        out = [PRIVATE, "", *out]
         for path in changed:
             code = _code_diff(path, old.files[path], new.files[path])
             out += ["", f"### {path}", "", code]
@@ -649,7 +654,8 @@ def main(argv: Sequence[str] | None = None, *, repo: Path = REPO) -> int:
     parser.add_argument(
         "--diff",
         action="store_true",
-        help="add each changed file's code diff",
+        help="add each changed file's code diff: private package source, for"
+        " reading locally, never for a public repo",
     )
     args = parser.parse_args(argv)
 

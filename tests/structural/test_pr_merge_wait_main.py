@@ -175,7 +175,11 @@ def test_a_cancelled_run_on_the_tip_itself_is_red(world):
 
 def test_allow_no_checks_does_not_green_a_later_tip_before_settle(world):
     """CR 4168: the yes was for the merge commit; the tip's run may not have
-    registered on the first poll."""
+    registered on the first poll.
+
+    The settle is long on purpose (#855). `SECONDS` moves in whole seconds, so
+    a settle of 1 is met by one tick, however little time has passed. The red
+    ends the wait, so a long one costs nothing."""
     world.checks([], sha=MERGE_SHA)
     world.tip(OTHER)
     world.checks([], n=1, sha=OTHER)
@@ -187,7 +191,7 @@ def test_allow_no_checks_does_not_green_a_later_tip_before_settle(world):
         "--interval",
         "0",
         "--settle",
-        "1",
+        "30",
         "--timeout",
         "30",
         "--allow-no-checks",

@@ -15,7 +15,7 @@ uv run --no-project python scripts/co_pypi_closure_diff.py OLD NEW --wheels "$TM
 - **The fetch** runs under the wrapper, which is the only place the token exists. It writes each wheel sha256-checked against the index page. `<package>` is each distribution the repo pins to co-pypi.
 - **The diff** needs no token. It reads the wheels in place and installs nothing.
   - `--package` defaults to the names `pyproject.toml`'s `[tool.uv.sources]` pins to the `co-pypi` index.
-  - `--diff` adds the code-level diff of each `changed` file.
+  - `--diff` adds the code-level diff of each `changed` file. That is private source, for reading locally: never post it in a public repo ([#847](https://github.com/gregoryfoster/skills/issues/847)). From version 5 of the set, a report that holds a diff opens with that warning.
   - A missing or unreadable wheel exits 2 and prints the fetch command to run.
 - **Then relock** through the wrapper: `scripts/co-pypi.sh uv lock --upgrade-package <package>`.
 
@@ -31,7 +31,7 @@ A root that a flag or the knob names must exist. List every tree that imports th
 
 ## Reading the report
 
-The report is Markdown, written to paste into the pin comment.
+The report is Markdown, written to paste into the pin comment, without `--diff`. It then holds file names, verdicts, requirements and import sites; a dynamic import's site quotes its call, and nothing else quotes source.
 
 - **Verdicts:** one line per file in either closure that isn't `identical`.
   - `docstrings-only` and `version-only` are noise by construction.
@@ -54,6 +54,6 @@ Keep the report beside the pin it justifies, in `pyproject.toml` or the commit t
 
 - one line: `OLD → NEW`, the date, and the verdict counts;
 - each `changed` file the service depends on, and why it's safe, or the test that now guards it;
-- the PR or commit carrying the full report.
+- the PR or commit carrying the report, run without `--diff` wherever the repo is public.
 
 The next pin move starts from the line it leaves.
