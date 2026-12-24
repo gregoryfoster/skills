@@ -225,7 +225,7 @@
 13528 5145 skills/patching-hosts/references/datastores.md
 4864 1677 skills/patching-hosts/references/downloads-and-space.md
 9682 3629 skills/patching-hosts/references/due.md
-24340 9753 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
+24439 9801 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
 4496 1769 skills/patching-hosts/references/environments/exe-dev-tailscale.md
 19328 6861 skills/patching-hosts/references/executor.md
 9289 3330 skills/patching-hosts/references/impact.md
@@ -285,7 +285,8 @@
 4647 1736 skills/patching-hosts/references/process-log/2026/2026-12-19-host-15.md
 7543 2935 skills/patching-hosts/references/process-log/2026/2026-12-22-co-index.md
 4834 2010 skills/patching-hosts/references/process-log/2026/2026-12-23-wslcb-licensing-tracker.md
-17505 7172 skills/patching-hosts/references/process-log/2026/index.md
+4930 1829 skills/patching-hosts/references/process-log/2026/2026-12-24-broker.md
+17899 7333 skills/patching-hosts/references/process-log/2026/index.md
 12985 4586 skills/patching-hosts/references/pruning.md
 25430 9487 skills/patching-hosts/references/readings.md
 12477 4626 skills/patching-hosts/references/reboot-and-record.md
