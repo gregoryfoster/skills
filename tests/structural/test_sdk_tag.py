@@ -309,3 +309,11 @@ def test_an_unknown_ref_is_exit_2(producer: Producer) -> None:
     result = producer.run("check", "0" * 40)
     assert result.returncode == 2
     assert "Traceback" not in result.stderr
+
+
+def test_check_from_a_subdirectory_still_finds_the_releases(producer: Producer) -> None:
+    """CR 6019: a path is read from the current directory unless it is anchored."""
+    producer.bump(FLOOR)
+    result = producer.run("check", "origin/main", cwd=producer.work / "clients")
+    assert result.returncode == 1
+    assert f"v{FLOOR} is not on origin" in result.stderr

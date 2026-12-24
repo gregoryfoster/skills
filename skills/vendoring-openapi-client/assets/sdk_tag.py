@@ -109,7 +109,8 @@ def releases(ref: str) -> list[Release]:
         # A mistyped path would otherwise find no releases, and pass for good.
         raise TagError(f"{VERSION_FILE} has no [project].version at {ref[:40]}")
     found: dict[str, Release] = {}
-    history = git("rev-list", "--first-parent", "--reverse", ref, "--", VERSION_FILE)
+    path = f":(top){VERSION_FILE}"  # unanchored, it is read from the current directory
+    history = git("rev-list", "--first-parent", "--reverse", ref, "--", path)
     for commit in history.split():
         version = version_at(commit)
         if version is None or version in found or version == version_at(f"{commit}^1"):
