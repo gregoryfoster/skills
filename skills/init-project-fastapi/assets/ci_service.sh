@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # init-project-fastapi-ci-service: version 1
-# init-project-fastapi-ci-service-sha256: c4f0c6e973c2ada71ef7974ce8aeaa8f3ebf3da1c327ae6126e7bb2f8c1a29eb
+# init-project-fastapi-ci-service-sha256: b6eaf78165c5a4887fcb7ea109bd8952fa3314f2e22dc5e4ba96ec864c9aec71
 #
 # Start a CI job's service container, from a second registry when the first
 # refuses the pull (gregoryfoster/skills#854). Copied to scripts/ci_service.sh;
@@ -135,8 +135,10 @@ bounded=()
 if command -v timeout >/dev/null 2>&1; then bounded=(timeout "$PULL_TIMEOUT"); fi
 
 served=""
-missing=""
+missing=()
+tried=0
 while read -r ref; do
+  tried=$((tried + 1))
   began=$SECONDS
   code=0
   # stdin is the list this loop reads.
@@ -150,12 +152,15 @@ while read -r ref; do
   answer="$(tail -n 1 <<<"$answer")"
   say "$ref: $answer"
   annotate warning "$ref: $answer"
-  [[ "$answer" != *"not found"* && "$answer" != *"manifest unknown"* ]] || missing="$ref"
+  # A registry's own answer, never `docker: command not found`.
+  [[ "$answer" != *"manifest unknown"* && "$answer" != *": not found" ]] || missing+=("$ref")
 done <<<"$list"
 if [[ -z "$served" ]]; then
   why="no registry served $IMAGE"
-  if [[ -n "$missing" ]]; then
-    why+=": $missing does not exist, so check the tag"
+  if ((${#missing[@]} == tried)); then
+    why+=": no registry has that tag, so check it"
+  elif ((${#missing[@]} > 0)); then
+    why+=": ${missing[0]} does not exist, so check the tag; if it is right, re-run the failed job"
   else
     why+=": re-run the failed job, which gets another runner"
   fi

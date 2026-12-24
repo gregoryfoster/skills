@@ -31,7 +31,7 @@ HEALTH = "pg_isready -h 127.0.0.1 -U ci"
 POSTGRES = ["--image", "postgres:16", "--name", "postgres", "--health-cmd", HEALTH]
 
 # FAKE_REFUSE: registries that refuse. FAKE_HANG: one that never answers.
-# FAKE_MISSING: one that has no such tag.
+# FAKE_MISSING: those that have no such tag. FAKE_SAYS: a refusal's words.
 # FAKE_STATES: what each `inspect` answers in turn, the last one repeating.
 FAKE_DOCKER = r"""#!/usr/bin/env python3
 import json, os, sys, time
@@ -44,10 +44,11 @@ if args[0] == "pull":
     registry = args[-1].split("/")[0]
     if registry == env("FAKE_HANG"):
         time.sleep(30)
-    if registry == env("FAKE_MISSING"):
+    if registry in env("FAKE_MISSING", "").split():
         sys.exit("Error response from daemon: manifest unknown: image not found")
     if registry in env("FAKE_REFUSE", "").split():
-        sys.exit(f"Error response from daemon: toomanyrequests: {registry} says no")
+        no = f"Error response from daemon: toomanyrequests: {registry} says no"
+        sys.exit(env("FAKE_SAYS", no))
 elif args[0] == "run":
     if env("FAKE_RUN_FAILS"):
         print(env("FAKE_RUN_FAILS"), file=sys.stderr)
@@ -130,18 +131,33 @@ def test_every_registry_refusing_fails_with_each_reason(run):
 
 
 def test_a_tag_that_does_not_exist_is_not_a_re_run(run):
-    """The mirror answers for a tag it never cached with its own quota, so one
-    registry's "not found" is enough to name the tag."""
     r = run(
         *POSTGRES,
-        FAKE_REFUSE="mirror.gcr.io public.ecr.aws",
-        FAKE_MISSING="public.ecr.aws",
+        FAKE_MISSING="mirror.gcr.io public.ecr.aws",
         GITHUB_ACTIONS="true",
     )
     assert r.returncode == 1
     (error,) = [x for x in r.stdout.splitlines() if x.startswith("::error")]
-    assert f"{ECR} does not exist, so check the tag" in error
+    assert "no registry has that tag, so check it" in error
     assert "re-run" not in error + r.stderr
+
+
+def test_a_tag_one_registry_lacks_may_still_be_right(run):
+    """The mirror answers for a tag it never cached with its own quota, and a
+    new tag can reach one registry before the other: name both remedies."""
+    r = run(*POSTGRES, FAKE_REFUSE="mirror.gcr.io", FAKE_MISSING="public.ecr.aws")
+    assert r.returncode == 1
+    assert f"{ECR} does not exist, so check the tag" in r.stderr
+    assert "if it is right, re-run" in r.stderr
+
+
+def test_a_missing_docker_is_not_a_missing_tag(run):
+    r = run(
+        *POSTGRES,
+        FAKE_REFUSE="mirror.gcr.io public.ecr.aws",
+        FAKE_SAYS="docker: command not found",
+    )
+    assert r.returncode == 1 and "tag" not in r.stderr
 
 
 def test_a_registry_that_never_answers_is_a_refusal(run):
@@ -283,7 +299,7 @@ def test_help_and_unknown_options(run):
 # Each version's digest. A change to the script is a new version: a repo's copy
 # learns that it lags from the number alone.
 SHIPPED: dict[int, str] = {
-    1: "c4f0c6e973c2ada71ef7974ce8aeaa8f3ebf3da1c327ae6126e7bb2f8c1a29eb",
+    1: "b6eaf78165c5a4887fcb7ea109bd8952fa3314f2e22dc5e4ba96ec864c9aec71",
 }
 
 
