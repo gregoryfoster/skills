@@ -354,7 +354,10 @@ def test_a_held_step_that_restarts_it_checks_those_counts(host, now, ok, said):
     host.uu("All upgrades installed\n", before=f'touch "{up}"; ')
     for glob, answer in _collections(now):
         _first(host, "curl", glob, answer)
-    out = host.run("--health-within", "1", step="postgres", rc=0 if ok else 1)
+    # apply.sh counts whole seconds, so a budget of 1 can be spent by a clock
+    # tick during the first health poll, before the second it needs. A loss is
+    # asked for once per second of it, with sleep stubbed.
+    out = host.run("--health-within", "10", step="postgres", rc=0 if ok else 1)
     [q] = out["qdrant"]
     assert (q["restarted"], q["ok"]) == (True, ok)
     assert said in q["evidence"]
