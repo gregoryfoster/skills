@@ -97,6 +97,10 @@ if p[:3] == ["contents", ".github", "workflows"]:
     out({"content": __import__("base64").b64encode(text.encode()).decode()})
 if p == ["actions", "runs"]:
     paged("workflow_runs", st["runs"].get(q["head_sha"], []))
+if p[:1] == ["commits"] and p[2:] == ["pulls"]:
+    if st.get("fail_pulls"):
+        fail(st["fail_pulls"])
+    out(st.get("pulls", {}).get(p[1], []) if page == 1 else [])
 if p[:1] == ["commits"] and p[2:] == ["check-runs"]:
     paged("check_runs", seq("checks", p[1]))
 if p[:1] == ["branches"]:
@@ -1193,3 +1197,257 @@ jobs:
     assert rep["verdict"] == "skipped-on-evidence", rep["because"]
     (skip,) = rep["skips"]
     assert (skip["target"], skip["sha"], skip["gate"]) == ("main-latest", BASE, "fresh")
+
+
+# ---------------------------------------------------------------- #863
+
+LANDED = "9" * 40  # the commit the merge put on main
+ON_BOTH = """\
+name: CI
+on:
+  push: {branches: [main]}
+  pull_request: {branches: [main]}
+jobs:
+  gate:
+    runs-on: x
+  attest:
+    runs-on: x
+  test:
+    needs: attest
+    if: needs.attest.outputs.attested != 'true'
+    runs-on: x
+"""
+ON_PUSH = """\
+name: Deploy
+on: {push: {branches: [main]}}
+jobs:
+  ship:
+    runs-on: x
+"""
+
+
+def pull(merged=True, base="main", landed=LANDED, head=SHA, number=492):
+    return {
+        "number": number,
+        "html_url": f"https://github.com/{REPO}/pull/{number}",
+        "merged_at": "2026-12-18T17:52:48Z" if merged else None,
+        "merge_commit_sha": landed,
+        "head": {"sha": head, "ref": "feat"},
+        "base": {"sha": BASE, "ref": base},
+    }
+
+
+@pytest.fixture
+def pr_head(rig):
+    """address-validator f46626b's shape: a merged pull request's head, whose
+    only run is the pull_request one, while main's tip is a later commit."""
+    ran = [check("gate"), check("attest"), check("test")]
+    rig.state["workflows"] = {"ci.yml": ON_BOTH}
+    rig.state["runs"] = {
+        SHA: [run_of(CI_WF, event="pull_request", branch="feat")],
+        TIP: [run_of(CI_WF, sha=TIP, rid=300)],
+    }
+    rig.state["checks"] = {SHA: [ran], TIP: [[dict(c, head_sha=TIP) for c in ran]]}
+    rig.state["tip"] = TIP
+    rig.state["latest"]["7"] = run_of(CI_WF, sha=TIP, rid=300)
+    rig.state["jobs"]["300"] = [[dict(c, head_sha=TIP) for c in ran]]
+    rig.state["pulls"] = {SHA: [pull()]}
+    return rig
+
+
+def test_863_a_merged_prs_head_is_judged_by_its_pull_request_run(pr_head):
+    """The issue's own command: `gate` passed there, and was "never ran"."""
+    rep = report(pr_head.run())
+    assert rep["verdict"] == "green", rep["because"]
+    assert rep["missing"] == []
+    assert rows(rep)["gate"]["expected"] is True
+    assert rows(rep)["test"]["expected"] == "conditional"
+    assert not any("never ran" in b for b in rep["because"])
+    assert rep["pull_request"] == {
+        "number": 492,
+        "url": f"https://github.com/{REPO}/pull/492",
+        "head_branch": "feat",
+        "base": "main",
+        "judged_by": "pull_request",
+        "landed": LANDED,
+        "push_only": [],
+    }
+
+
+def test_863_the_landed_commit_is_named_as_the_next_to_check(pr_head):
+    """On green too: the pull_request run says nothing about main's push run."""
+    (line,) = report(pr_head.run())["because"]
+    assert LANDED in line and "next" in line and "pull request 492" in line
+    assert "#492" not in line, "a bare ref would link the pasting repo's own issue"
+
+
+def test_863_a_job_with_no_run_at_all_on_a_merged_prs_head_never_ran(pr_head):
+    pr_head.state["checks"][SHA] = [[check("attest"), check("test")]]
+    rep = report(pr_head.run())
+    assert rep["verdict"] == "incomplete"
+    assert rep["missing"] == [{"workflow": CI_WF, "job": "gate"}]
+    assert f"sha: {CI_WF} / gate never ran" in rep["because"]
+    assert any(LANDED in b for b in rep["because"])
+
+
+def test_863_a_red_pull_request_run_is_red(pr_head):
+    pr_head.state["checks"][SHA] = [[check("gate", conclusion="failure")]]
+    assert report(pr_head.run())["verdict"] == "red"
+
+
+def test_863_an_unmerged_prs_head_stays_incomplete_and_says_what_ran(pr_head):
+    """merge_commit_sha is GitHub's test merge while a PR is open: never named."""
+    pr_head.state["pulls"][SHA] = [pull(merged=False)]
+    rep = report(pr_head.run())
+    assert rep["verdict"] == "incomplete"
+    assert {m["job"] for m in rep["missing"]} == {"gate", "attest"}
+    line = next(b for b in rep["because"] if " / gate " in b)
+    assert "never ran" not in line
+    assert "no push run on main" in line
+    assert "pull_request run on feat" in line and "success" in line
+    assert "isn't merged into main" in " ".join(rep["because"])
+    assert LANDED not in json.dumps(rep)
+    assert rep["pull_request"]["judged_by"] == "push"
+    assert rep["pull_request"]["landed"] is None
+
+
+def test_863_a_pr_merged_into_another_branch_is_read_strictly(pr_head):
+    """A stacked PR's head: its base isn't the branch asked about."""
+    pr_head.state["pulls"][SHA] = [pull(base="feat-1")]
+    assert report(pr_head.run())["verdict"] == "incomplete"
+
+
+def test_863_a_job_that_passed_with_no_pr_at_all_says_which_event_ran_it(pr_head):
+    pr_head.state["pulls"] = {}
+    pr_head.state["runs"][SHA] = [run_of(CI_WF, event="workflow_dispatch")]
+    rep = report(pr_head.run())
+    assert rep["verdict"] == "incomplete" and rep["pull_request"] is None
+    line = next(b for b in rep["because"] if " / gate " in b)
+    assert "workflow_dispatch run on main" in line and "never ran" not in line
+
+
+@pytest.mark.parametrize("landed", [SHA, None])
+def test_863_a_fast_forwarded_head_is_what_main_was_pushed(pr_head, landed):
+    """The landed commit is the head itself, so main's push run is owed on it."""
+    pr_head.state["pulls"][SHA] = [pull(landed=landed)]
+    assert report(pr_head.run())["verdict"] == "incomplete"
+
+
+def test_863_a_commit_with_a_push_run_on_main_is_read_strictly(pr_head):
+    """It was pushed to main itself, so its pull_request run doesn't stand in."""
+    pr_head.state["runs"][SHA].append(run_of(CI_WF, suite=2, rid=101))
+    pr_head.state["checks"][SHA] = [
+        [check("gate"), check("attest"), check("attest", suite=2)]
+    ]
+    rep = report(pr_head.run())
+    assert rep["verdict"] == "incomplete"
+    assert [m["job"] for m in rep["missing"]] == ["gate"]
+    assert rep["pull_request"]["judged_by"] == "push"
+
+
+def test_863_a_landed_commit_whose_listing_names_its_pr_is_read_strictly(rig):
+    """GitHub lists the PR for the commit it landed as, too: not its head."""
+    rig.state["pulls"] = {SHA: [pull(landed=SHA, head=HEAD)]}
+    rig.state["checks"][SHA] = [[c for c in GREEN if c["name"] != "lint"]]
+    rep = report(rig.run())
+    assert rep["verdict"] == "incomplete" and rep["pull_request"] is None
+
+
+def test_863_a_push_only_job_isnt_owed_on_the_head_and_is_named(pr_head):
+    pr_head.state["workflows"]["deploy.yml"] = ON_PUSH
+    rep = report(pr_head.run())
+    assert rep["verdict"] == "green", rep["because"]
+    only = {"workflow": ".github/workflows/deploy.yml", "job": "ship"}
+    assert rep["pull_request"]["push_only"] == [only]
+    assert any("ship" in b and LANDED in b for b in rep["because"])
+
+
+def test_863_a_head_whose_run_judged_no_job_is_incomplete(pr_head):
+    """CI on push only: green here would rest on nothing."""
+    pr_head.state["workflows"] = {"deploy.yml": ON_PUSH}
+    pr_head.state["runs"][SHA], pr_head.state["checks"][SHA] = [], [[]]
+    rep = report(pr_head.run())
+    assert rep["verdict"] == "incomplete" and rep["missing"] == []
+    judged, landed = rep["because"]
+    assert "no job ran for pull request 492" in judged
+    assert LANDED in landed and "ship" in landed
+
+
+def test_cr_5816_a_head_with_no_run_isnt_green_when_every_job_is_conditional(pr_head):
+    """archiver's shape: each job has its own `if:`, so none is ever missing.
+    A workflow that ran leaves a row for each, skipped or not."""
+    pr_head.state["workflows"]["ci.yml"] = GATED
+    pr_head.state["runs"][SHA], pr_head.state["checks"][SHA] = [], [[]]
+    rep = report(pr_head.run())
+    assert rep["verdict"] == "incomplete" and rep["missing"] == []
+    assert "no job ran for pull request 492" in rep["because"][0]
+
+
+def test_cr_5816_a_docs_only_prs_head_owes_nothing(pr_head):
+    """As the strict reading has it: a filter that keeps CI off is no gap."""
+    pr_head.state["workflows"]["ci.yml"] = GATED.replace(
+        "{branches: [main]}", "{branches: [main], paths-ignore: ['docs/**']}"
+    )
+    pr_head.state["files"] = ["docs/a.md"]
+    pr_head.state["runs"][SHA], pr_head.state["checks"][SHA] = [], [[]]
+    assert report(pr_head.run())["verdict"] == "green"
+
+
+def test_863_a_pull_request_only_workflows_job_is_owed_on_the_head(pr_head):
+    """power-map's shape: main's merge commits have no check runs at all."""
+    pr_head.state["workflows"]["ci.yml"] = ON_BOTH.replace(
+        "  push: {branches: [main]}\n", ""
+    )
+    assert report(pr_head.run())["verdict"] == "green"
+    pr_head.state["checks"][SHA] = [[check("attest"), check("test")]]
+    rep = report(pr_head.run())
+    assert [m["job"] for m in rep["missing"]] == ["gate"]
+
+
+def test_863_the_prs_whole_diff_decides_its_path_filters(pr_head):
+    """GitHub filters a pull_request on the diff from its base, not on the
+    head's own first parent."""
+    pr_head.state["commits"][SHA]["parents"] = ["d" * 40]
+    pr_head.state["workflows"]["ci.yml"] = ON_BOTH.replace(
+        "pull_request: {branches: [main]}",
+        "pull_request: {branches: [main], paths: ['src/**']}",
+    )
+    rep = report(pr_head.run())
+    assert rep["base"] == BASE and rep["verdict"] == "green"
+    pr_head.state["files"] = ["docs/a.md"]
+    pr_head.state["checks"][SHA] = [[]]
+    rep = report(pr_head.run())
+    assert rep["missing"] == [], "the filter keeps the workflow off this PR"
+
+
+@pytest.mark.parametrize(
+    "types, owed", [("[opened, synchronize]", True), ("[labeled]", False)]
+)
+def test_863_a_pull_request_types_filter_decides_whether_a_job_is_owed(
+    pr_head, types, owed
+):
+    pr_head.state["workflows"]["ci.yml"] = ON_BOTH.replace(
+        "pull_request: {branches: [main]}", f"pull_request: {{types: {types}}}"
+    )
+    pr_head.state["checks"][SHA] = [[check("attest"), check("test")]]
+    rep = report(pr_head.run())
+    assert ([m["job"] for m in rep["missing"]] == ["gate"]) is owed
+
+
+@pytest.mark.parametrize("code", ["403: Resource not accessible", "404: Not Found"])
+def test_863_a_token_that_cant_read_pulls_warns_and_reads_strictly(pr_head, code):
+    pr_head.state["fail_pulls"] = f"HTTP {code}"
+    rep = report(pr_head.run())
+    assert rep["verdict"] == "incomplete" and rep["pull_request"] is None
+    assert any("pull request" in w and "token" in w for w in rep["warnings"])
+
+
+def test_863_any_other_gh_failure_on_the_pulls_read_is_still_exit_2(pr_head):
+    pr_head.state["fail_pulls"] = "HTTP 502: Bad Gateway"
+    assert pr_head.run().returncode == 2
+
+
+def test_863_help_says_what_a_prs_head_gets(rig):
+    text = " ".join(rig.run("--help").stdout.split())
+    assert "head of a pull request merged into --branch" in text
+    assert "the one to check next" in text

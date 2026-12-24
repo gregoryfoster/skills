@@ -346,17 +346,28 @@ def migrate_example() -> str:
 
 def test_the_example_is_the_one_the_template_shows():
     body = migrate_example()
-    assert 'sudo -n systemctl start "$PROJECT-migrate@$build.service"' in body
+    assert 'sudo -n systemctl start "$u@$build.service"' in body
     assert "install -m 644" in body
 
 
 class TestTheMigrateExample:
     """The hooks template's commented migrate, through the core (#640's first case)."""
 
-    @pytest.fixture
-    def harness(self, tmp_path):
+    @staticmethod
+    def started(harness) -> list[str]:
+        """The migrate units a deploy started, in order."""
+        start = "sudo systemctl start "
+        return [
+            c[len(start) :]
+            for c in harness.calls()
+            if c.startswith(start + "acme-migrate")
+        ]
+
+    @staticmethod
+    def hooked(tmp_path) -> Path:
+        """A fresh consumer whose migrate hook is the template's example."""
         require_linux_tools()
-        repo = harnessed(tmp_path / "c")
+        repo = harnessed(tmp_path)
         hooks = repo / "scripts" / "deploy_hooks.sh"
         text = hooks.read_text()
         old = "migrate() { # <target>\n  :\n}"
@@ -366,6 +377,11 @@ class TestTheMigrateExample:
         )
         rendered = render(UNITS / "migrate@.tmpl", PROJECT="acme")
         assert (repo / "deploy" / "acme-migrate@.service").read_text() == rendered
+        return repo
+
+    @pytest.fixture
+    def harness(self, tmp_path):
+        repo = self.hooked(tmp_path / "c")
         h = load(repo / DEST).Harness(repo, tmp_path / "h")
         yield h
         h.cleanup()
@@ -383,9 +399,13 @@ class TestTheMigrateExample:
         )  # fmt: skip
         started = calls.index(f"sudo systemctl start acme-migrate@{build}.service")
         switched = next(i for i, c in enumerate(calls) if c.startswith("sudo mv -T"))
-        assert installed < started < switched, (
-            "installed from the release, then run, then switched"
-        )
+        assert installed < started, "installed from the release, then run"
+        # The first switch is dev's; live's comes after its own migration.
+        lives = next(
+            i for i, c in enumerate(calls)
+            if c.startswith("sudo mv -T") and c.endswith("/live")
+        )  # fmt: skip
+        assert switched < started < lives
         assert harness.installed("acme-migrate@.service") == harness.release_file(
             build, "deploy/acme-migrate@.service"
         )
@@ -395,7 +415,7 @@ class TestTheMigrateExample:
         before = (harness.target("live"), harness.target("dev"))
         harness.push()
         harness.reset_log()
-        result = harness.deploy(FAKE_START_FAIL="acme-migrate@*")
+        result = harness.deploy(FAKE_START_FAIL="acme-migrate-dev@*")
         assert result.returncode == 1, result.stdout + result.stderr
         assert "migrate failed for dev" in result.stderr, (
             "dev goes first, and stops there"
@@ -412,6 +432,54 @@ class TestTheMigrateExample:
         assert harness.deploy("--verify").returncode == 0
         build = harness.build(harness.main[-1])
         assert f"sudo systemctl start acme-migrate@{build}.service" in harness.calls()
+
+    def test_858_a_dev_deploy_never_starts_lives_migration(self, harness):
+        """The issue's command: a branch's commit, deployed to dev alone, ran its
+        migration on live's database."""
+        assert harness.deploy().returncode == 0
+        before = harness.target("live")
+        harness.push()
+        harness.reset_log()
+        result = harness.deploy("--target", "dev")
+        assert result.returncode == 0, result.stdout + result.stderr
+        build = harness.build(harness.main[-1])
+        assert self.started(harness) == [f"acme-migrate-dev@{build}.service"]
+        assert harness.target("live") == before
+
+    def test_858_a_plain_deploy_migrates_each_target_once_on_its_own(self, harness):
+        """It ran live's twice: once for dev, before live's turn."""
+        harness.uninstall("acme-migrate-dev@.service")
+        assert harness.deploy().returncode == 0
+        build = harness.build(harness.main[-1])
+        assert self.started(harness) == [
+            f"acme-migrate-dev@{build}.service",
+            f"acme-migrate@{build}.service",
+        ]
+        assert harness.installed("acme-migrate-dev@.service") == harness.release_file(
+            build, "deploy/acme-migrate-dev@.service"
+        )
+
+    @pytest.mark.parametrize(
+        "target, unit",
+        [("dev", "acme-migrate-dev@.service"), ("live", "acme-migrate@.service")],
+    )
+    def test_858_a_target_with_no_migrate_unit_is_refused(self, tmp_path, target, unit):
+        """An installed copy an older release left doesn't stand in for it."""
+        repo = self.hooked(tmp_path / "c")
+        h = load(repo / DEST).Harness(repo, tmp_path / "h")
+        try:
+            assert h.deploy().returncode == 0
+            assert h.installed(unit)
+            before = h.target(target)
+            h.push({f"deploy/{unit}": None})
+            h.reset_log()
+            result = h.deploy("--target", target)
+            assert result.returncode == 1, result.stdout + result.stderr
+            assert f"migrate failed for {target}" in result.stderr
+            assert f"no {unit}" in result.stdout + result.stderr
+            assert self.started(h) == [] and h.target(target) == before
+        finally:
+            h.cleanup()
 
 
 def test_the_core_the_harness_drives_is_the_consumers(tmp_path):

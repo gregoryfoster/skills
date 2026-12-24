@@ -33,7 +33,7 @@ Read every comment on the child from the hand-off onward, and read edited commen
 - A failing scheduled job on the SHA is a re-scan input, not noise. One went unseen for about ten weeks (private-backlog 97).
 - Some hosts have no CI. There, the gate is whatever the epic's verify recipe says.
 
-`bash "<verify-ci.sh>" --repo OWNER/REPO --sha <final SHA> [--base <SHA before the push>] [--wait 600]` does the first three in one JSON report (#394): a row per job on the SHA, on `main`'s tip, and on each active workflow's latest run on `main`, scheduled ones included. `missing` names a job the push's paths should have run that never did; a job with its own `if:` is `conditional`, never missing. `verdict` is `red`, `pending`, `incomplete`, `skipped-on-evidence` or `green`, and `because` names the jobs behind it, so a red from a managed run (event `dynamic`) reads as that. `skipped-on-evidence` means a gate job's output skipped jobs and no proof that the work passed elsewhere holds (`skips` says what was read): not a pass. Read the proof the gate relied on, or dispatch the workflow on the commit where that's safe (a re-run applies the gate again). A `green` over such a skip names its proof in `because`: the same jobs passing on the commit in another run, or the merged pull request's run on the same tree (#724). Dependabot's update job is a row marked `advisory`, never the verdict: its failures are the registry's or the lockfile's, and a warning names them. Its report is what the verification comment holds. Give `--base` for a push of several commits, or a file changed early in it is missed.
+`bash "<verify-ci.sh>" --repo OWNER/REPO --sha <final SHA> [--base <SHA before the push>] [--wait 600]` does the first three in one JSON report (#394): a row per job on the SHA, on `main`'s tip, and on each active workflow's latest run on `main`, scheduled ones included. `missing` names a job the push's paths should have run that never did; a job with its own `if:` is `conditional`, never missing. `verdict` is `red`, `pending`, `incomplete`, `skipped-on-evidence` or `green`, and `because` names the jobs behind it, so a red from a managed run (event `dynamic`) reads as that. `skipped-on-evidence` means a gate job's output skipped jobs and no proof that the work passed elsewhere holds (`skips` says what was read): not a pass. Read the proof the gate relied on, or dispatch the workflow on the commit where that's safe (a re-run applies the gate again). A `green` over such a skip names its proof in `because`: the same jobs passing on the commit in another run, or the merged pull request's run on the same tree (#724). Dependabot's update job is a row marked `advisory`, never the verdict: its failures are the registry's or the lockfile's, and a warning names them. Its report is what the verification comment holds. Give `--base` for a push of several commits, or a file changed early in it is missed. On the head of a merged pull request it judges the `pull_request` run, and `because` ends on the commit that landed: run it again on that one, whose push run it hasn't read. An unmerged head reads `incomplete` (#863).
 
 **Live, by deliverable** (archiver 8, 49; status 34, 46). Closed is not live, and live can come before closed. Use the recipe the epic recorded:
 
@@ -46,6 +46,7 @@ Read every comment on the child from the hand-off onward, and read edited commen
 | A dependency bump | each live output compared before and after (processor F139) |
 | A data repair by hand | each record read back from the public API (private-cli 43) |
 | A tool the coordinator itself runs | one real use (processor F136) |
+| A published package | its tag, its publish run, and the version the index serves: a live deploy shows none of them (private-design 9) |
 
 **What the gates can't see:**
 - **A wire-visible change behind a path-based changelog rule:** a status, an error `code`, a message, a field. Raise it as a judgment call, not a failure (archiver 25).
@@ -65,7 +66,7 @@ Read every comment on the child from the hand-off onward, and read edited commen
 - **"Not planned".** A completed outcome; the line keeps its reasoning and its reopen trigger (status 67). Tick it with a `not planned: …` note (or `out of epic: …`), and the editor's counts read it as `disposed`, not `done` (processor F177).
 - **A ticked line stays ticked.** A regression is a new item that links back (status 50).
 
-Verification is read-only. Never test a refusal by attempting the write on a production path. Use `stat`, `find -perm`, or a scratch copy (status 45).
+Verification is read-only. Never test a refusal by attempting the write on a production path. Use `stat`, `find -perm`, or a scratch copy (status 45). Nor is a repair script a check: one run to see what it said rewrote committed links in the deploy checkout (address-validator 12-23 7).
 
 ## 2. Harvest
 
@@ -108,7 +109,7 @@ Read the `named` rows, then the `judged` rows from the top. Verify each row befo
 
 **Write back as comments,** headed "Changed since filed", each posted with `bash "<comment.sh>" --repo OWNER/REPO --issue N --body-file "${SCRATCH:?}/note.md"`. It refuses what the editor's lint refuses, then reads the comment back; exit 4 means it was posted, so read the issue before posting again (#395). A comment only appends, so it can't race a concurrent body edit, and it keeps what the issue first said. Body edits are kept for the epic's checklist and its own lines (archiver 15). A design amendment goes through a docs PR. The hand-off names it as a prerequisite once a child depends on it (archiver 16, 23).
 
-**When an item closes, rewrite the lines that depended on it.** "Depends on #270" becomes "dependency met: the error now carries `retry_after_seconds`, so the route only forwards it" (address-validator 45).
+**When an item closes, rewrite the lines that depended on it.** "Depends on #270" becomes "dependency met: the error now carries `retry_after_seconds`, so the route only forwards it" (address-validator 45). Re-read each posted brief that names it, too: one assumed an interface that shipped as another (address-validator 12-23 2).
 
 ## 3. Re-scan and slot
 
