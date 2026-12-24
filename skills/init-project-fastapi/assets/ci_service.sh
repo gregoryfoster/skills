@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # init-project-fastapi-ci-service: version 1
-# init-project-fastapi-ci-service-sha256: 64126d939d9ee01a33e3deaf54b9d798283db28d9985295ae14484e1b41588fb
+# init-project-fastapi-ci-service-sha256: f46dbca1b410861e40597192ecba31a92ff8b0895c73d429c5eeb54036a46f58
 #
 # Start a CI job's service container, from a second registry when the first
 # refuses the pull (gregoryfoster/skills#854). Copied to scripts/ci_service.sh;
@@ -127,7 +127,7 @@ bounded=()
 if command -v timeout >/dev/null 2>&1; then bounded=(timeout "$PULL_TIMEOUT"); fi
 
 served=""
-refusals=""
+missing=""
 while read -r ref; do
   began=$SECONDS
   code=0
@@ -142,12 +142,17 @@ while read -r ref; do
   answer="$(tail -n 1 <<<"$answer")"
   say "$ref: $answer"
   annotate warning "$ref: $answer"
-  refusals+="  $ref: $answer"$'\n'
+  [[ "$answer" != *"not found"* && "$answer" != *"manifest unknown"* ]] || missing="$ref"
 done <<<"$list"
 if [[ -z "$served" ]]; then
-  annotate error "no registry served $IMAGE: re-run the failed job, which gets another runner"
-  say "no registry served $IMAGE:"
-  printf '%s' "$refusals" >&2
+  why="no registry served $IMAGE"
+  if [[ -n "$missing" ]]; then
+    why+=": $missing does not exist, so check the tag"
+  else
+    why+=": re-run the failed job, which gets another runner"
+  fi
+  say "$why"
+  annotate error "$why"
   exit 1
 fi
 
