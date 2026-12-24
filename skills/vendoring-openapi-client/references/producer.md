@@ -201,8 +201,9 @@ already compares the two each day. Only this check sees what is served.
   and once other services spend it the check goes dark (power-map#824). Drop `GIT_*`
   from its environment and set `GIT_TERMINAL_PROMPT=0`.
 - **Read the snapshot** from `raw.githubusercontent.com/<owner>/<repo>/<commit>/<path>`,
-  with [the detector's fetch](live-drift.md#the-detectors-fetch), except that a 404
-  there is a finding. A private repo needs a credential for both calls.
+  catching what [the detector's fetch](live-drift.md#the-detectors-fetch) catches, but
+  return instead of exiting: its exit would hide a drift already found. A 404 here is a
+  finding. A private repo needs a credential for both calls.
 - **Exit codes:** a tag finding gets its own, and schema drift outranks it. GitHub not
   answering skips this check with a warning, and never fails the schema check.
 - **Grace:** skip while the service has been up for under about 2 hours, since a deploy

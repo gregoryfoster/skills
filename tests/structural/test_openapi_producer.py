@@ -155,3 +155,10 @@ def test_the_ship_flow_and_the_contract_check_name_the_tag() -> None:
     assert "vendoring-openapi-client/references/producer.md" in fitness.read_text(
         "utf-8"
     )
+
+
+def test_the_host_check_does_not_exit_on_a_github_failure() -> None:
+    """CR 6021: `fetch_live` ends the process, which would hide a drift it found."""
+    text = PRODUCER.read_text("utf-8")
+    host = " ".join(text[text.index("### Alternative: a daily check") :].split())
+    assert "return instead of exiting" in host
