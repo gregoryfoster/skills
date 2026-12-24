@@ -126,10 +126,16 @@ def test_an_answer_no_retry_will_fix_is_an_error(
     assert stopped.value.code == INTERNAL_ERROR
 
 
-def test_a_malformed_url_is_an_error(fetch_live: Callable[..., object]) -> None:
-    """`InvalidURL` is an `HTTPException` too, so the skip would swallow it."""
+@pytest.mark.parametrize(
+    "url", ["http://127.0.0.1:80x/openapi.json", "localhost:8000/openapi.json"]
+)
+def test_a_malformed_url_is_an_error(
+    fetch_live: Callable[..., object], url: str
+) -> None:
+    """CR 6016: urllib raises an `HTTPException` for one and a `URLError` for the
+    other, and the skip would swallow both."""
     with pytest.raises(SystemExit) as stopped:
-        fetch_live("http://127.0.0.1:80x/openapi.json", timeout=5)
+        fetch_live(url, timeout=5)
     assert stopped.value.code == INTERNAL_ERROR
 
 

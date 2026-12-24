@@ -164,6 +164,8 @@ INTERNAL_ERROR, UNREACHABLE = 2, 3
 def fetch_live(url: str, timeout: float = 30) -> dict:
     """The live spec. Exits 3 if the producer can't answer, 2 if a retry won't help."""
     try:
+        if not url.startswith(("http://", "https://")):
+            raise ValueError("not an http(s) URL")
         with urllib.request.urlopen(url, timeout=timeout) as response:
             return json.loads(response.read())
     except (http.client.InvalidURL, ValueError) as exc:  # a bad URL, or not JSON
@@ -183,7 +185,8 @@ def fetch_live(url: str, timeout: float = 30) -> dict:
   crashes, and the skip is reported as an internal error
   ([#378](https://github.com/gregoryfoster/skills/issues/378)).
 - **The order matters.** `InvalidURL` is an `HTTPException`, and `HTTPError` is an
-  `OSError`. Caught last, a mistyped URL or a 404 would be skipped every day.
+  `OSError`. Caught last, a malformed URL or a 404 would be skipped every day.
+  So would a URL with no scheme, a `URLError`, hence the check before the fetch.
 - **Test it with a real socket, or a stub that raises.** One that returns
   `BytesIO` can never raise an `HTTPException`, so its tests pass over the gap.
 
