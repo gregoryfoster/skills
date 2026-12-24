@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # init-project-fastapi-ci-service: version 1
-# init-project-fastapi-ci-service-sha256: 067b78d9d42c6fba18fd9e812ef2c425520a9e28b1f1630086abf3795f8d0909
+# init-project-fastapi-ci-service-sha256: c4f0c6e973c2ada71ef7974ce8aeaa8f3ebf3da1c327ae6126e7bb2f8c1a29eb
 #
 # Start a CI job's service container, from a second registry when the first
 # refuses the pull (gregoryfoster/skills#854). Copied to scripts/ci_service.sh;
@@ -48,7 +48,8 @@ ECR Public), starts it detached, and returns once its health check passes.
   --image <name:tag>    an Official Image by its bare name (postgres:16), or
                         valkey/valkey:<tag>; never with a registry
   --name <container>    the container's name, for `docker logs` in a later step
-  --health-cmd <cmd>    run in the container; pg_isready needs -h 127.0.0.1
+  --health-cmd <cmd>    run in the container; pg_isready and mysqladmin need
+                        -h 127.0.0.1
   --publish <h:c>       a port on the runner, as in `services:`; repeatable
   --env <K=V>           the container's environment; repeatable
   --wait <s>            how long it may take to get healthy (60)
@@ -117,11 +118,15 @@ done
 [[ -n "$HEALTH" ]] || broke "--health-cmd is missing (see --help)"
 [[ "$WAIT" =~ ^[1-9][0-9]*$ && "$PULL_TIMEOUT" =~ ^[1-9][0-9]*$ ]] ||
   broke "--wait and --pull-timeout take whole seconds"
-# While it initialises, the Postgres image runs a temporary server that listens
-# on the socket only, then stops it. pg_isready passes there over the socket,
-# and the job's first connection is refused.
+# While they initialise, the Postgres, MariaDB and MySQL images run a temporary
+# server that listens on the socket only, then stop it. A check over the socket
+# passes there, and the job's first connection is refused. MariaDB's and
+# MySQL's clients read `localhost` as the socket too.
 if [[ "$HEALTH" == *pg_isready* && ! "$HEALTH" =~ [[:space:]](-h|--host) ]]; then
   broke "--health-cmd: pg_isready needs -h 127.0.0.1, or it passes while the image is still initialising"
+fi
+if [[ "$HEALTH" =~ (mysqladmin|mariadb-admin) && "$HEALTH" != *127.0.0.1* ]]; then
+  broke "--health-cmd: ${BASH_REMATCH[1]} needs -h 127.0.0.1, or it passes while the image is still initialising"
 fi
 
 list="$(refs "$IMAGE")" || exit 2

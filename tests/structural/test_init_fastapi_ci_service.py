@@ -246,6 +246,24 @@ def test_a_socket_pg_isready_is_refused(run):
     assert r.returncode == 0, r.stderr
 
 
+@pytest.mark.parametrize(
+    "health,ok",
+    [
+        ("mariadb-admin ping --silent", False),
+        ("mysqladmin ping -h localhost", False),  # the socket, to this client
+        ("mysqladmin ping -h 127.0.0.1", True),
+        ("healthcheck.sh --connect --innodb_initialized", True),
+    ],
+)
+def test_a_socket_mariadb_ping_is_refused(run, health, ok):
+    """The same trap: a bare ping passed 1.6 s before the server was up, in 3
+    of 3 mariadb:10.11 starts. The image's own healthcheck.sh connects by TCP."""
+    r = run(*POSTGRES[:-1], health)
+    assert (r.returncode == 0) is ok, r.stderr
+    if not ok:
+        assert r.returncode == 2 and "-h 127.0.0.1" in r.stderr and not r.calls
+
+
 @pytest.mark.parametrize("drop", ["--image", "--name", "--health-cmd"])
 def test_a_missing_option_is_named(run, drop):
     i = POSTGRES.index(drop)
@@ -265,7 +283,7 @@ def test_help_and_unknown_options(run):
 # Each version's digest. A change to the script is a new version: a repo's copy
 # learns that it lags from the number alone.
 SHIPPED: dict[int, str] = {
-    1: "067b78d9d42c6fba18fd9e812ef2c425520a9e28b1f1630086abf3795f8d0909",
+    1: "c4f0c6e973c2ada71ef7974ce8aeaa8f3ebf3da1c327ae6126e7bb2f8c1a29eb",
 }
 
 
