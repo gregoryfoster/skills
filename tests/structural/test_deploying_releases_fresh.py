@@ -34,6 +34,9 @@ def render(template: Path, **values: str) -> str:
     return text
 
 
+REFERENCES = UNITS.parents[1] / "references"
+
+
 def as_dev(unit: str) -> str:
     """The dev unit fresh.md describes: its own target, env file, runtime
     directory and port (#852)."""
@@ -43,6 +46,19 @@ def as_dev(unit: str) -> str:
         ("RuntimeDirectory=acme", "RuntimeDirectory=acme-dev"),
         ("/run/acme/", "/run/acme-dev/"),
         ("--port 8000", "--port 8001"),
+    ):
+        assert old in unit, old
+        unit = unit.replace(old, new)
+    return unit
+
+
+def as_dev_migration(unit: str) -> str:
+    """Dev's migrate unit, as fresh.md describes it: the same release, its own
+    database (#858)."""
+    for old, new in (
+        ("/etc/acme/acme.env", "/etc/acme/dev.env"),
+        ("credentials/database_url", "credentials/dev_database_url"),
+        ("SyslogIdentifier=acme-migrate", "SyslogIdentifier=acme-migrate-dev"),
     ):
         assert old in unit, old
         unit = unit.replace(old, new)
@@ -81,9 +97,9 @@ def consumer(tmp: Path) -> Path:
     (deploy / "acme-sweep.service").write_text(
         render(UNITS / "oneshot.tmpl", PROJECT="acme", NAME="sweep", MODULE="src.sweep")
     )
-    (deploy / "acme-migrate@.service").write_text(
-        render(UNITS / "migrate@.tmpl", PROJECT="acme")
-    )
+    migrate = render(UNITS / "migrate@.tmpl", PROJECT="acme")
+    (deploy / "acme-migrate@.service").write_text(migrate)
+    (deploy / "acme-migrate-dev@.service").write_text(as_dev_migration(migrate))
     (deploy / "acme-sweep.timer").write_text(
         render(UNITS / "timer.tmpl", PROJECT="acme", NAME="sweep", INTERVAL="10min")
     )
@@ -561,13 +577,10 @@ def test_a_migration_from_a_release_is_lives_unless_its_name_says_dev(repo):
     live's database credential (#858). A dev unit may not load it; a dev
     migration, named so, has its own."""
     dsn = "LoadCredential=database_url:/etc/acme/credentials/database_url"
-    migrate = (repo / "deploy" / "acme-migrate@.service").read_text()
-    assert dsn in migrate and "WorkingDirectory=/srv/acme/releases/%i" in migrate
-    for old, new in ((dsn, dsn.replace("/database", "/dev_database")),
-                     ("/etc/acme/acme.env", "/etc/acme/dev.env")):  # fmt: skip
-        migrate = migrate.replace(old, new)
+    live = (repo / "deploy" / "acme-migrate@.service").read_text()
+    assert dsn in live and "WorkingDirectory=/srv/acme/releases/%i" in live
     own = repo / "deploy" / "acme-migrate-dev@.service"
-    own.write_text(migrate)
+    migrate = own.read_text()
     result = run_tests(repo)
     assert result.returncode == 0, result.stdout + result.stderr
     own.write_text(migrate.replace("/dev_database", "/database"))
@@ -578,3 +591,18 @@ def test_a_migration_from_a_release_is_lives_unless_its_name_says_dev(repo):
     result = run_tests(repo)
     assert result.returncode == 1, result.stdout
     assert SHARED in result.stdout and "acme-migrate@.service" in result.stdout
+
+
+def test_858_fresh_mode_gives_dev_its_own_migration_and_drops_the_warning():
+    """The done-when: how a repo with both gets one, each line the copy changes,
+    and no advice to work around the example."""
+    text = (REFERENCES / "fresh.md").read_text()
+    section = text.split("## A dev unit", 1)[1].split("\n## ", 1)[0]
+    assert "`<PROJECT>-migrate-dev@.service`" in section
+    for line in (
+        "dev.env",
+        "dev_database_url",
+        "SyslogIdentifier=<PROJECT>-migrate-dev",
+    ):
+        assert line in section.split("migrate-dev@.service", 1)[1], line
+    assert "don't use the template's" not in text

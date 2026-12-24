@@ -10,7 +10,7 @@ What `init-project-fastapi` delegates when `DEPLOY_TARGET=releases`, and what a 
 | `GITHUB_REPO` | `<org>/<PROJECT>` | For the CI gate; `CI=none` when the repo has no CI |
 | The units | one API service | Each long-running unit: its name and `ExecStart` (the venv's entry point). Each oneshot: its name, module and interval |
 | `DEV_TARGET` | none | A dev unit for each that should have one, named `<unit>-dev`, on `/srv/<PROJECT>/dev`, with its own env file and credentials (step 3); "none" means no dev unit at all |
-| `DB` | none | Alembic: the `migrate` hook (as the deploy user, or through `<PROJECT>-migrate@.service` from `migrate@.tmpl` when it can't read the DSN) and a single-head `post_build_check` |
+| `DB` | none | Alembic: the `migrate` hook (as the deploy user, or through `<PROJECT>-migrate@.service` from `migrate@.tmpl` when it can't read the DSN, and [dev's own](#a-dev-units-migration) beside it under `DEV_TARGET`) and a single-head `post_build_check` |
 | `DRIFT` | no | The drift check: `install.sh --drift`, its table and units ([drift.md](drift.md)) |
 | `PRIVATE_INDEX` | no | co-pypi: `install.sh --co-pypi`, then `UV_WRAPPER=scripts/co-pypi.sh` ([#632](https://github.com/gregoryfoster/skills/issues/632)) |
 
@@ -47,7 +47,16 @@ It runs the same code as live, and shares nothing that live reads, writes or con
 EnvironmentFile=/etc/<PROJECT>/flags.env
 ```
 
-**With `DB` too, don't use the template's `migrate` example as it is.** It starts the one `<PROJECT>-migrate@` unit for either target, and that unit has live's credential, so `scripts/deploy.sh --target dev <branch-commit>` would run the branch's migration on live's database ([#858](https://github.com/gregoryfoster/skills/issues/858)). Pick the database by the hook's `<target>`, or return early for `dev`.
+### A dev unit's migration
+
+With `DB` too, dev migrates its own database, before live's turn ([#858](https://github.com/gregoryfoster/skills/issues/858)). Through a unit, that is a second render of `migrate@.tmpl`, saved as `<PROJECT>-migrate-dev@.service`, with these lines its own:
+
+- `EnvironmentFile=/etc/<PROJECT>/dev.env`;
+- `LoadCredential=database_url:/etc/<PROJECT>/credentials/dev_database_url`;
+- `SyslogIdentifier=<PROJECT>-migrate-dev`;
+- no production opt-in, where live's has one.
+
+The template's `migrate` example picks the unit by the hook's `<target>`, and refuses the deploy when the release has none for it. A hook that migrates as the deploy user picks the database by `<target>` in the same way. If dev has no database of its own, return 0 for `dev` first.
 
 ## What it does not do
 
