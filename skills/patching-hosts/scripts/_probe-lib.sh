@@ -122,6 +122,9 @@ The primitives these scripts reach a host through:
   file_mode VAR PATH        permission bits as four octal digits, or empty
   file_mtime VAR PATH       modification time in epoch seconds, or empty
   file_owner VAR PATH       the owner's uid, or empty
+  journal_last_run SERVICE  LR (success, failed, none or unread) and
+                            LR_SAID: how its newest run ended, from PID 1's
+                            own journal lines (#459)
   iso_utc VAR EPOCH         the time as 2026-09-30T12:00:00Z, or empty
   json_str VAR STRING       VAR := STRING as a JSON string
   jadd VAR KEY JSON         appends "KEY": JSON to an object body in VAR;
@@ -1463,6 +1466,46 @@ file_owner() {  # <var> <path>
   _fo=$(stat -c %u "$2" 2>/dev/null || stat -f %u "$2" 2>/dev/null) || _fo=""
   case $_fo in '' | *[!0-9]*) _fo="" ;; esac
   printf -v "$1" '%s' "$_fo"
+}
+
+# A unit's last run, from systemd's own journal lines about it (#459), for
+# when its state since the boot holds none. Only PID 1's lines count, since
+# a service may log any MESSAGE_ID it likes, and the newest of these
+# decides: "Deactivated successfully." is a run that worked; "Failed with
+# result" (its UNIT_RESULT), or a main process that didn't exit 0, is one
+# that didn't. The journal reaches back past the boot where it's
+# persistent. A timer's LastTriggerUSec says only that it started a run.
+# LR := success, failed, none or unread; LR_SAID := how it ended, or why
+# the journal couldn't be read.
+J_UNIT_SUCCESS=7ad2d189f7e94e70a38c781354912448
+J_UNIT_FAILURE=d9b373ed55a64feb8242e02dbe79a49c
+J_UNIT_EXIT=98e322203f7a4ed290d09fe03c09fe15
+journal_last_run() {  # <service>
+  local out line code st
+  LR=none LR_SAID=""
+  capture out as_root journalctl --no-pager -q -r -n 500 -o json \
+    --output-fields=MESSAGE_ID,UNIT_RESULT,EXIT_CODE,EXIT_STATUS "UNIT=$1" _PID=1
+  if [ "$CAP_RC" -ne 0 ]; then
+    LR=unread LR_SAID=${CAP_ERR:-journalctl exited $CAP_RC}
+    return 0
+  fi
+  while IFS= read -r line; do
+    [[ $line =~ \"MESSAGE_ID\":[[:space:]]*\"([0-9a-f]{32})\" ]] || continue
+    case ${BASH_REMATCH[1]} in
+      "$J_UNIT_SUCCESS") LR=success && return 0 ;;
+      "$J_UNIT_FAILURE")
+        LR=failed LR_SAID="an unknown result"
+        if [[ $line =~ \"UNIT_RESULT\":[[:space:]]*\"([^\"]*)\" ]]; then LR_SAID=${BASH_REMATCH[1]}; fi
+        return 0 ;;
+      "$J_UNIT_EXIT")
+        code="" st=""
+        if [[ $line =~ \"EXIT_CODE\":[[:space:]]*\"([^\"]*)\" ]]; then code=${BASH_REMATCH[1]}; fi
+        if [[ $line =~ \"EXIT_STATUS\":[[:space:]]*\"([^\"]*)\" ]]; then st=${BASH_REMATCH[1]}; fi
+        if [ "$code" = exited ] && [ "$st" = 0 ]; then continue; fi
+        LR=failed LR_SAID="code=$code, status=$st"
+        return 0 ;;
+    esac
+  done <<<"$out"
 }
 
 iso_utc() {  # <var> <epoch>

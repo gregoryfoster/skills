@@ -229,7 +229,7 @@
 4496 1769 skills/patching-hosts/references/environments/exe-dev-tailscale.md
 19328 6861 skills/patching-hosts/references/executor.md
 9289 3330 skills/patching-hosts/references/impact.md
-26060 9375 skills/patching-hosts/references/knob.md
+26247 9441 skills/patching-hosts/references/knob.md
 24760 8915 skills/patching-hosts/references/policy.md
 11662 4595 skills/patching-hosts/references/process-log.md
 1415 482 skills/patching-hosts/references/process-log/2026/2026-09-21-broker.md
@@ -290,7 +290,7 @@
 25430 9487 skills/patching-hosts/references/readings.md
 12477 4626 skills/patching-hosts/references/reboot-and-record.md
 11313 4254 skills/patching-hosts/references/report.md
-26462 9680 skills/patching-hosts/references/run.md
+26563 9713 skills/patching-hosts/references/run.md
 9632 3742 skills/pruning-dead-code/SKILL.md
 4030 1573 skills/pruning-dead-code/references/false-positives.md
 3333 1304 skills/pruning-dead-code/references/triage.md
