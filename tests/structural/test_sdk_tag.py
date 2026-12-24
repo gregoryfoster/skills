@@ -328,3 +328,31 @@ def test_the_pr_that_adds_the_client_is_green(producer: Producer) -> None:
     result = producer.run("check", base)
     assert result.returncode == 0, result.stderr
     assert "no releases yet" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "content",
+    [_pyproject("5.18.1rc1"), "[project\n"],
+    ids=["not X.Y.Z", "malformed toml"],
+)
+def test_an_unreadable_version_below_the_floor_is_ignored(
+    producer: Producer, content: str
+) -> None:
+    """CR 6022: or a repo with one in its past could never adopt the check."""
+    producer.land({VERSION_FILE: content})
+    producer.land({VERSION_FILE: _pyproject("5.18.2")})
+    producer.bump(FLOOR)
+    assert producer.run("tag", "--push").returncode == 0
+    result = producer.run("check", "origin/main")
+    assert result.returncode == 0, result.stderr
+    assert "1 release(s)" in result.stdout
+
+
+def test_an_unreadable_version_between_releases_is_an_error(producer: Producer) -> None:
+    """Above the floor it may be a release nobody can check."""
+    producer.bump(FLOOR)
+    producer.land({VERSION_FILE: _pyproject("5.20.0rc1")})
+    producer.bump("5.20.0")
+    result = producer.run("check", "origin/main")
+    assert result.returncode == 2
+    assert "5.20.0rc1" in result.stderr

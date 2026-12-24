@@ -97,7 +97,8 @@ def releases(ref: str) -> list[Release]:
 
     A version that comes back after a reverted bump keeps the commit that first set
     it, which is where its tag already is. A shallow clone is refused: at its edge a
-    commit has no parent to compare with, so it would look like a release.
+    commit has no parent to compare with, so it would look like a release. A version
+    that can't be read is an error, unless a later one is still below the floor.
     """
     if not FLOOR:
         raise TagError("FLOOR is not set: name the first release to check")
@@ -111,12 +112,22 @@ def releases(ref: str) -> list[Release]:
     found: dict[str, Release] = {}
     path = f":(top){VERSION_FILE}"  # unanchored, it is read from the current directory
     history = git("rev-list", "--first-parent", "--reverse", ref, "--", path)
+    unreadable: TagError | None = None
     for commit in history.split():
-        version = version_at(commit)
-        if version is None or version in found or version == version_at(f"{commit}^1"):
+        try:
+            version = version_at(commit)
+            released = version is not None and _key(version, commit[:12]) >= floor
+        except TagError as e:
+            unreadable = unreadable or e
             continue
-        if _key(version, commit[:12]) >= floor:
-            found[version] = Release(version, commit)
+        if released:
+            if unreadable:
+                raise unreadable
+            found.setdefault(version, Release(version, commit))
+        elif version is not None and not found:
+            unreadable = None
+    if unreadable:
+        raise unreadable
     return list(found.values())
 
 
