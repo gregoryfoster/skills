@@ -19,25 +19,26 @@ directory. Until every check passes it changes nothing, and prints why.
   The host's own backup regime first: each backup unit the knob declares
   whose last run succeeded is started, and must succeed again. Where a boot
   has reset its state since that run, systemd's own journal lines about the
-  unit say how its last run ended (#459). It writes off the node itself, so
-  it stands in for the dumps of the datastores its backup line names, and no
-  others: each datastore no usable unit covers is dumped, and so is each
-  database a line naming a Postgres unit's databases (<unit>:<db>,<db>)
-  leaves out. --dump takes dumps of them all instead. A Redis a backup unit
-  covers is saved first, since the unit ships its RDB file as it stands:
-  BGSAVE and the wait, where it can log in, or else its RDB file must have
-  been written within --rdb-within of the run's start (#382). A Qdrant it
-  covers has its collections counted first, as a dump's are, so the check
-  after a restart has counts to read (#848). Its unit starts only once each
-  count and save has passed. The run's own
-  log, its last 20 entries by the run's invocation ID, is shown and kept
-  under backup[].journal, so the owner can read the object's name there:
-  what the unit said it wrote, not proof that it left the node (#682). Its
-  secrets are redacted by name only, as the probe's live_args are. Where its
-  backup line carries object=<ERE>, the one name the ERE's group captures
-  from those lines, the last 200 read, is backup[].object, and the record's
-  object line, which a plan's offnode backup-log lets the bulk take (#785);
-  none, or two, is null, with backup[].object_not_found saying why.
+  unit say how its last run ended (#459), and where no active timer keeps
+  the unit loaded, they say when this one ran (#862). It writes off the node
+  itself, so it stands in for the dumps of the datastores its backup line
+  names, and no others: each datastore no usable unit covers is dumped, and
+  so is each database a line naming a Postgres unit's databases
+  (<unit>:<db>,<db>) leaves out. --dump takes dumps of them all instead. A
+  Redis a backup unit covers is saved first, since the unit ships its RDB
+  file as it stands: BGSAVE and the wait, where it can log in, or else its
+  RDB file must have been written within --rdb-within of the run's start
+  (#382). A Qdrant it covers has its collections counted first, as a dump's
+  are, so the check after a restart has counts to read (#848). Its unit
+  starts only once each count and save has passed. The run's own log, its
+  last 20 entries by the run's invocation ID, is shown and kept under
+  backup[].journal, so the owner can read the object's name there: what the
+  unit said it wrote, not proof that it left the node (#682). Its secrets are
+  redacted by name only, as the probe's live_args are. Where its backup line
+  carries object=<ERE>, the one name the ERE's group captures from those
+  lines, the last 200 read, is backup[].object, and the record's object line,
+  which a plan's offnode backup-log lets the bulk take (#785); none, or two,
+  is null, with backup[].object_not_found saying why.
 
   Otherwise a dump of each declared Postgres database (pg_dump -Fc) and of
   each Redis (BGSAVE, then a copy of its RDB file), written as root at mode
@@ -137,6 +138,9 @@ The record, one line each (run.md section 2):
                            each collection's point count, dumped or covered
                            by a backup unit (#848)
   backup <unit> <datastore unit, or <unit>:<database>>...
+  ran <unit> <start> <end> [<invocation ID>]
+                           the run it watched, in epoch seconds: the bulk
+                           reads it where systemd no longer holds it (#862)
   object <unit> <name>     the object its run's log named, by its backup
                            line's object= (#785)
   persistence redis <unit> <aof, rdb, none or unknown>
@@ -393,46 +397,6 @@ gate_run() {
   if root_has "$run/holds"; then
     refuse "$run's bulk already started: a recovery point comes before it. Take one for a new run"
   fi
-}
-
-# A unit's last run, from systemd's own journal lines about it (#459), for
-# when its state since the boot holds none. Only PID 1's lines count, since
-# a service may log any MESSAGE_ID it likes, and the newest of these
-# decides: "Deactivated successfully." is a run that worked; "Failed with
-# result" (its UNIT_RESULT), or a main process that didn't exit 0, is one
-# that didn't. The journal reaches back past the boot where it's
-# persistent. A timer's LastTriggerUSec says only that it started a run.
-# LR := success, failed, none or unread; LR_SAID := how it ended, or why
-# the journal couldn't be read.
-J_UNIT_SUCCESS=7ad2d189f7e94e70a38c781354912448
-J_UNIT_FAILURE=d9b373ed55a64feb8242e02dbe79a49c
-J_UNIT_EXIT=98e322203f7a4ed290d09fe03c09fe15
-journal_last_run() {  # <service>
-  local out line code st
-  LR=none LR_SAID=""
-  capture out as_root journalctl --no-pager -q -r -n 500 -o json \
-    --output-fields=MESSAGE_ID,UNIT_RESULT,EXIT_CODE,EXIT_STATUS "UNIT=$1" _PID=1
-  if [ "$CAP_RC" -ne 0 ]; then
-    LR=unread LR_SAID=${CAP_ERR:-journalctl exited $CAP_RC}
-    return 0
-  fi
-  while IFS= read -r line; do
-    [[ $line =~ \"MESSAGE_ID\":[[:space:]]*\"([0-9a-f]{32})\" ]] || continue
-    case ${BASH_REMATCH[1]} in
-      "$J_UNIT_SUCCESS") LR=success && return 0 ;;
-      "$J_UNIT_FAILURE")
-        LR=failed LR_SAID="an unknown result"
-        if [[ $line =~ \"UNIT_RESULT\":[[:space:]]*\"([^\"]*)\" ]]; then LR_SAID=${BASH_REMATCH[1]}; fi
-        return 0 ;;
-      "$J_UNIT_EXIT")
-        code="" st=""
-        if [[ $line =~ \"EXIT_CODE\":[[:space:]]*\"([^\"]*)\" ]]; then code=${BASH_REMATCH[1]}; fi
-        if [[ $line =~ \"EXIT_STATUS\":[[:space:]]*\"([^\"]*)\" ]]; then st=${BASH_REMATCH[1]}; fi
-        if [ "$code" = exited ] && [ "$st" = 0 ]; then continue; fi
-        LR=failed LR_SAID="code=$code, status=$st"
-        return 0 ;;
-    esac
-  done <<<"$out"
 }
 
 # The host's own backup regime, where the knob declares one whose last run
@@ -1303,10 +1267,57 @@ count_covered() {  # <unit> <url> <key file or ->
   fi
 }
 
+# The run just started, from PID 1's own journal lines, where systemctl show
+# holds no times: systemd unloads a finished oneshot nothing references, as
+# with no active timer, and its times and invocation go with it (#862,
+# systemd 255). One invocation is a run when its "Starting" and a later
+# "Deactivated successfully" are both there. "Finished" proves nothing: a
+# unit systemd skipped, for a condition of its own, logs that message ID too,
+# and its start exits 0. Read newest first, so the first "Starting" is the
+# newest run's.
+# RN_S, RN_X, RN_ID := its start, its end and its invocation, each empty
+# where the journal doesn't say; RN_WHY := why it can't be told, or empty.
+J_UNIT_STARTING=7d4958e842da4a758f6c1cdc7b36dcc5
+J_UNIT_SKIPPED=0e4284a0caca4bfc81c0bb6786972673
+RN_S="" RN_X="" RN_ID="" RN_WHY=""
+journal_run_now() {  # <service>
+  local out line id t end="" end_id="" skip=""
+  RN_S="" RN_X="" RN_ID="" RN_WHY=""
+  as_root journalctl --sync >/dev/null 2>&1 || true
+  capture out as_root journalctl --no-pager -q -r -n 500 -o json \
+    --output-fields=MESSAGE_ID,INVOCATION_ID "UNIT=$1" _PID=1
+  if [ "$CAP_RC" -ne 0 ]; then
+    RN_WHY="its journal couldn't be read (${CAP_ERR:-journalctl exited $CAP_RC})"
+    return 0
+  fi
+  while IFS= read -r line; do
+    [[ $line =~ \"__REALTIME_TIMESTAMP\":[[:space:]]*\"([0-9]+)[0-9]{6}\" ]] || continue
+    t=${BASH_REMATCH[1]} id=""
+    if [[ $line =~ \"INVOCATION_ID\":[[:space:]]*\"([0-9a-f]{32})\" ]]; then id=${BASH_REMATCH[1]}; fi
+    [[ $line =~ \"MESSAGE_ID\":[[:space:]]*\"([0-9a-f]{32})\" ]] || continue
+    case ${BASH_REMATCH[1]} in
+      "$J_UNIT_SUCCESS") [ -n "$end" ] || end=$t end_id=$id ;;
+      "$J_UNIT_SKIPPED") [ "$t" -lt "$P_NOW" ] || skip=1 ;;
+      # Skipped for a [Unit] condition, it has no invocation.
+      "$J_UNIT_FINISHED") if [ -z "$id" ] && [ "$t" -ge "$P_NOW" ]; then skip=1; fi ;;
+      "$J_UNIT_STARTING")
+        [ -n "$id" ] || continue
+        RN_S=$t RN_ID=$id
+        [ "$end_id" != "$id" ] || RN_X=$end
+        break ;;
+    esac
+  done <<<"$out"
+  if [ -n "$skip" ]; then
+    RN_S="" RN_X="" RN_ID="" RN_WHY="systemd skipped it, for a condition of its own"
+  elif [ -z "$RN_S" ]; then
+    RN_WHY="the journal holds no run of it"
+  fi
+}
+
 BACKUP_SAID=()  # per started unit, in BACKUP_SVCS' order: why its log isn't shown, or empty
 BACKUP_OBJ=()   # per started unit: the object its log named, or empty
 take_backup() {  # <service> <datastore units it covers> <its object= ERE, or empty>
-  local o="" s x iso ok=0 w BACKUP_SVC=$1 d r u ru rk eng qurl qkey
+  local o="" s x id from=systemd why="" iso ok=0 w BACKUP_SVC=$1 d r u ru rk eng qurl qkey
   local -a f=()
   FRESH_A="" COUNTED_A=""
   # Every Qdrant's counts, then every Redis's save: the check after a
@@ -1341,22 +1352,28 @@ take_backup() {  # <service> <datastore units it covers> <its object= ERE, or em
   if ! as_root systemctl start -- "$BACKUP_SVC"; then
     fail "systemctl start $BACKUP_SVC failed: read its journal. Run again with --dump to take dumps instead"
   fi
-  s="" x=""
+  s="" x="" id=""
   if unit_show "$BACKUP_SVC" Result ExecMainStartTimestamp ExecMainExitTimestamp InvocationID; then
-    s=${U_ExecMainStartTimestamp#@} x=${U_ExecMainExitTimestamp#@}
+    s=${U_ExecMainStartTimestamp#@} x=${U_ExecMainExitTimestamp#@} id=$U_InvocationID
+    if [ -z "$s$x" ]; then
+      from=journal
+      journal_run_now "$BACKUP_SVC"
+      s=$RN_S x=$RN_X id=$RN_ID why=$RN_WHY
+    fi
   fi
   jadds o unit "$BACKUP_SVC"
   json_words w "$2"
   jadd o datastores "$w"
   jaddsn o result "$U_Result"
-  iso_utc iso "$s"
-  jaddsn o started "$iso"
+  jadds o run_from "$from"
   iso_utc iso "$x"
   jaddsn o finished "$iso"
+  iso_utc iso "$s"
+  jaddsn o started "$iso"
   # A unit that didn't start a run now has only its last run's lines, and
   # those aren't shown as this one's (CR 2803).
-  if is_int "$s" && [ "$s" -ge "$P_NOW" ]; then
-    backup_journal w "$BACKUP_SVC" "$U_InvocationID"
+  if [ -z "$why" ] && is_int "$s" && [ "$s" -ge "$P_NOW" ]; then
+    backup_journal w "$BACKUP_SVC" "$id"
   else
     backup_journal w "$BACKUP_SVC" "" "it didn't start a run now, so no line is from a run this script watched"
   fi
@@ -1368,8 +1385,12 @@ take_backup() {  # <service> <datastore units it covers> <its object= ERE, or em
   BACKUP_OBJ+=("$OBJ")
   if [ "${#FAILED[@]}" -gt 0 ]; then
     :
+  elif [ -n "$why" ]; then
+    fail "no run of $BACKUP_SVC now can be shown: systemd kept no times of one, as it keeps none for a unit no active timer starts, and $why. Read its journal, start its timer first, or run again with --dump"
   elif ! is_int "$s" || [ "$s" -lt "$P_NOW" ]; then
-    fail "$BACKUP_SVC didn't start a run now: its last run started ${iso:-never}"
+    w=""
+    [ "$from" = systemd ] || w=", as the journal has it. systemd kept no times of its own, and a LogLevelMax= on the unit stricter than info hides a run from the journal"
+    fail "$BACKUP_SVC didn't start a run now: its last run started ${iso:-never}$w"
   elif ! is_int "$x" || [ "$x" -lt "$s" ]; then
     fail "$BACKUP_SVC hasn't finished the run it started: a backup unit whose start returns early isn't one apply.sh can wait on. Run again with --dump"
   elif [ "$U_Result" != success ]; then
@@ -1379,7 +1400,10 @@ take_backup() {  # <service> <datastore units it covers> <its object= ERE, or em
   fi
   jaddb o ok "$ok"
   jpush BACKUP_A "{$o}"
-  [ "$ok" -eq 0 ] || REC_LINES="${REC_LINES}backup $BACKUP_SVC $2"$'\n'
+  # Its run too, for the bulk to read where systemd no longer has it (#862).
+  if [ "$ok" -eq 1 ]; then
+    REC_LINES="${REC_LINES}backup $BACKUP_SVC $2"$'\n'"ran $BACKUP_SVC $s $x${id:+ $id}"$'\n'
+  fi
   # The bulk takes it under a plan's offnode backup-log (#785).
   if [ "$ok" -eq 1 ] && [ -n "$OBJ" ]; then
     REC_LINES="${REC_LINES}object $BACKUP_SVC $OBJ"$'\n'

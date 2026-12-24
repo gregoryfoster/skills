@@ -1677,10 +1677,10 @@ offnode_from_log() {  # <what approves it, for the refusal>
 }
 
 gate_recovery() {
-  local rec line kind engine unit raw rest db sha path key n=0 i r s x began="" retain="" o="" a="" e iso="" ok u k declared d kc w
+  local rec line kind engine unit raw rest db sha path key n=0 i r s x began="" retain="" o="" a="" e iso="" ok u k declared d kc w from
   local by=""
   local -a f=() dbs=() need=() dkeys=() dsums=() dpaths=() backups=() bcovers=()
-  local -a rp_ounits=() rp_onames=() rp_olines=() rp_names=()
+  local -a rp_ounits=() rp_onames=() rp_olines=() rp_names=() ran_units=() ran_s=() ran_x=() ran_lines=()
   [ "$step" = bulk ] || return 0
   if [ "${#KNOB_DATASTORE[@]}" -eq 0 ]; then
     if [ "${#sums[@]}" -gt 0 ] || [ "${#objects[@]}" -gt 0 ]; then
@@ -1720,6 +1720,17 @@ gate_recovery() {
         rp_ounits+=("$u") rp_onames+=("$unit") rp_olines+=("$n")
       else
         refuse "the recovery point's line $n isn't one apply.sh reads (references/executor.md, an object's name)"
+      fi
+      continue
+    fi
+    # ran <backup unit> <start> <end> [<invocation>]: the run it watched
+    # (#862), placed the same way.
+    if [ "$kind" = ran ]; then
+      if [[ "$unit $rest" =~ ^([0-9]{1,12})\ ([0-9]{1,12})(\ [0-9a-f]{32})?$ ]]; then
+        unit_name u "$engine"
+        ran_units+=("$u") ran_s+=("${BASH_REMATCH[1]}") ran_x+=("${BASH_REMATCH[2]}") ran_lines+=("$n")
+      else
+        refuse "the recovery point's line $n isn't one apply.sh reads (run.md section 2)"
       fi
       continue
     fi
@@ -1773,6 +1784,15 @@ gate_recovery() {
     done
     for ((x = 0; x < i; x++)); do [ "${rp_ounits[$x]}" != "${rp_ounits[$i]}" ] || s=0; done
     [ "$s" -eq 1 ] || refuse "the recovery point's line ${rp_olines[$i]} isn't one apply.sh reads (references/executor.md, an object's name)"
+  done
+  for i in ${ran_units[@]+"${!ran_units[@]}"}; do
+    s=0
+    for u in ${backups[@]+"${backups[@]}"}; do
+      unit_name u "$u"
+      [ "$u" != "${ran_units[$i]}" ] || s=1
+    done
+    for ((x = 0; x < i; x++)); do [ "${ran_units[$x]}" != "${ran_units[$i]}" ] || s=0; done
+    [ "$s" -eq 1 ] || refuse "the recovery point's line ${ran_lines[$i]} isn't one apply.sh reads (run.md section 2)"
   done
   if ! is_int "$began"; then
     refuse "the recovery point has no began line, so whether it's this run's is unknown"
@@ -1857,13 +1877,28 @@ gate_recovery() {
     elif ! unit_show "$unit" Result ExecMainStartTimestamp ExecMainExitTimestamp; then
       refuse "backup unit $unit's last run couldn't be read"
     else
-      s=${U_ExecMainStartTimestamp#@} x=${U_ExecMainExitTimestamp#@}
+      s=${U_ExecMainStartTimestamp#@} x=${U_ExecMainExitTimestamp#@} from=systemd LR=none
+      # systemd holds no run of a unit no active timer keeps loaded, or
+      # since a boot: the record's is read (#862), unless the journal's
+      # newest run of the unit failed.
+      if [ -z "$s$x" ]; then
+        from=""
+        for d in ${ran_units[@]+"${!ran_units[@]}"}; do
+          [ "${ran_units[$d]}" != "$unit" ] || from=record s=${ran_s[$d]} x=${ran_x[$d]}
+        done
+        journal_last_run "$unit"
+      fi
       jaddsn e result "$U_Result"
+      jaddsn e run_from "$from"
       iso_utc iso "$s"
       jaddsn e started "$iso"
       # Its start, not its exit: a run begun before the recovery point read
       # the data as it stood then, whenever it finished.
-      if ! is_int "$s" || ! is_int "$began" || [ "$s" -lt "$began" ]; then
+      if [ -z "$from" ]; then
+        refuse "systemd holds no run of backup unit $unit, as after a boot or with no active timer, and the recovery point records none: take it again"
+      elif [ "$LR" = failed ]; then
+        refuse "backup unit $unit's newest run in the journal ended in $LR_SAID, not success"
+      elif ! is_int "$s" || ! is_int "$began" || [ "$s" -lt "$began" ]; then
         refuse "backup unit $unit hasn't started since the recovery point began: its last run started ${iso:-never}. Start it, and wait for it to succeed"
       elif ! is_int "$x" || [ "$x" -lt "$s" ]; then
         refuse "backup unit $unit hasn't finished the run it started at $iso"
