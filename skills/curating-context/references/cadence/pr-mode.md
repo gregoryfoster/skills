@@ -101,14 +101,18 @@ so.
   Unapproved, they expire as `failure` when the PR closes, whether it merges
   or is closed to reopen. This workflow approves the held runs on each commit
   it pushes here, so they run as on any PR; a refused approval fails the
-  workflow's run. If a check still waits for approval, a human starts it:
+  workflow's run. A green `start-checks` job doesn't prove that checks started:
+  it also passes when no held run appears within a minute, so read the PR's own
+  checks. If a check still waits for approval, a human starts it:
   approve the held runs, push to the branch (merge the default branch in), or
   close and reopen the PR. [The hold measured on three cohort repos (#751);
   the rest on a scratch repo with a required check
   ([#803](https://github.com/gregoryfoster/skills/issues/803)).] So the
   measurement PR reaches `CLEAN` with no human step, for a new PR and for a
   later run's push, which gets a held run of its own. The `start-checks` job
-  polls a minute for them (they appear 7–8 s after a push). It holds
+  polls a minute for them (they appear 7–8 s after a push). It runs whenever
+  the row was pushed, even if a later step then failed the measure job
+  ([#865](https://github.com/gregoryfoster/skills/issues/865)). It holds
   `actions: write` alone, with no checkout or secret: that token may approve
   any held run and dispatch workflows. Not a `workflow_dispatch` of
   the CI: its check never satisfied the required one. A strict ruleset still

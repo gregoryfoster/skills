@@ -122,6 +122,8 @@ def test_the_pr_body_says_the_run_is_held_and_how_to_start_it(tmp_path):
         "holds them for a maintainer's approval",
         "expire as failure when the PR closes",
         "This workflow approves the held runs",
+        "A green start-checks job doesn't prove that checks started",
+        "read the PR's own checks",
         "approve the held runs",
         "push to the branch",
         "close and reopen the PR",
