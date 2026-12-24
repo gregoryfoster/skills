@@ -317,3 +317,14 @@ def test_check_from_a_subdirectory_still_finds_the_releases(producer: Producer) 
     result = producer.run("check", "origin/main", cwd=producer.work / "clients")
     assert result.returncode == 1
     assert f"v{FLOOR} is not on origin" in result.stderr
+
+
+def test_the_pr_that_adds_the_client_is_green(producer: Producer) -> None:
+    """CR 6020: its base has no version file yet, which is no mistyped path."""
+    producer.git("rm", "-q", VERSION_FILE)
+    producer.git("commit", "-q", "--no-verify", "-m", "an app with no client")
+    base = producer.git("rev-parse", "HEAD")
+    producer.commit("add the client", {VERSION_FILE: _pyproject(FLOOR)})
+    result = producer.run("check", base)
+    assert result.returncode == 0, result.stderr
+    assert "no releases yet" in result.stdout

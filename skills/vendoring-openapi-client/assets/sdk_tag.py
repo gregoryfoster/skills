@@ -151,6 +151,10 @@ def problem(release: Release, tags: dict[str, tuple[str, bool]]) -> str | None:
 
 def check(ref: str) -> int:
     """Exit 1 unless every release since ``FLOOR`` on ``ref`` has its tag on origin."""
+    git("rev-parse", "--verify", f"{ref}^{{commit}}")
+    if version_at(ref) is None and version_at("HEAD") is not None:
+        print(f"sdk_tag: no releases yet, {VERSION_FILE} is new since {ref[:40]}")
+        return 0
     found = releases(ref)
     tags = remote_tags()
     problems = [why for release in found if (why := problem(release, tags))]
