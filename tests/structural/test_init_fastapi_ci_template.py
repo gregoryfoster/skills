@@ -472,7 +472,8 @@ def test_the_started_postgres_is_the_one_the_tests_connect_to():
     )
     assert words[words.index("--publish") + 1] == "5432:5432"
     assert (
-        words[words.index("--health-cmd") + 1] == f"pg_isready -h 127.0.0.1 -U {user}"
+        words[words.index("--health-cmd") + 1]
+        == f"pg_isready -h 127.0.0.1 -U {user} -d {db}"
     )
 
 

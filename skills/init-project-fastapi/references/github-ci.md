@@ -107,7 +107,7 @@ jobs:
           --publish 5432:5432
           --env POSTGRES_USER=ci --env POSTGRES_PASSWORD=ci
           --env POSTGRES_DB=<PROJECT_UNDERSCORE>_test
-          --health-cmd "pg_isready -h 127.0.0.1 -U ci"
+          --health-cmd "pg_isready -h 127.0.0.1 -U ci -d <PROJECT_UNDERSCORE>_test"
       # Migration replay + autogenerate-drift tripwire (observo #202): upgrade
       # must apply cleanly from empty, and `alembic check` fails if models
       # changed without a generated migration.
@@ -180,7 +180,7 @@ Path filters are not part of this template. Add them only through [`auditing-ci-
 
   | Image | `--health-cmd` |
   |---|---|
-  | Postgres | `pg_isready -h 127.0.0.1 -U <user>` |
+  | Postgres | `pg_isready -h 127.0.0.1 -U <user> -d <database>` (with no `-d`, the server logs a `FATAL` at every check) |
   | MariaDB | `healthcheck.sh --connect --innodb_initialized` |
   | Redis | `redis-cli ping` |
   | Valkey | `valkey-cli ping` |
