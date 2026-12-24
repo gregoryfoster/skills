@@ -9,6 +9,10 @@ PROJECT, UNITS_DIR, SERVICE_DIR and HOST_CONFIGS from scripts/deploy_hooks.sh.
   target, and a -dev name says dev.
 - An @ template runs on a target, or on releases/%i, the release its instance
   names (<project>-migrate@<sha12>), and then nothing from another tree.
+- No service on dev loads a file a service on live loads, by EnvironmentFile= or
+  LoadCredential=: that is how a dev unit reaches live's database (#852). One
+  shared on purpose has "# shared with live: <reason>" on the line above it, in
+  the dev unit.
 - No service starts python through live or dev: Python takes sys.prefix from
   that path, so a process draining after the switch imports the next
   release's packages (#649). A venv entry point is safe: its shebang names
@@ -26,9 +30,10 @@ PROJECT, UNITS_DIR, SERVICE_DIR and HOST_CONFIGS from scripts/deploy_hooks.sh.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -106,6 +111,60 @@ def long_running() -> list[Path]:
     ]
 
 
+LOADS = re.compile(r"^\s*(EnvironmentFile|LoadCredential(?:Encrypted)?)\s*=(.*)$")
+
+
+def target(path: Path) -> str:
+    """live or dev, by WorkingDirectory=. A releases/%i template (a migration) is
+    live's unless its name says dev."""
+    workdir = (directive(path, "WorkingDirectory", "Service") or [""])[-1].lstrip("-")
+    if workdir == f"{ROOT}/releases/%i":
+        return "dev" if path.stem.split("@")[0].endswith("-dev") else "live"
+    return {f"{ROOT}/live": "live", f"{ROOT}/dev": "dev"}.get(workdir, "")
+
+
+def resolved(path: Path, source: str) -> str:
+    """A file as systemd names it for this unit: %n, %N and %p, then the path."""
+    names = {"n": path.name, "N": path.stem, "p": path.stem.split("@")[0]}
+    source = re.sub(r"%([nNp])", lambda m: names[m.group(1)], source)
+    return os.path.normpath(re.sub(r"/+", "/", source))
+
+
+def loaded(path: Path) -> list[tuple[str, str]]:
+    """Each file a service loads, with the line above: its env files, "-" or not,
+    and its credentials' sources. An empty assignment clears the ones before it."""
+    env: list[tuple[str, str]] = []
+    credentials: list[tuple[str, str]] = []
+    above = ""
+    text = re.sub(r"\\\n\s*", " ", section(path.read_text(), "Service"))
+    for line in text.splitlines():
+        found = LOADS.match(line)
+        if found:
+            is_env = found.group(1) == "EnvironmentFile"
+            value, into = found.group(2).strip(), env if is_env else credentials
+            name, _, source = value.partition(":")
+            if not value:
+                into.clear()
+            else:
+                source = value.lstrip("-") if is_env else source or name
+                into.append((resolved(path, source), above))
+        above = line
+    return env + credentials
+
+
+def same_file(a: str, b: str) -> bool:
+    """One path, one a glob (EnvironmentFile= takes one) that matches the other, or
+    one a directory (LoadCredential= takes one) that holds the other."""
+    p, q = PurePosixPath(a), PurePosixPath(b)
+    return (
+        p == q
+        or ("*" in b and p.match(b))
+        or ("*" in a and q.match(a))
+        or p.is_relative_to(q)
+        or q.is_relative_to(p)
+    )
+
+
 def test_there_are_units():
     assert units(), f"no {PROJECT}-*.service or .timer under {UNITS}"
 
@@ -152,6 +211,23 @@ def test_a_template_runs_a_target_or_the_release_its_instance_names(path):
             assert used.startswith(f"{release}/"), (
                 f"{path.name} runs {used}, not the release its instance names"
             )
+
+
+@pytest.mark.parametrize(
+    "path", [p for p in services() if target(p) == "dev"], ids=lambda p: p.name
+)
+def test_a_dev_unit_loads_none_of_lives_files(path):
+    live = []
+    for unit in services():
+        if target(unit) == "live":
+            live += [(file, unit.name) for file, _ in loaded(unit)]
+    for source, above in loaded(path):
+        users = sorted({name for f, name in live if same_file(source, f)})
+        reason = re.match(r"^\s*[#;]\s*shared with live:\s*\S", above)
+        assert not users or reason, (
+            f"{path.name} loads {source}, as {', '.join(users)} does: give the dev unit "
+            'its own, or say why on the line above, "# shared with live: <reason>" (#852)'
+        )
 
 
 @pytest.mark.parametrize("path", services(), ids=lambda p: p.name)
