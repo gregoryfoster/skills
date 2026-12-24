@@ -64,10 +64,17 @@ class Release:
         return f"{TAG_PREFIX}{self.version}"
 
 
+def _run(*args: str) -> subprocess.CompletedProcess[str]:
+    try:
+        cmd = ["git", *args]
+        return subprocess.run(cmd, text=True, capture_output=True, check=False)
+    except OSError as e:
+        raise TagError(f"git could not run: {e}") from e
+
+
 def git(*args: str) -> str:
     """Run git and return its stripped stdout; raise TagError on failure."""
-    cmd = ["git", *args]
-    result = subprocess.run(cmd, text=True, capture_output=True, check=False)
+    result = _run(*args)
     if result.returncode != 0:
         raise TagError(f"git {' '.join(args)}: {result.stderr.strip()}")
     return result.stdout.strip()
@@ -82,8 +89,7 @@ def _key(version: str, where: str) -> tuple[int, ...]:
 
 def version_at(rev: str) -> str | None:
     """The client's version at ``rev``, or None where the file or field is absent."""
-    cmd = ["git", "show", f"{rev}:{VERSION_FILE}"]
-    result = subprocess.run(cmd, text=True, capture_output=True, check=False)
+    result = _run("show", f"{rev}:{VERSION_FILE}")
     if result.returncode != 0:
         return None
     try:

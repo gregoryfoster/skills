@@ -356,3 +356,17 @@ def test_an_unreadable_version_between_releases_is_an_error(producer: Producer) 
     result = producer.run("check", "origin/main")
     assert result.returncode == 2
     assert "5.20.0rc1" in result.stderr
+
+
+def test_a_missing_git_is_exit_2(producer: Producer, tmp_path: Path) -> None:
+    """CR 6024: a traceback exits 1, which means a release is untagged."""
+    result = subprocess.run(
+        [sys.executable, str(producer.script), "check", "HEAD"],
+        cwd=producer.work,
+        text=True,
+        capture_output=True,
+        check=False,
+        env={"PATH": str(tmp_path)},
+    )
+    assert result.returncode == 2
+    assert "Traceback" not in result.stderr
