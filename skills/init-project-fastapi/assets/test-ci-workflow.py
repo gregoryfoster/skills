@@ -122,7 +122,8 @@ def _images() -> list[tuple[str, str]]:
 
 def _asked_images() -> list[tuple[str, str]]:
     """Every `--image` a step gives ci_service.sh, as (where, image). An
-    expression reads as `$EXPR`, which the script takes in a tag only."""
+    expression reads as `$EXPR`, which the script takes in a tag only. An image
+    in a step's own `docker run` or `docker pull` isn't read."""
     found = []
     for job_id, job in _jobs().items():
         for step in job.get("steps", []):
