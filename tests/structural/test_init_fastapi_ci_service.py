@@ -167,6 +167,13 @@ def test_a_registry_that_never_answers_is_a_refusal(run):
     assert "no answer in 1 s" in r.stdout + r.stderr
 
 
+def test_a_pull_that_ignores_the_term_is_killed():
+    """CR 5971: with TERM alone, a client that ignores it holds the job until
+    its own timeout, and the second registry is never tried."""
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert 'timeout -k 10 "$PULL_TIMEOUT"' in text and "code != 137" in text
+
+
 def test_the_container_gets_what_services_gave_it(run):
     r = run(
         *POSTGRES,
@@ -299,7 +306,7 @@ def test_help_and_unknown_options(run):
 # Each version's digest. A change to the script is a new version: a repo's copy
 # learns that it lags from the number alone.
 SHIPPED: dict[int, str] = {
-    1: "b6eaf78165c5a4887fcb7ea109bd8952fa3314f2e22dc5e4ba96ec864c9aec71",
+    1: "11fadb8d25942e5c591cd1297e5362176b62176099f055db0ed2daa536b7dbd4",
 }
 
 

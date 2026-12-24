@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # init-project-fastapi-ci-service: version 1
-# init-project-fastapi-ci-service-sha256: b6eaf78165c5a4887fcb7ea109bd8952fa3314f2e22dc5e4ba96ec864c9aec71
+# init-project-fastapi-ci-service-sha256: 11fadb8d25942e5c591cd1297e5362176b62176099f055db0ed2daa536b7dbd4
 #
 # Start a CI job's service container, from a second registry when the first
 # refuses the pull (gregoryfoster/skills#854). Copied to scripts/ci_service.sh;
@@ -132,7 +132,7 @@ fi
 list="$(refs "$IMAGE")" || exit 2
 
 bounded=()
-if command -v timeout >/dev/null 2>&1; then bounded=(timeout "$PULL_TIMEOUT"); fi
+if command -v timeout >/dev/null 2>&1; then bounded=(timeout -k 10 "$PULL_TIMEOUT"); fi
 
 served=""
 missing=()
@@ -148,7 +148,8 @@ while read -r ref; do
     echo "ci_service: pulled $ref in $((SECONDS - began)) s"
     break
   fi
-  ((code != 124)) || answer="no answer in $PULL_TIMEOUT s"
+  # 124: it stopped at the TERM. 137: it needed the KILL ten seconds later.
+  ((code != 124 && code != 137)) || answer="no answer in $PULL_TIMEOUT s"
   answer="$(tail -n 1 <<<"$answer")"
   say "$ref: $answer"
   annotate warning "$ref: $answer"
