@@ -268,7 +268,7 @@ That gives the installed core and hooks, `deploy/<PROJECT_NAME>-api.service`, `t
 
 > Skip this entire phase when `GITHUB_CI=no` (default).
 
-Create `.github/workflows/ci.yml` from [`references/github-ci.md`](references/github-ci.md) — one `test` job (ruff check + format, `alembic upgrade` + `alembic check` drift tripwire, pytest) beside a Postgres 16 service, and a `merge-check` job that skips a merge commit a PR run already tested. Copy its guard test under either mode. Under `pre-commit`, the hooks replace the ruff steps, with a second guard test, per the same reference.
+Create `.github/workflows/ci.yml` from [`references/github-ci.md`](references/github-ci.md) — one `test` job (ruff check + format, `alembic upgrade` + `alembic check` drift tripwire, pytest) with a Postgres 16 container, and a `merge-check` job that skips a merge commit a PR run already tested. Copy its guard test under either mode. Under `pre-commit`, the hooks replace the ruff steps, with a second guard test, per the same reference.
 
 When `PRIVATE_INDEX=co-pypi`: give the job that runs `uv sync` (`test`) `id-token: write`, `prune-cache: true`, the `GCP_WIF_PROVIDER` assert, the WIF auth step minting `co-pypi-reader`'s access token, and the pair on the `uv sync` step alone, per (d) in [`references/private-index.md`](references/private-index.md).
 

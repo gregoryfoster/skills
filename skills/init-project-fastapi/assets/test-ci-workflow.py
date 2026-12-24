@@ -9,10 +9,15 @@ step to .pre-commit-config.yaml. These fail on:
   `id-token: write` (merge-check may also read `actions`, and a job holding
   the local-gate attestation's `attest` step `statuses`);
 - job names besides merge-check that differ from scripts/deploy_hooks.sh's
-  CI_JOBS, which makes deploy.sh refuse every deploy with "<name> (not in
-  the run)". The deploy core accepts a merge commit merge-check skipped on
-  its tested tree since version 2 (skills#776);
-- an image pulled from Docker Hub (skills#793);
+  CI_JOBS. A name too many makes deploy.sh refuse every deploy with "<name>
+  (not in the run)". A name missing refuses nothing, as every job the run
+  lists must still pass; what's lost is noticing that this job didn't run. The
+  deploy core accepts a merge commit merge-check skipped on its tested tree
+  since version 2 (skills#776);
+- an image pulled from Docker Hub (skills#793), whether the workflow names it
+  or scripts/ci_service.sh would pull it (skills#854);
+- a scripts/ci_service.sh edited by hand. One older than the vendored skill's
+  warns, with the command that updates it;
 - under a step-level attestation, a `tested tree` step that would state the
   tree on an attested run (skills#800).
 
@@ -23,7 +28,11 @@ because a scaffold's tests have no package to import them from.
 under every GITHUB_CI.
 """
 
+import hashlib
+import re
+import shlex
 import subprocess
+import warnings
 from pathlib import Path
 
 import pytest
@@ -32,6 +41,11 @@ import yaml
 REPO = Path(__file__).resolve().parents[2]
 WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
 HOOKS = REPO / "scripts" / "deploy_hooks.sh"
+# Starts a job's service container from a second registry when the first
+# refuses the pull (skills#854).
+SERVICE = REPO / "scripts" / "ci_service.sh"
+SERVICE_MARK = "# init-project-fastapi-ci-service"
+VENDORED = "skills-vendor/*/skills/init-project-fastapi/assets/ci_service.sh"
 
 MERGE_CHECK = "merge-check"
 # The local-gate attestation's step (shipping-work's attestation.md). On an
@@ -106,6 +120,23 @@ def _images() -> list[tuple[str, str]]:
     return [(where, str(image)) for where, image in found if image]
 
 
+def _asked_images() -> list[tuple[str, str]]:
+    """Every `--image` a step gives ci_service.sh, as (where, image). An
+    expression reads as `$EXPR`, which the script takes in a tag only. An image
+    in a step's own `docker run` or `docker pull` isn't read."""
+    found = []
+    for job_id, job in _jobs().items():
+        for step in job.get("steps", []):
+            run = str(step.get("run", ""))
+            if SERVICE.name not in run:
+                continue
+            run = re.sub(r"\$\{\{.*?\}\}", "$EXPR", run).replace("\\\n", " ")
+            words = shlex.split(run, comments=True)
+            images = [b for a, b in zip(words, words[1:]) if a == "--image"]
+            found += [(f"{job_id}.{SERVICE.name}", image) for image in images or [""]]
+    return found
+
+
 def _run(step: dict) -> str:
     return " ".join(str(step.get("run", "")).split())
 
@@ -138,8 +169,19 @@ def _from_docker_hub(image: str) -> bool:
 
 
 def test_no_image_is_pulled_from_docker_hub() -> None:
+    pulled, refused = _images(), []
+    for where, image in _asked_images():
+        # The repo's own script says what it would pull, so an edit to its
+        # registries is read too.
+        asked = subprocess.run(
+            ["bash", str(SERVICE), "--refs", image], capture_output=True, text=True
+        )
+        pulled += [(where, ref) for ref in asked.stdout.split()]
+        if asked.returncode != 0:
+            refused.append(f"{where}: {asked.stderr.strip()}")
+    assert not refused, "; ".join(refused)
     hub = []
-    for where, image in _images():
+    for where, image in pulled:
         if _from_docker_hub(image):
             unread = " (can't tell from the file)" if _unreadable(image) else ""
             hub.append(f"{where}: {image}{unread}")
@@ -160,8 +202,11 @@ def test_jobs_are_bounded_and_read_only() -> None:
 
 
 def test_job_names_are_the_deploy_gates_ci_jobs() -> None:
-    """deploy.sh's ci_gate refuses a run missing any CI_JOBS name. merge-check
-    may be named or not: core version 2 reads its skip (skills#776)."""
+    """deploy.sh's ci_gate refuses a run missing any CI_JOBS name, so a name
+    too many refuses every deploy. A name missing refuses nothing: the run's
+    own jobs must still pass, but nobody notices this one not running.
+    merge-check may be named or not: core version 2 reads its skip
+    (skills#776)."""
     if not HOOKS.is_file():
         pytest.skip("no scripts/deploy_hooks.sh: nothing deploys on CI's verdict")
     # GitHub Actions exports CI=true: unset it, or a hooks file without CI= reads it.
@@ -181,6 +226,37 @@ def test_job_names_are_the_deploy_gates_ci_jobs() -> None:
     names = {job.get("name", job_id) for job_id, job in _jobs().items()}
     work, named = names - {MERGE_CHECK}, set(ci_jobs) - {MERGE_CHECK}
     assert named == work, f"CI_JOBS {sorted(ci_jobs)}, jobs {sorted(names)}"
+
+
+def _service_version(text: str) -> int:
+    found = re.search(rf"(?m)^{SERVICE_MARK}: version (\d+)$", text)
+    return int(found[1]) if found else 0
+
+
+def test_ci_service_is_the_skills_own_and_current() -> None:
+    """The copy is never edited here: the next one would drop the edit. A lag
+    only warns, so a submodule bump's own pull request stays green, and it's
+    seen only where skills-vendor/ is checked out."""
+    if not SERVICE.is_file():
+        pytest.skip("no scripts/ci_service.sh: no job starts a service with it")
+    text = SERVICE.read_text(encoding="utf-8")
+    line = re.compile(rf"(?m)^({SERVICE_MARK}-sha256: )(.*)$")
+    recorded = line.search(text)
+    zeroed = line.sub(rf"\g<1>{'0' * 64}", text)
+    digest = hashlib.sha256(zeroed.encode()).hexdigest()
+    assert recorded and recorded[2] == digest, (
+        f"{SERVICE.name} was edited by hand: restore it, and raise the change on "
+        "gregoryfoster/skills"
+    )
+    mine = _service_version(text)
+    for path in sorted(REPO.glob(VENDORED)):
+        theirs = _service_version(path.read_text(encoding="utf-8"))
+        if theirs > mine:
+            warnings.warn(
+                f"scripts/{SERVICE.name} is version {mine}, the vendored skill's is "
+                f"version {theirs}: cp {path.relative_to(REPO)} scripts/{SERVICE.name}",
+                stacklevel=1,
+            )
 
 
 def test_an_attested_run_states_no_tested_tree() -> None:
