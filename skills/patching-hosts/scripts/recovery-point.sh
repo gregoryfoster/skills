@@ -26,7 +26,10 @@ directory. Until every check passes it changes nothing, and prints why.
   leaves out. --dump takes dumps of them all instead. A Redis a backup unit
   covers is saved first, since the unit ships its RDB file as it stands:
   BGSAVE and the wait, where it can log in, or else its RDB file must have
-  been written within --rdb-within of the run's start (#382). The run's own
+  been written within --rdb-within of the run's start (#382). A Qdrant it
+  covers has its collections counted first, as a dump's are, so the check
+  after a restart has counts to read (#848). Its unit starts only once each
+  count and save has passed. The run's own
   log, its last 20 entries by the run's invocation ID, is shown and kept
   under backup[].journal, so the owner can read the object's name there:
   what the unit said it wrote, not proof that it left the node (#682). Its
@@ -115,7 +118,8 @@ login, or has none to make (an aclfile or a user line in its config sets the
 users, and its datastore line has no user and key file), or its key file
 can't be read as root; when a Qdrant's container isn't running, its
 storage's size can't be read, its key file can't be read, or its collections
-can't be listed; when a backup line names a datastore, or a database, no
+can't be listed (the last two for one a backup unit covers too, #848); when a
+backup line names a datastore, or a database, no
 datastore line declares, or names a Postgres unit whole whose datastore
 lines name more than one database, and so doesn't say which it takes (#480);
 and when the run's filesystem has less free space than the data it would
@@ -130,6 +134,8 @@ The record, one line each (run.md section 2):
   dump redis <unit> <sha256> <path>
   dump qdrant <unit> <sha256> <path>
   counts qdrant <unit> <path>
+                           each collection's point count, dumped or covered
+                           by a backup unit (#848)
   backup <unit> <datastore unit, or <unit>:<database>>...
   object <unit> <name>     the object its run's log named, by its backup
                            line's object= (#785)
@@ -141,8 +147,9 @@ The record, one line each (run.md section 2):
   local <path>             personal <path>
 
 Output: one JSON object on stdout. Keys: recovery_point, refused, gate, then
-what it did: backup (one entry per unit run), dumps, local, verdict and
-next.
+what it did: backup (one entry per unit run; counted_first is each Qdrant
+it covers, counted before it started, and saved_first each Redis saved),
+dumps, local, verdict and next.
 
 A record an earlier attempt left in the run is removed first, so an attempt
 that fails leaves none; if that removal fails, it says so, and the earlier
@@ -151,8 +158,8 @@ record stays. A refused attempt leaves an earlier record as it was.
 Exit codes:
   0  the recovery point is taken and recorded
   1  it failed, and recorded nothing: the run's directory couldn't be made,
-     an earlier record couldn't be removed, a dump, the roles' dump or the
-     backup failed, or the record couldn't be written
+     an earlier record couldn't be removed, a count, a dump, the roles'
+     dump or the backup failed, or the record couldn't be written
   2  usage error, an unreadable knob, or a library missing: nothing on
      stdout
   3  refused: nothing was changed
@@ -560,6 +567,22 @@ pg_size() {  # <port> <database>
     as_user postgres psql -XAtq -p "$1" -d postgres -v "db=$2"
 }
 
+# A Qdrant's key file, and its API: refused here where either can't be read,
+# before anything is written, whether the Qdrant is dumped or a backup unit
+# covers it, since its counts are taken either way (#848).
+gate_qdrant_key() {  # <unit> <key file or ->
+  if [ "$2" = - ] || as_root test -r "$2"; then return 0; fi
+  refuse "datastore qdrant $1: its key file $2 can't be read as root"
+  return 1
+}
+gate_qdrant_api() {  # <unit> <url> <key file or ->
+  local _gq
+  capture _gq qdrant_api "$2/collections" "$3" 30
+  [ "$CAP_RC" -ne 0 ] || return 0
+  refuse "datastore qdrant $1: GET $2/collections failed (exit $CAP_RC${CAP_ERR:+: $CAP_ERR})"
+  return 1
+}
+
 # What each dump would hold, and whether the run's filesystem has room for
 # it: a full disk mid-dump can stop the data store it shares the disk with.
 gate_datastores() {
@@ -596,6 +619,10 @@ gate_datastores() {
         need=$((need + sz))
       done
     elif covered "$u"; then
+      if [ "${f[0]}" = qdrant ]; then
+        read -r _ qurl qkey <<<"${f[2]}"
+        if gate_qdrant_key "$u" "$qkey"; then gate_qdrant_api "$u" "$qurl" "$qkey" || true; fi
+      fi
       continue
     elif [ "${f[0]}" = qdrant ]; then
       # #367: "<container> <url> <key-file>".
@@ -603,9 +630,8 @@ gate_datastores() {
       e=""
       jadds e datastore "qdrant $u"
       jadds e container "$qc"
-      if [ "$qkey" != - ] && ! as_root test -r "$qkey"; then
+      if ! gate_qdrant_key "$u" "$qkey"; then
         jpush a "{$e}"
-        refuse "datastore qdrant $u: its key file $qkey can't be read as root"
         continue
       fi
       capture out as_root docker inspect -f '{{.State.Running}}' "$qc"
@@ -645,11 +671,7 @@ gate_datastores() {
         refuse "datastore qdrant $u: the size of its storage, $store in $qc, couldn't be read: docker inspect names no volume for it"
         continue
       fi
-      capture out qdrant_api "$qurl/collections" "$qkey" 30
-      if [ "$CAP_RC" -ne 0 ]; then
-        refuse "datastore qdrant $u: GET $qurl/collections failed (exit $CAP_RC${CAP_ERR:+: $CAP_ERR})"
-        continue
-      fi
+      gate_qdrant_api "$u" "$qurl" "$qkey" || continue
       # The snapshot is written inside the container first, under Docker's
       # root, then copied here: twice the data where the two share a disk,
       # and each disk's own share where they don't (CR 219).
@@ -1233,24 +1255,82 @@ object_from_log() {  # <ERE, or empty>
   fi
 }
 
+# A Qdrant's point counts, kept on the node for the check after a restart
+# (#367): each collection's, into a 0600 file in the run. CQ_WHY says what
+# failed, or is empty, and CQ_OK is 1 with the file whole. A dump's and a
+# covered Qdrant's are the same (#848).
+CQ_OK=0 CQ_WHY="" CQ_PATH="" CQ_MODE="" CQ_N=""
+count_qdrant() {  # <unit> <url> <key file or ->
+  local _cq=""
+  CQ_OK=0 CQ_WHY="" CQ_MODE="" CQ_N=""
+  CQ_PATH=$run/${1%.service}-counts-$stamp.txt
+  if ! qdrant_counts _cq "$2" "$3"; then
+    CQ_WHY="$1's counts couldn't be taken: $QC_WHY"
+  elif ! printf '%s' "$_cq" | root_write "$CQ_PATH"; then
+    CQ_WHY="$1's counts couldn't be taken: its counts couldn't be written to $CQ_PATH"
+  else
+    _cq=${_cq//[!$'\n']/}
+    CQ_N=${#_cq}
+    root_mode CQ_MODE "$CQ_PATH"
+    if [ "$CQ_MODE" = 0600 ]; then
+      CQ_OK=1
+    else
+      CQ_WHY="$1's counts went to a file of mode ${CQ_MODE:-unknown}, not 0600"
+    fi
+  fi
+}
+
+# A Qdrant a backup unit covers, counted before the unit starts: its backup
+# holds no counts the checks after a restart can read, so without these they
+# would be by hand (#848). Once, whichever units cover it.
+COUNTED="" COUNTED_A=""
+count_covered() {  # <unit> <url> <key file or ->
+  local o=""
+  if in_words "$1" "$COUNTED"; then return 0; fi
+  COUNTED="$COUNTED $1"
+  echo "recovery-point: counting $1's points, before the backup that covers it" >&2
+  count_qdrant "$1" "$2" "$3"
+  jadds o datastore "qdrant $1"
+  jadds o counts "$CQ_PATH"
+  jaddn o collections "$CQ_N"
+  jaddsn o mode "$CQ_MODE"
+  jaddb o ok "$CQ_OK"
+  jpush COUNTED_A "{$o}"
+  if [ "$CQ_OK" -eq 1 ]; then
+    REC_LINES="${REC_LINES}counts qdrant $1 $CQ_PATH"$'\n'
+  else
+    fail "$CQ_WHY"
+  fi
+}
+
 BACKUP_SAID=()  # per started unit, in BACKUP_SVCS' order: why its log isn't shown, or empty
 BACKUP_OBJ=()   # per started unit: the object its log named, or empty
 take_backup() {  # <service> <datastore units it covers> <its object= ERE, or empty>
-  local o="" s x iso ok=0 w BACKUP_SVC=$1 d r u ru rk
+  local o="" s x iso ok=0 w BACKUP_SVC=$1 d r u ru rk eng qurl qkey
   local -a f=()
-  FRESH_A=""
-  for d in $2; do
-    for r in ${KNOB_DATASTORE[@]+"${KNOB_DATASTORE[@]}"}; do
-      IFS=$KNOB_US read -r -a f <<<"$r"
-      [ "${f[0]}" = redis ] || continue
-      unit_name u "${f[1]}"
-      [ "$u" = "$d" ] || continue
-      read -r ru rk <<<"${f[2]:-}" || true
-      fresh_redis "$u" "$ru" "$rk"
+  FRESH_A="" COUNTED_A=""
+  # Every Qdrant's counts, then every Redis's save: the check after a
+  # restart takes counts that moved since, and a snapshot ships as it stands.
+  for eng in qdrant redis; do
+    for d in $2; do
+      for r in ${KNOB_DATASTORE[@]+"${KNOB_DATASTORE[@]}"}; do
+        IFS=$KNOB_US read -r -a f <<<"$r"
+        [ "${f[0]}" = "$eng" ] || continue
+        unit_name u "${f[1]}"
+        [ "$u" = "$d" ] || continue
+        if [ "$eng" = qdrant ]; then
+          read -r _ qurl qkey <<<"${f[2]}"
+          count_covered "$u" "$qurl" "$qkey"
+        else
+          read -r ru rk <<<"${f[2]:-}" || true
+          fresh_redis "$u" "$ru" "$rk"
+        fi
+      done
     done
   done
+  if [ -n "$COUNTED_A" ]; then jadd o counted_first "[$COUNTED_A]"; fi
   if [ -n "$FRESH_A" ]; then jadd o saved_first "[$FRESH_A]"; fi
-  # Nothing is started on an old snapshot.
+  # Nothing is started on an old snapshot, or with a Qdrant uncounted.
   if [ "${#FAILED[@]}" -gt 0 ]; then
     jadds o unit "$BACKUP_SVC"
     jaddb o ok 0
@@ -1504,19 +1584,12 @@ dump_redis() {  # <unit> <rdb> <user or -> <key file or ->
 # snapshots directory --rm discards at the next restart. The copy inside is
 # deleted once this one reads back as a tar.
 dump_qdrant() {  # <unit> <container> <url> <key-file> <snapshots path>
-  local u=$1 qc=$2 qurl=$3 qkey=$4 snap=$5 path cpath counts="" cmode="" out name="" crc="" trc="" mode sha="" e="" ok=0 w0 deleted=0 why=""
+  local u=$1 qc=$2 qurl=$3 qkey=$4 snap=$5 path out name="" crc="" trc="" mode sha="" e="" ok=0 w0 deleted=0
   path=$run/${u%.service}-$stamp.snapshot
-  cpath=$run/${u%.service}-counts-$stamp.txt
   w0=$SECONDS
   echo "recovery-point: counting $u's points, then a snapshot of it into $path" >&2
-  if ! qdrant_counts counts "$qurl" "$qkey"; then
-    why=$QC_WHY
-  elif ! printf '%s' "$counts" | root_write "$cpath"; then
-    why="its counts couldn't be written to $cpath"
-  else
-    root_mode cmode "$cpath"
-  fi
-  if [ -z "$why" ] && [ "$cmode" = 0600 ]; then
+  count_qdrant "$u" "$qurl" "$qkey"
+  if [ "$CQ_OK" -eq 1 ]; then
     capture out qdrant_api "$qurl/snapshots?wait=true" "$qkey" "$qdrant_within" -X POST
     if [ "$CAP_RC" -eq 0 ]; then
       name=$(printf '%s\n' "$out" | grep -o '"name": *"[^"/]*"' | sed -n '1s/.*"\([^"]*\)"$/\1/p') || name=""
@@ -1540,7 +1613,7 @@ dump_qdrant() {  # <unit> <container> <url> <key-file> <snapshots path>
   if [ "$trc" = 0 ] && [ "$mode" = 0600 ]; then file_sha sha "$path"; fi
   jadds e datastore "qdrant $u"
   jadds e path "$path"
-  jadds e counts "$cpath"
+  jadds e counts "$CQ_PATH"
   jaddsn e snapshot "$name"
   jaddn e copy_exit "$crc"
   jaddn e tar_exit "$trc"
@@ -1548,10 +1621,8 @@ dump_qdrant() {  # <unit> <container> <url> <key-file> <snapshots path>
   jaddsn e sha256 "$sha"
   jaddb e container_copy_deleted "$deleted"
   jaddn e seconds "$((SECONDS - w0))"
-  if [ -n "$why" ]; then
-    fail "$u's counts couldn't be taken: $why"
-  elif [ "$cmode" != 0600 ]; then
-    fail "$u's counts went to a file of mode ${cmode:-unknown}, not 0600"
+  if [ "$CQ_OK" -ne 1 ]; then
+    fail "$CQ_WHY"
   elif [ -z "$name" ]; then
     # curl giving up doesn't stop Qdrant writing one (CR 223).
     fail "POST $qurl/snapshots named no snapshot (exit $CAP_RC${CAP_ERR:+: $CAP_ERR}) within $qdrant_within s. Qdrant may still finish one inside $qc, under $snap, which nothing deletes until the container restarts: list them with GET $qurl/snapshots, and delete each with DELETE $qurl/snapshots/<name>"
@@ -1565,7 +1636,7 @@ dump_qdrant() {  # <unit> <container> <url> <key-file> <snapshots path>
     fail "the copy of $u's snapshot couldn't be hashed"
   else
     ok=1
-    REC_LINES="${REC_LINES}dump qdrant $u $sha $path"$'\n'"counts qdrant $u $cpath"$'\n'
+    REC_LINES="${REC_LINES}dump qdrant $u $sha $path"$'\n'"counts qdrant $u $CQ_PATH"$'\n'
     if is_personal "$u" ""; then PERSONAL_PATHS="$PERSONAL_PATHS $path"; fi
   fi
   jaddb e ok "$ok"
@@ -1634,7 +1705,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then jaddb _o ok 1; else jaddb _o ok 0; fi
 jadd _o why "[$_a]"
 J_VERDICT="{$_o}"
 if [ "${#FAILED[@]}" -gt 0 ]; then
-  NEXT+=("Nothing was recorded, so apply.sh's bulk refuses: fix what failed, then take the recovery point again. The files written so far are under dumps and local: delete them, or keep them to $retain.")
+  NEXT+=("Nothing was recorded, so apply.sh's bulk refuses: fix what failed, then take the recovery point again. The files written so far are under dumps, local and backup[].counted_first: delete them, or keep them to $retain.")
 else
   for _i in ${BACKUP_SVCS[@]+"${!BACKUP_SVCS[@]}"}; do
     # The log is what the unit said it wrote: the attestation stays the

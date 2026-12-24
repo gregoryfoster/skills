@@ -29,7 +29,16 @@ This file is a library. Source it; do not run it:
   unit_install <dir> <name> <content> [check]
       writes DIR/NAME through a temp file only when its bytes differ, and
       appends NAME to UNIT_CHANGED; with check, writes nothing and appends
-      NAME to UNIT_DIFFERS. Returns 1 when the write fails
+      NAME to UNIT_DIFFERS. Either way it appends to UNIT_DIRECTIVES what
+      differs, for unit_directives_json. Returns 1 when the write fails
+  unit_directives_json <var>
+      VAR := a JSON object of each unit in UNIT_DIRECTIVES: the names of the
+      directives that differ, Section.Name each, and ? for one the new unit
+      doesn't have, or a line that's no directive; [] when only comments,
+      blank lines or spacing do; null when it wasn't installed. Never a
+      value, nor any other text a hand-edited unit holds (#849)
+  unit_only_comments
+      0 when some unit differs, and none in a directive
   unit_worktree_why <var> <path>
       VAR := why a unit can't be left pointing at PATH, or empty: a linked
       worktree holds it, by itself or around a submodule (#829)
@@ -48,7 +57,9 @@ case "${0##*/}" in
     ;;
 esac
 
-UNIT_CHANGED=() UNIT_DIFFERS=()
+# UNIT_DIRECTIVES holds one entry per unit that differs: its name, a colon,
+# then ! where it wasn't installed, or the names that differ, one a line.
+UNIT_CHANGED=() UNIT_DIFFERS=() UNIT_DIRECTIVES=()
 
 unit_value_ok() {  # <value>
   case $1 in
@@ -107,14 +118,98 @@ unit_worktree_why() {  # <var> <absolute path>
   done
 }
 
+# The directives that differ between two texts of a unit, as systemd reads a
+# file: comments and blank lines dropped, a trailing backslash joining the
+# next line, spacing around = ignored, and a directive given twice kept in
+# order. A line that's none of these is "?", so it's never taken for a
+# comment. A name is printed only where the new text, the rendered template,
+# has it: a wrapped base64 secret ends in = as a name does (CR 5667).
+# systemd also ends a line at a CR or a NUL, so a directive after one inside a
+# comment is live, and hidden here: either text holding one is "?" (CR 5666;
+# unit_install reads a NUL as a CR, since bash drops it).
+unit_directives() {  # <var> <installed> <new>
+  local _ud
+  _ud=$(printf '%s\n\001\n%s' "$2" "$3" | awk '
+    function add(line,   i, name, k) {
+      if (line ~ /^\[.*\]$/) {
+        sec = substr(line, 2, length(line) - 2)
+        if (side == 2) known[sec] = 1
+        return
+      }
+      i = index(line, "=")
+      name = i ? substr(line, 1, i - 1) : ""
+      sub(/[ \t]+$/, "", name)
+      if (name != "") {
+        line = substr(line, i + 1)
+        sub(/^[ \t]+/, "", line)
+      }
+      k = sec SUBSEP name
+      if (!(k in at)) { order[++n] = k; at[k] = sec }
+      if (side == 2) known[k] = 1
+      text[side, k] = text[side, k] "\n" line
+    }
+    function say(what) { if (!(what in said)) { said[what] = 1; print what } }
+    BEGIN { side = 1 }
+    side == 1 && $0 == "\001" { if (joined) add(buf); joined = 0; side = 2; sec = ""; next }
+    /\r/ { odd = 1 }
+    {
+      line = $0
+      sub(/^[ \t]+/, "", line)
+      if (line ~ /^[#;]/ || (line == "" && !joined)) next
+      # A joined line keeps its spacing, and the backslash reads as a space.
+      if (joined) line = buf " " $0
+      joined = sub(/\\$/, "", line)
+      buf = line
+      if (!joined) { sub(/[ \t]+$/, "", buf); add(buf) }
+    }
+    END {
+      if (joined) add(buf)
+      if (side != 2 || odd) say("?")
+      for (i = 1; i <= n; i++) {
+        k = order[i]
+        if (text[1, k] == text[2, k]) continue
+        split(k, part, SUBSEP)
+        if (k in known) say((at[k] == "" ? "" : at[k] ".") part[2])
+        else if (at[k] in known) say(at[k] ".?")
+        else say("?")
+      }
+    }') || _ud="?"
+  printf -v "$1" '%s' "$_ud"
+}
+
+unit_directives_json() {  # <var>
+  local _uj_o="" _uj_e _uj_d _uj_a
+  for _uj_e in ${UNIT_DIRECTIVES[@]+"${UNIT_DIRECTIVES[@]}"}; do
+    _uj_a=null
+    if [ "${_uj_e#*:}" != "!" ]; then
+      _uj_a=""
+      while IFS= read -r _uj_d; do
+        [ -z "$_uj_d" ] || _uj_a="$_uj_a${_uj_a:+, }\"$_uj_d\""
+      done <<<"${_uj_e#*:}"
+      _uj_a="[$_uj_a]"
+    fi
+    _uj_o="$_uj_o${_uj_o:+, }\"${_uj_e%%:*}\": $_uj_a"
+  done
+  printf -v "$1" '{%s}' "$_uj_o"
+}
+
+unit_only_comments() {
+  local _uo
+  [ "${#UNIT_DIRECTIVES[@]}" -gt 0 ] || return 1
+  for _uo in "${UNIT_DIRECTIVES[@]}"; do [ -z "${_uo#*:}" ] || return 1; done
+  return 0
+}
+
 # Every path is absolute, so no option can be mistaken for one: BSD chmod
 # takes no --.
 unit_install() {  # <dir> <name> <content> [check]
-  local _ui_p="$1/$2" _ui_cur="" _ui_tmp
-  if [ -f "$_ui_p" ]; then _ui_cur=$(cat "$_ui_p"; printf x) || return 1; _ui_cur=${_ui_cur%x}; fi
+  local _ui_p="$1/$2" _ui_cur="" _ui_tmp _ui_d="!"
+  if [ -f "$_ui_p" ]; then _ui_cur=$(tr '\000' '\r' <"$_ui_p" && printf x) || return 1; _ui_cur=${_ui_cur%x}; fi
   [ "$_ui_cur" != "$3" ] || return 0
+  # A masked unit is a link to /dev/null: there, with every directive gone.
+  if [ -e "$_ui_p" ] || [ -L "$_ui_p" ]; then unit_directives _ui_d "$_ui_cur" "$3"; fi
   if [ "${4-}" = check ]; then
-    UNIT_DIFFERS+=("$2")
+    UNIT_DIFFERS+=("$2") UNIT_DIRECTIVES+=("$2:$_ui_d")
     return 0
   fi
   mkdir -p "$1" || return 1
@@ -127,7 +222,7 @@ unit_install() {  # <dir> <name> <content> [check]
     rm -f "$_ui_tmp"
     return 1
   fi
-  UNIT_CHANGED+=("$2")
+  UNIT_CHANGED+=("$2") UNIT_DIRECTIVES+=("$2:$_ui_d")
 }
 
 unit_reload() {

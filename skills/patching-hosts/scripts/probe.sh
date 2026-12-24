@@ -6669,7 +6669,7 @@ check_qdrant() {
     fi
     qdrant_counts_path cpath "$rec" "$u"
     if [ -z "$cpath" ]; then
-      check "qdrant:$u" "" "$rd/recovery-point holds no counts of it: its recovery point was a backup unit's, or older than #367"
+      check "qdrant:$u" "" "$rd/recovery-point holds no counts of it: an older version of the skill took it (before #848 where a backup unit covered it, #367 otherwise), or it was taken before its datastore line. List its collections and their counts by hand"
       continue
     fi
     capture before as_root cat "$P_ROOT$cpath"
