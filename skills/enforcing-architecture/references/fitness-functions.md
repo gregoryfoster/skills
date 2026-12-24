@@ -142,7 +142,8 @@ For "this API/schema must not break at the boundary" findings, **do not** hand-r
 Invoke [`vendoring-openapi-client`](../../vendoring-openapi-client/SKILL.md) and use its tiered drift
 guard (`DRIFT_GUARD=none|ci|ci+live`): the committed spec snapshot is the contract-of-record and the
 hermetic CI regen-diff gate fails the build on drift. Route the finding there with the boundary's spec
-location and the desired tier; that skill owns the wiring.
+location and the desired tier; that skill owns the wiring. For a producer that publishes its client by
+git tag, it owns the [release-tag check](../../vendoring-openapi-client/references/producer.md#the-release-tag) too.
 
 ---
 

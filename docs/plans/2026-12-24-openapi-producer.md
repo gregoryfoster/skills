@@ -1,7 +1,7 @@
 ---
 title: vendoring-openapi-client — a producer that publishes its own client (#651, #378)
 date: 2026-12-24
-status: proposed
+status: approved
 ---
 
 # A producer that publishes its own client (#651, #378)
@@ -112,6 +112,8 @@ In scope: five pins in four repos already do this. **When the producer publishes
 - **observo:** not read.
 
 ## Decisions
+
+**All five taken as recommended, 2026-12-24.**
 
 - **D1. A mode, or a skill of its own?** Recommended: a mode.
 - **D2. The default version rule.** Recommended: one version, tagged `v<version>`; the client's own version as the alternative.

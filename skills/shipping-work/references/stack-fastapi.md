@@ -25,6 +25,7 @@ A project's `.skills/next-steps`, when present, replaces this table
 | Service restart | Code change (no auto-reload in prod) | `systemctl restart <project>` |
 | Integration tests | New `@pytest.mark.integration` tests | `uv run pytest -m integration` on a real env; the gate never runs them |
 | Env var / secret | New config key | Add to the project's env file and restart |
+| Client release tag | The version of a client this repo publishes was bumped | Once merged, tag the merge commit and push the tag: `python3 scripts/sdk_tag.py tag --push`, or the project's own command ([producer.md](../../vendoring-openapi-client/references/producer.md#the-release-tag)) |
 | Dev-server cleanup | Worktree shutdown | `fuser -k <port>/tcp` for the project's port |
 
 Each row here that restarts the service is offered only after `bash

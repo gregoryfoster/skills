@@ -109,7 +109,8 @@ uv run openapi-python-client generate \
     --path "${SNAPSHOT}" \
     --meta none \
     --output-path "${GEN_DIR}" \
-    --overwrite
+    --overwrite \
+    --fail-on-warning
 
 uv run ruff format "${GEN_DIR}" || true   # cosmetic; don't fail regen on format diffs
 echo "Regenerated: ${GEN_DIR}"
@@ -156,11 +157,19 @@ regenerate-<PRODUCER_NAME>-client:
 		--output-path src/<CONSUMER_PACKAGE>/shared/<PRODUCER_UNDERSCORE>_generated \
 		--meta none \
 		--overwrite \
+		--fail-on-warning \
 		--config openapi-python-client.yaml
 ```
 
 (When `FILTER_SPEC=no`, drop the filter step and generate from
 `openapi.json` directly.)
+
+## `--fail-on-warning`, everywhere the generator runs
+
+On a route or model it can't handle, the generator warns, leaves it out and
+exits 0. The client then lacks an endpoint, and the drift check agrees with it,
+since both runs dropped the same one. The flag makes that exit 1. If you don't
+call the route it names, filter it out (`FILTER_SPEC=yes`); don't drop the flag.
 
 ## Canonicalization — one rule
 

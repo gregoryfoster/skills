@@ -96,4 +96,6 @@ others (or by itself), add an offline freshness test to the main suite:
 re-derive the canonical spec from the app (`app.openapi()`), canonicalize
 identically to the refresh script, and diff against the committed snapshot.
 That closes the snapshot-staleness gap without any network dependency — no
-live-drift guard needed for that client.
+live-drift guard needed for that client. A repo that publishes that client for
+others to install has more to guard, the release tag above all:
+[producer.md](producer.md).

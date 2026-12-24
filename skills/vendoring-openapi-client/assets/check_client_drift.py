@@ -218,6 +218,9 @@ def _regenerate(client: Client, dest: Path) -> None:
             "--output-path",
             str(dest),
             "--overwrite",
+            # On a route it can't model the generator only warns: it leaves the
+            # route out and exits 0, so the client would lose it unnoticed.
+            "--fail-on-warning",
         ],
         cwd=client.sdk_dir,
     )
