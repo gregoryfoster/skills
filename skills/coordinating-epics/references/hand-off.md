@@ -23,7 +23,7 @@ Run these against `origin/main` without switching branches: `git fetch`, then `g
 - **Search the cohort for an existing implementation** of the same mechanism, and brief "port this" when one exists. Name the precondition that made it safe there, and whether it holds here (private-backlog 105, 146; processor F121).
 - **Search upstream for a known issue** before designing a workaround (broker 115).
 - **Measure usage, and test the suspected cause against the incident data.** Either can re-tier, split or redirect the child (private-backlog 138, 141).
-- **Probe an operator step live before handing it over.** It may already be done (broker 97).
+- **Probe an operator step live before handing it over.** It may already be done (broker 97). So may a gate: before writing "waits on X", search the sibling issues and the log for whether X has happened (private-design 5).
 - **Check that recommended tags and refs resolve** (broker 148).
 - **Read the exact headroom of every budgeted doc the child will touch.** A doc at its budget is a shared surface: sequence the children that grow it, and when one defers an overage, name the child that pays it (broker 123; broker 10-23 5; replicator P1).
 - **A parked brief's pre-flight is a list to re-run, not a result.** Re-run it when the item becomes next, and search by meaning as well as by token: who produces, who publishes, "replaced by" (replicator P1, P2).
@@ -42,7 +42,7 @@ Shape it from cannobserv 24 and the runs since:
 - **Open operator decisions, in brackets with a recommendation:** `[Operator decision: … — recommend Y]`. Starting the thread counts as approving the recommendation. The implementer never settles a decision by default (status 55, 69, 70).
 - **Expected side effects marked as expected,** such as a known-red window between merge and a host step, so no one chases them (archiver 51; status 80, 82).
 - **Who closes the child, and when:** at merge, at the release, or after the coordinator verifies, and a release's tag form. Implementers otherwise re-derive the epic's practice, or close before verification (private-library 10-20 4; power-map 11-14 addendum 3).
-- **Moving targets** given as "the live value at ship time; X when this was written" (private-backlog 154).
+- **Moving targets** given as "the live value at ship time; X when this was written" (private-backlog 154). The live release and an outside event's time are readings too: take each again in the check-in that quotes it (address-validator 12-23 3; private-design 4).
 - **The deploy policy,** whenever a peer is in a soak (processor F104).
 - **Templates:** the last shipped child that looks like this one.
 - **Out of scope.**
@@ -70,6 +70,7 @@ The report names the final SHA. Pause before shipping. Never close the epic, eve
 
 - **A bug class:** ask for the whole class to be listed, not only the instance (status 83, 86).
 - **A chain of review-born follow-ups** (#31 → #33 → #34 → #35): ask for a structural guard test that fails CI for the whole kind of mistake. In two runs this ended the chain (status 88, 90; watcher F51, F56).
+- **A child that needs a live event or a dated window:** name who will be there, and post the brief a check-in ahead. A date in the log isn't a watch. In three runs the window passed with nobody working it (processor 11-16 F2; address-validator 12-23 5; private-design 1).
 - **A flake:** ask for a forced, deterministic reproduction, not more loops (status 96).
 - **A child that writes production data:** name the write gate, and how narrow the write must be. Send one field, not a read-modify-write of the whole record. Check each derived value against its back-link. Stop for the operator before writing (private-cli 45).
 - **"This command breaks prod":** put the safe reproduction and the restore command at the top (private-backlog 135).
