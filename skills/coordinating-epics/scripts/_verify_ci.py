@@ -12,7 +12,9 @@ works out which jobs the push should have run from the workflows' own YAML,
 reads `conclusion` only on a completed job, and reports each active
 workflow's latest run on the branch, whatever its event. A job a gate job's
 output skipped is no pass until the evidence the gate relied on is read
-(gregoryfoster/skills#724).
+(gregoryfoster/skills#724). A merged pull request's head never had a push run
+on the branch, so it is judged by its pull_request run, and the commit that
+landed is named as the one to check next (gregoryfoster/skills#863).
 """
 
 from __future__ import annotations
@@ -74,6 +76,7 @@ what it reads:
     A job with its own `if:`, or one that needs such a job, is "conditional":
     reported when it ran, never missing. A head commit carrying [skip ci] (or
     its kin) expects nothing.
+  - the pull requests --sha belongs to, to know when it is one's head.
   - the check runs on --sha, each tied to its workflow by check suite.
   - the check runs on the branch's tip, when that isn't --sha.
   - each active workflow's latest run on the branch, any event but a pull
@@ -83,10 +86,26 @@ what it reads:
   A push of several commits: pass --base as the commit before the push, or a
   file changed earlier in it is missed, and so is a workflow it triggered.
 
+when --sha is a pull request's head (#863):
+  - the head of a pull request merged into --branch, by a merge, a squash or a
+    rebase: the push was of another commit, so no push run is owed here. The
+    jobs its pull_request trigger should have run are judged by that run,
+    with the pull request's whole diff (from its base) as the changed files.
+    because then always names the commit that landed as the one to check next,
+    on green too: this says nothing about the push run. A job only a push
+    runs is in pull_request.push_only, never missing. When no job
+    ran for the pull request, and its trigger or the push's runs some, the
+    verdict is incomplete.
+  - any other commit is read as the push, strictly: a pull request's head not
+    merged into --branch, or one the branch was fast-forwarded to, or one with
+    a push run on --branch. A missing job that ran for another event is then
+    named with that event, its branch and its result, and stays missing.
+
 output (JSON on stdout):
   rows: one per job, {target, workflow, job, sha, status, conclusion, url,
   event, branch, run_id, superseded, expected}. branch is the run's: only a push run
-  on --branch counts for an expected job. superseded is true for a job of a
+  on --branch counts for an expected job (on a merged pull request's head, its
+  pull_request run). superseded is true for a job of a
   run that a later run of the same workflow, event and branch replaced, such
   as an earlier nightly on an idle tip: shown, never judged. advisory is
   true for Dependabot's update job (dynamic/dependabot/dependabot-updates),
@@ -96,7 +115,13 @@ output (JSON on stdout):
   until status is "completed".
   expected is true, "conditional" or false for a "sha" row, and null for the
   others, which are read, not predicted.
-  missing: each expected job with no check run on --sha, {workflow, job}.
+  missing: each expected job with no check run on --sha, {workflow, job}, and
+  other_runs when it ran there for another event: {event, branch, run_id,
+  result} each.
+  pull_request: null, or the one --sha is the head of: {number, url,
+  head_branch, base, judged_by, landed, push_only}. judged_by is the event
+  whose run was judged: "pull_request", or "push" for the strict reading.
+  landed is the commit to check next, null under "push".
   unmatched: expected jobs whose name is an expression this can't evaluate.
   skips: each run where a gate job succeeded and jobs were skipped whose
     `if:` reads its output negated (needs.<gate>.outputs.x != …, or !…), so
@@ -122,14 +147,16 @@ output (JSON on stdout):
     red         a completed job concluded failure, cancelled, timed_out,
                 action_required, startup_failure or stale
     pending     a job isn't completed yet; re-run, or pass --wait
-    incomplete  an expected job never ran, or a name couldn't be matched
+    incomplete  an expected job never ran, or ran only for another event, or
+                a name couldn't be matched
     skipped-on-evidence
                 a skip in skips has no evidence that holds: not a pass;
                 read the proof the gate relied on by hand, or dispatch the
                 workflow on the commit where that's safe, whose pass is
                 same-commit evidence (a re-run applies the gate again)
     green       every job completed, and none of those; because names each
-                skip's evidence, and is empty when there was no such skip
+                skip's evidence and, on a merged pull request's head, the
+                commit to check next. It is empty when there was neither
   changed_files: how many files GitHub's compare listed, 300 at most: at 300,
   a filtered workflow is "conditional", since GitHub filters on those only.
   warnings: what limited the reading, such as a filter over 300 files.
@@ -202,19 +229,27 @@ def as_list(value) -> list[str]:
     return [str(v) for v in value]
 
 
-def push_trigger(doc: dict):
-    """The workflow's push trigger: None when it has none, {} when it is bare."""
+def trigger_of(doc: dict, event: str):
+    """The workflow's trigger for event: None when it has none, {} when bare."""
     on = doc.get("on", doc.get(True))  # YAML 1.1 reads a bare `on` as True
     if isinstance(on, str):
-        return {} if on == "push" else None
+        return {} if on == event else None
     if isinstance(on, list):
-        return {} if "push" in on else None
-    if isinstance(on, dict) and "push" in on:
-        return on["push"] or {}
+        return {} if event in on else None
+    if isinstance(on, dict) and event in on:
+        return on[event] or {}
     return None
 
 
-def push_runs(
+def runs_on_every_head(trigger: dict) -> bool:
+    """Whether a pull_request trigger's `types` cover both ways a commit
+    becomes a pull request's head. One that leaves either out, such as
+    [labeled], may never have run on this one."""
+    types = as_list(trigger.get("types"))
+    return not types or {"opened", "synchronize"} <= set(types)
+
+
+def trigger_runs(
     trigger: dict,
     branch: str,
     files: list[str] | None,
@@ -222,7 +257,8 @@ def push_runs(
     wf: str,
     capped: bool = False,
 ):
-    """True, False, or "conditional" when the files can't settle it."""
+    """True, False, or "conditional" when the files can't settle it. branch is
+    the one pushed to, or a pull request's base."""
     branches = as_list(trigger.get("branches"))
     ignored = as_list(trigger.get("branches-ignore"))
     if branches and not matches(branches, branch):
@@ -535,16 +571,19 @@ def expect(
     warnings: list[str],
     capped: bool = False,
     disabled: dict[str, str] | None = None,
+    event: str = "push",
 ) -> list[dict]:
-    """Each job the push should run: {workflow, job, prefix, whole, conditional}."""
+    """Each job the event should run: {workflow, job, prefix, whole, conditional,
+    triggered}. triggered says the workflow ran for certain, whatever the job's
+    own `if:` decided: its run leaves a check run for each, skipped or not."""
     out = []
     if skip_ci:
         warnings.append(
-            "the head commit asks to skip CI, so no push workflow is expected"
+            f"the head commit asks to skip CI, so no {event} workflow is expected"
         )
         return out
     for path, doc in sorted(docs.items()):
-        trigger = push_trigger(doc)
+        trigger = trigger_of(doc, event)
         if trigger is None:
             continue
         if path in (disabled or {}):  # it never runs (CR 2263)
@@ -552,8 +591,9 @@ def expect(
                 f"{path} is {disabled[path]} on GitHub, so its jobs aren't expected"
             )
             continue
-        runs = push_runs(
-            trigger if isinstance(trigger, dict) else {},
+        trigger = trigger if isinstance(trigger, dict) else {}
+        runs = trigger_runs(
+            trigger,
             branch,
             files,
             warnings,
@@ -562,6 +602,10 @@ def expect(
         )
         if runs is False:
             continue
+        triggered = runs is True
+        if event == "pull_request" and not runs_on_every_head(trigger):
+            triggered = False
+            runs = "conditional"
         cond = conditional_jobs(doc)
         for key, name in display_names(doc).items():
             prefix = name_prefix(name)
@@ -572,15 +616,37 @@ def expect(
                     "prefix": prefix,
                     "whole": prefix == name,
                     "conditional": runs == "conditional" or key in cond,
+                    "triggered": triggered,
                 }
             )
     return out
 
 
+def other_runs(e: dict, rows: list[dict]) -> list[dict]:
+    """Where an expected job ran on --sha for an event that doesn't count:
+    one entry per run, its legs' results together."""
+    by_run: dict[tuple, list[str]] = {}
+    for r in rows:
+        if (
+            r["target"] == "sha"
+            and r["event"]
+            and r["workflow"] == e["workflow"]
+            and runs_as(r["job"] or "", e["prefix"], e["whole"])
+        ):
+            k = (r["event"], r["branch"], r["run_id"])
+            by_run.setdefault(k, []).append(str(r["conclusion"] or r["status"]))
+    return [
+        {"event": ev, "branch": br, "run_id": rid, "result": ", ".join(sorted(set(v)))}
+        for (ev, br, rid), v in by_run.items()
+    ]
+
+
 def judge(
-    expected: list[dict], rows: list[dict], branch: str
+    expected: list[dict], rows: list[dict], branch: str, event: str = "push"
 ) -> tuple[list[dict], list[dict]]:
-    """Mark each "sha" row's expected; return (missing, unmatched)."""
+    """Mark each "sha" row's expected; return (missing, unmatched). Only a run
+    of event on branch counts: the push, or a merged pull request's head's
+    own run, on its head branch (#863)."""
     missing, unmatched = [], []
     for row in rows:
         if row["target"] == "sha":
@@ -594,7 +660,7 @@ def judge(
             r
             for r in rows
             if r["target"] == "sha"
-            and r["event"] == "push"
+            and r["event"] == event
             and r["branch"] == branch
             and r["workflow"] == e["workflow"]
             and runs_as(r["job"] or "", e["prefix"], e["whole"])
@@ -603,8 +669,76 @@ def judge(
             if r["expected"] is not True:
                 r["expected"] = "conditional" if e["conditional"] else True
         if not hits and not e["conditional"]:
-            missing.append({"workflow": e["workflow"], "job": e["job"]})
+            gone = {"workflow": e["workflow"], "job": e["job"]}
+            ran = other_runs(e, rows)
+            missing.append(dict(gone, other_runs=ran) if ran else gone)
     return missing, unmatched
+
+
+# ---------------------------------------------------------------- a PR's head (#863)
+
+
+def head_pull(
+    repo: str, sha: str, branch: str, warnings: list[str]
+) -> tuple[dict | None, str | None]:
+    """The pull request sha is the head of, as the report gives it, and its
+    base commit; (None, None) when there is none.
+
+    GitHub lists the pull request for the commit it landed as too, so the head
+    is matched. merge_commit_sha is what landed for a merge, a squash or a
+    rebase, but GitHub's own test merge until then: read only once merged. One
+    merged into another branch, or landed as the head itself (a fast-forward),
+    leaves the head to the strict reading."""
+    try:
+        listed = list(
+            pages(
+                f"repos/{repo}/commits/{sha}/pulls",
+                f"listing the pull requests of {sha[:12]}",
+            )
+        )
+    except Infra as e:
+        # Reading CI needs no pull request permission, so a token without it
+        # still gets the strict reading.
+        if not re.search(r"\bHTTP 40[34]\b", str(e)):
+            raise
+        warnings.append(
+            "this token can't list the commit's pull requests, so it is read as"
+            " a push: on a merged pull request's head, its jobs read as missing"
+        )
+        return None, None
+    heads = [p for p in listed if (p.get("head") or {}).get("sha") == sha]
+    if not heads:
+        return None, None
+
+    def landed(p: dict) -> str | None:
+        got = p.get("merge_commit_sha")
+        merged_here = p.get("merged_at") and p["base"].get("ref") == branch
+        return got if merged_here and got != sha else None
+
+    # The one that landed here, else one aimed here, else any.
+    p = max(heads, key=lambda p: (bool(landed(p)), p["base"].get("ref") == branch))
+    return {
+        "number": p.get("number"),
+        "url": p.get("html_url"),
+        "head_branch": p["head"].get("ref"),
+        "base": p["base"].get("ref"),
+        "judged_by": "pull_request" if landed(p) else "push",
+        "landed": landed(p),
+        "push_only": [],
+        # Not reported: a fast-forward is merged here with nothing else landed.
+        "merged_here": bool(p.get("merged_at")) and p["base"].get("ref") == branch,
+    }, p["base"].get("sha")
+
+
+def check_next(pull: dict) -> str:
+    """The line that keeps a head's reading from standing for the push's. The
+    number carries no #, which in another repo's comment links its own issue."""
+    only = ", ".join(f"{j['workflow']} / {j['job']}" for j in pull["push_only"])
+    return (
+        f"next: check {pull['landed']}, which pull request {pull['number']}"
+        f" landed on {pull['base']} as; this read the head's pull_request run,"
+        " not the push's" + (f", which alone runs {only}" if only else "")
+    )
 
 
 # ---------------------------------------------------------------- skips (#724)
@@ -961,9 +1095,13 @@ def verdict(
     missing: list[dict],
     unmatched: list[dict],
     skips: list[dict] | None = None,
+    branch: str = "",
+    pull: dict | None = None,
 ) -> tuple[str, list[str]]:
     """The verdict, and the jobs behind it, so a red from a managed run such
     as Dependabot's (event "dynamic") reads as that, not as the child's."""
+    event = pull["judged_by"] if pull else "push"
+    owed_on = pull["head_branch"] if pull and event == "pull_request" else branch
 
     def name(r: dict) -> str:
         return f"{r['target']}: {r['workflow'] or '(no workflow)'} / {r['job']} ({r['event']})"
@@ -976,11 +1114,35 @@ def verdict(
     pending = [f"{name(r)} {r['status']}" for r in rows if r["status"] != "completed"]
     if pending:
         return "pending", pending
+
+    def why(m: dict) -> str:
+        if not m.get("other_runs"):
+            return "never ran"
+        ran = "; ".join(
+            f"its {o['event']} run on {o['branch']}: {o['result']}"
+            for o in m["other_runs"]
+        )
+        return f"has no {event} run on {owed_on}, only {ran}"
+
     if missing or unmatched:
+        because = [f"sha: {m['workflow']} / {m['job']} {why(m)}" for m in missing]
+        because += [
+            f"sha: {m['workflow']} / {m['job']} name not matched" for m in unmatched
+        ]
+        if pull and event == "push" and not pull["merged_here"]:
+            because.append(
+                f"the commit is the head of pull request {pull['number']}, which"
+                f" isn't merged into {branch}"
+            )
+        return "incomplete", because
+    if (
+        pull
+        and (pull["push_only"] or pull.get("owed"))
+        and not any(r["target"] == "sha" and r["expected"] for r in rows)
+    ):
         return "incomplete", [
-            f"sha: {m['workflow']} / {m['job']} {why}"
-            for ms, why in ((missing, "never ran"), (unmatched, "name not matched"))
-            for m in ms
+            f"sha: no job ran for pull request {pull['number']}, and its trigger"
+            " or the push's runs some, so nothing was judged"
         ]
 
     def skip_name(s: dict) -> str:
@@ -1012,25 +1174,43 @@ def verdict(
 # ---------------------------------------------------------------- main
 
 
-def read_once(
-    a, report: dict, docs: dict, files: list[str] | None, skip_ci: bool
-) -> None:
+def read_once(a, report: dict, docs: dict, spans: dict, skip_ci: bool) -> None:
     warnings: list[str] = list(report["warnings_fixed"])
     listing = workflow_states(a.repo)
-    expected = expect(
-        docs,
-        report["branch"],
-        files,
-        skip_ci,
-        warnings,
-        (report["changed_files"] or 0) >= FILTER_FILES,
-        {
-            str(wf.get("path")): str(wf.get("state"))
-            for wf in listing
-            if wf.get("state") != "active"
-        },
-    )
     rows = check_rows(a.repo, report["sha"], "sha")
+    pull = dict(report["head_of"]) if report["head_of"] else None
+    if pull and any(
+        r["event"] == "push" and r["branch"] == report["branch"] for r in rows
+    ):  # the branch was pushed to this commit itself, whatever the PR says
+        pull.update(judged_by="push", landed=None)
+    event = pull["judged_by"] if pull else "push"
+    base, files, listed = spans[event]
+
+    def owed(event: str, warnings: list[str]) -> list[dict]:
+        return expect(
+            docs,
+            report["branch"],
+            files,
+            skip_ci,
+            warnings,
+            (listed or 0) >= FILTER_FILES,
+            {
+                str(wf.get("path")): str(wf.get("state"))
+                for wf in listing
+                if wf.get("state") != "active"
+            },
+            event,
+        )
+
+    expected = owed(event, warnings)
+    if pull and event == "pull_request":
+        here = {e["workflow"] for e in expected}
+        pull["owed"] = any(e["triggered"] for e in expected)
+        pull["push_only"] = [
+            {"workflow": e["workflow"], "job": e["job"]}
+            for e in owed("push", [])  # its warnings are the first read's again
+            if e["workflow"] not in here and not e["conditional"]
+        ]
     tip = gh_json(
         ["api", f"repos/{a.repo}/branches/{report['branch']}"],
         f"reading {report['branch']}'s tip",
@@ -1039,7 +1219,12 @@ def read_once(
     if report["main_sha"] and report["main_sha"] != report["sha"]:
         rows += check_rows(a.repo, report["main_sha"], "main")
     rows += latest_on_branch(a.repo, report["branch"], warnings, listing)
-    missing, unmatched = judge(expected, rows, report["branch"])
+    missing, unmatched = judge(
+        expected,
+        rows,
+        pull["head_branch"] if pull and event == "pull_request" else report["branch"],
+        event,
+    )
     docs_at = {report["sha"]: docs}
 
     def docs_for(sha: str) -> dict:
@@ -1060,13 +1245,21 @@ def read_once(
     skips = find_skips(rows, docs_for)
     read_evidence(a.repo, skips, rows, commit_of)
     report.update(
+        base=base,
+        changed_files=listed,
+        pull_request=pull
+        and {k: v for k, v in pull.items() if k not in ("merged_here", "owed")},
         rows=rows,
         missing=missing,
         unmatched=unmatched,
         skips=skips,
         warnings=warnings,
     )
-    report["verdict"], report["because"] = verdict(rows, missing, unmatched, skips)
+    report["verdict"], report["because"] = verdict(
+        rows, missing, unmatched, skips, report["branch"], pull
+    )
+    if pull and event == "pull_request":
+        report["because"].append(check_next(pull))
     for r in rows:
         if r["advisory"] and not r["superseded"]:
             state = r["conclusion"] if r["status"] == "completed" else r["status"]
@@ -1085,9 +1278,16 @@ def run(argv: list[str]) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     p.add_argument("--repo", required=True, help="owner/repo the commit is in")
-    p.add_argument("--sha", required=True, help="the child's final commit")
     p.add_argument(
-        "--base", help="the commit before the push (default: --sha's first parent)"
+        "--sha",
+        required=True,
+        help="the child's final commit: what was pushed to --branch, or the head"
+        " of a pull request merged into it",
+    )
+    p.add_argument(
+        "--base",
+        help="the commit before the push (default: --sha's first parent, or the"
+        " pull request's base on a merged one's head)",
     )
     p.add_argument("--branch", help="the branch pushed to (default: GitHub's default)")
     p.add_argument(
@@ -1130,19 +1330,34 @@ def run(argv: list[str]) -> int:
             ["api", f"repos/{a.repo}"], "reading the default branch"
         ).get("default_branch")
         fixed: list[str] = []
-        files, listed = changed_files(a.repo, base, sha) if base else (None, None)
+
+        def span(start: str | None) -> tuple:
+            return (
+                start,
+                *(changed_files(a.repo, start, sha) if start else (None, None)),
+            )
+
+        head_of, pull_base = head_pull(a.repo, sha, branch, fixed)
+        spans = {"push": span(base)}
+        if head_of and head_of["judged_by"] == "pull_request":
+            spans["pull_request"] = (
+                spans["push"]
+                if a.base or pull_base in (None, base)
+                else span(pull_base)
+            )
         docs = workflows_at(a.repo, sha, fixed)
         report = {
             "repo": a.repo,
             "sha": sha,
             "base": base,
             "branch": branch,
-            "changed_files": listed,
+            "changed_files": None,
+            "head_of": head_of,
             "warnings_fixed": fixed,
         }
         deadline = time.monotonic() + a.wait
         while True:
-            read_once(a, report, docs, files, bool(SKIP_CI_RE.search(message)))
+            read_once(a, report, docs, spans, bool(SKIP_CI_RE.search(message)))
             left = deadline - time.monotonic()
             # An unmatched name stays unmatched: only a pending job or a
             # missing one, whose run may not exist yet, can change.
@@ -1157,6 +1372,7 @@ def run(argv: list[str]) -> int:
                 f"still {report['verdict']} after --wait {a.wait}"
             )
         report.pop("warnings_fixed")
+        report.pop("head_of")
         print(json.dumps(report, indent=2))
         return EXIT_OK
     except Infra as e:
