@@ -34,6 +34,21 @@ def render(template: Path, **values: str) -> str:
     return text
 
 
+def as_dev(unit: str) -> str:
+    """The dev unit fresh.md describes: its own target, env file, runtime
+    directory and port (#852)."""
+    for old, new in (
+        ("/srv/acme/live", "/srv/acme/dev"),
+        ("/etc/acme/acme.env", "/etc/acme/dev.env"),
+        ("RuntimeDirectory=acme", "RuntimeDirectory=acme-dev"),
+        ("/run/acme/", "/run/acme-dev/"),
+        ("--port 8000", "--port 8001"),
+    ):
+        assert old in unit, old
+        unit = unit.replace(old, new)
+    return unit
+
+
 def consumer(tmp: Path) -> Path:
     repo = tmp / "acme"
     repo.mkdir()
@@ -62,9 +77,7 @@ def consumer(tmp: Path) -> Path:
         EXEC_START="uvicorn src.api.main:app --host 127.0.0.1 --port 8000",
     )
     (deploy / "acme-api.service").write_text(api)
-    (deploy / "acme-api-dev.service").write_text(
-        api.replace("/srv/acme/live", "/srv/acme/dev")
-    )
+    (deploy / "acme-api-dev.service").write_text(as_dev(api))
     (deploy / "acme-sweep.service").write_text(
         render(UNITS / "oneshot.tmpl", PROJECT="acme", NAME="sweep", MODULE="src.sweep")
     )
@@ -283,6 +296,8 @@ def test_a_journal_stdout_still_passes(repo):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+SHARED = "test_a_dev_unit_loads_none_of_lives_files"
+LOADS = "EnvironmentFile=/etc/acme/"
 BREAKS = {
     "a unit on the checkout": (
         "deploy/acme-api.service",
@@ -392,6 +407,48 @@ BREAKS = {
         lambda t: t.replace("exec /srv/acme/releases/%i/", "exec /srv/acme/live/"),
         "test_a_template_runs_a_target_or_the_release_its_instance_names",
     ),
+    "a dev unit on live's env file": (
+        "deploy/acme-api-dev.service",
+        lambda t: t.replace("/etc/acme/dev.env", "/etc/acme/acme.env"),
+        SHARED,
+    ),
+    "a dev unit on live's env file, optionally": (
+        "deploy/acme-api-dev.service",
+        lambda t: t.replace("=/etc/acme/dev.env", "=-/etc/acme/acme.env"),
+        SHARED,
+    ),
+    "a dev unit that adds live's env file": (
+        "deploy/acme-api-dev.service",
+        lambda t: t.replace(
+            "EnvironmentFile=/etc/acme/dev.env",
+            "EnvironmentFile=/etc/acme/dev.env\nEnvironmentFile=/etc/acme/acme.env",
+        ),
+        SHARED,
+    ),
+    "a dev unit that shares live's file with no reason": (
+        "deploy/acme-api-dev.service",
+        lambda t: t.replace(
+            "EnvironmentFile=/etc/acme/dev.env",
+            "# shared with live:\nEnvironmentFile=/etc/acme/acme.env",
+        ),
+        SHARED,
+    ),
+    "a dev unit whose reason is not on the line above": (
+        "deploy/acme-api-dev.service",
+        lambda t: t.replace(
+            "EnvironmentFile=/etc/acme/dev.env",
+            "# shared with live: flags only\n\nEnvironmentFile=/etc/acme/acme.env",
+        ),
+        SHARED,
+    ),
+    "a dev template on live's env file": (
+        "deploy/acme-task@.service",
+        lambda t: (
+            "[Service]\nType=oneshot\nWorkingDirectory=/srv/acme/dev\n"
+            "EnvironmentFile=/etc/acme/acme.env\n"
+        ),
+        SHARED,
+    ),
     "an edited core": (
         "scripts/deploy.sh",
         lambda t: t + "# a local fix\n",
@@ -413,3 +470,111 @@ def test_each_invariant_fails_when_broken(repo, name):
     result = run_tests(repo)
     assert result.returncode == 1, result.stdout
     assert test in result.stdout, result.stdout
+
+
+def edit(repo: Path, name: str, old: str, new: str) -> None:
+    path = repo / "deploy" / name
+    text = path.read_text()
+    assert old in text, old
+    path.write_text(text.replace(old, new))
+
+
+@pytest.mark.parametrize(
+    "live, dev",
+    [
+        ("LoadCredential=dsn:/etc/acme/dsn", "LoadCredential=dsn:/etc/acme/dsn"),
+        ("LoadCredential=dsn:/etc/acme/dsn", "LoadCredential=url:/etc/acme/dsn"),
+        ("LoadCredential=dsn", "LoadCredential=dsn"),
+        ("LoadCredentialEncrypted=dsn:/etc/acme/d", "LoadCredentialEncrypted=dsn:/etc/acme/d"),
+    ],
+    ids=["same", "renamed", "by-name", "encrypted"],
+)  # fmt: skip
+def test_a_dev_unit_on_lives_credential_fails(repo, live, dev):
+    """Fresh mode keeps the database URL in a credential, not the env file (#852)."""
+    edit(repo, "acme-api.service", f"{LOADS}acme.env", f"{LOADS}acme.env\n{live}")
+    edit(repo, "acme-api-dev.service", f"{LOADS}dev.env", f"{LOADS}dev.env\n{dev}")
+    result = run_tests(repo)
+    assert result.returncode == 1, result.stdout
+    assert SHARED in result.stdout, result.stdout
+    assert "acme-api.service" in result.stdout, "names the live unit"
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        (f"{LOADS}dev.env", f"# shared with live: flags only\n{LOADS}acme.env"),
+        (f"{LOADS}dev.env", f"{LOADS}acme.env\nEnvironmentFile=\n{LOADS}dev.env"),
+        (f"{LOADS}dev.env", f"{LOADS}dev.env\nLoadCredential=dsn:/etc/acme/dev-dsn"),
+    ],
+    ids=["a-reason", "cleared-by-an-empty-one", "its-own-credential"],
+)
+def test_a_dev_unit_may_load(repo, old, new):
+    credential = f"{LOADS}acme.env\nLoadCredential=dsn:/etc/acme/dsn"
+    edit(repo, "acme-api.service", f"{LOADS}acme.env", credential)
+    edit(repo, "acme-api-dev.service", old, new)
+    result = run_tests(repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "EnvironmentFile = /etc/acme/acme.env",
+        "  EnvironmentFile=/etc/acme/acme.env",
+        "EnvironmentFile=/etc/acme/*.env",
+        "EnvironmentFile=/etc/acme//acme.env",
+        "EnvironmentFile=/etc/acme/x/../acme.env",
+        "EnvironmentFile=\\\n  /etc/acme/acme.env",
+        "LoadCredential=all:/etc/acme/credentials",
+    ],
+    ids=["spaced", "indented", "glob", "slashes", "dotdot", "continued", "directory"],
+)
+def test_each_way_to_spell_lives_file_fails(repo, line):
+    """CR 5716: systemd reads these as live's file; so must the test."""
+    credential = f"{LOADS}acme.env\nLoadCredential=dsn:/etc/acme/credentials/dsn"
+    edit(repo, "acme-api.service", f"{LOADS}acme.env", credential)
+    edit(repo, "acme-api-dev.service", f"{LOADS}dev.env", f"{LOADS}dev.env\n{line}")
+    result = run_tests(repo)
+    assert result.returncode == 1, result.stdout
+    assert SHARED in result.stdout, result.stdout
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "EnvironmentFile=/etc/acme/%N.env",
+        "EnvironmentFile=/etc/acme/%p.env",
+        "EnvironmentFile=/etc/acme/%n",
+        "LoadCredential=dsn:/etc/acme/credentials/%N",
+    ],
+)
+def test_the_same_line_in_both_may_name_two_files(repo, line):
+    """CR 5717: %N is the unit's own name, so live's and dev's differ."""
+    for name, own in (("acme-api.service", "acme"), ("acme-api-dev.service", "dev")):
+        edit(repo, name, f"{LOADS}{own}.env", line)
+    result = run_tests(repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_a_migration_from_a_release_is_lives_unless_its_name_says_dev(repo):
+    """CR 5721: `migrate@` runs from releases/%i, a target of neither name, and holds
+    live's database credential (#858). A dev unit may not load it; a dev
+    migration, named so, has its own."""
+    dsn = "LoadCredential=database_url:/etc/acme/credentials/database_url"
+    migrate = (repo / "deploy" / "acme-migrate@.service").read_text()
+    assert dsn in migrate and "WorkingDirectory=/srv/acme/releases/%i" in migrate
+    for old, new in ((dsn, dsn.replace("/database", "/dev_database")),
+                     ("/etc/acme/acme.env", "/etc/acme/dev.env")):  # fmt: skip
+        migrate = migrate.replace(old, new)
+    own = repo / "deploy" / "acme-migrate-dev@.service"
+    own.write_text(migrate)
+    result = run_tests(repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+    own.write_text(migrate.replace("/dev_database", "/database"))
+    result = run_tests(repo)
+    assert result.returncode == 1 and "acme-migrate@.service" in result.stdout
+    own.unlink()
+    edit(repo, "acme-api-dev.service", f"{LOADS}dev.env", f"{LOADS}dev.env\n{dsn}")
+    result = run_tests(repo)
+    assert result.returncode == 1, result.stdout
+    assert SHARED in result.stdout and "acme-migrate@.service" in result.stdout

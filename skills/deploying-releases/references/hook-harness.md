@@ -31,6 +31,7 @@ A few lines per hook. Register the fake each verify helper needs in the `harness
 | The hook calls | Register |
 |---|---|
 | `verify_http_health <url> "$2"` | `h.health(url, "<p>-api.service")`, plus `field="build_id"` when `/health` reports that. It answers only while that unit is active |
+| `verify_http_health <url> "$2" '<jq>'` | `h.health(url, unit, body={...})`, the body the endpoint really answers ([below](#a-health-body)) |
 | `verify_next_tick "$1" "$2" "<message>"` | `h.journal("<p>-probe.service", "<message>")` |
 | `verify_forced_run "$1" "$2" <file> <jq>` | `h.forced_run("<p>-backup.service", file)` |
 | `verify_started_on`, or `return 2` | nothing |
@@ -48,6 +49,27 @@ def test_a_failing_migration_refuses(harness):
 ```
 
 `push({path: text})` commits files on `main` (`None` deletes one). `deploy(*args, **fake)` returns the run; each keyword also reaches the hooks' environment, such as a state file's path. `build(sha)`, `target(name)`, `installed(unit)`, `enabled()`, `calls()` and `reset_log()` read the world back. `uninstall(unit)` plays a unit the deploy adds.
+
+### A health body
+
+From version 3 ([#852](https://github.com/gregoryfoster/skills/issues/852)), `body` is the whole answer, and `h.BUILD` as a value, at any depth, is the build the unit serves. Give each endpoint what it really answers, so a hook that asks `/ready` for a build it doesn't name fails here too:
+
+```python
+health = {"status": "ok", "data": {"build": h.BUILD, "environment": "production"}}
+h.health(f"{base}/health", unit, body=health)
+h.health(f"{base}/ready", unit, body={"status": "ready", "db": True})
+```
+
+A URL takes one `body`: a second call for it is refused. `h.health_on(build, url, body)` answers otherwise on one build, and `None` refuses the connection. The build before it still answers, so the deploy switches back onto it with exit 1:
+
+```python
+assert h.deploy().returncode == 0                    # a build to switch back to
+build = h.build(h.push())
+h.health_on(build, f"{base}/ready", None)            # up, but not ready
+assert h.deploy().returncode == 1
+```
+
+An install from version 1 or 2 changes no test: `field=` and every `FAKE_HEALTH_*` keyword work as before, and `FAKE_HEALTH_STALE_ON` misreports the build inside a body too. A repo that replaced or wrapped the harness's `curl` to get a body can drop that.
 
 Each `FAKE_*` keyword plays one failure for one run:
 

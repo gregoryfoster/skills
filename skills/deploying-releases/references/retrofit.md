@@ -37,7 +37,10 @@ From [assets/design-note.md.tmpl](../assets/design-note.md.tmpl), at `docs/plans
 
 ## 5. The cutover runbook
 
-In the host's own session, with the operator. Each step is checked before the next. Before it, in the repo, the hooks run under the harness ([hook-harness.md](hook-harness.md)): each `verify` and `migrate`, and each handler unit, passing and failing as the host will.
+In the host's own session, with the operator. Each step is checked before the next. Before it, in the repo:
+
+- **The units pass the skill's tests:** copy `assets/tests/test_deploy_contract.py` and `test_deploy_units.py` into `tests/deploy/`. They read the hooks file, so most repos need no edit; one whose `UNITS_DIR` holds more than units and host configs excludes the rest there. A dev unit loads [none of live's files](fresh.md#a-dev-unit).
+- **The hooks run under the harness** ([hook-harness.md](hook-harness.md)): each `verify` and `migrate`, and each handler unit, passing and failing as the host will.
 
 1. **The operator's one-time steps** from the repo's `DEPLOYMENT.md`: the root, `/etc/<repo>/` and the credentials, and the service user when it is a dedicated one. A retrofit starts on `exedev` (D2), with the dedicated user as a named follow-up issue.
 2. **Credential paths first.** Anything a unit reads from the old tree (a key under `~/<repo>`, a profile pointing at a checkout file) is *copied* to its new path before the deploy, or the first verify fails and switches back (observo#699). The old copy stays until the cleanup: the way back starts the old units.

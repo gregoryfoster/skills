@@ -18,6 +18,8 @@ Group=<PROJECT>
 # The unit's target is this directory: /srv/<PROJECT>/live, or /srv/<PROJECT>/dev.
 WorkingDirectory=/srv/<PROJECT>/live
 # Settings only; secrets come through LoadCredential= (/etc/<PROJECT>/credentials/).
+# A dev unit loads its own of each, such as /etc/<PROJECT>/dev.env, or it runs on
+# live's database (#852).
 EnvironmentFile=/etc/<PROJECT>/<PROJECT>.env
 # The release's own venv: no unit runs uv, so no start syncs anything. Exec'd
 # by the path WorkingDirectory= resolved, never through live: Python takes
@@ -29,7 +31,8 @@ ExecStart=/bin/sh -c 'exec "$$(pwd -P)/.venv/bin/$$0" "$$@"' <EXEC_START>
 # Through sh, systemd would name its journal lines "sh"; %N is the unit's own
 # name, so a -dev copy's lines say so.
 SyslogIdentifier=%N
-# The build id where an OnFailure= handler can read it.
+# The build id where an OnFailure= handler can read it. A dev unit's is its own,
+# <PROJECT>-dev here and in the path below, or the two overwrite each other's.
 RuntimeDirectory=<PROJECT>
 RuntimeDirectoryPreserve=yes
 ExecStartPre=/bin/cp REVISION /run/<PROJECT>/build-id
