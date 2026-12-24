@@ -76,7 +76,10 @@ Options:
                       held steps that take the rest (pending.dry_run's
                       takes_nothing says when that's nothing; #607), and
                       whether its lists were refreshed and their age, which
-                      apply.sh --dry-run reads; its
+                      apply.sh --dry-run reads. pending.dry_run.starts
+                      gives the latest start of the bulk, each held
+                      step and the reboot, by apply.sh's own gate with
+                      its default --health-within (#856). Its
                       download size, memory and free disk are in the JSON. An earlier
                       summary is removed first. What the run would write is
                       sized from apt's metadata, as apply.sh gates each step
@@ -252,7 +255,7 @@ while [ -L "$_self" ] && [ "$_n" -lt 10 ]; do
   _n=$((_n + 1))
 done
 _libdir="$(cd "$(dirname "$_self")" 2>/dev/null && pwd -P)" || _libdir=""
-for _lib in _knob-lib.sh _probe-lib.sh read-knob.sh; do
+for _lib in _knob-lib.sh _probe-lib.sh _span-lib.sh read-knob.sh; do
   if [ -z "$_libdir" ] || [ ! -f "$_libdir/$_lib" ]; then
     echo "ERROR $_lib not found next to $_self" >&2
     exit 2
@@ -262,6 +265,8 @@ done
 . "$_libdir/_knob-lib.sh"
 # shellcheck source=_probe-lib.sh
 . "$_libdir/_probe-lib.sh"
+# shellcheck source=_span-lib.sh
+. "$_libdir/_span-lib.sh"
 
 # Every parse below reads C-locale output, and the JSON builder's '?' for a
 # byte that isn't printable ASCII depends on it too.
@@ -3838,6 +3843,18 @@ read_dry_run() {
   else
     jadd o space null
   fi
+  # When each step can last start (#856), as apply.sh's gate would take it,
+  # its --health-within at the default.
+  STARTS=null
+  if [ "$sel" -eq 1 ] && [ "$rc" -eq 0 ]; then
+    local PROC_DIR=$P_ROOT/proc CGROUP_DIR=$P_ROOT/sys/fs/cgroup REBOOT_REQUIRED=$P_ROOT/run/reboot-required
+    run_span "${words[*]-}" "$((t1 - t0))" 300
+    held_seconds w "$((t1 - t0))" 300
+    STEPS_AHEAD=("bulk=$RS_RUN")
+    steps_ahead "$RS_GROUPS" "$w" "$RS_RC"
+    span_starts "$t1" 1 "${STEPS_AHEAD[@]}"
+  fi
+  jadd o starts "$STARTS"
   R_DRY="{$o}"
   i=0
   for p in $prompts; do

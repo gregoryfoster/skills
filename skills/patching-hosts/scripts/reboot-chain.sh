@@ -177,7 +177,7 @@ while [ -L "$_self" ] && [ "$_n" -lt 10 ]; do
   _n=$((_n + 1))
 done
 _libdir="$(cd "$(dirname "$_self")" 2>/dev/null && pwd -P)" || _libdir=""
-for _lib in _knob-lib.sh _probe-lib.sh _gate-lib.sh _plan-lib.sh probe.sh; do
+for _lib in _knob-lib.sh _probe-lib.sh _span-lib.sh _gate-lib.sh _plan-lib.sh probe.sh; do
   if [ -z "$_libdir" ] || [ ! -f "$_libdir/$_lib" ]; then
     echo "ERROR $_lib not found next to $_self" >&2
     exit 2
@@ -188,6 +188,8 @@ done
 # shellcheck source=_probe-lib.sh
 . "$_libdir/_probe-lib.sh"
 ME=reboot-chain
+# shellcheck source=_span-lib.sh
+. "$_libdir/_span-lib.sh"
 # shellcheck source=_gate-lib.sh
 . "$_libdir/_gate-lib.sh"
 # shellcheck source=_plan-lib.sh

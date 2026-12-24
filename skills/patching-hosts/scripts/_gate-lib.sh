@@ -40,7 +40,8 @@ The gate_* functions add their readings to the caller's J_GATE.
   says VAR RC               what a knob command's exit status means
   sq VAR TEXT               TEXT quoted for sh
   gate_span SECONDS         refuses a span, now to now plus SECONDS, that
-                            isn't inside one window or meets a quiet range;
+                            isn't inside one window or meets a quiet range,
+                            by _span-lib.sh's span_at;
                             sets SPAN_S and SPAN_E. Not a number: unknown,
                             and SPAN_S and SPAN_E are left as they were
   gate_inflight             refuses unless every inflight command prints 0
@@ -244,22 +245,6 @@ sq() {  # <var> <text>: VAR := TEXT in single quotes, each ' as '\''
   printf -v "$1" "'%s'" "$_sq"
 }
 
-hm_sec() {  # <var> <HH:MM>
-  printf -v "$1" '%s' "$((10#${2%%:*} * 3600 + 10#${2##*:} * 60))"
-}
-
-dow_of() {  # <var> <Mon..Sun>: 0 for Monday
-  local _d _i=0
-  for _d in Mon Tue Wed Thu Fri Sat Sun; do
-    if [ "$_d" = "$2" ]; then
-      printf -v "$1" '%s' "$_i"
-      return 0
-    fi
-    _i=$((_i + 1))
-  done
-  return 1
-}
-
 # The span, from now to now plus its expected duration, inside one window
 # and clear of every quiet range. Checking only the start lets a 9-minute
 # apply begun 5 minutes before a quiet range run into it.
@@ -267,90 +252,27 @@ SPAN_S="" SPAN_E=""
 # SPAN_WHAT names the span in a refusal, where it's more than the step's.
 SPAN_WHAT=""
 gate_span() {  # <expected seconds, or empty when unknown>
-  local S E o="" a="" r d ws we len wk os oe day q dq hit="" s_iso e_iso what=$SPAN_WHAT occ md wdd
+  local o="" s_iso e_iso what=$SPAN_WHAT r
   [ -n "$what" ] || what="the step's span"
-  local -a f=()
   if ! is_int "$1"; then
     jadd J_GATE span null
     return 0
   fi
-  S=$P_NOW
-  E=$((S + $1))
-  SPAN_S=$S SPAN_E=$E
-  iso_utc s_iso "$S"
-  iso_utc e_iso "$E"
+  SPAN_S=$P_NOW SPAN_E=$((P_NOW + $1))
+  iso_utc s_iso "$SPAN_S"
+  iso_utc e_iso "$SPAN_E"
   jadds o start "$s_iso"
   jadds o end "$e_iso"
-  jaddn o expected_seconds "$((E - S))"
-  # Monday 00:00 UTC of the week holding S: 1970-01-01 was a Thursday.
-  wk=$((S - ((S / 86400 + 3) % 7) * 86400 - S % 86400))
-  # A record: weekday start end wraps line week date reason expired (#421).
-  for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
-    IFS=$KNOB_US read -r -a f <<<"$r"
-    hm_sec ws "${f[1]}"
-    hm_sec we "${f[2]}"
-    len=$((we - ws))
-    [ "${f[3]}" -eq 0 ] || len=$((len + 86400))
-    if [ -n "${f[6]}" ]; then
-      # A dated line opens once, on its date.
-      knob_epoch_day wdd "${f[6]}"
-      occ=$((wdd * 86400 + ws))
-    else
-      # Last week's occurrence too: one that wraps past Sunday midnight.
-      dow_of d "${f[0]}"
-      occ="$((wk - 7 * 86400 + d * 86400 + ws)) $((wk + d * 86400 + ws))"
-    fi
-    for os in $occ; do
-      # A week of the month is the one the range starts in: Sun#2 is a
-      # Sunday from the 8th to the 14th.
-      if [ -n "${f[5]}" ]; then
-        knob_mday md "$((os / 86400))"
-        [ $(((md - 1) / 7 + 1)) -eq "${f[5]}" ] || continue
-      fi
-      oe=$((os + len))
-      if [ -z "$hit" ] && [ "$os" -le "$S" ] && [ "$E" -le "$oe" ]; then
-        hit=""
-        jadds hit weekday "${f[0]}"
-        jaddn hit week "${f[5]}"
-        jaddsn hit date "${f[6]}"
-        jadds hit start "${f[1]}"
-        jadds hit end "${f[2]}"
-        jaddn hit line "${f[4]}"
-        hit="{$hit}"
-      fi
-    done
-  done
+  jaddn o expected_seconds "$1"
+  span_at "$SPAN_S" "$1" || true
   if [ "${#KNOB_WINDOW[@]}" -eq 0 ]; then
     refuse "no window is declared for this host, so no step's span can be inside one (knob.md)"
-  elif [ -z "$hit" ]; then
-    refuse "$what, $s_iso to $e_iso ($((E - S)) s expected), isn't wholly inside one window: start it where the whole span fits"
+  elif [ "$SA_WINDOW" = null ]; then
+    refuse "$what, $s_iso to $e_iso ($1 s expected), isn't wholly inside one window: start it where the whole span fits"
   fi
-  jadd o window "${hit:-null}"
-  for r in ${KNOB_QUIET[@]+"${KNOB_QUIET[@]}"}; do
-    IFS=$KNOB_US read -r -a f <<<"$r"
-    hm_sec ws "${f[1]}"
-    hm_sec we "${f[2]}"
-    len=$((we - ws))
-    [ "${f[3]}" -eq 0 ] || len=$((len + 86400))
-    dq=""
-    if [ -n "${f[0]}" ]; then dow_of dq "${f[0]}"; fi
-    for ((day = S / 86400 - 1; day <= E / 86400; day++)); do
-      if [ -n "$dq" ] && [ $(((day + 3) % 7)) -ne "$dq" ]; then continue; fi
-      os=$((day * 86400 + ws))
-      oe=$((os + len))
-      if [ "$os" -lt "$E" ] && [ "$S" -lt "$oe" ]; then
-        q=""
-        jaddsn q weekday "${f[0]}"
-        jadds q start "${f[1]}"
-        jadds q end "${f[2]}"
-        jaddn q line "${f[4]}"
-        jpush a "{$q}"
-        refuse "$what runs into the quiet range ${f[1]}-${f[2]}${f[0]:+ ${f[0]}} (line ${f[4]})"
-        break
-      fi
-    done
-  done
-  jadd o quiet_overlaps "[$a]"
+  jadd o window "$SA_WINDOW"
+  for r in ${SA_QUIET_SAY[@]+"${SA_QUIET_SAY[@]}"}; do refuse "$what runs into the quiet range $r"; done
+  jadd o quiet_overlaps "[$SA_QUIET]"
   jadd J_GATE span "{$o}"
 }
 

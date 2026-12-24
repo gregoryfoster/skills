@@ -170,8 +170,8 @@ class Host(RigHost):
         # fixture root: PID 1's maps absent, the reboot is unknown, and the
         # bulk's span budgets for it (#362, #365).
         self.pid1_maps = self.root / "proc" / "1" / "maps"
-        apply_sh = self.scripts / "apply.sh"
-        text = apply_sh.read_text()
+        span_lib = self.scripts / "_span-lib.sh"
+        text = span_lib.read_text()
         for line, path in (
             ("PROC_DIR=/proc", self.root / "proc"),
             ("CGROUP_DIR=/sys/fs/cgroup", self.root / "sys" / "fs" / "cgroup"),
@@ -182,7 +182,7 @@ class Host(RigHost):
         ):
             assert text.count(f"\n{line}\n") == 1
             text = text.replace(f"\n{line}\n", f"\n{line.split('=')[0]}='{path}'\n")
-        apply_sh.write_text(text)
+        span_lib.write_text(text)
         # The disk GC's config, from a fixture: absent unless a test writes it.
         self.gc_conf = tmp_path / "disk-gc.conf"
         lib = self.scripts / "_probe-lib.sh"
@@ -2351,7 +2351,12 @@ def test_held_steps_release_only_their_own_holds_and_showhold_ends_as_recorded(h
     out = host.run(step="redis")
     assert out["verdict"]["ok"] is True
     assert host.holds() == ["nginx"]
-    assert out["next"] == ["the reboot decision: reboot-and-record.md section 4"]
+    # The reboot's latest start first, its maps being unread (#856).
+    assert [s["step"] for s in out["starts"]] == ["reboot"]
+    assert out["next"] == [
+        out["starts"][0]["say"],
+        "the reboot decision: reboot-and-record.md section 4",
+    ]
     unholds = [a for _, a, _ in host.calls("apt-mark") if a.startswith("unhold")]
     assert unholds == ["unhold postgresql-16 libpq5", "unhold redis-server"]
     assert not [a for _, a, _ in host.calls("apt-mark") if "nginx" in a]
