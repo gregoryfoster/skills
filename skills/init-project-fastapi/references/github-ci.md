@@ -7,7 +7,7 @@ Default is `GITHUB_CI=no` — the org's single-VM model gates locally (pre-commi
 ## `.github/workflows/ci.yml`
 
 Splice per the branch points:
-- `DB_BACKED=no`: drop the *start Postgres*, migration and `alembic check` steps, and `TEST_DATABASE_URL`.
+- `DB_BACKED=no`: drop the *start Postgres*, migration, `alembic check` and *Postgres's log* steps, and `TEST_DATABASE_URL`.
 - `DB_BACKED=yes`: copy [`assets/ci_service.sh`](../assets/ci_service.sh) to `scripts/ci_service.sh`. It starts the database, from a second registry when the first refuses ([below](#a-registry-that-refuses-the-pull)).
 - Either `DEPLOY_TARGET`: copy [`assets/ci_tested.sh`](../assets/ci_tested.sh) to `scripts/ci_tested.sh`. Under `releases`, the deploy core reads the same evidence before it deploys a skipped merge commit (version 2, skills#776).
 - `GITHUB_CI=pre-commit`: see below.
@@ -101,6 +101,7 @@ jobs:
       # fails the job before any step (skills#854). After lint, so a run that
       # fails lint starts no database. pg_isready needs the -h.
       - name: start Postgres
+        id: postgres
         run: >-
           bash "$GITHUB_WORKSPACE/scripts/ci_service.sh" --image postgres:16 --name postgres
           --publish 5432:5432
@@ -120,6 +121,10 @@ jobs:
       # thinly-covered modules), add `--no-cov` here until the first feature
       # tests land — and note the shortfall in the bootstrap issue.
       - run: uv run pytest
+      # The database's side of a failure, which `services:` printed itself.
+      - name: Postgres's log
+        if: ${{ failure() && steps.postgres.outcome == 'success' }}
+        run: docker logs postgres
 ```
 
 Phase 7b passes `CI_JOBS=(test)`: the jobs `deploy.sh` requires on a push to `main`.

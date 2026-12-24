@@ -445,6 +445,20 @@ def test_the_template_starts_postgres_with_a_second_registry(deploy, mode):
     assert max(lint) < start < runs.index("uv run alembic upgrade head")
 
 
+@pytest.mark.parametrize("deploy,mode", ALL)
+def test_a_failed_job_prints_the_database_log(deploy, mode):
+    """CR 5969: `services:` printed it when the job ended. Only once the start
+    passed: ci_service.sh prints it when the start itself fails, and after a
+    lint failure there is no container."""
+    steps = render(deploy, mode)["jobs"]["test"]["steps"]
+    (start,) = [s for s in steps if "ci_service.sh" in str(s.get("run", ""))]
+    log = steps[-1]
+    assert f"--name {log['run'].removeprefix('docker logs ')} " in start["run"]
+    assert log["if"] == (
+        f"${{{{ failure() && steps.{start['id']}.outcome == 'success' }}}}"
+    )
+
+
 def test_the_started_postgres_is_the_one_the_tests_connect_to():
     test = render("none", "yes")["jobs"]["test"]
     (run,) = [r for r in _runs(test) if "ci_service.sh" in r]
