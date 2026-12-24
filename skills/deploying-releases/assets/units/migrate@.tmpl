@@ -3,6 +3,9 @@
 # before the switch, so the migration runs from the release being deployed, never
 # the one running. Its own unit, so the DSN stays the app's: the deploy user never
 # reads it. Modeled on observo's observo-migrate@.service (observo#698).
+# As rendered, it is live's. Dev's is a copy named <PROJECT>-migrate-dev@.service, with
+# its own env file, credential and journal name: on these, a dev deploy would
+# migrate live's database (gregoryfoster/skills#858).
 [Unit]
 Description=<PROJECT> database migration from release %i
 After=network-online.target

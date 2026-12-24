@@ -4,7 +4,7 @@ There are four ways a run ends. It closes. It hands a final child to the operato
 
 ## The final child the operator runs
 
-When the last child is the operator's (a cutover, a migration run by hand), consolidate first. Comments from many check-ins pile up on that issue: step answers, renames, verification debt, accepted behaviours, preconditions. Fold them into one ordered runbook (archiver 55, 56):
+When the last child is the operator's (a cutover, a migration run by hand), consolidate first. Comments from many check-ins pile up on that issue: step answers, renames, verification debt, accepted behaviours, preconditions. Don't wait for that child, though: start the runbook as soon as two owed checks share an event (private-design 2). Fold them into one ordered runbook (archiver 55, 56):
 1. Verification debt to discharge first, on dev. Debts that share setup run together; one debt's setup can create the state the next one needs. Where a gate's window may close unrun, name the substitute evidence before the freeze (private-library 10-27 2).
 2. Production steps, with the answers already known.
 3. Read-only verification.
