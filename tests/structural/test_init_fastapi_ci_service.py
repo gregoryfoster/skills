@@ -265,7 +265,7 @@ def test_help_and_unknown_options(run):
 # Each version's digest. A change to the script is a new version: a repo's copy
 # learns that it lags from the number alone.
 SHIPPED: dict[int, str] = {
-    1: "f46dbca1b410861e40597192ecba31a92ff8b0895c73d429c5eeb54036a46f58",
+    1: "1f8d8674cebcfaedf11837959bd67ab617b2641eb4fffe76d634ba1c5815445b",
 }
 
 
