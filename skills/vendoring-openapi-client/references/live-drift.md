@@ -102,6 +102,8 @@ Three pieces:
    Distinct exit codes matter: `0` no drift · `1` drift (print the live spec's
    sha256 for branch keying) · `2` internal error · `3` producer unreachable
    (a *skip*, never reported as drift).
+   Fetch with [the code below](#the-detectors-fetch): `URLError` alone misses a
+   response that breaks off.
 
 2. **PR-opener wrapper**: on exit 1, regenerate snapshot + tree in an isolated
    `git worktree` off `origin/main`, commit, push, and `gh pr create`. Key the
@@ -146,6 +148,44 @@ ExecStart=/bin/bash <DEPLOY_CHECKOUT>/scripts/<PRODUCER_NAME>_live_drift_pr.sh
 
 Non-blocking by design: an unreachable producer exits 0 (skip); a non-zero
 exit is a genuine tooling failure worth a journal entry, not a restart loop.
+
+### The detector's fetch
+
+```python
+import http.client
+import json
+import sys
+import urllib.error
+import urllib.request
+
+INTERNAL_ERROR, UNREACHABLE = 2, 3
+
+
+def fetch_live(url: str, timeout: float = 30) -> dict:
+    """The live spec. Exits 3 if the producer can't answer, 2 if a retry won't help."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            return json.loads(response.read())
+    except (http.client.InvalidURL, ValueError) as exc:  # a bad URL, or not JSON
+        code, why = INTERNAL_ERROR, exc
+    except urllib.error.HTTPError as exc:  # 5xx: restarting; 4xx: wrong path or key
+        code, why = (UNREACHABLE if exc.code >= 500 else INTERNAL_ERROR), exc
+    except (OSError, http.client.HTTPException) as exc:
+        code, why = UNREACHABLE, exc
+    print(f"{url}: {type(why).__name__}: {why}", file=sys.stderr)
+    sys.exit(code)
+```
+
+- **Catch `http.client.HTTPException` beside `OSError`, around `.read()` too.**
+  urllib wraps errors only while *sending*. A response that breaks off
+  (`IncompleteRead`) or a malformed status line (`BadStatusLine`) comes through
+  unwrapped and isn't an `OSError`, so a detector that catches `URLError` alone
+  crashes, and the skip is reported as an internal error
+  ([#378](https://github.com/gregoryfoster/skills/issues/378)).
+- **The order matters.** `InvalidURL` is an `HTTPException`, and `HTTPError` is an
+  `OSError`. Caught last, a mistyped URL or a 404 would be skipped every day.
+- **Test it with a real socket, or a stub that raises.** One that returns
+  `BytesIO` can never raise an `HTTPException`, so its tests pass over the gap.
 
 ## Choosing a flavor
 
