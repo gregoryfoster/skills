@@ -176,9 +176,18 @@ Path filters are not part of this template. Add them only through [`auditing-ci-
 
 - **Never Docker Hub.** Its token service failing took out every pull at CannObserv/notifier on 2026-09-18 and 2026-12-16, and credentials don't help, because they go through it too (skills#793). `mirror.gcr.io` is a cache of Docker Hub, so ECR Public, which has its own copy, covers a Docker Hub outage when the image isn't cached.
 - **Why the mirror goes first.** It started Postgres in 43 of 43 runs at CannObserv/wslcb-licensing-tracker. ECR Public caps anonymous pulls at 500 GB a month by source IP, which GitHub's runners share, and refused three runs in two repos on 2026-12-23 and 24. The mirror refuses too, but for a tag it hasn't cached: its reads from Docker Hub have a quota of their own, apparently shared by every caller, and one pull of a tag nobody uses was answered `toomanyrequests: Quota exceeded` (2026-12-24). So the rarer the tag, the likelier ECR Public serves it.
-- **Another image.** `--image` takes an Official Image by its bare name (`redis:7`, `mariadb:10.11`), or `valkey/valkey:<tag>`. Any other needs a line in the script's `refs()`, upstream: an ECR Public alias need not belong to the Docker Hub name's owner. Start a second container with a second step.
+- **Another image.** `--image` takes an Official Image by its bare name (`redis:7`, `mariadb:10.11`), or `valkey/valkey:<tag>`. Any other needs a line in the script's `refs()`, upstream: an ECR Public alias need not belong to the Docker Hub name's owner. Start a second container with a second step. Health checks that work with it:
+
+  | Image | `--health-cmd` |
+  |---|---|
+  | Postgres | `pg_isready -h 127.0.0.1 -U <user>` |
+  | MariaDB | `healthcheck.sh --connect --innodb_initialized` |
+  | Redis | `redis-cli ping` |
+  | Valkey | `valkey-cli ping` |
+
+- **A repo with no Python tests** copies the script and holds two things in its own runner: no workflow line names a Docker Hub image, and `scripts/ci_service.sh` is the vendored skill's, byte for byte, where `skills-vendor/` is checked out.
 - **One tag, two registries.** Both served one digest for every image the cohort uses on 2026-12-24. After a release they can differ for a while, by a patch release at most under a major tag. A job that needs one build passes `postgres@sha256:<digest>`.
-- **`pg_isready -h 127.0.0.1`, never bare.** While the image initialises it runs a temporary server on the socket only, then stops it. A bare `pg_isready` passes there, and the first connection is refused (4 of 4 starts measured). `services:` mostly missed this by checking every 5 s. The script refuses a `pg_isready` with no `-h`.
+- **`pg_isready -h 127.0.0.1`, never bare.** While the image initialises, as MariaDB's and MySQL's do, it runs a temporary server on the socket only, then stops it. A bare `pg_isready` passes there, and the first connection is refused (4 of 4 starts measured). `services:` mostly missed this by checking every 5 s. The script refuses a `pg_isready` with no `-h`, and a `mysqladmin` or `mariadb-admin` without `-h 127.0.0.1`.
 - **Port 5432 is free.** GitHub's Ubuntu images install PostgreSQL but stop and disable its service.
 - **Skipping it.** The step can carry the `if:` of the tests that need it, so an attested PR starts no database. The `tested tree` step never carries one.
 
