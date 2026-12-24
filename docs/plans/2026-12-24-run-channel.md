@@ -22,14 +22,14 @@ Read 2026-12-24 from the host repos' records and this repo's process log. The br
 | broker, 2026-11-26 (broker#153) | none: told on their trackers, two days ahead | – | 8.9 s; all back unaided |
 | broker, 2026-12-01 (broker#155) | opened, nobody joined | nothing | 8.6 s; all back unaided |
 | two-host cycle, 2026-12-08 (processor#175) | both hosts' agents | **both hosts were refused, and the agents read why from each side within minutes** | nothing applied |
+| the re-run, 2026-12-09 (processor#179, replicator#314) | both hosts' agents | **one host was dropped on drift; its session pushed a fresh report, and it was planned again and patched within the hour** | both hosts patched |
 | two-host cycle, 2026-12-15 (processor#196, replicator#331) | both joined, 5.6 h and 7.8 h after it opened | push and health confirmations, which the report and the post-boot checks also give; the timing for one unrelated read | both hosts done |
 | two-host cycle, 2026-12-22 (processor#238, replicator#415) | the records mention none | – | both hosts done |
 | broker, 2026-12-23 (#849) | none: the owner told them | – | 7.9 s; all back within about 5 s |
 
-- **No answer on a channel changed whether a step ran.** Once, it changed when: the 3-hour wait.
-- **Runs without one ended the same way.**
+- **On broker, no caller's answer changed whether a step ran.** Once, it changed when: the 3-hour wait. The runs without a caller on a channel ended the same way.
 - **What it did give is mostly durable:** reconnect bounds belong in the host's docs, where the next run can read them.
-- **The real exception is a failure** both sides must read at once, as on 12-08. There, the gate had already refused both hosts and nothing had been applied, so a channel opened afterwards would have served as well.
+- **The real exception is a failure** both sides must work on at once: 12-08 and 12-09. Each time the gate had refused the host with nothing applied, so a channel opened at the failure would have served, given a person to relay it. 12-09's cause was drift, which `envelope policy` now takes (#753), and a drop is now planned again the same day (replicator#412).
 
 **Delivery isn't the bottleneck; waking is.** Nothing wakes an agent, so a person must start each session whatever the delivery, and the URL is one more line in that prompt. Anything that could wake the agent could hand it the run's issue instead, which needs no secret and doesn't expire.
 
@@ -52,7 +52,7 @@ The brief's six points:
 
 - **`run.md`, the caller gate** (212 tokens free; replaces the 12-01 example): a run opens no channel by default. Right before an interruption, the session reads the replies on the notice and shows the owner any objection. A reply can prompt the owner to stop a run. It never approves one.
 - **`executor.md`** (3,139 free): a new paragraph. The page says nothing today about who tells a host's callers when the approval is a plan or a standing line. The service posts the notice before the window: the window, the expected outage, and what each caller does meanwhile. A private caller is told apart, never named in a public repo. The scripts don't check any of it.
-- **`using-mayfly-chat/SKILL.md`** (86 free, so new text replaces old): the broadcast's example is "a maintenance notice to every consumer of a shared resource", which sends an agent to open exactly this channel. The 12-08 shape replaces it. "Not in v1" links to the reasons below.
+- **`using-mayfly-chat/SKILL.md`** (86 free, so new text replaces old): the broadcast's example is "a maintenance notice to every consumer of a shared resource", which sends an agent to open exactly this channel. The shape of 12-08 replaces it: two hosts' agents reading one failure. "Not in v1" links to the reasons below.
 - **`security.md`** (7,234 free): the delivery options, why none is built, and what would reopen the question.
 - **`field-notes.md` and `templates.md`:** the later broadcasts, in brief. `templates.md` still says "the one broadcast so far".
 
@@ -69,7 +69,7 @@ The brief's six points:
 ## Tradeoffs / alternatives
 
 - **A channel only for held steps on a shared data store:** rejected. That's broker alone today, and its last three runs went ahead without a caller on a channel. It also needs a delivery option and a person to wake five sessions.
-- **A channel per cycle as insurance against a 12-08:** rejected. The relay would be paid every week for a case that can open its own channel when it happens.
+- **A channel per cycle as insurance against a 12-08 or 12-09:** rejected. The relay would be paid every week for a case that can open its own channel when it happens.
 - **Close #825 with no change:** rejected. The skill's own example would keep sending agents to open one.
 
 **What this leaves out:** live answers before a step, unless the owner opens a channel. A caller that starts a deploy without reading the issue isn't heard; the host's own evidence (its client list, and no workflow running in a caller's repo) stays the check.
@@ -94,6 +94,7 @@ The brief's six points:
 ## Not verified
 
 - The scheduling service's patch-day issues have not yet run on a real day.
+- That the 12-09 re-push was arranged on the channel: inferred from the cycle's closing notes, which record both.
 - That 2026-12-22 had no channel: its records mention none, which isn't proof.
 - Option D's copy, on any host. Option A's recipient tag is from `age`'s README, not a test.
 - What each caller logged is the caller's own account, as the records quote it.
