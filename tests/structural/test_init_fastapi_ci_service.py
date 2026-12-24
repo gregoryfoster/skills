@@ -216,7 +216,8 @@ def test_a_container_that_never_gets_healthy_shows_its_log(run, states, wait, wh
 
 def test_a_container_docker_wont_start_says_why(run):
     taken = "Bind for 0.0.0.0:5432 failed: port is already allocated"
-    r = run(*POSTGRES, FAKE_RUN_FAILS=taken)
+    r = run(*POSTGRES, FAKE_RUN_FAILS=taken, GITHUB_ACTIONS="true")
+    assert "::error title=ci_service::docker could not start postgres" in r.stdout
     assert r.returncode == 1 and taken in r.stderr
     assert _pulls(r) == [MIRROR], "another registry's copy would fail the same"
 
@@ -306,7 +307,7 @@ def test_help_and_unknown_options(run):
 # Each version's digest. A change to the script is a new version: a repo's copy
 # learns that it lags from the number alone.
 SHIPPED: dict[int, str] = {
-    1: "11fadb8d25942e5c591cd1297e5362176b62176099f055db0ed2daa536b7dbd4",
+    1: "b50e43fa2bf0d513f7105611fb5e5a9be2c130ec288379a6d57fbddc61341158",
 }
 
 

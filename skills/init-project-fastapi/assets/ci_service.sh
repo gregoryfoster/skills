@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # init-project-fastapi-ci-service: version 1
-# init-project-fastapi-ci-service-sha256: 11fadb8d25942e5c591cd1297e5362176b62176099f055db0ed2daa536b7dbd4
+# init-project-fastapi-ci-service-sha256: b50e43fa2bf0d513f7105611fb5e5a9be2c130ec288379a6d57fbddc61341158
 #
 # Start a CI job's service container, from a second registry when the first
 # refuses the pull (gregoryfoster/skills#854). Copied to scripts/ci_service.sh;
@@ -177,6 +177,7 @@ docker run --detach --name "$NAME" ${OPTS[@]+"${OPTS[@]}"} \
   --health-start-period "${WAIT}s" --health-start-interval 1s \
   "$served" >/dev/null || {
   say "docker could not start $NAME from $served"
+  annotate error "docker could not start $NAME from $served: its reason is in the log"
   exit 1
 }
 
