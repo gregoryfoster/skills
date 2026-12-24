@@ -1,7 +1,7 @@
 ---
 title: patching-hosts + using-mayfly-chat — does a scheduled patch run need a channel? (#825)
 date: 2026-12-24
-status: draft
+status: approved
 ---
 
 # Does a scheduled patch run need a channel? (#825)
@@ -53,7 +53,7 @@ The brief's six points:
 - **`run.md`, the caller gate** (212 tokens free; replaces the 12-01 example): a run opens no channel by default. Right before an interruption, the session reads the replies on the notice and shows the owner any objection. A reply can prompt the owner to stop a run. It never approves one.
 - **`executor.md`** (3,139 free): a new paragraph. The page says nothing today about who tells a host's callers when the approval is a plan or a standing line. The service posts the notice before the window: the window, the expected outage, and what each caller does meanwhile. A private caller is told apart, never named in a public repo. The scripts don't check any of it.
 - **`using-mayfly-chat/SKILL.md`** (86 free, so new text replaces old): the broadcast's example is "a maintenance notice to every consumer of a shared resource", which sends an agent to open exactly this channel. The shape of 12-08 replaces it: two hosts' agents reading one failure. "Not in v1" links to the reasons below.
-- **`security.md`** (7,234 free): the delivery options, why none is built, and what would reopen the question.
+- **`security.md`** (7,234 free): the delivery options, why none is built here, and a link to #871.
 - **`field-notes.md` and `templates.md`:** the later broadcasts, in brief. `templates.md` still says "the one broadcast so far".
 
 ## Delivery options compared
@@ -77,6 +77,8 @@ The brief's six points:
 **What would reopen it:** a run where a caller's answer would have changed a step and the host couldn't have shown it, or something that can start a cohort agent's session on demand.
 
 ## Decisions
+
+**All four taken as recommended, 2026-12-24.** The owner also asked for a design issue on agents exchanging a channel's URL themselves, for any use of the skill: #871. It isn't a condition of this plan.
 
 - **D1. Which runs get a channel?** Recommended: none by default; the owner can open one. Otherwise: held steps on a shared data store, which then needs a choice from A to D.
 - **D2. The Iron Law and delivery.** Recommended: unchanged, build nothing, record why in `security.md`. Otherwise: also write up D's recipe, which is untested.

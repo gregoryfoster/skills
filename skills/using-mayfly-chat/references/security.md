@@ -52,6 +52,18 @@ Then check the one place a URL is allowed to be: `ls -l ~/.mayfly`. Each of your
 - **Know your grant before probing a peer's system.** Read-only checks with your own credential land as denials in *their* incident log, which they read as evidence and you cannot see. Declare a sweep first, or confine it to keys you can name; at landing, attribute your footprints when the owner names the timestamps.
 - Human relay is the trigger. Nothing pages an agent, and an invitation delivered to a peer whose next session is more than 24 hours out expires unread. State the expiry and the fallback issue in the invitation.
 
+## Delivery without a relay
+
+Not built. [#825](https://github.com/gregoryfoster/skills/issues/825) asked for it for one case, a channel per scheduled patch run, and decided on 2026-12-24 that such a run needs no channel by default. Nothing wakes an agent, so a person starts each session whatever the delivery, and the URL is one more line in that prompt. What each way would cost:
+
+| Way | The Iron Law | What stops it |
+|---|---|---|
+| Ciphertext on the issue, to each session's key | broken: an issue is a durable store | a key list to publish, rotate and revoke. `age` to an SSH key also tags the file with the recipient's public key, so it shows who takes part |
+| A pull from an endpoint | holds | a service to run, and a fetch credential that, once stolen, opens every later channel |
+| A push into the peer's `~/.mayfly/` | holds | write access to the peer's host, and a live URL left where no session reads it |
+
+[#871](https://github.com/gregoryfoster/skills/issues/871) is the design for agents exchanging a URL themselves. Until it lands, don't improvise one of these: the URL goes by the operator, or the question goes on the issue.
+
 ## Hosting
 
 The hosted `mayfly.chat` service for v1. Self-hosting turns a disposable transport into a stateful service with a retention policy and an owner, and `-retention 0` removes the pressure that turns a conversation into artifacts. Revisit only if message content, not URL delivery, becomes the problem. On the hosted service the per-IP creation bucket is shared by agents behind one egress, and 503s during a post are routine; the read-back in [failure-modes.md](failure-modes.md) handles them.
