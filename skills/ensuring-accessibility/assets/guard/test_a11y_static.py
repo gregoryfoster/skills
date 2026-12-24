@@ -1,4 +1,4 @@
-# ensuring-accessibility guard asset test_a11y_static.py v1
+# ensuring-accessibility guard asset test_a11y_static.py v2
 """Static a11y lint over the repo's template source: the `lint` tier.
 
 Copied unedited by the ensuring-accessibility skill's `guard` mode, beside
@@ -14,12 +14,18 @@ Scanning no template at all fails: an empty sweep is not a pass.
 """
 
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SUFFIXES = (".html", ".htm", ".jinja", ".jinja2", ".j2", ".blade.php")
+# A commit hook in a linked worktree gets GIT_DIR, and git then answers the
+# current directory as the repo root. Without these it finds the repo itself.
+# GIT_INDEX_FILE stays: it names the index being committed, which `ls-files`
+# must read.
+HOOK_GIT = ("GIT_DIR", "GIT_WORK_TREE")
 
 
 def _checker():
@@ -36,6 +42,7 @@ def _git(*args: str, cwd: Path) -> str:
     return subprocess.run(
         ["git", "--literal-pathspecs", *args],
         cwd=cwd,
+        env={k: v for k, v in os.environ.items() if k not in HOOK_GIT},
         check=True,
         capture_output=True,
         text=True,

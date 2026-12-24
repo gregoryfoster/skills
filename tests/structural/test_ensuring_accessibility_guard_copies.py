@@ -55,6 +55,11 @@ def _header(path: Path):
     return None
 
 
+def _latest(name: str) -> int:
+    """The newest version RELEASED records for an asset."""
+    return max(v for n, v in RELEASED if n == name)
+
+
 class TestAssets:
     def test_the_guard_directory_holds_exactly_the_planned_files(self):
         assert {
@@ -63,7 +68,7 @@ class TestAssets:
 
     @pytest.mark.parametrize("name", sorted(COPIED))
     def test_each_copied_asset_names_itself_in_its_header(self, name):
-        assert _header(GUARD / name) == (name, 1)
+        assert _header(GUARD / name) == (name, _latest(name))
 
     @pytest.mark.parametrize("name", sorted(DRAFTED))
     def test_a_drafted_file_carries_no_header(self, name):
@@ -82,6 +87,7 @@ class TestAssets:
             "a11y_min_pages",
             "a11y_axe_tags",
             "a11y_prepare_page",
+            "a11y_themes",
             "a11y_cli_commands",
             "a11y_cli_skip",
         ):
@@ -145,12 +151,12 @@ class TestCheckCopies:
         _add(
             repo,
             "a/axe_check.py",
-            src.replace("axe_check.py v1", "axe_check.py v0", 1).encode(),
+            src.replace("axe_check.py v2", "axe_check.py v1", 1).encode(),
         )
         _add(
             repo,
             "b/axe_check.py",
-            src.replace("axe_check.py v1", "axe_check.py v9", 1).encode(),
+            src.replace("axe_check.py v2", "axe_check.py v9", 1).encode(),
         )
         assert sorted(row[-1] for row in _rows(_run(repo))) == ["newer", "stale"]
 
@@ -255,6 +261,26 @@ RELEASED = {
         "read-contract.sh",
         1,
     ): "ed673b67d480bcc73221b47bb6f3647bf156440386f7160fe46b9f1aa0e0f6a1",
+    (
+        "test_a11y_static.py",
+        2,
+    ): "519f5c63f9fbcd7e17ce063d76564b5d7cd948214333d9fbf2af2b268361b50b",
+    (
+        "axe_check.py",
+        2,
+    ): "361cb438a2b427a04a6071879baa1d4debeb5ad6d94a12480cdeb019aecd6aba",
+    (
+        "test_a11y_axe.py",
+        2,
+    ): "c8096d44a5fcf70c59e1d3d6729825a4a2aae7ab2d1919aee74d54cbfe0ff30f",
+    (
+        "test_a11y_cli.py",
+        2,
+    ): "9a3d801c36c302860915db34f97a35ae6916b62293a29b5cf0a289aa0e9065b2",
+    (
+        "a11y-axe.spec.js",
+        2,
+    ): "a4fcddc3f1281af99bfc12c991cfe51830b4194e22ae60c1690d38ca59f5f048",
 }
 
 

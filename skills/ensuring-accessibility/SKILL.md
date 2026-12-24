@@ -4,7 +4,7 @@ description: Keeps a repo's web pages and command-line output accessible, for an
 compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires bash, git, awk and python3; gh for design-review and GH findings; curl and tar once, for guard's axe download. Audit runs only the guards a repo carries; guard installs them as a diff.
 metadata:
   author: gregoryfoster
-  version: "2.0"
+  version: "2.1"
   triggers: a11y, accessibility, WCAG, a11y style, a11y audit, a11y guard, accessibility design review
 ---
 
@@ -83,14 +83,14 @@ Load the references the surfaces need, from `references/` beside this file:
 | `surface jinja`, `blade`, `html` or `htmx` | [baseline.md](references/baseline.md) |
 | `surface jinja` or `htmx` | [stack-jinja.md](references/stack-jinja.md) |
 | `surface blade` | [stack-blade.md](references/stack-blade.md) |
-| `surface shell` or `python-cli`, or `framework click` | [stack-cli.md](references/stack-cli.md) |
+| `surface shell` or `python-cli`, `uncounted python`, or `framework click` | [stack-cli.md](references/stack-cli.md) |
 | `style`, `audit` or `guard` | [tooling.md](references/tooling.md) |
 | `guard`, or `audit` finding a copied asset | [guard.md](references/guard.md) |
 | `audit` or `design-review` | [manual-checks.md](references/manual-checks.md) |
 
-**No surface line and no contract:** say "nothing here is read by a
-person", and stop without writing anything. That's the case for a service
-with no HTML and no scripts. A contract's `surface:` lines declare what the
+**No surface or `uncounted` line, and no contract:** say "nothing here is
+read by a person", and stop without writing anything. That's the case for a
+service with no HTML and no scripts. A contract's `surface:` lines declare what the
 repo holds itself to. When they disagree with what's detected, that's a
 `style` finding, and `audit` reviews the declared surfaces.
 
@@ -124,6 +124,8 @@ configuration: there is no `.skills/` knob.
    - a baseline rule the repo lacks;
    - a rule with no guard, proposing the `guard` tier that would hold it;
    - a guard whose runs-at is `manual`;
+   - a second theme the browser guard doesn't sweep;
+   - `uncounted` Python scripts: ask which a person runs;
    - a detected surface the contract doesn't declare, or a declared one
      nothing in scope has;
    - each 2.2 criterion over a 2.1 target;

@@ -1,10 +1,16 @@
 # Stack: command-line tools (Click, bash, macOS)
 
-Loaded when `detect-surface.sh` prints `surface shell` or
-`surface python-cli`, or `detect-stack.sh` prints `framework click`. Shell
+Loaded when `detect-surface.sh` prints `surface shell`,
+`surface python-cli` or `uncounted python`, or `detect-stack.sh` prints `framework click`. Shell
 scripts are in scope by default (settled 2026-12-21). A repo whose
 `scripts/` are only for its developers can say so with `exclude:` in the
 contract, and put a user-facing one back with `include:`.
+
+**Python scripts outside `[project.scripts]`** are named by
+`detect-surface.sh`'s `uncounted python` lines, by directory, and are no
+surface until the repo says so (power-map had 64 under `scripts/`). Ask which
+of them a person runs. Those follow the rules below, and go in
+`a11y_cli_commands` for the CLI guard, with `surface: cli` in the contract.
 
 ## Why a CLI has a11y rules
 

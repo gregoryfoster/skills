@@ -88,12 +88,12 @@
 11400 4311 skills/deploying-releases/references/retrofit.md
 6925 2578 skills/enforcing-architecture/SKILL.md
 7945 3165 skills/enforcing-architecture/references/fitness-functions.md
-13799 5493 skills/ensuring-accessibility/SKILL.md
+13946 5552 skills/ensuring-accessibility/SKILL.md
 8035 3169 skills/ensuring-accessibility/references/baseline.md
-7523 3163 skills/ensuring-accessibility/references/guard.md
+10304 4227 skills/ensuring-accessibility/references/guard.md
 4727 1866 skills/ensuring-accessibility/references/manual-checks.md
 6514 2705 skills/ensuring-accessibility/references/stack-blade.md
-5836 2452 skills/ensuring-accessibility/references/stack-cli.md
+6207 2594 skills/ensuring-accessibility/references/stack-cli.md
 8608 3470 skills/ensuring-accessibility/references/stack-jinja.md
 7343 3440 skills/ensuring-accessibility/references/standards.md
 8183 3551 skills/ensuring-accessibility/references/tooling.md

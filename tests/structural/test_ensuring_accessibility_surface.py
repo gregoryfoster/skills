@@ -180,6 +180,100 @@ class TestSurfaces:
         )
         assert _surfaces(_run(repo)) == {"python-cli": 2}
 
+    def test_python_scripts_no_surface_counts_are_named(self, repo):
+        """power-map had 64 `scripts/*.py` in no count (#870 item 5)."""
+        main = 'if __name__ == "__main__":\n    main()\n'
+        _write(
+            repo,
+            {
+                "scripts/a.py": main,
+                "scripts/b.py": "#!/usr/bin/env python3\nprint(1)\n",
+                "scripts/dev/c.py": "if __name__ == '__main__':\n    main()\n",
+                "scripts/helpers.py": "X = 1\n",
+                "bin/tool": "#!/usr/bin/env -S python3.12 -u\n",
+                "src/pkg/__main__.py": "run()\n",
+                "tests/run.py": main,
+                "top.py": main,
+            },
+        )
+        r = _run(repo)
+        assert _surfaces(r) == {}, "named, not counted as a surface"
+        assert [ln for ln in _lines(r) if ln.startswith("uncounted")] == [
+            "uncounted\tpython\t./\t1",
+            "uncounted\tpython\tbin/\t1",
+            "uncounted\tpython\tscripts/\t2",
+            "uncounted\tpython\tscripts/dev/\t1",
+            "uncounted\tpython\tsrc/pkg/\t1",
+        ]
+
+    def test_an_entry_points_own_module_is_not_also_uncounted(self, repo):
+        main = 'if __name__ == "__main__":\n    main()\n'
+        _write(
+            repo,
+            {
+                "pyproject.toml": (
+                    "[project.scripts]\n"
+                    "co = 'x.cli:main'\n"
+                    'y = "y:main"  # the package itself\n'
+                ),
+                "web/pyproject.toml": '[project]\nscripts = { w = "w.a:m", v = "w.b:m" }\n',
+                "src/x/cli.py": main,
+                "src/y/__init__.py": main,
+                "src/y/__main__.py": "run()\n",
+                "web/w/a.py": main,
+                "web/w/b.py": main,
+                "scripts/mycli.py": main,
+            },
+        )
+        r = _run(repo)
+        assert _surfaces(r) == {"python-cli": 4}
+        assert [ln for ln in _lines(r) if ln.startswith("uncounted")] == [
+            "uncounted\tpython\tscripts/\t1"
+        ]
+
+    def test_5924_an_entry_point_hides_only_its_own_module(self, repo):
+        main = 'if __name__ == "__main__":\n    main()\n'
+        _write(
+            repo,
+            {
+                "pyproject.toml": (
+                    '[project.scripts]\na = "main:main"\nb = "app.cli:main"\n'
+                ),
+                "main.py": main,
+                "src/app/cli.py": main,
+                "scripts/main.py": main,
+                "tools/app/cli.py": main,
+            },
+        )
+        assert [ln for ln in _lines(_run(repo)) if ln.startswith("uncounted")] == [
+            "uncounted\tpython\tscripts/\t1",
+            "uncounted\tpython\ttools/app/\t1",
+        ]
+
+    def test_5924_a_uv_script_is_a_python_script(self, repo):
+        uv = "#!/usr/bin/env -S uv run --script\nprint(1)\n"
+        _write(repo, {"bin/tool": uv, "scripts/a.py": uv, "scripts/b.py": "X = 1\n"})
+        assert [ln for ln in _lines(_run(repo)) if ln.startswith("uncounted")] == [
+            "uncounted\tpython\tbin/\t1",
+            "uncounted\tpython\tscripts/\t1",
+        ]
+
+    def test_an_excluded_python_script_is_not_named(self, repo):
+        main = 'if __name__ == "__main__":\n    main()\n'
+        _write(repo, {"scripts/a.py": main, "ops/b.py": main})
+        (repo / "docs").mkdir(exist_ok=True)
+        lines = (
+            "- target: WCAG 2.2 AA",
+            "- surface: cli",
+            "- exclude: scripts/",
+            "- guard: other | manual | none",
+        )
+        _write(repo, {"docs/ACCESSIBILITY.md": _contract(*lines)})
+        r = _run(repo)
+        assert [ln for ln in _lines(r) if ln.startswith("uncounted")] == [
+            "uncounted\tpython\tops/\t1"
+        ], r.stderr
+
     def test_a_service_with_no_ui_has_no_surface(self, repo):
         _write(
             repo,

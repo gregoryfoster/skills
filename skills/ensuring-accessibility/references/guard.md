@@ -19,7 +19,7 @@ Node Playwright repo's go in its config's `testDir`.
 |---|---|---|---|---|
 | lint | `a11y_html.py`, `test_a11y_static.py` | `a11y_template_paths`, `a11y_static_allow` | none (stdlib) | commit |
 | render | `a11y_html.py`, `test_a11y_render.py` | `a11y_urls`, `a11y_request`, `a11y_min_controls` | none; the repo's own test client | commit, or ship when pages need a database |
-| browser (Python) | `axe_check.py`, `test_a11y_axe.py`, `vendor/axe-core-4.14.1.min.js` via `fetch-axe.sh` | `a11y_base_url`, `a11y_axe_tags`, `a11y_prepare_page`, `a11y_min_pages` | `playwright==1.66.1`, plus `playwright install chromium` | ship |
+| browser (Python) | `axe_check.py`, `test_a11y_axe.py`, `vendor/axe-core-4.14.1.min.js` via `fetch-axe.sh` | `a11y_base_url`, `a11y_axe_tags`, `a11y_prepare_page`, `a11y_min_pages`, `a11y_themes` | `playwright==1.66.1`, plus `playwright install chromium` | ship |
 | browser (Blade, Node) | `a11y-axe.spec.js` | `a11y-screens.json` | `@axe-core/playwright@4.14.1`, `@playwright/test@1.66.1` (Node ≥ 22.12) | ship, or manual where no site is served |
 | other (CLI) | `test_a11y_cli.py` | `a11y_cli_commands`, `a11y_cli_skip` | none (stdlib, POSIX) | commit |
 | (the gate) | `a11y-gate.sh`, plus `read-contract.sh` from `scripts/` | `trigger:` rows | none | ship, from the repo's `scripts/pre-ship.sh` |
@@ -62,12 +62,30 @@ under `[tool.djlint] ignore`. Its a11y codes are in
   inline script. A page that redirects fails: log in through
   `a11y_prepare_page`, never by letting a protected URL land on the login
   form.
+- **`a11y_themes`**, or the JSON's `themes`: every theme a person can have,
+  the default included (#870). power-map's light-only sweep was green while
+  its dark theme failed 1.4.3 on 25 of 37 pages. Grep the CSS and scripts for
+  `prefers-color-scheme`, `data-theme` and `.dark` to see how the repo
+  switches, and set each theme as its own toggle does: a class, an attribute,
+  or the OS (`page.emulate_media`, or the JSON's `colorScheme`). A repo with
+  both an OS palette and a toggled one has two dark palettes to name, unless
+  they paint alike. With one theme, leave it empty: nothing changes. Each page
+  is also loaded with the OS asking for the other scheme. The sweep fails when:
+  - a page, as loaded or as the OS repaints it, has a look nobody swept;
+  - one theme is named alone, or two look the same on every page (a theme that
+    only follows the OS, or "system", needs no name of its own);
+  - in Python, the first theme set again after the others looks different.
 - **Floors** (`a11y_min_controls`, `a11y_min_pages`, `minScreens`): the
   template fails until they're set. After the directives, run the tier once
   and set each floor to the count it reported. power-map's floors (250
   controls, 20 pages) are what keep a sweep that rendered less from passing.
 - **`a11y_cli_commands`:** the in-scope shell commands that answer `--help`,
   as `{name: [argv]}`. `[project.scripts]` entries are found without it.
+
+axe reads each page held still, in both engines: transitions off, a finite
+animation at its end, an endless one paused where it is most opaque, and a
+region htmx dims while its request is in flight at full opacity. Motion and
+that dimming gave power-map false `color-contrast` failures.
 
 ## Contract rows
 
@@ -116,6 +134,17 @@ copy as one of:
 - `newer`: the skill is behind;
 - `unknown`.
 
+A repo that copied a tier before #869 reads `stale`, `v1` against `v2`, for
+`test_a11y_cli.py`, `test_a11y_static.py`, `axe_check.py`, `test_a11y_axe.py`
+and `a11y-axe.spec.js`. `axe_check.py` and `test_a11y_axe.py` go together.
+At v1:
+- the first two fail in a commit hook in a linked worktree, where git exports
+  `GIT_DIR` ([#869](https://github.com/gregoryfoster/skills/issues/869)). A
+  conftest that clears `GIT_*` for that should stop: it also drops
+  `GIT_INDEX_FILE`, which names the index being committed;
+- `test_a11y_cli.py` can miss a command's last output on a busy host, and
+  pass.
+
 Each copy that isn't `current` is a 🟡 finding that proposes re-running
 `guard` for that tier. Edits a repo needs belong in its conftest, which
 carries no header.
@@ -135,7 +164,20 @@ treat a bump as a baseline re-check.
   output, closes most of that gap.
 - **`--help` is a narrow probe of a CLI.** It proves the colour switch, not
   every message. [stack-cli.md](stack-cli.md)'s rules still apply in review.
-- **The Blade spec doesn't composite contrast.** wordpress's
+- **A button that script fills in reads as unnamed** to the template lint
+  (power-map: all 8 of its findings). Give it a starting `aria-label`, or
+  allow it in `a11y_static_allow` with that reason.
+- **`axe_check.py` drives Playwright's sync API.** A repo whose fixtures are
+  async keeps its own helper, as power-map does, and takes from here the
+  pinned axe, the tags, the themes and the hold-still rules.
+- **`a11y-gate.sh` reads only `trigger:` rows.** A repo whose wrapper already
+  has a path list keeps it, runs its ship guards from there, and installs
+  neither the gate nor the rows: two lists would drift.
+- **Looks are compared by the first of each common tag** (`PAINT`): a palette
+  that repaints only, say, `.card` isn't seen as a second look. Nor is one
+  reached only by a toggle and never named: `style` looks for it.
+- **Neither engine composites contrast.** wordpress's
   `tests/visual/contrast-probe.js` does: it scores gradients, opacity stacks
-  and dark themes that axe's `color-contrast` returns as incomplete. A Blade
-  repo with themes adopts that pattern as a `contrast` row of its own.
+  and dark themes that axe's `color-contrast` returns as incomplete. A
+  repo with themes names them for the browser tier, and adopts that pattern
+  too, as a `contrast` row of its own, for what axe can't score.
