@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # init-project-fastapi-ci-service: version 1
-# init-project-fastapi-ci-service-sha256: 64be13fe8465dd2fb96dbe48aef481496f1cd33e8e5c67238c167013973b05b0
+# init-project-fastapi-ci-service-sha256: 067b78d9d42c6fba18fd9e812ef2c425520a9e28b1f1630086abf3795f8d0909
 #
 # Start a CI job's service container, from a second registry when the first
 # refuses the pull (gregoryfoster/skills#854). Copied to scripts/ci_service.sh;
@@ -10,14 +10,15 @@
 # drops it. The guard (tests/ci/test_ci_workflow.py) fails on an edit and warns
 # when the vendored skill has a newer version.
 #
-# The registries, in the order tried. mirror.gcr.io caches Docker Hub, and
-# started Postgres in 43 of 43 runs at CannObserv/wslcb-licensing-tracker. It
-# refuses a tag it hasn't cached when its quota of reads from Docker Hub is
-# spent (`Quota exceeded`), by others' pulls too. ECR Public has its own
-# copy, so it covers that and Docker Hub being down, but it caps anonymous
-# pulls by source IP, which GitHub's runners share: three refusals in two days
-# (`Data limit exceeded`). Docker Hub itself
-# is never tried: its token service failing is what this replaced (skills#793).
+# The registries, in the order tried. Docker Hub itself is never one: its token
+# service failing is what this replaced (skills#793).
+#   mirror.gcr.io caches Docker Hub, and started Postgres in 43 of 43 runs at
+#     CannObserv/wslcb-licensing-tracker. It refuses a tag it hasn't cached when
+#     its quota of reads from Docker Hub is spent (`Quota exceeded`), by others'
+#     pulls too.
+#   ECR Public has its own copy, so it covers that, and Docker Hub being down.
+#     It caps anonymous pulls by source IP, which GitHub's runners share: three
+#     refusals in two days (`Data limit exceeded`).
 #
 # A tag can name a newer build in one registry than the other for a while after
 # a release. For a throwaway database that is a patch release at most; a job
