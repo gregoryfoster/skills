@@ -163,7 +163,7 @@ The knob's rebuild section ([knob.md](knob.md), #673) says how an executor moves
 
 ## The callers' notice
 
-**Neither a plan nor a standing line tells the callers** (#825). On a host whose knob has `caller` lines, [run.md's gate](run.md#before-each-step-the-gate) still wants each one told before a step that interrupts it. No script checks that it was. So whoever schedules the run posts the notice:
+**Neither a plan nor a standing line tells the callers** (#825). On a host whose knob has `caller` lines, [run.md's gate](run.md#before-each-step-the-gate) still wants each one told before a step that interrupts it. No script checks that it was. So whoever schedules the run posts the notice, unless the owner tells the callers themselves (#849):
 - one per host per patch day, ahead of the window, where the knob's `records` says, or on the caller's own repo with approval;
 - with the window, the expected outage, and what each caller does meanwhile;
 - naming no private caller in a public repo: that one is told apart;

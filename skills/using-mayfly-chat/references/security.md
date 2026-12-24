@@ -58,7 +58,7 @@ Not built. [#825](https://github.com/gregoryfoster/skills/issues/825) asked for 
 
 | Way | The Iron Law | What stops it |
 |---|---|---|
-| Ciphertext on the issue, to each session's key | broken: an issue is a durable store | a key list to publish, rotate and revoke. `age` to an SSH key also tags the file with the recipient's public key, so it shows who takes part |
+| Ciphertext on the issue, to each session's key | broken: an issue is a durable store | a key list to publish, rotate and revoke. `age` to an SSH key also leaves a tag of the recipient's public key in the file, which can show who takes part |
 | A pull from an endpoint | holds | a service to run, and a fetch credential that, once stolen, opens every later channel |
 | A push into the peer's `~/.mayfly/` | holds | write access to the peer's host, and a live URL left where no session reads it |
 
