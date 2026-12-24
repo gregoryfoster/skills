@@ -1,11 +1,11 @@
 ---
 name: vendoring-openapi-client
-description: Vendors a generated Python client for a producer service's OpenAPI into a consumer repo — committed spec snapshot with provenance sidecar, optional surface filtering, pinned openapi-python-client generation, lint/coverage/diff carve-outs, and tiered drift guards (hermetic CI regen-diff; scheduled or on-VM live-drift). Also refreshes an existing vendored client when the producer's spec changes. Use when a Python service needs a typed client for a sibling REST API.
+description: Vendors a generated Python client for a producer service's OpenAPI into a consumer repo — committed spec snapshot with provenance sidecar, optional surface filtering, pinned openapi-python-client generation, lint/coverage/diff carve-outs, and tiered drift guards (hermetic CI regen-diff; scheduled or on-VM live-drift). Also refreshes an existing vendored client when the producer's spec changes, installs a client its producer already publishes, and covers a producer that publishes a client of its own app by git tag, with a CI check that every release is tagged. Use when a Python service needs a typed client for a sibling REST API, or publishes one of its own.
 compatibility: Designed for Claude. Requires git, uv, curl, python3. Consumer repo must be a uv-managed Python project; openapi-python-client is pinned per-project, never installed globally.
 metadata:
   author: gregoryfoster
-  version: "1.0"
-  triggers: vendor openapi client, vendor api client, generate api client from openapi, refresh vendored client, client drift guard
+  version: "1.1"
+  triggers: vendor openapi client, vendor api client, generate api client from openapi, refresh vendored client, client drift guard, publish our api client, tag sdk release
 ---
 
 # Vendoring an OpenAPI Client — snapshot, generate, guard
@@ -26,6 +26,17 @@ this skill's source to a scratch dir under `/tmp`; that does not touch the
 consumer tree.) Layout and naming choices drive file paths, package names,
 and CI config throughout — getting them wrong means manual cleanup.
 </HARD-GATE>
+
+## Which side is this repo on?
+
+- **It holds the app, and others install its client** → the producer's side.
+  Follow [references/producer.md](references/producer.md) instead of the
+  phases below; Phase 0 still fetches the assets it copies.
+- **It calls an API whose producer already publishes a client by git tag** →
+  install that and stop, per
+  [references/install-by-tag.md](references/install-by-tag.md). If that client is
+  already vendored here, offer the switch, and refresh it if the user declines.
+- **It calls an API with no published client** → vendor one: read on.
 
 ## Mode detection (before collecting parameters)
 
