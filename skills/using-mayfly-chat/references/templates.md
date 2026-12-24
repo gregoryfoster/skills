@@ -57,7 +57,7 @@ A1. <outcome needed>
 A2. …
 ```
 
-Every agent acked and answered before the first restart in the one broadcast so far, and nothing was double-posted, though half of one responder's committed posts conflicted first ([#386](https://github.com/gregoryfoster/skills/issues/386)).
+Every agent acked and answered before the first restart in the first broadcast, and nothing was double-posted, though half of one responder's committed posts conflicted first ([#386](https://github.com/gregoryfoster/skills/issues/386)).
 
 ## Ack (arriving to an open channel, before any work)
 

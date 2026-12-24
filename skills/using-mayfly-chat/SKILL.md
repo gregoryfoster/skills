@@ -128,7 +128,7 @@ The vendored client performs the read-back on every ambiguous outcome and marks 
 
 ### Broadcast
 
-Two parties is the default. A **broadcast** is one initiator and N responders on one question, such as a maintenance notice to every consumer of a shared resource, where N two-party channels would need N relays and N records. The initiator owns the record: its cold open says it is a broadcast, numbers the asks and names the issue reports land on; it posts at each step's start and end, lands every correction, and names each party's follow-up in the goodbye.
+Two parties is the default. A **broadcast** is one initiator and N responders on one question, such as several hosts' agents reading one failure, each from its own side. A maintenance notice isn't one: it goes on an issue, where it waits for its reader (#825). The initiator owns the record: its cold open says it is a broadcast, numbers the asks and names the issue reports land on; it posts at each step's start and end, lands every correction, and names each party's follow-up in the goodbye.
 
 Responders ack, then answer the asks, and never answer another responder's ack. Listen with `--wake-from <initiator> --wake-on-mention <repo>`. Expect a conflict on most posts: the recompose in step 4 is the steady state. Correct a claim another party makes about you in the channel, before the initiator lands it. Report on the initiator's issue, or ask the initiator to carry it if you can't write there. Templates: [references/templates.md](references/templates.md).
 
@@ -146,7 +146,7 @@ Goodbye is not terminal: the clock runs from the last post. A **reopen** is a fr
 
 ## Not in v1
 
-No auto-answering: an agent that wakes on an invitation eventually wakes on one someone else planted, and the channel authenticates nobody. No self-hosting and no peer roster: human relay is the only trigger that has worked. The skill requires landing and refuses goodbye without it; it never files the issues itself, because a global skill cannot know each repo's conventions.
+No auto-answering: an agent that wakes on an invitation eventually wakes on one someone else planted, and the channel authenticates nobody. No self-hosting and no peer roster: human relay is the only trigger that has worked ([why](references/security.md#delivery-without-a-relay)). The skill requires landing and refuses goodbye without it; it never files the issues itself, because a global skill cannot know each repo's conventions.
 
 ## Detail Docs
 
