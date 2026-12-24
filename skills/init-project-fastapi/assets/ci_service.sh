@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # init-project-fastapi-ci-service: version 1
-# init-project-fastapi-ci-service-sha256: 1f8d8674cebcfaedf11837959bd67ab617b2641eb4fffe76d634ba1c5815445b
+# init-project-fastapi-ci-service-sha256: 64be13fe8465dd2fb96dbe48aef481496f1cd33e8e5c67238c167013973b05b0
 #
 # Start a CI job's service container, from a second registry when the first
 # refuses the pull (gregoryfoster/skills#854). Copied to scripts/ci_service.sh;
@@ -12,8 +12,8 @@
 #
 # The registries, in the order tried. mirror.gcr.io caches Docker Hub, and
 # started Postgres in 43 of 43 runs at CannObserv/wslcb-licensing-tracker. It
-# refuses a tag it hasn't cached when its quota of reads from Docker Hub, which
-# every caller shares, is spent (`Quota exceeded`). ECR Public has its own
+# refuses a tag it hasn't cached when its quota of reads from Docker Hub is
+# spent (`Quota exceeded`), by others' pulls too. ECR Public has its own
 # copy, so it covers that and Docker Hub being down, but it caps anonymous
 # pulls by source IP, which GitHub's runners share: three refusals in two days
 # (`Data limit exceeded`). Docker Hub itself
