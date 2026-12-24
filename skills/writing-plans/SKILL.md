@@ -4,7 +4,7 @@ description: A discipline for writing a short, reviewed plan before any non-triv
 compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires git for plan-directory resolution; no other runtime dependencies.
 metadata:
   author: gregoryfoster
-  version: "1.1"
+  version: "1.2"
   triggers: write a plan, plan this, let's plan
 ---
 
@@ -102,13 +102,28 @@ Commit the plan (don't wait for implementation), then surface it to the user wit
 
 ```
 Plan written: <plans-dir>/YYYY-MM-DD-<topic-slug>.md — review before I start.
+I'll carry it out in this session unless you say otherwise.
 ```
 
-Wait for explicit acknowledgment. "Looks good", "proceed", or directed edits all count. Silence does not.
+The second line names who does the work, so one acknowledgment settles the plan and the method ([#341](https://github.com/gregoryfoster/skills/issues/341)): ask no separate question. When you can start agents and at least two steps are independent (they share no files, and neither needs the other's result), recommend that instead, with the reason from the plan:
+
+```
+Plan written: <plans-dir>/YYYY-MM-DD-<topic-slug>.md — review before I start.
+I recommend a separate agent per step: <reason, e.g. steps 2–5 share no files>. Say "in this session" if you'd rather.
+```
+
+If the user already named a method, state that one and recommend nothing.
+
+Wait for explicit acknowledgment. "Looks good", "proceed", or directed edits all count, and accept the method you named unless they name another. Silence does not.
 
 ### Phase 4 — Execute against the plan
 
-Work through the steps in order. If a step reveals the plan is wrong:
+Use the method settled in Phase 3:
+
+- **In this session:** work through the steps in order yourself.
+- **A separate agent per step:** give each agent the plan's path and its one step. Run independent steps at once only when each agent has its own checkout; a step that needs another's result waits for it. Check each result against its step before anything builds on it. An agent that finds the plan wrong stops and reports: you revise the plan, not the agent.
+
+If a step reveals the plan is wrong:
 
 - **Small revision** (one step's mechanics changed, no scope change): edit the plan inline, commit the edit, mention it in the next response.
 - **Pivot** (approach or scope changed): stop. Write a new plan with a `Supersedes: <old-plan-path>` line in the frontmatter. The old plan stays in the directory as a record.
