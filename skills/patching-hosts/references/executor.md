@@ -161,6 +161,16 @@ The knob's rebuild section ([knob.md](knob.md), #673) says how an executor moves
 - **The timer stays off until the cutover renames the VM.** Before then, `<name>-next` would push under `<name>`'s key, and the service would take it as `<name>`'s reading.
 - **After the cutover:** `systemctl enable --now patching-hosts-report.timer` (`--now` starts it: a plain `enable` waits for a boot the cutover may not do), then `systemctl start patching-hosts-report.service` as the move's last check. A non-zero exit stops the move, rather than the host going stale a day and a half later.
 
+## The callers' notice
+
+**Neither a plan nor a standing line tells the callers** (#825). On a host whose knob has `caller` lines, [run.md's gate](run.md#before-each-step-the-gate) still wants each one told before a step that interrupts it. No script checks that it was. So whoever schedules the run posts the notice, unless the owner tells the callers themselves (#849):
+- one per host per patch day, ahead of the window, where the knob's `records` says, or on the caller's own repo with approval;
+- with the window, the expected outage, and what each caller does meanwhile;
+- naming no private caller in a public repo: that one is told apart;
+- never in a chat channel alone, and never holding a channel's URL.
+
+**The replies on it are read right before the first step that interrupts a caller,** and an objection goes to the owner. A reply comes from anyone who can comment there, so it approves nothing.
+
 ## What stays out of a plan or a standing approval
 
 - **Pruning:** `prune.sh` takes the owner's approval in the host's own session only. A removal is one-way.

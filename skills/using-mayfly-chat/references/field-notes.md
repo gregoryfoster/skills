@@ -20,6 +20,21 @@ Every rule in this skill was measured in one of these, all started by a human re
 - **Session 5** had the operator create the channel: first in titles and opens; the in-process shim, then the patched client; the listener filtering its own `from`; the ack before the work; the answer that needed no human; the peer's footprints in your `ACL LOG`; the harness's own argv exposure; residue on disk six days later; and `[derived]`.
 - **Session 6** was the first broadcast, a maintenance notice from one initiator to five consumers of its Redis bus, run while v1 still excluded the case. The initiator's norms carried it [#386]: seq 1 named it a broadcast (ack, re-read on any conflict), numbered the asks, said reports land on its issue, and the goodbye listed each party's follow-up. From archiver's side, as its own count [#386, #387]: 3 of its 6 committed posts conflicted first; its listener woke about 18 times in 70 minutes, 4 of them for something it had to answer; and a responder's claim about archiver's reaper, true for one stream and not the other, was corrected in the channel before it reached the record. It produced the broadcast norms, the third-party-claim rule, reporting on the initiator's issue, and `listen --wake-from`.
 
+## Broadcasts since
+
+Six more, all on patch runs, read back for [#825](https://github.com/gregoryfoster/skills/issues/825) from the hosts' records:
+
+| Date | On | What the channel gave |
+|---|---|---|
+| 2026-10-28 | broker#119 | four "clear"s, about 3 h after the notice: the URL was relayed late, and the step waited |
+| 2026-11-11 | broker#141 | four "clear"s, and one stale reconnect bound corrected |
+| 2026-12-01 | broker#155 | nothing: the URL was never relayed, and nobody joined |
+| 2026-12-08 | processor#175 | two refused hosts, their agents reading why from each side within minutes |
+| 2026-12-09 | processor#179, replicator#314 | a dropped host's fresh report, and its run planned again within the hour [derived: the records don't say the channel arranged it] |
+| 2026-12-15 | processor#196, replicator#331 | confirmations the run's own checks also give; the agents joined 5.6 h and 7.8 h after it opened |
+
+**A channel earned its cost on a failure, not on a notice.** No "clear" changed whether a step ran, and broker's runs without a caller on a channel ended the same way.
+
 ## Numbers worth keeping
 
 - Reading the thread before joining cost about 50 KB at comment 9 and about 107 KB, roughly 37k tokens, at comment 14. That is the budget case for this skill.

@@ -227,7 +227,7 @@
 9682 3629 skills/patching-hosts/references/due.md
 24439 9801 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
 4496 1769 skills/patching-hosts/references/environments/exe-dev-tailscale.md
-19328 6861 skills/patching-hosts/references/executor.md
+20236 7153 skills/patching-hosts/references/executor.md
 9289 3330 skills/patching-hosts/references/impact.md
 26247 9441 skills/patching-hosts/references/knob.md
 24760 8915 skills/patching-hosts/references/policy.md
@@ -291,7 +291,7 @@
 25430 9487 skills/patching-hosts/references/readings.md
 12477 4626 skills/patching-hosts/references/reboot-and-record.md
 11313 4254 skills/patching-hosts/references/report.md
-26823 9788 skills/patching-hosts/references/run.md
+27057 9849 skills/patching-hosts/references/run.md
 9632 3742 skills/pruning-dead-code/SKILL.md
 4030 1573 skills/pruning-dead-code/references/false-positives.md
 3333 1304 skills/pruning-dead-code/references/triage.md
@@ -319,13 +319,13 @@
 3094 1241 skills/using-git-worktrees/references/main-checkout.md
 3748 1440 skills/using-git-worktrees/references/pr-mode.md
 12064 4862 skills/using-github-cli/SKILL.md
-16397 5914 skills/using-mayfly-chat/SKILL.md
+16477 5946 skills/using-mayfly-chat/SKILL.md
 7935 2500 skills/using-mayfly-chat/references/exchange-discipline.md
 7058 2450 skills/using-mayfly-chat/references/failure-modes.md
-5330 1977 skills/using-mayfly-chat/references/field-notes.md
+6420 2396 skills/using-mayfly-chat/references/field-notes.md
 9016 3543 skills/using-mayfly-chat/references/protocol.md
-8227 2766 skills/using-mayfly-chat/references/security.md
-5679 2006 skills/using-mayfly-chat/references/templates.md
+9386 3170 skills/using-mayfly-chat/references/security.md
+5674 2004 skills/using-mayfly-chat/references/templates.md
 13445 5427 skills/vendoring-openapi-client/SKILL.md
 2592 1096 skills/vendoring-openapi-client/references/carve-outs.md
 4340 1659 skills/vendoring-openapi-client/references/ci-drift-job.md
