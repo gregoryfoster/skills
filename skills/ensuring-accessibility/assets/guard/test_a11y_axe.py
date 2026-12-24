@@ -1,4 +1,4 @@
-# ensuring-accessibility guard asset test_a11y_axe.py v1
+# ensuring-accessibility guard asset test_a11y_axe.py v2
 """axe over the repo's pages in a real browser: the `browser` tier.
 
 Copied unedited by the ensuring-accessibility skill's `guard` mode, beside
@@ -14,7 +14,17 @@ Fixtures from the drafted `conftest.py`:
 - `a11y_axe_tags`: the contract target's tags (`axe_check.tags_for`);
 - `a11y_prepare_page`: a callable run on each new page before the sweep (log
   in, set a cookie); a no-op when nothing is needed;
-- `a11y_min_pages`: the floor; sweeping fewer pages fails as vacuous.
+- `a11y_min_pages`: the floor; sweeping fewer pages fails as vacuous;
+- `a11y_themes`, optional: `{name: callable(page)}`, every theme a person can
+  have, the default included. Each page is swept once in each, set in place
+  after it loads.
+
+Leave `a11y_themes` out, or empty, for a site with one theme: each page is
+swept once, as loaded. Either way each page is also loaded with the OS asking
+for the other color scheme, and one that then has a look nobody swept fails.
+With themes named, the sweep also fails if two of them look the same on every
+page (a callable that sets nothing), or if the first one, set again after the
+others, doesn't look as it did.
 
 The page bypasses the app's Content-Security-Policy, as axe's own Playwright
 bindings do: axe is injected as an inline script, which a `script-src 'self'`
@@ -23,6 +33,7 @@ page reached (a login form, usually) isn't the page named.
 """
 
 import importlib.util
+import itertools
 import os
 import sys
 from pathlib import Path
@@ -42,6 +53,39 @@ def _helper():
     return sys.modules[name]
 
 
+def _themes(request) -> dict:
+    """`a11y_themes`, or none for a conftest that doesn't define it."""
+    try:
+        return request.getfixturevalue("a11y_themes") or {}
+    except pytest.FixtureLookupError as e:
+        if e.argname != "a11y_themes":  # it exists, and asks for one that doesn't
+            raise
+        return {}
+
+
+def _undo_problem(helper, page, themes: dict, looks: dict) -> str | None:
+    """Whether the first theme, set again with the last one on, still looks as
+    it did. One that doesn't undo the others sweeps a later page wrongly."""
+    first = next(iter(themes))
+    next(helper.each_theme(page, {first: themes[first]}))
+    if helper.look(page) == looks[first]:
+        return None
+    others = ", ".join(n for n in themes if n != first)
+    return (
+        f"a11y_themes: set again after {others}, theme {first} looks different: "
+        "it must undo the others"
+    )
+
+
+def _unswept(url: str, when: str, themes: dict) -> str:
+    named = f"none of the themes named ({', '.join(themes)}) looks like it"
+    return (
+        f"{url} {when}, and that look was not swept: "
+        f"{named if themes else 'no theme is named'}. "
+        "Name every theme in a11y_themes (tests/a11y/conftest.py)"
+    )
+
+
 def test_pages_have_no_axe_violations(request):
     if "browser" not in os.environ.get("A11Y_TIERS", "").split(","):
         pytest.skip("set A11Y_TIERS=browser to run the axe tier")
@@ -55,16 +99,23 @@ def test_pages_have_no_axe_violations(request):
     a11y_prepare_page = request.getfixturevalue("a11y_prepare_page")
     a11y_min_pages = request.getfixturevalue("a11y_min_pages")
     a11y_base_url = request.getfixturevalue("a11y_base_url")
+    themes = _themes(request)
+    only = f"a11y_themes names only {list(themes)}: name the default theme too"
+    assert len(themes) != 1, only
     helper = _helper()
     _, source = helper.load_axe(HERE / "vendor")
-    problems, swept = [], 0
+    problems, swept, undone = [], 0, False
+    alike = set(itertools.combinations(themes, 2))
     with sync_api.sync_playwright() as p:
         browser = p.chromium.launch()
         try:
             page = browser.new_page(bypass_csp=True)
             a11y_prepare_page(page)
+            scheme = helper.os_scheme(page)
             for url in a11y_urls:
-                response = page.goto(a11y_base_url.rstrip("/") + url)
+                full = a11y_base_url.rstrip("/") + url
+                page.emulate_media(color_scheme=scheme)  # a theme may have set it
+                response = page.goto(full)
                 status = response.status if response else None
                 if status != 200:
                     problems.append(f"{url}: status {status}, not 200")
@@ -72,10 +123,27 @@ def test_pages_have_no_axe_violations(request):
                 if response.request.redirected_from is not None:
                     problems.append(f"{url}: redirected to {page.url}")
                     continue
-                violations = helper.axe_violations(page, source, a11y_axe_tags)
-                if violations:
-                    problems.append(helper.format_violations(url, violations))
+                loaded, looks = helper.look(page), {}
+                sweep = (page, url, source, a11y_axe_tags, themes, looks)
+                problems += helper.theme_problems(*sweep)
                 swept += 1
+                if loaded not in looks.values():
+                    when = "has a look of its own as loaded"
+                    problems.append(_unswept(url, when, themes))
+                alike = {(a, b) for a, b in alike if looks[a] == looks[b]}
+                if not undone and len({str(v) for v in looks.values()}) > 1:
+                    undone = True
+                    found = _undo_problem(helper, page, themes, looks)
+                    problems += [found] if found else []
+                if not helper.other_scheme_swept(page, full, scheme, looks, themes):
+                    other = "light" if scheme == "dark" else "dark"
+                    when = f"repaints when the OS asks for {other}"
+                    problems.append(_unswept(url, when, themes))
+            for a, b in sorted(alike) if swept else []:
+                problems.append(
+                    f"a11y_themes: {a} and {b} look the same on every page, so one of "
+                    "them isn't being set, or is the other under a second name"
+                )
         finally:
             browser.close()
     assert not problems, "\n".join(problems)

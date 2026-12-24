@@ -66,7 +66,7 @@
 12707 4753 skills/curating-context/references/budget-and-metrics.md
 17434 6175 skills/curating-context/references/budget-and-metrics/measuring-tokens.md
 20038 7098 skills/curating-context/references/cadence.md
-8465 3066 skills/curating-context/references/cadence/pr-mode.md
+8769 3172 skills/curating-context/references/cadence/pr-mode.md
 19314 7279 skills/curating-context/references/cadence/workflow.md
 22268 8554 skills/curating-context/references/cohort-patterns.md
 4947 1865 skills/curating-context/references/continuous-surfaces.md
@@ -88,12 +88,12 @@
 11400 4311 skills/deploying-releases/references/retrofit.md
 6925 2578 skills/enforcing-architecture/SKILL.md
 7945 3165 skills/enforcing-architecture/references/fitness-functions.md
-13799 5493 skills/ensuring-accessibility/SKILL.md
+13946 5552 skills/ensuring-accessibility/SKILL.md
 8035 3169 skills/ensuring-accessibility/references/baseline.md
-7523 3163 skills/ensuring-accessibility/references/guard.md
+10304 4227 skills/ensuring-accessibility/references/guard.md
 4727 1866 skills/ensuring-accessibility/references/manual-checks.md
 6514 2705 skills/ensuring-accessibility/references/stack-blade.md
-5836 2452 skills/ensuring-accessibility/references/stack-cli.md
+6207 2594 skills/ensuring-accessibility/references/stack-cli.md
 8608 3470 skills/ensuring-accessibility/references/stack-jinja.md
 7343 3440 skills/ensuring-accessibility/references/standards.md
 8183 3551 skills/ensuring-accessibility/references/tooling.md
@@ -225,7 +225,7 @@
 13528 5145 skills/patching-hosts/references/datastores.md
 4864 1677 skills/patching-hosts/references/downloads-and-space.md
 9682 3629 skills/patching-hosts/references/due.md
-24340 9753 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
+24439 9801 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
 4496 1769 skills/patching-hosts/references/environments/exe-dev-tailscale.md
 20236 7153 skills/patching-hosts/references/executor.md
 9289 3330 skills/patching-hosts/references/impact.md
@@ -285,7 +285,8 @@
 4647 1736 skills/patching-hosts/references/process-log/2026/2026-12-19-host-15.md
 7543 2935 skills/patching-hosts/references/process-log/2026/2026-12-22-co-index.md
 4834 2010 skills/patching-hosts/references/process-log/2026/2026-12-23-wslcb-licensing-tracker.md
-17505 7172 skills/patching-hosts/references/process-log/2026/index.md
+4930 1829 skills/patching-hosts/references/process-log/2026/2026-12-24-broker.md
+17899 7333 skills/patching-hosts/references/process-log/2026/index.md
 12985 4586 skills/patching-hosts/references/pruning.md
 25430 9487 skills/patching-hosts/references/readings.md
 12477 4626 skills/patching-hosts/references/reboot-and-record.md

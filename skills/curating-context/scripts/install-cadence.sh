@@ -1691,7 +1691,7 @@ YAML
 # one ends red. Measured on a scratch repo (#803): the job's own approval
 # starts them. Spliced into `--body "…"` on the runner, so it carries no
 # quote, `$`, backtick or backslash.
-HELD_RUNS="A PR opened with GITHUB_TOKEN gets its pull_request runs, but GitHub holds them for a maintainer's approval (action_required, no jobs). Unapproved, they expire as failure when the PR closes, whether it merges or is closed to reopen. This workflow approves the held runs on each commit it pushes here, so they run as on any PR; a refused approval fails the workflow's run. If a check still waits for approval, a human starts it: approve the held runs, push to the branch (merge the default branch in), or close and reopen the PR."
+HELD_RUNS="A PR opened with GITHUB_TOKEN gets its pull_request runs, but GitHub holds them for a maintainer's approval (action_required, no jobs). Unapproved, they expire as failure when the PR closes, whether it merges or is closed to reopen. This workflow approves the held runs on each commit it pushes here, so they run as on any PR; a refused approval fails the workflow's run. A green start-checks job doesn't prove that checks started: it also passes when no held run appears within a minute, so read the PR's own checks. If a check still waits for approval, a human starts it: approve the held runs, push to the branch (merge the default branch in), or close and reopen the PR."
 
 pr_permissions() {
   cat <<'YAML'
@@ -1833,7 +1833,11 @@ pr_start_checks_job() {
   # one permission may approve and start runs, so nothing else runs beside it.
   start-checks:
     needs: measure
-    if: needs.measure.outputs.pushed != ''
+    # A step after the push can fail the measure job, and an if: with no status
+    # function would then skip this one: the PR would stay held behind a red run
+    # that doesn't mention it (gregoryfoster/skills#865). pushed is written only
+    # once the row is on the PR.
+    if: ${{ !cancelled() && needs.measure.outputs.pushed != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -1961,8 +1965,8 @@ pr_push_block() {
           # merge_mode pr (gregoryfoster/skills#560): the row goes to ONE
           # standing PR from context/weekly-measurement, never straight to
           # $BRANCH, which a PR-only ruleset refuses. Annotated in
-          # curating-context's references/cadence.md. `direct` falls through to
-          # the loop below.
+          # curating-context's references/cadence/pr-mode.md. `direct` falls
+          # through to the loop below.
           case "${MERGE_MODE:-}" in
             direct) ;;
             pr)

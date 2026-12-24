@@ -234,6 +234,33 @@ exit 64
 """
 
 
+def start_checks_runs(
+    rendered: str, pushed: str, failed: bool, cancelled: bool
+) -> bool:
+    """Whether Actions would run the start-checks job, from its rendered `if:`.
+
+    An expression that calls no status function gets an implied `success()`,
+    which is what skipped the job after a failed measure job (#865)."""
+    cond = yaml.safe_load(rendered)["jobs"][START_CHECKS]["if"]
+    m = re.fullmatch(r"\$\{\{(.*)\}\}", cond)
+    expr = (m.group(1) if m else cond).strip()
+    if not re.search(r"\b(success|failure|always|cancelled)\(\)", expr):
+        expr = f"success() && {expr}"
+    values = {
+        "success()": not failed and not cancelled,
+        "cancelled()": cancelled,
+        "needs.measure.outputs.pushed != ''": pushed != "",
+    }
+    terms = []
+    for term in expr.split("&&"):
+        term = term.strip()
+        negated = term.startswith("!")
+        key = term.lstrip("!")
+        assert key in values, f"the rig can't read {term!r} in {cond!r}"
+        terms.append(values[key] != negated)
+    return all(terms)
+
+
 class Rig:
     """A bare origin, its seeded default branch, and one fresh runner clone
     per scheduled run, as Actions gives every run."""
@@ -362,6 +389,8 @@ class Rig:
         tokens: int | None = None,
         ref: str = "main",
         between=None,
+        fails_after_push: bool = False,
+        cancelled: bool = False,
     ) -> subprocess.CompletedProcess:
         """One scheduled run: a fresh clone of main, the knob read and the
         PR's rows taken in (when the render has those steps), one row
@@ -371,7 +400,11 @@ class Rig:
 
         `ref` is the branch the run is on, checked out as a dispatch on it
         checks it out (#683). `between` runs after the take-in step and
-        before the commit step: whatever a human does mid-run."""
+        before the commit step: whatever a human does mid-run.
+
+        `fails_after_push` fails a later step of the measure job, and
+        `cancelled` cancels the run (#865): neither changes what the commit
+        step did, only what the start-checks job's `if:` reads."""
         self.runs += 1
         steps = _steps(self.rendered)
         runner = self.clone(f"runner{self.runs}")
@@ -424,15 +457,19 @@ class Rig:
             self.interval = self.sweep_interval(runner)
             self.record(runner, ts, tokens)
         commit = self.step(COMMIT_STEP, runner, env)
-        # The start-checks job (#803), as Actions runs it: after a measure job
-        # that succeeded with a `pushed` output, in a workspace of its own (it
-        # checks nothing out), with that output as PUSHED.
+        # The start-checks job (#803), as Actions runs it: when its rendered
+        # `if:` holds, in a workspace of its own (it checks nothing out), with
+        # the measure job's output as PUSHED. A failed job's outputs reach the
+        # jobs that need it [measured on a scratch repo, #865].
         self.start_checks = None
         outputs = dict(
             ln.partition("=")[::2] for ln in gh_out.read_text().splitlines() if ln
         )
         job = _steps(self.rendered, START_CHECKS)
-        if commit.returncode == 0 and job and outputs.get("pushed"):
+        failed = commit.returncode != 0 or fails_after_push
+        if job and start_checks_runs(
+            self.rendered, outputs.get("pushed", ""), failed, cancelled
+        ):
             (script,) = job.values()
             ws = self.tmp / f"start-checks{self.runs}"
             ws.mkdir()

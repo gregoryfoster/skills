@@ -15,10 +15,13 @@ unconditionally fails both, one that honours `NO_COLOR` and the terminal
 passes, and a project with no command at all fails rather than passing empty.
 """
 
+import importlib.util
 import os
+import select
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -166,3 +169,68 @@ def test_a_command_that_does_not_answer_help_fails(tmp_path):
 def test_no_command_at_all_fails_rather_than_passing_empty(tmp_path):
     r = _pytest(_project(tmp_path, {}))
     assert r.returncode == 1 and "no command" in r.stdout
+
+
+def _asset():
+    spec = importlib.util.spec_from_file_location(
+        "a11y_cli_under_test", GUARD / "test_a11y_cli.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_output_printed_as_the_command_exits_is_read(tmp_path, monkeypatch):
+    """A loaded host can leave the reader off the CPU between a `select` that
+    found nothing and the `poll` that finds the command gone. v1 stopped there,
+    with the output unread, and a CLI that ignores NO_COLOR passed: every time
+    on Linux with the window forced as here, and about 1 run in 900 on a busy
+    macOS host, which drops unread output when the terminal's last holder
+    closes it (found on #869's gate)."""
+    mod = _asset()
+    real, late = select.select, []
+
+    def slow(r, w, x, timeout):
+        if not late:
+            late.append(True)
+            time.sleep(1)
+            return [], [], []
+        return real(r, w, x, timeout)
+
+    monkeypatch.setattr(mod.select, "select", slow)
+    (tmp_path / "tool.py").write_text(TTY_ONLY)
+    rc, out = mod._in_pty([sys.executable, "tool.py"], tmp_path)
+    assert rc == 0 and b"\x1b[1mUsage:" in out, (rc, out)
+
+
+def test_long_output_arrives_whole_and_without_the_end_mark(tmp_path):
+    mod = _asset()
+    (tmp_path / "tool.py").write_text("print('x' * 300_000 + 'last')\n")
+    rc, out = mod._in_pty([sys.executable, "tool.py"], tmp_path)
+    assert rc == 0 and out.rstrip() == b"x" * 300_000 + b"last", out[-40:]
+
+
+def test_a_command_that_never_ends_is_stopped(tmp_path, monkeypatch):
+    mod = _asset()
+    monkeypatch.setattr(mod, "TIMEOUT", 1)
+    (tmp_path / "tool.py").write_text("import time\ntime.sleep(60)\n")
+    rc, _ = mod._in_pty([sys.executable, "tool.py"], tmp_path)
+    assert rc != 0
+
+
+def test_5925_an_end_of_file_on_the_terminal_ends_the_read(tmp_path, monkeypatch):
+    """macOS answers end-of-file for good once a command that took the terminal
+    for itself exits, and the read span on it until TIMEOUT."""
+    mod = _asset()
+    real = os.read
+
+    def ended(fd, n):
+        real(fd, n)
+        return b""
+
+    monkeypatch.setattr(mod.os, "read", ended)
+    monkeypatch.setattr(mod, "TIMEOUT", 8)
+    (tmp_path / "tool.py").write_text(POLITE)
+    started = time.monotonic()
+    rc, _ = mod._in_pty([sys.executable, "tool.py"], tmp_path)
+    assert rc == 0 and time.monotonic() - started < 6

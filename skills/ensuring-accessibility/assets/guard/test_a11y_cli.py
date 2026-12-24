@@ -1,4 +1,4 @@
-# ensuring-accessibility guard asset test_a11y_cli.py v1
+# ensuring-accessibility guard asset test_a11y_cli.py v2
 """Command-line output a screen reader and a log can read: the CLI tier.
 
 Copied unedited by the ensuring-accessibility skill's `guard` mode. For each
@@ -26,14 +26,19 @@ import tomllib
 from pathlib import Path
 
 ESC = b"\x1b["
+END = b"\x00a11y-end\x00"
 TIMEOUT = 30
 STRIPPED = ("NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "TERM")
+# A commit hook in a linked worktree gets GIT_DIR, and git then answers the
+# current directory as the repo root. Without these it finds the repo itself.
+HOOK_GIT = ("GIT_DIR", "GIT_WORK_TREE")
 
 
 def _root() -> Path:
     out = subprocess.run(
         ["git", "rev-parse", "--show-toplevel"],
         cwd=Path(__file__).resolve().parent,
+        env={k: v for k, v in os.environ.items() if k not in HOOK_GIT},
         capture_output=True,
         text=True,
     )
@@ -84,36 +89,43 @@ def _piped(argv: list, root: Path) -> tuple:
 
 
 def _in_pty(argv: list, root: Path) -> tuple:
+    """The command's exit and everything it printed to a terminal.
+
+    A read that stops early finds no escape, which would pass. macOS can drop
+    unread output when the last holder closes the terminal, so the follower
+    stays open here; Linux can deliver it after the command has exited, so END
+    goes down the same terminal then, and the read ends when it arrives.
+    """
     leader, follower = pty.openpty()
-    proc = subprocess.Popen(
-        [*argv, "--help"],
-        cwd=root,
-        stdin=follower,
-        stdout=follower,
-        stderr=follower,
-        env=_env(TERM="xterm-256color", NO_COLOR="1"),
-        close_fds=True,
-    )
-    os.close(follower)
-    out, deadline = b"", time.monotonic() + TIMEOUT
+    out, ended, deadline = b"", False, time.monotonic() + TIMEOUT
     try:
-        while time.monotonic() < deadline:
-            ready, _, _ = select.select([leader], [], [], 0.1)
+        proc = subprocess.Popen(
+            [*argv, "--help"],
+            cwd=root,
+            stdin=follower,
+            stdout=follower,
+            stderr=follower,
+            env=_env(TERM="xterm-256color", NO_COLOR="1"),
+            close_fds=True,
+        )
+        while END not in out:
+            if time.monotonic() > deadline:
+                proc.kill()
+                break
+            exited = proc.poll() is not None
+            ready, _, _ = select.select([leader], [], [], 0.02 if exited else 0.1)
             if ready:
-                try:
-                    chunk = os.read(leader, 65536)
-                except OSError:  # the follower closed: Linux reports EIO
-                    break
-                if not chunk:
+                chunk = os.read(leader, 65536)
+                if not chunk:  # macOS: a command that took the terminal is gone
                     break
                 out += chunk
-            elif proc.poll() is not None:
-                break
-        else:
-            proc.kill()
+            elif exited and not ended:  # nothing waiting, so this can't block
+                os.write(follower, END)
+                ended = True
     finally:
+        os.close(follower)
         os.close(leader)
-    return proc.wait(timeout=TIMEOUT), out
+    return proc.wait(timeout=TIMEOUT), out.partition(END)[0]
 
 
 def test_commands_honour_the_terminal_and_no_color(a11y_cli_commands, a11y_cli_skip):

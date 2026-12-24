@@ -30,6 +30,14 @@ Prints tab-separated lines about the repo the current directory is in:
                           zsh, dash or ksh shebang under bin/ or an include
               python-cli  [project.scripts] entries in a pyproject.toml,
                           table or inline form
+  uncounted python  <directory>  <count>  Python scripts in scope that no
+                                         surface line counts, by directory: a
+                                         .py with a python shebang or a
+                                         `__main__` guard, a __main__.py, or an
+                                         extensionless python file under bin/.
+                                         Whether a person runs them is the
+                                         repo's to say. A [project.scripts]
+                                         entry's own module isn't listed
   tooling   <name>  <evidence path>      a11y tooling a manifest declares as
                                          a dependency, or a vendored axe file
                                          or html-validate config
@@ -152,6 +160,7 @@ awk -v incf="$TMP/include" -v excf="$TMP/exclude" '
     else if (p ~ /\.html?$/) print "html\t" p
     else if (p ~ /\.(sh|bash)$/) print "shell\t" p
     else if (base == "pyproject.toml") print "pyproject\t" p
+    else if (p ~ /\.py$/) print "python\t" p
     else if (base !~ /\./ && (index("/" p, "/bin/") || inc)) print "candidate\t" p
   }
 ' "$TMP/files" >"$TMP/classes" || AWK_RC=$?
@@ -182,16 +191,35 @@ N_HTML=$(count html) || exit 2
 N_SHELL=$(count shell) || exit 2
 
 # Extensionless candidates count when their first line is a shell shebang
-# (`#!/bin/sh`, `#! /bin/bash`, `#!/usr/bin/env -S bash -e`).
+# (`#!/bin/sh`, `#! /bin/bash`, `#!/usr/bin/env -S bash -e`). A Python script,
+# extensionless or .py, is set aside for the uncounted lines (#870).
+: >"$TMP/pyscripts" || die "cannot write $TMP/pyscripts"
+PY_SHEBANG_RE='^#![[:space:]]*[^[:space:]]*/(env[[:space:]]+(-S[[:space:]]+)?)?(python[0-9.]*|uv[[:space:]]+run)([[:space:]]|$)'
+PY_MAIN_RE="^if[[:space:]]+__name__[[:space:]]*==[[:space:]]*[\"']__main__[\"']"
 SHEBANG_RE='^#![[:space:]]*[^[:space:]]*/(env[[:space:]]+(-S[[:space:]]+)?)?(ba|z|da|k)?sh([[:space:]]|$)'
 while IFS=$'\t' read -r CLASS P; do
-  [[ $CLASS == candidate && -f $P ]] || continue
+  case $CLASS in candidate|python) ;; *) continue ;; esac
+  [[ -f $P ]] || continue
   [[ -r $P ]] || die "cannot read $P"
   FIRST=""
   # A readable file always yields its first line; read's non-zero here only
   # means the line had no newline, or the file was empty.
   IFS= read -r FIRST <"$P" || true
-  [[ $FIRST =~ $SHEBANG_RE ]] && N_SHELL=$((N_SHELL + 1))
+  if [[ $CLASS == candidate && $FIRST =~ $SHEBANG_RE ]]; then
+    N_SHELL=$((N_SHELL + 1))
+    continue
+  fi
+  if [[ ! $FIRST =~ $PY_SHEBANG_RE && ${P##*/} != __main__.py ]]; then
+    [[ $CLASS == python ]] || continue
+    G_RC=0
+    grep -qE -- "$PY_MAIN_RE" "$P" || G_RC=$?
+    case $G_RC in
+      0) ;;
+      1) continue ;;
+      *) die "grep failed on $P (exit $G_RC)" ;;
+    esac
+  fi
+  printf '%s\n' "$P" >>"$TMP/pyscripts" || die "cannot write $TMP/pyscripts"
 done <"$TMP/classes"
 
 # Templates carrying an htmx attribute: `hx-get=`, `data-hx-target =`, any
@@ -211,26 +239,54 @@ while IFS=$'\t' read -r CLASS P; do
 done <"$TMP/classes"
 
 # [project.scripts] entries: a table, `[project.scripts]` (a trailing comment
-# allowed), or an inline `scripts = { a = "m:f", ... }` under [project].
+# allowed), or an inline `scripts = { a = "m:f", ... }` under [project]. Each
+# entry's module is kept as a path, `m/n` for "m.n:f", beside its pyproject.toml
+# and under src/ there: it is counted here, so it isn't also an uncounted script.
 N_PYCLI=0
+: >"$TMP/entries" || die "cannot write $TMP/entries"
 while IFS=$'\t' read -r CLASS P; do
   [[ $CLASS == pyproject && -f $P ]] || continue
   N_RC=0
-  N=$(awk -v q="'" '
+  D=""
+  [[ $P != */* ]] || D=${P%/*}/
+  N=$(awk -v q="'" -v ef="$TMP/entries" -v dir="$D" '
+    function entries(s,   m) {
+      while (match(s, "[\"" q "][A-Za-z0-9_.]+[[:space:]]*:")) {
+        m = substr(s, RSTART + 1, RLENGTH - 2); s = substr(s, RSTART + RLENGTH)
+        sub(/[[:space:]]+$/, "", m); gsub(/\./, "/", m)
+        print dir m >>ef; print dir "src/" m >>ef
+      }
+    }
     BEGIN { key = "^[[:space:]]*(\"[^\"]+\"|" q "[^" q "]+" q "|[A-Za-z0-9_.-]+)[[:space:]]*=" }
     /^[[:space:]]*\[/ {
       h = $0; sub(/[[:space:]]*#.*$/, "", h); gsub(/[[:space:]]/, "", h)
       sec = h; next
     }
-    sec == "[project.scripts]" && $0 ~ key { n++; next }
+    sec == "[project.scripts]" && $0 ~ key { n++; entries($0); next }
     sec == "[project]" && /^[[:space:]]*scripts[[:space:]]*=[[:space:]]*\{/ {
-      s = $0; sub(/^[^{]*\{/, "", s); sub(/\}.*$/, "", s); n += gsub(/=/, "=", s)
+      s = $0; sub(/^[^{]*\{/, "", s); sub(/\}.*$/, "", s); n += gsub(/=/, "=", s); entries(s)
     }
     END { print n + 0 }
   ' "$P") || N_RC=$?
   [[ $N_RC -eq 0 ]] || die "reading $P failed (awk exit $N_RC)"
   N_PYCLI=$((N_PYCLI + N))
 done <"$TMP/classes"
+
+# The Python scripts left over, by directory. An entry `m/n` names m/n.py, or
+# that package's __init__.py or __main__.py.
+U_RC=0
+awk -v ef="$TMP/entries" '
+  function module(p) { sub(/\.py$/, "", p); sub(/\/__(init|main)__$/, "", p); return p }
+  BEGIN { while ((getline l < ef) > 0) E[module(l)] = 1 }
+  module($0) in E { next }
+  {
+    d = $0; sub(/[^\/]*$/, "", d); if (d == "") d = "./"
+    c[d]++
+  }
+  END { for (d in c) print "uncounted\tpython\t" d "\t" c[d] }
+' "$TMP/pyscripts" >"$TMP/uncounted.raw" || U_RC=$?
+[[ $U_RC -eq 0 ]] || die "listing the uncounted Python scripts failed (awk exit $U_RC)"
+sort "$TMP/uncounted.raw" >"$TMP/uncounted" || die "cannot write $TMP/uncounted"
 
 # --- Tooling ----------------------------------------------------------------
 # Over every tracked file, ignoring scope: power-map pins its axe under tests/.
@@ -374,6 +430,6 @@ emit() { [[ $2 -eq 0 ]] || printf 'surface\t%s\t%s\n' "$1" "$2"; }
   emit htmx "$N_HTMX"
   emit shell "$N_SHELL"
   emit python-cli "$N_PYCLI"
-  cat "$TMP/tooling" "$TMP/docs"
+  cat "$TMP/uncounted" "$TMP/tooling" "$TMP/docs"
 } >"$TMP/out" || die "cannot write $TMP/out"
 cat "$TMP/out"

@@ -78,6 +78,22 @@ def a11y_prepare_page():
 
 
 @pytest.fixture
+def a11y_themes():
+    """{name: callable(page)}: every theme a person can have, the default too.
+
+    Each page is swept in each, set after it loads. Empty means one theme, and
+    fails if the site repaints when the OS asks for dark. A callable sets its
+    theme outright, undoing the others:
+        a class:      lambda page: page.evaluate(
+                          "document.documentElement.className = 'dark'")
+        an attribute: lambda page: page.evaluate(
+                          "document.documentElement.dataset.theme = 'dark'")
+        the OS:       lambda page: page.emulate_media(color_scheme="dark")
+    """
+    return {}
+
+
+@pytest.fixture
 def a11y_min_pages():
     """Sweeping fewer pages than this fails as vacuous."""
     pytest.fail("draft: set a11y_min_pages")

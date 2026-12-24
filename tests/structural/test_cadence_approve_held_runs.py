@@ -120,7 +120,9 @@ class TestTheRender:
         doc = yaml.safe_load(_render(tmp_path, "pr\n"))
         job = doc["jobs"][START_CHECKS]
         assert job["needs"] == "measure"
-        assert job["if"] == "needs.measure.outputs.pushed != ''"
+        assert job["if"] == (
+            "${{ !cancelled() && needs.measure.outputs.pushed != '' }}"
+        )
         assert doc["jobs"]["measure"]["outputs"] == {
             "pushed": "${{ steps.commit.outputs.pushed }}"
         }
@@ -194,6 +196,35 @@ class TestALaterPush:
         assert "updated PR #" in r.stdout
         _ok(rig, r)
         assert _approved(rig) == [101, 102]
+
+
+class TestAMeasureJobThatFails:
+    """#865: a step after the push can fail the measure job. The row is on the
+    PR by then, so its held runs still need approving."""
+
+    def test_after_the_push_the_held_run_is_still_approved(self, tmp_path: Path):
+        rig = Rig(tmp_path, knob="pr\n")
+        _runs(rig, _held(101))
+        _ok(rig, rig.run("2026-10-08", fails_after_push=True))
+        assert _approved(rig) == [101]
+
+    def test_a_refused_push_skips_the_job(self, tmp_path: Path):
+        rig = Rig(tmp_path, knob="pr\n")
+        _runs(rig, _held(101))
+        hook = rig.origin / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho 'GH013: refused' >&2\nexit 1\n")
+        hook.chmod(0o755)
+        r = rig.run("2026-10-08")
+        assert r.returncode != 0 and "was not pushed" in r.stdout, r.stdout
+        assert rig.start_checks is None
+        assert _approved(rig) == []
+
+    def test_a_cancelled_run_approves_nothing(self, tmp_path: Path):
+        rig = Rig(tmp_path, knob="pr\n")
+        _runs(rig, _held(101))
+        assert rig.run("2026-10-08", cancelled=True).returncode == 0
+        assert rig.start_checks is None
 
 
 class TestWhatIsNotApproved:
