@@ -16,7 +16,7 @@ Then present a completion table. Branch-point rows show the choice made (or "ski
 | Database | `<DB_BACKED>` — when yes: `src/core/database.py`, `src/core/db_safety.py`, `src/core/models[.py\|/]` (`<MODELS_LAYOUT>`, ULID PKs), `alembic/` |
 | Lint profile | `<LINT_PROFILE>` |
 | Layout | `<LAYOUT>` |
-| CI | `<GITHUB_CI>` — when yes: `.github/workflows/ci.yml`, `tests/ci/test_ci_workflow.py`; when pre-commit: also `tests/ci/test_gate_workflow.py` |
+| CI | `<GITHUB_CI>` — when yes: `.github/workflows/ci.yml`, `tests/ci/test_ci_workflow.py`; when pre-commit: also `tests/ci/test_gate_workflow.py`; either one with `DB_BACKED=yes`: also `scripts/ci_service.sh` |
 | Tests scaffold | `tests/conftest.py`, `tests/test_health.py`, `tests/core/test_logging.py`, `tests/core/test_config.py`, `tests/api/` |
 | Deploy | `<DEPLOY_TARGET>` — when releases: `scripts/deploy.sh` + `deploy_hooks.sh`, `deploy/<PROJECT_NAME>-api.service`, `tests/deploy/`, `DEPLOYMENT.md` |
 | Private index | `<PRIVATE_INDEX>` — when co-pypi: index + sources, `scripts/co-pypi.sh` + `co_pypi_token.py` + `co_pypi_wheels.py` + `co_pypi_closure_diff.py`, `tests/test_co_pypi.py` + `test_co_pypi_wheels.py` + `test_co_pypi_closure_diff.py`, CI's WIF step |

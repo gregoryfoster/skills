@@ -14,9 +14,10 @@ point's render is checked against:
 - the guard assets, run on each render in a scratch repo as a scaffolded repo
   runs them: `test-ci-workflow.py` under both modes, and `test-gate-workflow.py`
   beside it under `pre-commit` (#797). A `yes` repo had no guard before;
-- Docker Hub's auth outages (#793): the template pulls Postgres from ECR
-  Public, and the guard refuses an image Docker's grammar resolves to Docker
-  Hub.
+- Docker Hub's auth outages (#793) and one registry refusing a pull (#854):
+  the template starts Postgres with `ci_service.sh`, which has a second
+  registry, and the guard refuses an image Docker's grammar resolves to Docker
+  Hub, in the workflow or in what that script would pull.
 
 No API calls.
 """
@@ -24,9 +25,11 @@ No API calls.
 from __future__ import annotations
 
 import ast
+import hashlib
 import importlib.util
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -43,6 +46,7 @@ DOC = SKILL / "references" / "github-ci.md"
 GUARD = SKILL / "assets" / "test-gate-workflow.py"
 CI_GUARD = SKILL / "assets" / "test-ci-workflow.py"
 READER = SKILL / "assets" / "ci_tested.sh"
+SERVICE = SKILL / "assets" / "ci_service.sh"
 VERIFY_CI = REPO / "skills" / "coordinating-epics" / "scripts" / "_verify_ci.py"
 
 _spec = importlib.util.spec_from_file_location("_verify_ci_for_template", VERIFY_CI)
@@ -208,8 +212,11 @@ def _guard(
     *,
     mode: str = "pre-commit",
     texts: dict[str, str] | None = None,
+    service: str | None = SERVICE.read_text(encoding="utf-8"),
+    vendored: str | None = None,
 ) -> subprocess.CompletedProcess:
-    """Run the guards `mode` copies on `doc`. `texts` replaces a copy's text.
+    """Run the guards `mode` copies on `doc`. `texts` replaces a copy's text,
+    `service` is the repo's ci_service.sh and `vendored` the submodule's.
     A `yes` scratch repo has no .pre-commit-config.yaml: its guard must not
     need one."""
     root = tmp_path / "repo"
@@ -223,8 +230,14 @@ def _guard(
     for name, asset in COPIES[mode].items():
         text = (texts or {}).get(name, asset.read_text(encoding="utf-8"))
         (root / "tests" / "ci" / name).write_text(text)
+    (root / "scripts").mkdir()
+    if service is not None:
+        (root / "scripts" / "ci_service.sh").write_text(service)
+    if vendored is not None:
+        skill = root / "skills-vendor/acme-skills/skills/init-project-fastapi/assets"
+        skill.mkdir(parents=True)
+        (skill / "ci_service.sh").write_text(vendored)
     if ci_jobs is not None:
-        (root / "scripts").mkdir()
         (root / "scripts" / "deploy_hooks.sh").write_text(
             f"PROJECT=demo\nGITHUB_REPO=acme/demo\nCI_JOBS=({ci_jobs})\n"
         )
@@ -282,6 +295,7 @@ def test_the_split_keeps_every_check_once():
         "test_jobs_are_bounded_and_read_only",
         "test_job_names_are_the_deploy_gates_ci_jobs",
         "test_an_attested_run_states_no_tested_tree",  # #800
+        "test_ci_service_is_the_skills_own_and_current",  # #854
     }
     assert _checks(GUARD) == {
         "test_ci_runs_the_local_definition_after_provisioning_only",
@@ -386,8 +400,7 @@ def test_the_guard_refuses_a_check_before_the_hooks(tmp_path):
 
 # #793: Docker Hub's token service (auth.docker.io) failing fails every pull
 # from it at "Initialize containers", before any step runs, so the commit gets
-# no verdict. The template pulls Postgres from ECR Public, and the guard holds
-# a scaffold to an image off Docker Hub.
+# no verdict. The guard holds a scaffold to images off Docker Hub.
 ECR_POSTGRES = "public.ecr.aws/docker/library/postgres:16"
 
 # Each resolves to Docker Hub by Docker's reference grammar, or can't be read.
@@ -414,14 +427,65 @@ OTHER_IMAGES = {
 }
 
 
+START = 'bash "$GITHUB_WORKSPACE/scripts/ci_service.sh" --image postgres:16'
+
+
 @pytest.mark.parametrize("deploy,mode", ALL)
-def test_the_template_pulls_postgres_off_docker_hub(deploy, mode):
+def test_the_template_starts_postgres_with_a_second_registry(deploy, mode):
+    """#854: `services:` takes one image, and its registry refusing the pull
+    fails the job before any step. The step comes after lint, so a run that
+    fails lint starts no database, and the hooks guard sees no check before
+    the hooks; and before the first step that reads the database."""
     test = render(deploy, mode)["jobs"]["test"]
-    assert test["services"]["postgres"]["image"] == ECR_POSTGRES
-    (block, *_) = _blocks()
-    image_line = block.index(f"image: {ECR_POSTGRES}")
-    assert "auth.docker.io" in block[:image_line], "a comment says why"
-    assert "#793" in DOC.read_text(encoding="utf-8")
+    assert "services" not in test
+    runs = _runs(test)
+    (start,) = [i for i, r in enumerate(runs) if "ci_service.sh" in r]
+    assert runs[start].startswith(START)
+    lint = [i for i, r in enumerate(runs) if "ruff" in r or r == HOOKS_STEP]
+    assert max(lint) < start < runs.index("uv run alembic upgrade head")
+
+
+@pytest.mark.parametrize("deploy,mode", ALL)
+def test_a_failed_job_prints_the_database_log(deploy, mode):
+    """CR 5969: `services:` printed it when the job ended. Only once the start
+    passed: ci_service.sh prints it when the start itself fails, and after a
+    lint failure there is no container."""
+    steps = render(deploy, mode)["jobs"]["test"]["steps"]
+    (start,) = [s for s in steps if "ci_service.sh" in str(s.get("run", ""))]
+    log = steps[-1]
+    assert f"--name {log['run'].removeprefix('docker logs ')} " in start["run"]
+    assert log["if"] == (
+        f"${{{{ failure() && steps.{start['id']}.outcome == 'success' }}}}"
+    )
+
+
+def test_the_started_postgres_is_the_one_the_tests_connect_to():
+    test = render("none", "yes")["jobs"]["test"]
+    (run,) = [r for r in _runs(test) if "ci_service.sh" in r]
+    words = shlex.split(run)
+    given = dict(
+        w.split("=", 1) for flag, w in zip(words, words[1:]) if flag == "--env"
+    )
+    user, password, db = (given[f"POSTGRES_{k}"] for k in ("USER", "PASSWORD", "DB"))
+    assert test["env"]["TEST_DATABASE_URL"] == (
+        f"postgresql+asyncpg://{user}:{password}@localhost:5432/{db}"
+    )
+    assert words[words.index("--publish") + 1] == "5432:5432"
+    assert (
+        words[words.index("--health-cmd") + 1]
+        == f"pg_isready -h 127.0.0.1 -U {user} -d {db}"
+    )
+
+
+def test_the_docs_copy_the_script_and_say_what_a_refused_pull_looks_like():
+    text = DOC.read_text(encoding="utf-8")
+    assert (
+        "[`assets/ci_service.sh`](../assets/ci_service.sh) to `scripts/ci_service.sh`"
+        in text
+    )
+    assert "Data limit exceeded" in text and "*Initialize containers*" in text
+    assert "re-run the failed job" in text.lower()
+    assert "#793" in text and "#854" in text
 
 
 def _with_images(
@@ -429,7 +493,7 @@ def _with_images(
 ):
     doc = render("releases", mode)
     test = doc["jobs"]["test"]
-    test["services"].update({k: {"image": v} for k, v in services.items()})
+    test["services"] = {k: {"image": v} for k, v in services.items()}
     doc["jobs"]["probe"] = {
         "runs-on": "ubuntu-latest",
         "timeout-minutes": 5,
@@ -449,7 +513,7 @@ def test_the_guard_refuses_every_image_from_docker_hub(tmp_path, mode):
     assert "Docker Hub" in r.stdout
     for name, image in HUB_IMAGES.items():
         assert f"test.services.{name}: {image}" in r.stdout, name
-    assert "test.services.postgres:" not in r.stdout  # the template's own
+    assert "test.ci_service.sh:" not in r.stdout  # the template's own
     assert "probe.container: node:22" in r.stdout
     assert "probe.uses: alpine:3.20" in r.stdout
     for name in ("pg_expr", "pg_expr_registry"):
@@ -490,3 +554,131 @@ def test_the_guard_allows_a_docker_hub_image_the_repo_names(tmp_path):
         },
     )
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+# #854: the image is named to a script now, so the guard reads it there, and
+# asks the script itself what it would pull.
+def _asking(image: str) -> dict:
+    doc = render("releases", "yes")
+    steps = doc["jobs"]["test"]["steps"]
+    (step,) = [x for x in steps if "ci_service.sh" in str(x.get("run", ""))]
+    step["run"] = step["run"].replace("--image postgres:16", f"--image {image}")
+    return doc
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "docker.io/library/postgres:16",
+        "library/postgres:16",
+        "bitnami/postgresql:16",
+        "${{ matrix.image }}",
+        '"${{ matrix.image }}:16"',
+        "$IMAGE",
+    ],
+)
+def test_the_guard_refuses_an_image_the_script_cannot_place(tmp_path, image):
+    r = _guard(tmp_path, _asking(image), None, mode="yes")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "test_no_image_is_pulled_from_docker_hub" in r.stdout
+    assert "test.ci_service.sh: " in r.stdout
+
+
+@pytest.mark.parametrize(
+    "image", ["valkey/valkey:7.2.14", "redis:7", '"postgres:${{ matrix.pg }}"']
+)
+def test_the_guard_passes_another_image_the_script_serves(tmp_path, image):
+    r = _guard(tmp_path, _asking(image), None, mode="yes")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_guard_reads_a_call_broken_over_lines(tmp_path):
+    doc = _asking("postgres:16")
+    steps = doc["jobs"]["test"]["steps"]
+    (step,) = [x for x in steps if "ci_service.sh" in str(x.get("run", ""))]
+    step["run"] = (
+        "# the database\nbash scripts/ci_service.sh --name db \\\n"
+        "  --image docker.io/library/postgres:16\n"
+    )
+    r = _guard(tmp_path, doc, None, mode="yes")
+    assert r.returncode == 1 and "docker.io/library/postgres:16" in r.stdout
+
+
+def test_the_guard_refuses_a_script_that_pulls_from_docker_hub(tmp_path):
+    """An edited copy can't bring Docker Hub back: the guard reads what the
+    repo's own script answers, not what the skill's would."""
+    edited = SERVICE.read_text(encoding="utf-8").replace("mirror.gcr.io", "docker.io")
+    r = _guard(tmp_path, render("none", "yes"), None, mode="yes", service=edited)
+    assert r.returncode == 1
+    assert "test.ci_service.sh: docker.io/library/postgres:16" in r.stdout
+
+
+def test_the_guard_refuses_a_call_to_a_script_that_is_not_there(tmp_path):
+    r = _guard(tmp_path, render("none", "yes"), None, mode="yes", service=None)
+    assert r.returncode == 1 and "No such file" in r.stdout
+
+
+def test_a_repo_with_no_service_needs_no_script(tmp_path):
+    """DB_BACKED=no drops the step, and the copy with it."""
+    doc = render("none", "yes")
+    steps = doc["jobs"]["test"]["steps"]
+    steps[:] = [x for x in steps if "ci_service.sh" not in str(x.get("run", ""))]
+    r = _guard(tmp_path, doc, None, mode="yes", service=None)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+# How a repo learns its copy lags: the guard compares it with the vendored
+# skill's, where skills-vendor/ is checked out. A lag warns, so a submodule
+# bump's own PR stays green; a hand edit fails, since the next copy drops it.
+def _version(text: str, to: int) -> str:
+    return re.sub(r"(ci-service: version )\d+", rf"\g<1>{to}", text)
+
+
+def _stamped(text: str) -> str:
+    zeroed = re.sub(r"(ci-service-sha256: ).*", rf"\g<1>{'0' * 64}", text)
+    digest = hashlib.sha256(zeroed.encode()).hexdigest()
+    return zeroed.replace("0" * 64, digest, 1)
+
+
+def test_an_older_copy_warns_with_the_command_and_passes(tmp_path):
+    newer = _stamped(_version(SERVICE.read_text(encoding="utf-8"), 99))
+    r = _guard(tmp_path, render("none", "yes"), None, mode="yes", vendored=newer)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (
+        "cp skills-vendor/acme-skills/skills/init-project-fastapi/assets/ci_service.sh"
+        " scripts/ci_service.sh"
+    ) in r.stdout
+    assert "version 99" in r.stdout
+
+
+@pytest.mark.parametrize("vendored", ["same", "older", None])
+def test_a_current_copy_is_silent(tmp_path, vendored):
+    mine = _stamped(_version(SERVICE.read_text(encoding="utf-8"), 5))
+    theirs = {
+        "same": mine,
+        "older": _stamped(_version(mine, 4)),
+        None: None,
+    }[vendored]
+    doc = render("none", "yes")
+    r = _guard(tmp_path, doc, None, mode="yes", service=mine, vendored=theirs)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "warning" not in r.stdout.lower()
+
+
+def test_a_hand_edited_copy_fails(tmp_path):
+    edited = SERVICE.read_text(encoding="utf-8") + "# ours\n"
+    r = _guard(tmp_path, render("none", "yes"), None, mode="yes", service=edited)
+    assert r.returncode == 1 and "edited by hand" in r.stdout
+
+
+def test_a_ci_jobs_mismatch_says_what_each_direction_costs():
+    """A name too many refuses every deploy; one missing refuses nothing and
+    hides that job's absence (wslcb-licensing-tracker#300)."""
+    text = CI_GUARD.read_text(encoding="utf-8")
+    assert "refuses nothing" in text
+    bullet = next(
+        x
+        for x in DOC.read_text(encoding="utf-8").splitlines()
+        if "differ from `CI_JOBS`" in x
+    )
+    assert "refuse every deploy" in bullet and "refuses nothing" in bullet
