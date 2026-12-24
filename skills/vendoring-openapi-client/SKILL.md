@@ -34,8 +34,8 @@ and CI config throughout — getting them wrong means manual cleanup.
   phases below; Phase 0 still fetches the assets it copies.
 - **It calls an API whose producer already publishes a client by git tag** →
   install that and stop, per
-  [references/install-by-tag.md](references/install-by-tag.md). Nothing is
-  vendored.
+  [references/install-by-tag.md](references/install-by-tag.md). If that client is
+  already vendored here, offer the switch, and refresh it if the user declines.
 - **It calls an API with no published client** → vendor one: read on.
 
 ## Mode detection (before collecting parameters)

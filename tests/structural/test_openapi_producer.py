@@ -162,3 +162,11 @@ def test_the_host_check_does_not_exit_on_a_github_failure() -> None:
     text = PRODUCER.read_text("utf-8")
     host = " ".join(text[text.index("### Alternative: a daily check") :].split())
     assert "return instead of exiting" in host
+
+
+def test_a_vendored_client_is_not_replaced_unasked() -> None:
+    """CR 6023: someone who asked for a refresh didn't ask for another client."""
+    text = _squeezed(SKILL / "SKILL.md")
+    section = text[text.index("## Which side is this repo on?") :]
+    section = section[: section.index("## Mode detection")]
+    assert "already vendored here, offer the switch" in section
