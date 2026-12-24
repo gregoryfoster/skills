@@ -197,7 +197,12 @@ The run's directory is root-only: 0700, and each file 0600.
   probe-after-<step>.json and .err
 
 Output: one JSON object on stdout, for exits 0, 1 and 3. Keys: apply,
-refused, gate (gate.space: the step's download, growth and peak in KiB from
+starts (#856: each step still to come, this one too until it has run, with its
+expected_seconds, its start slots in the first window that has any, its
+latest_start, and with_rest, the latest that leaves room for what follows it;
+estimate is true before the bulk for what comes after it; the reboot chain at
+reboot-chain.sh's default --delay and --expect; null after a failed step, or
+where the spans can't be read; each one's say is in next too), refused, gate (gate.space: the step's download, growth and peak in KiB from
 apt's metadata, each filesystem's free and need, and the GC's headroom line,
 null without its config), then what the step did: holds (the bulk's with each held
 package's candidate against the dry run's version), archives (the bulk's, #818: how
@@ -338,7 +343,7 @@ while [ -L "$_self" ] && [ "$_n" -lt 10 ]; do
   _n=$((_n + 1))
 done
 _libdir="$(cd "$(dirname "$_self")" 2>/dev/null && pwd -P)" || _libdir=""
-for _lib in _knob-lib.sh _probe-lib.sh _gate-lib.sh _plan-lib.sh probe.sh; do
+for _lib in _knob-lib.sh _probe-lib.sh _span-lib.sh _gate-lib.sh _plan-lib.sh probe.sh; do
   if [ -z "$_libdir" ] || [ ! -f "$_libdir/$_lib" ]; then
     echo "ERROR $_lib not found next to $_self" >&2
     exit 2
@@ -348,6 +353,8 @@ done
 . "$_libdir/_knob-lib.sh"
 # shellcheck source=_probe-lib.sh
 . "$_libdir/_probe-lib.sh"
+# shellcheck source=_span-lib.sh
+. "$_libdir/_span-lib.sh"
 ME=apply
 # shellcheck source=_gate-lib.sh
 . "$_libdir/_gate-lib.sh"
@@ -826,238 +833,22 @@ gate_dry() {
   fi
 }
 
-# The bulk is budgeted at BULK_FACTOR times its dry run: the knob's
-# bulk-factor line (#556), or 3. Three is the typical figure, not a ceiling,
-# from the measured spread run.md's gate section records (2.0 to 4.0 across
-# the cohort's runs), so an owner whose bulks run past it sets their host's
-# own. The library takes a number from 1 to 99.99, at most two decimals. A
-# held step takes a group's few packages, and keeps the whole dry run's wall
-# time as its own.
-BULK_FACTOR=$KNOB_BULK_FACTOR
-# SECONDS times the factor, rounded up to the second: bash's arithmetic is
-# integer, so the factor is read in hundredths.
-bulk_budget() {  # <var> <seconds>
-  local i=${BULK_FACTOR%%.*} d=""
-  case $BULK_FACTOR in *.*) d=${BULK_FACTOR#*.} ;; esac
-  d=${d}00
-  printf -v "$1" '%s' $((($2 * (10#$i * 100 + 10#${d:0:2}) + 99) / 100))
-}
 # What the dry run selected: the bulk sizes it, less what its holds take.
 DRY_SEL=""
-# reboot-chain.sh's default span: its 120 s delay, its gate's 60 s of
-# re-reads at the chain's start (#646), and 600 s for the boot and the
-# post-boot checks.
-CHAIN_SPAN=780
-# Where processes and the units' cgroups are read; a test points them at a
-# fixture. So is the flag an earlier upgrade leaves for a reboot (/var/run
-# is a link to /run).
-PROC_DIR=/proc
-CGROUP_DIR=/sys/fs/cgroup
-REBOOT_REQUIRED=/run/reboot-required
-
-# reboot_pids, in _probe-lib.sh, reads the cgroups under CGROUP_DIR.
-
-# Whether a package in the selection owns a file these processes map: 0
-# with REBOOT_WHY naming it and WHO, 1 not, 2 with RB_WHY where a map that
-# could have decided it can't be read. Each map is read as root, since
-# another user's is "Permission denied" otherwise. A process that exited
-# since its cgroup was read maps nothing. The first WHO found mapping a
-# deleted file sets RB_DUE (#655): a reboot already due, whatever the
-# selection.
-#
-# The span holds the reboot step 4 will decide on, so each map is read as
-# step 4 reads it (CR 2515). PID 1's is raw, as step 4's sudo grep -c
-# '(deleted)' /proc/1/maps counts it: any line naming "(deleted)". Every
-# other process step 4 reboots for is one needrestart lists, so its map is
-# read as needrestart 3.6 reads it (noble's 3.6-7ubuntu4.6, measured
-# 2026-11-18): an executable mapping (perms holding x), an inode that isn't
-# 0, a path ending " (deleted)", and none of the default blacklist_mappings
-# in /etc/needrestart/needrestart.conf, matched on the path with that
-# suffix still on, as it matches them: deleted_passed_over, in
-# _probe-lib.sh, which read_stale shares (CR 2776). needrestart's other
-# test isn't read here: a mapping whose file was replaced without the
-# marker, which it finds by comparing map_files' inodes. dpkg replaces a
-# library by rename, which shows as "(deleted)", so that case is rare
-# (CR 2526).
-RB_DUE=""
-reboot_maps() {  # <the selection> <who> <pid>...
-  local _rm_sel=$1 _rm_who=$2 _rm_pid _rm_maps _rm_out _rm_line _rm_p _rm_owners="" _rm_paths="" _rm_unk="" _rm_v=maps _rm_rc _rm_x _rm_del="" _rm_n=0 _rm_first=""
-  # A maps line: address, perms, offset, dev, inode, then the path, which
-  # may hold a space (CR 2516), so it's the rest of the line.
-  local _rm_re='^[^ ]+ +([^ ]+) +[^ ]+ +[^ ]+ +([^ ]+)( +(.*))?$'
-  local -a _rm_ps=()
-  # "PID 1 maps", "dbus.service's processes map".
-  case $_rm_who in *s) _rm_v=map ;; esac
-  shift 2
-  for _rm_pid in "$@"; do
-    capture _rm_maps as_root cat -- "$PROC_DIR/$_rm_pid/maps"
-    if [ "$CAP_RC" -ne 0 ]; then
-      # Exited only where root, too, finds no /proc entry: hidepid=2 hides
-      # other users' processes from the user, PID 1's included, and PID 1
-      # never exits (CR 1643). test's 1 is "not there"; anything else,
-      # such as as_root's 126 without root, can't say.
-      if [ "$_rm_pid" != 1 ]; then
-        _rm_rc=0
-        as_root test -e "$PROC_DIR/$_rm_pid" || _rm_rc=$?
-        [ "$_rm_rc" -ne 1 ] || continue
-      fi
-      [ -n "$_rm_unk" ] || _rm_unk="$PROC_DIR/$_rm_pid/maps ($_rm_who) couldn't be read as root"
-      continue
-    fi
-    while IFS= read -r _rm_line; do
-      [[ $_rm_line =~ $_rm_re ]] || continue
-      _rm_x=${BASH_REMATCH[4]}
-      # The whole path, a space included, less the deleted marker (CR 2523):
-      # one per line, so dpkg-query -S is asked about the file itself.
-      _rm_p=${_rm_x% (deleted)}
-      case $_rm_p in
-        /*) case $'\n'$_rm_paths in *$'\n'"$_rm_p"$'\n'*) ;; *) _rm_paths="$_rm_paths$_rm_p"$'\n' ;; esac ;;
-      esac
-      if [ "$_rm_who" = "PID 1" ]; then
-        case $_rm_line in *"(deleted)"*) ;; *) continue ;; esac
-      else
-        case ${BASH_REMATCH[1]} in *x*) ;; *) continue ;; esac
-        [ "${BASH_REMATCH[2]}" != 0 ] || continue
-        case $_rm_x in *" (deleted)") ;; *) continue ;; esac
-        if deleted_passed_over "$_rm_x"; then continue; fi
-      fi
-      _rm_x=${_rm_x% (deleted)}
-      # A file maps a segment a line: count it once.
-      case $'\n'$_rm_del in *$'\n'"$_rm_x"$'\n'*) continue ;; esac
-      _rm_del="$_rm_del$_rm_x"$'\n'
-      _rm_n=$((_rm_n + 1))
-      [ -n "$_rm_first" ] || _rm_first=$_rm_x
-    done <<<"$_rm_maps"
-  done
-  if [ "$_rm_n" -gt 0 ] && [ -z "$RB_DUE" ]; then
-    _rm_x="files"
-    [ "$_rm_n" -ne 1 ] || _rm_x="file"
-    RB_DUE="$_rm_who $_rm_v $_rm_n deleted $_rm_x, $_rm_first among them"
-  fi
-  while IFS= read -r _rm_p; do
-    [ -z "$_rm_p" ] || _rm_ps+=("$_rm_p")
-  done <<<"$_rm_paths"
-  if [ "${#_rm_ps[@]}" -gt 0 ]; then
-    # A path no package owns is passed over, after the usr-merge retry
-    # (#703): only a failure past that leaves the reboot unknown.
-    if ! path_owners _rm_out "${_rm_ps[@]}"; then
-      RB_WHY="dpkg-query -S over the files $_rm_who $_rm_v exited $OW_RC"
-      return 2
-    fi
-    while IFS= read -r _rm_line; do
-      _rm_line=${_rm_line%%$'\t'*}
-      for _rm_p in $_rm_line; do _rm_owners="$_rm_owners ${_rm_p%%:*}"; done
-    done <<<"$_rm_out"
-    for _rm_p in $_rm_sel; do
-      if in_words "$_rm_p" "$_rm_owners"; then
-        REBOOT_WHY="$_rm_p, which owns a file $_rm_who $_rm_v"
-        return 0
-      fi
-    done
-  fi
-  if [ -n "$_rm_unk" ]; then
-    RB_WHY=$_rm_unk
-    return 2
-  fi
-  return 1
-}
-
-# Whether the bulk's selection makes a reboot certain (#362, #365): a
-# kernel, or a package owning a file mapped by a process
-# reboot-and-record.md's step 4 reboots for. That's PID 1 (on wslcb it
-# mapped 15 deleted libraries after the bulk), the dbus daemon,
-# systemd-logind, every user@ and each datastore unit: watcher's PostgreSQL
-# backends mapped libxml2, which PID 1 doesn't. 0 predicted, 1 not, 2
-# unknown, with REBOOT_WHY saying why. A map that can't be read makes it
-# unknown, unless another decides it.
-predict_reboot() {  # <the selection, space-separated>
-  local p r u k kinds pids list unknown="" rc
-  local -a units=(dbus.service systemd-logind.service) f=()
-  REBOOT_WHY="" RB_DUE=""
-  for p in $1; do
-    case $p in linux-image-*)
-      REBOOT_WHY="$p, a kernel"
-      return 0 ;;
-    esac
-  done
-  rc=0
-  reboot_maps "$1" "PID 1" 1 || rc=$?
-  case $rc in
-    0) return 0 ;;
-    2) unknown=$RB_WHY ;;
-  esac
-  # Each user@, and where a datastore line names Ubuntu's umbrella
-  # postgresql.service, each cluster's postgresql@: the umbrella is an
-  # active (exited) oneshot, so its own cgroup holds no process (CR 1640).
-  kinds=user@
-  for r in ${KNOB_DATASTORE[@]+"${KNOB_DATASTORE[@]}"}; do
-    IFS=$KNOB_US read -r -a f <<<"$r"
-    unit_name u "${f[1]}"
-    in_words "$u" "${units[*]}" || units+=("$u")
-    if [ "${f[0]}" = postgres ] && [ "$u" = postgresql.service ]; then kinds="user@ postgresql@"; fi
-  done
-  for k in $kinds; do
-    capture list systemctl list-units --plain --no-legend --full -- "$k*.service"
-    if [ "$CAP_RC" -ne 0 ]; then
-      unknown=${unknown:-"systemctl couldn't list the $k units${CAP_ERR:+: $CAP_ERR}"}
-      continue
-    fi
-    while read -r u _; do
-      case $u in
-        "$k"*.service) in_words "$u" "${units[*]}" || units+=("$u") ;;
-      esac
-    done <<<"$list"
-  done
-  for u in "${units[@]}"; do
-    if ! reboot_pids pids "$u"; then
-      unknown=${unknown:-$RB_WHY}
-      continue
-    fi
-    [ -n "$pids" ] || continue
-    rc=0
-    # Its PIDs are words.
-    # shellcheck disable=SC2086
-    reboot_maps "$1" "$u's processes" $pids || rc=$?
-    case $rc in
-      0) return 0 ;;
-      2) unknown=${unknown:-$RB_WHY} ;;
-    esac
-  done
-  if [ -n "$unknown" ]; then
-    REBOOT_WHY=$unknown
-    return 2
-  fi
-  return 1
-}
-
-# The step's span: the dry run's wall time, plus the time the health checks
-# may take. The bulk's is the rest of the run (#362): itself at BULK_FACTOR
-# times its dry run, each held step its selection reaches, and, where the
-# selection makes a reboot certain or that can't be read, or one is already
-# due (#655), the reboot chain. Otherwise a late bulk leaves the reboot no
-# room, and the host runs on deleted libraries until the next window.
+# The step's span: _span-lib.sh's held_seconds, and for the bulk its
+# run_span, the rest of the run (#362).
 # What the bulk's span read, for a plan's envelope (#673): each held step
 # its selection reaches, and the reboot: 0 certain or due, 1 not, 2 unknown.
 SPAN_READ=0 SPAN_GROUPS="" SPAN_RC=2
 gate_step_span() {
-  local x="" h=0 hh line sel="" p r g groups="" o="" w rc=0 due
-  local -a f=()
-  if [ "${#KNOB_HEALTH[@]}" -gt 0 ]; then h=$health_within; fi
-  # A held step that restarts a Qdrant asks its counts for up to as long
-  # again (CR 218), and one that restarts a Redis reads its log as long.
-  hh=$h
-  for r in ${KNOB_DATASTORE[@]+"${KNOB_DATASTORE[@]}"}; do
-    IFS=$KNOB_US read -r -a f <<<"$r"
-    case ${f[0]} in qdrant | redis) hh=$((h + health_within)) ;; esac
-  done
-  # Each recovery line runs once after a held step, each up to its limit.
-  hh=$((hh + ${#KNOB_RECOVERY[@]} * KNOB_CMD_TIMEOUT))
+  local x="" line sel="" o="" w
   if ! is_int "$EXPECT"; then
     gate_span ""
     return 0
   fi
   if [ "$step" != bulk ]; then
-    gate_span "$((EXPECT + hh))"
+    held_seconds x "$EXPECT" "$health_within"
+    gate_span "$x"
     return 0
   fi
   if [ ! -r "$dryrun/dry-run.log" ]; then
@@ -1069,21 +860,10 @@ gate_step_span() {
     case $line in *"Packages that will be upgraded:"*) sel=${line#*Packages that will be upgraded:} ;; esac
   done <"$dryrun/dry-run.log"
   DRY_SEL=$sel
-  bulk_budget x "$EXPECT"
-  x=$((x + h))
-  jadd o bulk_factor "$BULK_FACTOR"
-  jaddn o bulk_seconds "$x"
-  for p in $sel; do
-    for r in ${KNOB_HOLD[@]+"${KNOB_HOLD[@]}"}; do
-      IFS=$KNOB_US read -r -a f <<<"$r"
-      if glob_match "$p" "${f[1]}"; then
-        in_words "${f[0]}" "$groups" || groups="$groups ${f[0]}"
-        break
-      fi
-    done
-  done
-  for g in $groups; do x=$((x + EXPECT + hh)); done
-  json_words w "$groups"
+  run_span "$sel" "$EXPECT" "$health_within"
+  jadd o bulk_factor "$KNOB_BULK_FACTOR"
+  jaddn o bulk_seconds "$RS_BULK"
+  json_words w "$RS_GROUPS"
   jadd o held_steps "$w"
   # What the bulk takes itself, less what its held steps take: where that's
   # nothing, the owner approves it knowing it's bookkeeping (#607). It isn't
@@ -1093,41 +873,47 @@ gate_step_span() {
   jadd o bulk_takes "$w"
   takes_nothing_note w "$BS_TAKE" "$BS_STEPS"
   jaddsn o takes_nothing "$w"
-  SPAN_GROUPS=${groups# }
-  predict_reboot "$sel" || rc=$?
-  # A reboot already due before the bulk is the run's too (#655): PID 1, or
-  # another process step 4 reboots for, mapping a file an earlier upgrade
-  # deleted, as the security lane leaves them between attended runs; or an
-  # earlier upgrade's reboot-required. predict_reboot read every map unless
-  # the selection decided it first.
-  due=0
-  if [ "$rc" -ne 0 ]; then
-    if [ -e "$REBOOT_REQUIRED" ]; then
-      due=1 REBOOT_WHY="already due before the bulk: /run/reboot-required is there, from an earlier upgrade"
-    elif [ -n "$RB_DUE" ]; then
-      due=1 REBOOT_WHY="already due before the bulk: $RB_DUE"
-    fi
-    [ "$due" -eq 0 ] || rc=0
-  fi
-  case $rc in
+  case $RS_RC in
     0) jadd o reboot true ;;
     1) jadd o reboot false ;;
     *) jadd o reboot null ;;
   esac
   jaddsn o reboot_why "$REBOOT_WHY"
-  jaddb o reboot_due "$due"
+  jaddb o reboot_due "$RS_DUE"
   w=""
-  if [ "$rc" -ne 1 ]; then
-    x=$((x + CHAIN_SPAN))
+  if [ "$RS_RC" -ne 1 ]; then
     w=", and the reboot"
     # A refusal says when the reboot was due before the bulk (CR 2520).
-    [ "$due" -eq 0 ] || w="$w, already due"
+    [ "$RS_DUE" -eq 0 ] || w="$w, already due"
   fi
-  SPAN_RC=$rc SPAN_READ=1
-  jaddn o run_seconds "$x"
+  SPAN_GROUPS=$RS_GROUPS SPAN_RC=$RS_RC SPAN_READ=1
+  jaddn o run_seconds "$RS_RUN"
   jadd J_GATE run_span "{$o}"
-  SPAN_WHAT="the run's span (the bulk at $BULK_FACTOR times its dry run${groups:+, held steps$groups}$w)"
-  gate_span "$x"
+  SPAN_WHAT="the run's span (the bulk at $KNOB_BULK_FACTOR times its dry run${RS_GROUPS:+, held steps $RS_GROUPS}$w)"
+  gate_span "$RS_RUN"
+}
+
+# Each step still to come, with the last time the gate would take it (#856),
+# so an approval is asked for with the time it's needed by. Before a step,
+# that step's too; after one, what's left, read again. NOW is the time it's
+# asked: a step's own start is long past once it has run.
+read_starts() {  # <now>
+  local g ahead="" hs rc=0 est=0
+  is_int "$EXPECT" && is_int "$1" || return 0
+  held_seconds hs "$EXPECT" "$health_within"
+  STEPS_AHEAD=()
+  if [ "$step" = bulk ] && [ "${STARTED:-0}" -eq 0 ]; then
+    [ "$SPAN_READ" -eq 1 ] || return 0
+    STEPS_AHEAD=("bulk=$RS_RUN") ahead=$SPAN_GROUPS rc=$SPAN_RC est=1
+  else
+    for g in ${RUN_HOLD_STEP[@]+"${RUN_HOLD_STEP[@]}"}; do
+      in_words "$g" "$RELEASED" || ahead="$ahead $g"
+    done
+    reboot_due || rc=$?
+  fi
+  steps_ahead "$ahead" "$hs" "$rc"
+  span_starts "$1" "$est" ${STEPS_AHEAD[@]+"${STEPS_AHEAD[@]}"}
+  NEXT+=(${STARTS_SAY[@]+"${STARTS_SAY[@]}"})
 }
 
 # A fleet executor's plan (#673, references/executor.md). The skill can't
@@ -1605,9 +1391,8 @@ gate_standing() {
 # miss the whole range the run can start in, each calendar time plus the
 # delay, read from busctl in microseconds (FixedRandomDelay=no; systemd 255,
 # measured 2026-10-01). A stopped timer still reports its calendar times.
-APT_TIMER=/org/freedesktop/systemd1/unit/apt_2ddaily_2dupgrade_2etimer
 gate_apt() {
-  local u st out d=0 base end s_iso e_iso o="" a="" w="" e re='" ([0-9]+)(.*)$'
+  local u st i s_iso e_iso o="" a="" w="" e
   for u in apt-daily.service apt-daily-upgrade.service; do
     st=$(systemctl is-active -- "$u" 2>/dev/null) || true
     case $st in
@@ -1617,24 +1402,16 @@ gate_apt() {
     esac
   done
   jadd o running "[$a]"
-  st=$(systemctl is-active -- apt-daily-upgrade.timer 2>/dev/null) || true
-  if [ -n "$SPAN_S" ] && [ "$st" = active ]; then
-    capture out busctl get-property org.freedesktop.systemd1 "$APT_TIMER" org.freedesktop.systemd1.Timer RandomizedDelayUSec
-    case $out in "t "*) d=${out#t } ;; esac
-    is_int "$d" || d=0
-    capture out busctl get-property org.freedesktop.systemd1 "$APT_TIMER" org.freedesktop.systemd1.Timer TimersCalendar
-    while [[ $out =~ $re ]]; do
-      out=${BASH_REMATCH[2]}
-      base=$((10#${BASH_REMATCH[1]} / 1000000))
-      [ "$base" -gt 0 ] || continue
-      end=$((base + d / 1000000))
-      iso_utc s_iso "$base"
-      iso_utc e_iso "$end"
+  if [ -n "$SPAN_S" ]; then
+    apt_ranges
+    for i in ${APT_FROM[@]+"${!APT_FROM[@]}"}; do
+      iso_utc s_iso "${APT_FROM[$i]}"
+      iso_utc e_iso "${APT_TO[$i]}"
       e=""
       jadds e from "$s_iso"
       jadds e to "$e_iso"
       jpush w "{$e}"
-      if [ "$base" -le "$SPAN_E" ] && [ "$SPAN_S" -le "$end" ]; then
+      if apt_meets "$i" "$SPAN_S" "$SPAN_E"; then
         refuse "apt-daily-upgrade.timer can start unattended-upgrade from $s_iso to $e_iso, which the step's span meets: start the step where its span misses that range"
       fi
     done
@@ -2035,6 +1812,7 @@ emit() {
   jadd o abort "$J_ABORT"
   a=""
   for r in ${NEXT[@]+"${NEXT[@]}"}; do jpushs a "$r"; done
+  jadd o starts "$STARTS"
   jadd o next "[$a]"
   jadd o reprobe "$J_REPROBE"
   printf '{%s}\n' "$o"
@@ -2062,6 +1840,7 @@ gate_inflight
 
 if [ "${#REFUSED[@]}" -gt 0 ]; then
   for _r in "${REFUSED[@]}"; do echo "apply: refused: $_r" >&2; done
+  read_starts "$P_NOW"
   emit
   exit 3
 fi
@@ -2681,6 +2460,9 @@ finish() {
         break
       done
     done
+    # What's left, by the clock as it is now (#856).
+    u=$(date +%s) || u=""
+    read_starts "$u"
     NEXT+=(${STALE_NEXT[@]+"${STALE_NEXT[@]}"})
     case $STALE_N in
       0) NEXT+=("the reboot decision: reboot-and-record.md section 4") ;;
