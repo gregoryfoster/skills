@@ -170,3 +170,11 @@ def test_a_vendored_client_is_not_replaced_unasked() -> None:
     section = text[text.index("## Which side is this repo on?") :]
     section = section[: section.index("## Mode detection")]
     assert "already vendored here, offer the switch" in section
+
+
+def test_the_scaffold_points_a_publishing_service_here() -> None:
+    """#877: init-project-fastapi named this skill for a consumer only."""
+    scaffold = SKILLS / "init-project-fastapi" / "SKILL.md"
+    assert "](../vendoring-openapi-client/references/producer.md)" in (
+        scaffold.read_text("utf-8")
+    )
