@@ -343,6 +343,7 @@ def test_the_docs_name_the_copies_per_mode():
         "when yes: `.github/workflows/ci.yml`, `tests/ci/test_ci_workflow.py`; "
         "when pre-commit: also `tests/ci/test_gate_workflow.py`"
     ) in report
+    assert "either one: also `scripts/ci_tested.sh`" in report, "CR 6068"
     (row,) = [
         line
         for line in (SKILL / "SKILL.md").read_text(encoding="utf-8").splitlines()
