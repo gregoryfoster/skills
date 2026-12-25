@@ -258,7 +258,7 @@ def test_a_copied_script_is_the_skills_own_and_current(name: str) -> None:
         pytest.skip(f"no scripts/{name}: no job runs it")
     text = script.read_text(encoding="utf-8")
     mark = f"# init-project-fastapi-{script.stem.replace('_', '-')}"
-    if re.search(rf"(?m)^{mark}: this repo's own, \S", text):
+    if re.search(rf"(?m)^{mark}: this repo's own, [^\s<]", text):
         pytest.skip(f"scripts/{name} is declared this repo's own")
     if mark not in text and COPIED[name] not in text:
         pytest.skip(f"scripts/{name} is not the skill's")

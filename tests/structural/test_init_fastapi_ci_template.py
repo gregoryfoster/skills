@@ -730,7 +730,10 @@ def test_a_script_of_the_repos_own_passes_undeclared(tmp_path):
 
 
 @pytest.mark.parametrize("which", COPIED)
-@pytest.mark.parametrize("reason,ok", [(", it names its jobs", True), ("", False)])
+@pytest.mark.parametrize(
+    "reason,ok",
+    [(", it names its jobs", True), ("", False), (", <reason>", False)],
+)
 def test_an_edited_copy_can_be_declared_with_a_reason(tmp_path, which, reason, ok):
     asset = COPIED[which]
     stem = asset.stem.replace("_", "-")
