@@ -106,7 +106,7 @@ build_extra() {
 
 Then deploy, and only then install the units. If the drift check runs here, count `skills-vendor/gregoryfoster-skills` and `.skills/patching-hosts` in its `runtime_paths`: both now run. A rollback to a release built before this has no scripts, so the unit fails until the next deploy, and the monitor's grace says so.
 
-**The link and everything on the way to it must be root's.** The unit runs as root whatever `live` leads to, so the installer refuses `--scripts-dir` when a directory, a link or the script on that path belongs to anyone else, or is writable by them. The deploy core holds `/srv/<p>` to the same.
+**The link and everything on the way to it must be root's.** The unit runs as root whatever `live` leads to, so the installer refuses `--scripts-dir` when a directory or link on that path, or a script in it, belongs to anyone else or is writable by them. The deploy core holds `/srv/<p>` to the same.
 
 ## The units
 

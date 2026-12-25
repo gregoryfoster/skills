@@ -149,7 +149,7 @@ for _v in "$scripts/patch-due.sh" "$config" "$host" "$KNOB_DUE_KEY"; do
 done
 
 if [ "$scripts_set" -eq 1 ]; then
-  unit_scripts_why _w "$scripts" "$_libdir" patch-due.sh
+  unit_scripts_why _w "$scripts" "$_libdir"
   if [ -n "$_w" ]; then
     echo "ERROR $_w" >&2
     exit 2

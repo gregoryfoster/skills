@@ -185,8 +185,10 @@ def test_a_directory_others_can_write_is_refused(app, job, where, mode):
     run(app, job)
 
 
-def test_a_script_others_can_write_is_refused(app, job):
-    script = app / "releases/bbb" / SCRIPTS / JOBS[job]
+@pytest.mark.parametrize("name", [None, "probe.sh", "_knob-lib.sh"])
+def test_a_script_others_can_write_is_refused(app, job, name):
+    """The one the unit names, and those it sources or runs beside it (CR 6166)."""
+    script = app / "releases/bbb" / SCRIPTS / (name or JOBS[job])
     script.chmod(0o666)
     assert str(script) in refused(app, job, app / "live" / SCRIPTS)
 
@@ -213,7 +215,7 @@ def test_another_users_directory_is_refused(app):
     """As a runner who owns none of it: root's alone, or the runner's."""
     script = (
         f'. "{SKILL}/scripts/_unit-lib.sh"; id() {{ echo 4242; }}; '
-        'unit_scripts_why w "$1" "$2" patch-due.sh; printf "%s" "$w"'
+        'unit_scripts_why w "$1" "$2"; printf "%s" "$w"'
     )
     if os.geteuid() == 0:
         pytest.skip("runs as root: every directory here is root's")

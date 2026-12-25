@@ -146,7 +146,7 @@ for _v in "$scripts/report.sh" "$config" "$host" "$KNOB_REPORT_KEY"; do
 done
 
 if [ "$scripts_set" -eq 1 ]; then
-  unit_scripts_why _w "$scripts" "$_libdir" report.sh
+  unit_scripts_why _w "$scripts" "$_libdir"
   if [ -n "$_w" ]; then
     echo "ERROR $_w" >&2
     exit 2

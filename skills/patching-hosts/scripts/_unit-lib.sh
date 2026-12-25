@@ -48,8 +48,8 @@ This file is a library. Source it; do not run it:
       VAR := why a unit can't be left pointing at PATH, or empty: a linked
       worktree holds it, or a link on the way to it, by itself or around a
       submodule (#829, #882)
-  unit_scripts_why <var> <dir> <own directory> <script>
-      VAR := why a unit can't run DIR/SCRIPT, DIR kept as given, or empty:
+  unit_scripts_why <var> <dir> <own directory>
+      VAR := why a unit can't run a script by DIR, kept as given, or empty:
       DIR isn't absolute, doesn't lead to the installer's OWN DIRECTORY, or
       somebody but root (or whoever runs this) could change where it leads
       or what it holds (#882)
@@ -164,13 +164,14 @@ unit_worktree_why() {  # <var> <absolute path>
   done
 }
 
-# The unit runs DIR/SCRIPT as root, whatever DIR leads to by then, so the way
-# there is held to what the deploy core holds /srv/<project> to (its
-# roots_alone): root's, and writable by nobody else. An install runs as root;
+# The unit runs a script in DIR as root, whatever DIR leads to by then, and
+# that script sources and runs others beside it (CR 6166). So the way there and
+# every file in it are held to what the deploy core holds /srv/<project> to
+# (its roots_alone): root's, and writable by nobody else. An install runs as root;
 # under --root, into a fixture, the runner's own directories pass too. A
 # sticky directory passes: nobody moves another's entry in /tmp. A link has no
 # mode of its own.
-unit_scripts_why() {  # <var> <dir> <own directory> <script>
+unit_scripts_why() {  # <var> <dir> <own directory>
   local _uc_s _uc_me
   printf -v "$1" '%s' ""
   case $2 in
@@ -181,9 +182,8 @@ unit_scripts_why() {  # <var> <dir> <own directory> <script>
     printf -v "$1" '%s' "--scripts-dir $2 doesn't lead to $3, where this installer runs from: run the installer that's in it"
     return 0
   fi
-  unit_steps "$2/$4" || true
   _uc_me=$(id -u)
-  for _uc_s in "${UNIT_STEPS[@]}"; do
+  for _uc_s in "${UNIT_STEPS[@]}" "$3"/*; do
     [ -z "$(find "$_uc_s" -maxdepth 0 \( -user 0 -o -user "$_uc_me" \) \
       \( -type l -o ! \( -perm -0020 -o -perm -0002 \) -o -type d -perm -1000 \) 2>/dev/null)" ] || continue
     printf -v "$1" '%s' "$_uc_s isn't root's alone, so another user could change what the units run as root through $2: chown root:root and chmod go-w it, or install without --scripts-dir"
