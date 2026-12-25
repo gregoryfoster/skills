@@ -70,7 +70,7 @@ covers what the one before it can't.
 
 | Tier | What it runs on | Typical runs-at | Example |
 |---|---|---|---|
-| `lint` | template or CSS source, no render | `commit` | `guard`'s `test_a11y_static.py` (names, icon-only controls, `title=`, `alt`); djlint; stylelint-a11y |
+| `lint` | template or CSS source, no render | `commit` | `guard`'s `test_a11y_static.py` (names, icon-only controls, `title=`, `alt`, `<th scope>`); djlint; stylelint-a11y |
 | `render` | rendered HTML from the app's test client, no browser | `commit` or `ship` | `guard`'s `test_a11y_render.py` over every GET route: names resolve, `id` references resolve (power-map does it with lxml) |
 | `browser` | a real browser on every full page | `ship` | axe over each route in headless Chromium |
 | `interaction` | states no route renders | `ship` | open the modal, the edit row or the swapped list, then run axe; aria snapshots |

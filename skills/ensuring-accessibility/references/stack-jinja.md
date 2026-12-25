@@ -31,6 +31,7 @@ The cohort's rules:
 | Rule | Criterion |
 |---|---|
 | **Avoid `hx-boost` for navigation.** A boosted page swap doesn't move screen-reader position or announce the new page. htmx already updates `document.title` from the response's `<title>` (unless `htmx.config.ignoreTitle`). If a repo keeps it: on `htmx:afterSettle` of a boosted request, move focus to the new page's `h1` or main region | 2.4.3, 4.1.3 |
+| **Removing `hx-boost` isn't enough by itself.** Two more things replace the page without a load, and with it every listener bound to its elements: a form or link with its own `hx-target="body"`, and Back, which puts htmx's saved copy of `<body>` in place. Make the first a plain form or link. For the second, set `historyCacheSize: 0` and `refreshOnHistoryMiss: true` in the `htmx-config` meta tag, and Back loads the page (address-validator #500). That also stops htmx keeping page content in the browser's storage: `localStorage` up to 2.0.4, `sessionStorage` from 2.0.5 | 2.4.3, 4.1.3 |
 | **Never swap the element that holds focus.** Swap its container's contents instead, and keep the trigger outside the target; or put focus back on purpose after `htmx:afterSettle`. A heading button that re-renders keeps its `id`, so focus can be restored by id (power-map #936) | 2.4.3 |
 | **A list region is not a live region** (power-map #971). Keep one `role="status"` line outside the swapped region, and update its *text* out of band with `hx-swap-oob` on an inner node, not by replacing the region element. A region that is re-inserted may not be announced | 4.1.3 |
 | **Live regions whose whole content is the message stay live**: the flash region, an inline validation status | 4.1.3 |
@@ -56,6 +57,7 @@ no app and no browser. Scan for:
 - row partials whose action buttons have no `aria-label`;
 - `<input>`, `<select>` and `<textarea>` with no `aria-label`,
   `aria-labelledby`, `id` targeted by a `<label for>`, or wrapping `<label>`;
+- a `<th>` with no `scope`;
 - a placeholder that says "(optional)" with no `aria-describedby`.
 
 A lint is a heuristic per file: keep its known blind spots in its docstring.
@@ -66,16 +68,40 @@ interactive elements ([tooling.md](tooling.md)), and lints style too.
 
 **render** (`runs-at: commit` or `ship`):
 - **Fetching.** The app's own test client (`httpx.AsyncClient` with
-  `ASGITransport`) fetches **every GET route, enumerated from
-  `app.routes`**. Path parameters are filled from one seeded row per entity,
-  and a route that can't be filled fails rather than being skipped.
+  `ASGITransport`) fetches **every GET route, enumerated from the app** as
+  below. Path parameters are filled from one seeded row per entity, and a
+  route that can't be filled fails rather than being skipped.
 - **Checking.** A parser (lxml in power-map, the stdlib in `guard`'s
   `a11y_html.py`) then checks the resolved HTML: every control has a
   name, through real label ancestry; every `for`, `aria-labelledby` and
   `aria-describedby` resolves, on full documents only (a doctype, `<html>`
   or `<body>`). A fragment may point at its page.
 - **Floors.** Hold a floor on how many routes ran and how many controls
-  were checked.
+  were checked. A floor set from a sweep that already missed a router keeps
+  the miss, so first check that the list holds a page from every router the
+  app includes, and keep that check as a test.
+
+**Enumerating the routes.** From 0.137.0 (June 2026), FastAPI keeps an
+included router as one entry in `app.routes`, so walking that list misses
+every page in it, silently. `iter_route_contexts` walks them all, and came in
+0.137.2:
+
+| FastAPI | Walk |
+|---|---|
+| up to 0.136 | `app.routes` |
+| 0.137.0, 0.137.1 | neither works: upgrade |
+| 0.137.2 or later | `iter_route_contexts(app.routes)` |
+
+```python
+from fastapi.routing import iter_route_contexts
+
+routes = iter_route_contexts(app.routes)
+pages = sorted({r.path for r in routes if "GET" in (getattr(r, "methods", None) or ())})
+```
+
+Neither one enters a mounted sub-app: list its pages by hand.
+`app.openapi()["paths"]` is no substitute, since a page is often
+`include_in_schema=False`.
 
 **browser** (`runs-at: ship`):
 - **The session.** Playwright for Python against a live uvicorn on an

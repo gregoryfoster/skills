@@ -47,7 +47,9 @@ under `[tool.djlint] ignore`. Its a11y codes are in
 - **`a11y_template_paths`:** the template directories `detect-surface.sh`
   counted, minus what the contract excludes.
 - **`a11y_urls`:** every page a person reaches. For FastAPI, start from the
-  app's GET routes with no path parameters. Fill parametrised ones from a
+  app's GET routes with no path parameters, enumerated as
+  [stack-jinja.md](stack-jinja.md) says: on 0.137 or later a plain walk of
+  `app.routes` misses every included router. Fill parametrised ones from a
   seeded fixture, as power-map's `param_values` does. Never list a
   production URL.
 - **`a11y_request`:** the repo's own test client with redirects off. Add the
@@ -77,8 +79,10 @@ under `[tool.djlint] ignore`. Its a11y codes are in
   - in Python, the first theme set again after the others looks different.
 - **Floors** (`a11y_min_controls`, `a11y_min_pages`, `minScreens`): the
   template fails until they're set. After the directives, run the tier once
-  and set each floor to the count it reported. power-map's floors (250
-  controls, 20 pages) are what keep a sweep that rendered less from passing.
+  and set each floor to the count it reported, once the list is known to hold
+  a page from every router: a floor set too early keeps the miss. power-map's
+  floors (250 controls, 20 pages) are what keep a sweep that rendered less
+  from passing.
 - **`a11y_cli_commands`:** the in-scope shell commands that answer `--help`,
   as `{name: [argv]}`. `[project.scripts]` entries are found without it.
 
@@ -99,6 +103,12 @@ that dimming gave power-map false `color-contrast` failures.
 - guard: browser | ship | A11Y_TIERS=browser uv run pytest tests/a11y/test_a11y_axe.py
 - guard: other | commit | uv run pytest tests/a11y/test_a11y_cli.py
 ```
+
+**A coverage floor fails these commands,** because one tier run alone covers
+little of the app. Where the repo's pytest sets one (`--cov-fail-under`, or
+`fail_under` with `--cov` in `addopts`), add `--no-cov` to each pytest row:
+`uv run pytest --no-cov tests/a11y/test_a11y_static.py`. Leave it out
+elsewhere: with no `pytest-cov` installed it's an unknown argument.
 
 The `trigger:` rows draft from the surface paths, the app entry point, the
 tier directories and the vendored axe. A contract with no `trigger:` runs
@@ -134,6 +144,10 @@ copy as one of:
 - `newer`: the skill is behind;
 - `unknown`.
 
+It compares only files git tracks. Right after `guard` copies them none is
+tracked, so it names each on stderr as an untracked copy: `git add -N` them
+and run it again. A repo with no copy at all is told so there too.
+
 A repo that copied a tier before #869 reads `stale`, `v1` against `v2`, for
 `test_a11y_cli.py`, `test_a11y_static.py`, `axe_check.py`, `test_a11y_axe.py`
 and `a11y-axe.spec.js`. `axe_check.py` and `test_a11y_axe.py` go together.
@@ -144,6 +158,15 @@ At v1:
   `GIT_INDEX_FILE`, which names the index being committed;
 - `test_a11y_cli.py` can miss a command's last output on a busy host, and
   pass.
+
+A repo that copied `a11y_html.py` before
+[#887](https://github.com/gregoryfoster/skills/issues/887) reads `stale`, `v1`
+against `v2`. v2 adds `th-scope`: every `<th>` in a template with no `scope`
+fails the lint tier. Fix the headers in the same change as the copy, or allow
+one in `a11y_static_allow` with its reason. The render tier doesn't check it, so
+a table that Python or a Markdown library writes isn't seen.
+v2 also passes ruff's `SIM` and `PTH` rules, so an ignore a repo added for
+SIM102 or PTH123 can go.
 
 Each copy that isn't `current` is a 🟡 finding that proposes re-running
 `guard` for that tier. Edits a repo needs belong in its conftest, which
@@ -162,6 +185,14 @@ treat a bump as a baseline re-check.
   control with a templated `id` are skipped and counted, and a label that
   sits across an `{% include %}` isn't seen. The render tier, on real
   output, closes most of that gap.
+- **A sweep sees only the states its data makes.** wslcb-licensing-tracker's
+  seeded pages passed axe, then the live site failed contrast in a state the
+  seed never made. Seed the states that change a colour or add a control: an
+  empty list, an error, a disabled or selected row, a very long value. The
+  render tier also accepts only a 200, so an error page needs a small test of
+  the repo's own around `check_document`. After a deploy, a signed-out axe run
+  on the live site is worth the operator's time. It's a manual check: no
+  skill run or guard scans production.
 - **`--help` is a narrow probe of a CLI.** It proves the colour switch, not
   every message. [stack-cli.md](stack-cli.md)'s rules still apply in review.
 - **A button that script fills in reads as unnamed** to the template lint

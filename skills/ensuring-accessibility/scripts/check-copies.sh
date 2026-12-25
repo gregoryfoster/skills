@@ -24,7 +24,10 @@ or scripts/<name> for read-contract.sh). Prints one tab-separated line each:
   newer     a newer version than this skill: the skill is behind
   unknown   a name this skill does not ship (v<skill> is v?)
 
-A repo with no copy prints nothing.
+Only files git tracks are compared. On stderr it also names each copy git
+doesn't track yet, which is every copy straight after the skill's guard mode
+writes them: `git add -N` makes them comparable. A repo with no copy at all
+prints no line, and says so on stderr. Files git ignores aren't searched.
 
 Exit codes:
   0  the comparison ran (whatever the states)
@@ -80,17 +83,30 @@ TMP=$(mktemp -d) || die "cannot make a temp directory"
 trap 'rm -rf "$TMP"' EXIT
 # Only files that hold the line anywhere are read further: one git grep over
 # the tracked tree, rather than a read of every file. Exit 1 is "no match".
+# `submodule.recurse=true` would take it into submodules, which are other
+# repos' code, and makes git refuse `--untracked`: so neither search recurses.
+HEADER_ERE='ensuring-accessibility guard asset [^[:space:]]+ v[0-9]+'
 GREP_RC=0
-git -C "$ROOT" grep -lzI -E 'ensuring-accessibility guard asset [^[:space:]]+ v[0-9]+' \
+git -C "$ROOT" grep -lzI --no-recurse-submodules -E "$HEADER_ERE" \
   >"$TMP/files" || GREP_RC=$?
 [[ $GREP_RC -le 1 ]] || die "git grep failed in $ROOT (exit $GREP_RC)"
+# The same search with untracked files let in; what it adds is what a run right
+# after `guard` would otherwise pass over in silence (#887).
+GREP_RC=0
+git -C "$ROOT" grep -lzI --no-recurse-submodules --untracked -E "$HEADER_ERE" \
+  >"$TMP/all" || GREP_RC=$?
+[[ $GREP_RC -le 1 ]] || die "git grep --untracked failed in $ROOT (exit $GREP_RC)"
 
 OUT=""
+COPIES=0
+TRACKED=//  # every tracked match, between "//", which no path contains
 while IFS= read -r -d '' REL; do
+  TRACKED+=$REL//
   F=$ROOT/$REL
   [[ -f $F && ! -L $F ]] || continue
   H=$(header "$F") || die "cannot read $REL"
   [[ -n $H ]] || continue
+  COPIES=$((COPIES + 1))
   NAME=${H% *}
   V=${H#* }
   if [[ -f $ASSETS/$NAME ]]; then
@@ -117,3 +133,19 @@ while IFS= read -r -d '' REL; do
 done <"$TMP/files"
 
 printf '%s' "$OUT"
+
+UNTRACKED=0
+while IFS= read -r -d '' REL; do
+  [[ $TRACKED != *"//$REL//"* ]] || continue
+  F=$ROOT/$REL
+  [[ -f $F && ! -L $F ]] || continue
+  H=$(header "$F") || die "cannot read $REL"
+  [[ -n $H ]] || continue
+  UNTRACKED=$((UNTRACKED + 1))
+  echo "NOTE: untracked copy, not compared: $REL" >&2
+done <"$TMP/all"
+if [[ $UNTRACKED -gt 0 ]]; then
+  echo "NOTE: to compare it, run \`git add -N <path>\`, then this again" >&2
+elif [[ $COPIES -eq 0 ]]; then
+  echo "NOTE: no copy of a guard asset here, tracked or untracked" >&2
+fi
