@@ -157,7 +157,26 @@ function choose(want, { live, here }) {
   if (hits.length > 1 || same.length > 1) {
     return { state: 'ambiguous', candidates: (hits.length > 1 ? hits : same).map(t => t.name) };
   }
-  return { state: 'found', thread: hits[0].name, session: hits[0].sessionId, fallback };
+  return { state: 'found', thread: hits[0].name, session: hits[0].sessionId, pid: hits[0].pid, fallback };
+}
+
+// Whether the thread asks for permissions, from the flags its process started with: only those words
+// leave the host. A mode switched inside the thread later shows nowhere, so this can still be wrong.
+async function modeOf({ host, folder, pid }) {
+  if (!Number.isInteger(pid)) return 'unknown';
+  const pick = '/^--permission-mode=/ || /^--dangerously-skip-permissions$/ { print } '
+    + '/^--permission-mode$/ { if ((getline value) > 0) print "--permission-mode=" value }';
+  const { code, out } = await on(host, `cd -- ${shq(folder)} && a=$(ps -ww -o args= -p ${pid}) && [ -n "$a" ] && echo seen && `
+    + `{ printf '%s\\n' "$a" | tr ' ' '\\n' | awk ${shq(pick)}; `
+    + 'grep -qsE \'"defaultMode": *"bypassPermissions"\' "$HOME/.claude/settings.json" .claude/settings.json .claude/settings.local.json '
+    + '&& echo by-settings; true; }');
+  const words = out.split('\n');
+  if (code !== 0 || words[0] !== 'seen') return 'unknown';
+  if (words.includes('--dangerously-skip-permissions')) return 'skips-prompts';
+  const mode = words.find(w => w.startsWith('--permission-mode='))?.split('=')[1];
+  if (mode === 'bypassPermissions') return 'skips-prompts';
+  if (mode === 'plan') return 'unknown'; // Claude Code puts it in either class, by the kind of session
+  return !mode && words.includes('by-settings') ? 'unknown' : 'prompts';
 }
 
 // --- one peer's files and message -----------------------------------------------
@@ -190,8 +209,8 @@ async function sign(text) {
   return out;
 }
 
-// The sender skips permission prompts because the operator's threads do: when only one side does,
-// the message is held until someone clicks Deliver. --tools limits only the built-in tools, and
+// A message is held until someone clicks Deliver when just one side skips permission prompts, so the
+// sender is started in the thread's own class (#880). --tools limits only the built-in tools, and
 // --strict-mcp-config drops every connector the user has set up: together they leave it two tools.
 async function wake(peer, issue) {
   const text = `The operator's laptop invites this thread to a live Mayfly channel about ${issue}. Finish the step you are on. `
@@ -200,8 +219,8 @@ async function wake(peer, issue) {
   const prompt = `Use SendMessage to send exactly one message to the session named ${JSON.stringify(peer.thread)}, and to no other. `
     + `If ListAgents doesn't show exactly one session with that name, send nothing and say so. The message is this text, unchanged:\n\n${text}\n`;
   const line = 'mkdir -p "$HOME/.cache/mayfly-chat" && cd "$HOME/.cache/mayfly-chat" && '
-    + 'claude -p --model haiku --no-session-persistence --permission-mode bypassPermissions '
-    + '--strict-mcp-config --tools ListAgents,SendMessage';
+    + 'claude -p --model haiku --no-session-persistence --strict-mcp-config --tools ListAgents,SendMessage '
+    + (peer.mode === 'prompts' ? '--permission-mode default --allowedTools ListAgents,SendMessage' : '--permission-mode bypassPermissions');
   const { code, err } = await on(peer.host, line, { input: prompt, timeoutS: 90 });
   return code === 0 ? null : lastLine(err) || `exit ${code}`;
 }
@@ -219,8 +238,8 @@ function save(state) {
 const report = state => ({
   name: state.name,
   issue: state.issue,
-  peers: state.peers.map(({ peer, state: s, thread, fallback, candidates, detail, file }) => ({
-    peer, state: s, thread, fallback, candidates, detail, file,
+  peers: state.peers.map(({ peer, state: s, thread, mode, fallback, candidates, detail, file }) => ({
+    peer, state: s, thread, mode, fallback, candidates, detail, file,
   })),
 });
 
@@ -330,6 +349,9 @@ async function open(opts) {
   await Promise.all(state.peers.filter(p => p.state !== 'self').map(async p => {
     const found = await threadsOf(p).catch(error => ({ state: 'unreachable', detail: error.message }));
     Object.assign(p, found.state ? found : { hostname: found.hostname, ...choose(p.want, found) });
+    if (p.state !== 'found') return;
+    p.mode = await modeOf(p);
+    if (p.mode === 'unknown') p.detail = 'could not tell whether this thread asks for permissions: if it stays waiting, look for a prompt there';
   }));
   const me = state.peers.find(p => p.host === 'local' && p.session && p.session === process.env.CLAUDE_CODE_SESSION_ID);
   if (me) throw new Usage(`"${me.peer}" is this thread: use --self ${me.peer}`);
