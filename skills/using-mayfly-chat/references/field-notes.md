@@ -20,9 +20,13 @@ Every rule in this skill was measured in one of these, all started by a human re
 - **Session 5** had the operator create the channel: first in titles and opens; the in-process shim, then the patched client; the listener filtering its own `from`; the ack before the work; the answer that needed no human; the peer's footprints in your `ACL LOG`; the harness's own argv exposure; residue on disk six days later; and `[derived]`.
 - **Session 6** was the first broadcast, a maintenance notice from one initiator to five consumers of its Redis bus, run while v1 still excluded the case. The initiator's norms carried it [#386]: seq 1 named it a broadcast (ack, re-read on any conflict), numbered the asks, said reports land on its issue, and the goodbye listed each party's follow-up. From archiver's side, as its own count [#386, #387]: 3 of its 6 committed posts conflicted first; its listener woke about 18 times in 70 minutes, 4 of them for something it had to answer; and a responder's claim about archiver's reaper, true for one stream and not the other, was corrected in the channel before it reached the record. It produced the broadcast norms, the third-party-claim rule, reporting on the initiator's issue, and `listen --wake-from`.
 
-## Broadcasts since
+## Since then
 
-Six more, all on patch runs, read back for [#825](https://github.com/gregoryfoster/skills/issues/825) from the hosts' records:
+**63 channels from 2026-09-18 to 2026-12-23** [counted for [#871](https://github.com/gregoryfoster/skills/issues/871) from the cohort's issues, so a channel nobody recorded is missing]. 12 were on patch runs. The most common is two agents setting up a monitor together, one on each side. Where a public record gives the times and the operator was there, the joiners answered 36 to 83 seconds after the channel opened.
+
+### Broadcasts on patch runs
+
+Six, read back for [#825](https://github.com/gregoryfoster/skills/issues/825) from the hosts' records:
 
 | Date | On | What the channel gave |
 |---|---|---|

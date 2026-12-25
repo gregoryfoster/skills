@@ -1,7 +1,7 @@
 ---
 title: using-mayfly-chat — tell one agent, and it connects the others (#871)
 date: 2026-12-24
-status: draft
+status: approved
 ---
 
 # Tell one agent, and it connects the others (#871)
@@ -156,17 +156,30 @@ With no peers file, today's relay works unchanged.
 
 Agreed on 2026-12-24: build it; start from the laptop; fall back to the `EPIC` thread and say so; that thread joins itself; signed invitations; no change to message settings.
 
-Still open:
+**D1 to D3 taken as recommended, 2026-12-24.** D4 waits for the build.
 
-- **D1. Who opens the talk?** Recommended: the first peer named. The connector posts only the kick-off, because the peer has the context.
-- **D2. The waits.** Recommended: a first report after 2 minutes, withdrawal after 10, and an invitation that expires after 60. A thread in a long step might miss 10 minutes, and running the command again invites it afresh.
-- **D3. The public key's owner on a host.** Recommended: root, so a stray agent can't change it by accident. Setup then needs `sudo` once per host.
+- **D1. Who opens the talk?** The first peer named. The connector posts only the kick-off, because the peer has the context.
+- **D2. The waits.** A first report after 2 minutes, withdrawal after 10, and an invitation that expires after 60. A thread in a long step might miss 10 minutes, and running the command again invites it afresh.
+- **D3. The public key's owner on a host.** Root, so a stray agent can't change it by accident. Setup then needs `sudo` once per host.
 - **D4. The trial's two threads.** The operator's choice, after the build.
+
+## What the build changed
+
+- **`finish` replaces `withdraw`.** `open` returns after 2 minutes, because an agent can't usefully sit in one 10-minute command. `finish` waits out the rest, withdraws, and tells the agents who did join who isn't coming.
+- **`--self` lets the laptop agent take part.** Otherwise the operator would be relaying again whenever the laptop's own thread was one side.
+- **It takes two agents.** If fewer than two can be reached, nothing is created.
+- **A host that isn't set up is refused before a channel exists.**
+- **Accepting is a claim.** `check` removes the invitation when it passes. From then on the URL file is that agent's, and `finish` never deletes it, even when it can't read the channel.
+- **Every delivered file has a random part in its name,** so cleaning up can never delete another session's file.
+- **The sender drops every connector the user has set up.** Limiting the built-in tools wasn't enough: on the laptop it still had dozens of others, while skipping permission prompts [measured]. Now it has two.
+- **Exit 3 means "run `finish`", and exit 5 means "over, and someone is missing".**
+- **A code review by a separate agent (CR 6116–6125)** found ten defects, all fixed, each with a test. Most were ways to delete the wrong file or strand one.
+- **An idle thread followed its operator's last instruction over a message** [seen on the test host]. So a thread told to do nothing else may not join, and the report shows it as waiting.
 
 ## Not verified
 
 - One host was tested. The others' versions, sign-ins and permission modes may differ, and `setup` will check them.
-- Waking a thread that's busy, and a thread whose editor window is closed.
+- Waking a thread whose editor window is closed. A busy one was tested on the laptop: the message arrived between two steps.
 - How the repo folder and worktrees look on every host.
 - The invitation's own checks (expiry, thread, URL file). `ssh-keygen`'s part was measured in a container: it refused a changed body, a signer off the list and a signature made for another use.
 - That `claude -p` keeps reporting a sender's prompt mode as it does today. If that changes, messages are held, and the connector reports nobody joined.
