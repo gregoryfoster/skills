@@ -181,6 +181,17 @@ def test_an_entry_with_no_reason_fails(acme, reason):
     assert "docs" in result.stdout
 
 
+def test_an_unquoted_dotted_path_is_no_entry(acme):
+    """TOML reads docs.api = "…" as a table docs, which would excuse all of it."""
+    _write(acme, "docs/guide.md")
+    _edit(
+        acme / "pyproject.toml",
+        "[tool.deploying-releases.not_run]\n",
+        '[tool.deploying-releases.not_run]\ndocs.api = "rendered elsewhere"\n',
+    )
+    assert ENTRIES in failed(run_tests(acme))
+
+
 @pytest.mark.parametrize(
     ("path", "why"), [("docs", "no such directory"), ("src", "wholly counted")]
 )
