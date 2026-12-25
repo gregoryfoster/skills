@@ -185,7 +185,7 @@ Path filters are not part of this template. Add them only through [`auditing-ci-
   | Redis | `redis-cli ping` |
   | Valkey | `valkey-cli ping` |
 
-- **A repo with no Python tests** copies the script and holds two things in its own runner: no workflow line names a Docker Hub image, and `scripts/ci_service.sh` is the vendored skill's, byte for byte, where `skills-vendor/` is checked out.
+- **A repo with no Python tests** copies the script and holds two things in its own runner: no workflow line names a Docker Hub image, and `scripts/ci_service.sh` and `scripts/ci_tested.sh`, whichever it has, are the vendored skill's, byte for byte, where `skills-vendor/` is checked out.
 - **One tag, two registries.** Both served one digest for every image the cohort uses on 2026-12-24. After a release they can differ for a while, by a patch release at most under a major tag. A job that needs one build passes `postgres@sha256:<digest>`.
 - **`pg_isready -h 127.0.0.1`, never bare.** While the image initialises, as MariaDB's and MySQL's do, it runs a temporary server on the socket only, then stops it. A bare `pg_isready` passes there, and the first connection is refused (4 of 4 starts measured). `services:` mostly missed this by checking every 5 s. The script refuses a `pg_isready` with no `-h`, and a `mysqladmin` or `mariadb-admin` without `-h 127.0.0.1`.
 - **Port 5432 is free.** GitHub's Ubuntu images install PostgreSQL but stop and disable its service.

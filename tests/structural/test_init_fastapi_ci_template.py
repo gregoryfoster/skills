@@ -338,6 +338,8 @@ def test_the_docs_name_the_copies_per_mode():
         link = f"[`assets/{asset.name}`](../assets/{asset.name})"
         assert f"{link} to `tests/ci/{name}`" in text, name
     assert "**The guard, under either mode**" in text
+    (other,) = [x for x in text.splitlines() if "no Python tests**" in x]
+    assert "ci_service.sh" in other and "ci_tested.sh" in other, "CR 6069"
     report = (SKILL / "references" / "completion-report.md").read_text(encoding="utf-8")
     assert (
         "when yes: `.github/workflows/ci.yml`, `tests/ci/test_ci_workflow.py`; "
