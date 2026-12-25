@@ -76,6 +76,9 @@ case "$1" in
 esac
 prompt=$(cat)
 printf '%s\\n' "$prompt" >> "$RIG/wakes.log"
+# Claude Code holds the message when just one side skips permission prompts.
+case "$*" in *bypassPermissions*) sender=skips ;; *) sender=prompts ;; esac
+[ "$sender" = "$(cat "$HOME/class")" ] || exit 0
 [ -f "$HOME/joins" ] || exit 0
 file=$(printf '%s' "$prompt" | sed -n 's/.*connect.sh check \\([a-z0-9.-]*\\).*/\\1/p' | head -1)
 CLAUDE_CODE_SESSION_ID=$(cat "$HOME/session") bash "$RIG/scripts/connect.sh" check "$file" >/dev/null || exit 0
@@ -87,6 +90,11 @@ for _ in 1 2 3 4 5 6; do
     --from "$(cat "$HOME/joins")" --last "$last" --body "$HOME/ack.txt" --wait 0 >/dev/null 2>&1 && break
   last=$((last + 1))
 done
+"""
+
+# `ps -ww -o args= -p PID`: the arguments that thread's process started with.
+FAKE_PS = """#!/usr/bin/env bash
+cat "$HOME/args.${!#}" 2>/dev/null
 """
 
 FAKE_HOSTNAME = """#!/usr/bin/env bash
@@ -111,6 +119,7 @@ class Rig:
         _exe(self.bin / "ssh", FAKE_SSH)
         _exe(self.bin / "claude", FAKE_CLAUDE)
         _exe(self.bin / "hostname", FAKE_HOSTNAME)
+        _exe(self.bin / "ps", FAKE_PS)
         # The signers' path and owner are constants on purpose: a flag or a
         # variable would let a misled agent point the check at its own key.
         self.scripts = tmp / "scripts"
@@ -142,7 +151,17 @@ class Rig:
         self.signers.write_text(f'operator namespaces="{NAMESPACE}" {pub}\n')
         self.signers.chmod(0o644)
 
-    def host(self, peer: str, *names: str, joins: bool = False, cwd: str = "") -> Path:
+    def host(
+        self,
+        peer: str,
+        *names: str,
+        joins: bool = False,
+        cwd: str = "",
+        flags: str | None = "--permission-mode=bypassPermissions",
+        asks: bool = False,
+    ) -> Path:
+        """`flags`: what each thread's process shows, None for no such process.
+        `asks`: whether the thread really asks for permissions."""
         home = self.tmp / "hosts" / f"{peer}.example"
         skill = home / peer / ".claude/skills/using-mayfly-chat/scripts"
         skill.mkdir(parents=True)
@@ -159,6 +178,10 @@ class Rig:
             for i, name in enumerate(names)
         ]
         (home / "threads.json").write_text(json.dumps(threads))
+        (home / "class").write_text("prompts" if asks else "skips")
+        for thread in threads if flags is not None else []:
+            line = f"/opt/claude --verbose {flags} --resume=x\n"
+            (home / f"args.{thread['pid']}").write_text(line)
         if joins:
             (home / "joins").write_text(f"{peer}-agent")
         (home / "session").write_text(f"{peer}-session-0")
@@ -382,6 +405,69 @@ def test_the_sender_skips_prompts_and_can_do_nothing_else(rig: Rig) -> None:
         assert "--permission-mode bypassPermissions" in line
         assert "--tools ListAgents,SendMessage" in line
         assert "--strict-mcp-config" in line, "--tools leaves connectors available"
+
+
+@pytest.mark.parametrize(
+    "flags", ["--permission-mode=auto", "--permission-mode auto", ""]
+)
+def test_a_thread_that_asks_gets_a_sender_that_asks(rig: Rig, flags) -> None:
+    """#880: a sender that skips prompts would be held there until a click."""
+    rig.host("alpha", "EPIC 1", joins=True, flags=flags, asks=True)
+    rig.host("beta", "EPIC 2", joins=True)
+    result = rig.open("--peer", "alpha", "--peer", "beta", wait=20)
+    assert _states(result) == {"alpha": "joined", "beta": "joined"}, result.stderr
+    assert _peer(result, "alpha")["mode"] == "prompts"
+    assert _peer(result, "beta")["mode"] == "skips-prompts"
+    sends = [s for s in rig.log("argv.log").splitlines() if s.startswith("claude -p")]
+    (asks,) = [s for s in sends if "bypassPermissions" not in s]
+    assert "--permission-mode default" in asks
+    assert "--allowedTools ListAgents,SendMessage" in asks
+    assert "--tools ListAgents,SendMessage" in asks
+    assert "--strict-mcp-config" in asks
+
+
+def test_a_thread_started_with_the_long_flag_skips_prompts(rig: Rig) -> None:
+    rig.host("alpha", "EPIC 1", joins=True, flags="--dangerously-skip-permissions")
+    rig.host("beta", "EPIC 2", joins=True)
+    result = rig.open("--peer", "alpha", "--peer", "beta", wait=20)
+    assert _states(result) == {"alpha": "joined", "beta": "joined"}, result.stderr
+
+
+@pytest.mark.parametrize("why", ["no process", "plan", "settings"])
+def test_a_mode_that_cannot_be_read_is_said(rig: Rig, why) -> None:
+    flags = {"no process": None, "plan": "--permission-mode=plan", "settings": ""}[why]
+    home = rig.host("alpha", "EPIC 1", flags=flags, asks=True)
+    if why == "settings":
+        (home / ".claude").mkdir()
+        (home / ".claude" / "settings.json").write_text(
+            '{"permissions": {"defaultMode": "bypassPermissions"}}'
+        )
+    rig.host("beta", "EPIC 2", joins=True)
+    looked = _peer(rig.open("--dry-run", "--peer", "alpha", "--peer", "beta"), "alpha")
+    assert looked["mode"] == "unknown"
+    assert "look for a prompt" in looked["detail"]
+    result = rig.open("--peer", "alpha", "--peer", "beta", wait=3)
+    assert result.returncode == 3
+    waiting = _peer(result, "alpha")
+    assert (waiting["state"], waiting["mode"]) == ("waiting", "unknown")
+    assert "look for a prompt" in waiting["detail"]
+    assert "detail" not in _peer(result, "beta")
+
+
+@pytest.mark.parametrize("flag", ["--permission-mode=auto", "--permission-mode auto"])
+def test_only_the_mode_leaves_the_host(rig: Rig, flag) -> None:
+    """The process's other arguments can hold anything, a key included."""
+    run = 'exec "${RIG_SHELL:-bash}" -c "$*"'
+    assert FAKE_SSH.count(run) == 1
+    logged = FAKE_SSH.replace(run, 'bash -c "$*" | tee -a "$RIG/ssh.log"')
+    _exe(rig.bin / "ssh", logged)
+    rig.host("alpha", "EPIC 1", flags=f"--key=hunter2 {flag} --other=hunter3")
+    rig.host("beta", "EPIC 2")
+    result = rig.open("--dry-run", "--peer", "alpha", "--peer", "beta")
+    assert _peer(result, "alpha")["mode"] == "prompts"
+    crossed = rig.log("ssh.log")
+    assert "--permission-mode=auto" in crossed
+    assert "hunter" not in crossed
 
 
 def test_one_unreachable_peer_does_not_stop_the_others(rig: Rig) -> None:

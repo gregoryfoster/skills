@@ -47,7 +47,9 @@ It needs Claude Code on both sides, because it finds and wakes threads through [
 
 `joining` means a peer accepted its invitation and hasn't posted. It keeps its file, so tell the operator to look at that thread.
 
-**Only an ack in the channel means joined.** A wake message that was held for the operator's approval looks the same to the sender as one that arrived. The sender skips permission prompts because a message is held whenever just one side does. A thread that doesn't skip them will hold it, so the report shows that peer as `waiting`: tell the operator to look for the prompt in that thread.
+**Only an ack in the channel means joined.** A wake message that was held for the operator's approval looks the same to the sender as one that arrived.
+
+**A message is held whenever just one side skips permission prompts,** so each one is sent the way its thread runs ([#880](https://github.com/gregoryfoster/skills/issues/880)). The report's `mode` is what was read from the thread's process: `skips-prompts`, `prompts` or `unknown`. If a peer stays `waiting`, tell the operator to look for a prompt in that thread. It's likely when `mode` is `unknown`, and possible when the mode was switched after the thread started, which the process doesn't show.
 
 ## When you're the one invited
 
