@@ -26,6 +26,7 @@ def test_the_review_message_names_the_method():
     assert len(asks) == 2, "one message per method"
     assert "in this session unless you say otherwise" in asks[0]
     assert "I recommend a separate agent per step" in asks[1]
+    assert "one-line pointer" not in _phase(3), "CR 6067: it is two lines"
 
 
 def test_one_acknowledgment_settles_both():

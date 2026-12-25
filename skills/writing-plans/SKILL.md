@@ -98,7 +98,7 @@ Keep the plan short. A reader should consume it in under 5 minutes. If it doesn'
 
 ### Phase 3 — Request review
 
-Commit the plan (don't wait for implementation), then surface it to the user with a one-line pointer (amend the commit if review demands changes; new plan only on pivot — see Phase 4):
+Commit the plan (don't wait for implementation), then surface it to the user in one message: a pointer to it, and how it will be carried out (amend the commit if review demands changes; new plan only on pivot — see Phase 4):
 
 ```
 Plan written: <plans-dir>/YYYY-MM-DD-<topic-slug>.md — review before I start.
