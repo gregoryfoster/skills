@@ -39,6 +39,7 @@ def test_one_acknowledgment_settles_both():
 def test_phase_4_says_what_each_method_means():
     phase = _phase(4)
     assert "**In this session:**" in phase and "**A separate agent per step:**" in phase
+    assert "Merge each result back" in phase, "CR 6071: each had its own checkout"
 
 
 def test_no_other_vendors_skill_is_needed():

@@ -121,7 +121,7 @@ Wait for explicit acknowledgment. "Looks good", "proceed", or directed edits all
 Use the method settled in Phase 3:
 
 - **In this session:** work through the steps in order yourself.
-- **A separate agent per step:** give each agent the plan's path and its one step. Run independent steps at once only when each agent has its own checkout; a step that needs another's result waits for it. Check each result against its step before anything builds on it. An agent that finds the plan wrong stops and reports: you revise the plan, not the agent.
+- **A separate agent per step:** give each agent the plan's path and its one step. Run independent steps at once only when each agent has its own checkout; a step that needs another's result waits for it. Merge each result back and check it against its step before anything builds on it. An agent that finds the plan wrong stops and reports: you revise the plan, not the agent.
 
 If a step reveals the plan is wrong:
 
