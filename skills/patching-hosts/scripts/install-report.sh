@@ -5,13 +5,15 @@ set -euo pipefail
 usage() {
   cat <<'USAGE'
 Usage: sudo bash install-report.sh [--host NAME] [--config FILE] [--at HH:MM]
-                                   [--check] [--root DIR]
+                                   [--scripts-dir DIR] [--check] [--root DIR]
 
 Installs patching-hosts-report.service and patching-hosts-report.timer into
-/etc/systemd/system, rendered from assets/report/ with this checkout's
-report.sh, the knob, the host and the knob's key file (references/report.md,
-#486). Run it as root from the repo's checkout. It's non-interactive and
-idempotent: a unit whose bytes already match isn't written, and
+/etc/systemd/system, rendered from assets/report/ with the report.sh beside
+this script, the knob, the host and the knob's key file
+(references/report.md, #486). Run it as root from the repo's checkout, or,
+on a host whose units run a release, through its live link with
+--scripts-dir. It's non-interactive and idempotent: a unit whose bytes
+already match isn't written, and
 systemd is reloaded only when one was. It never enables, disables, starts or
 stops anything: a first install leaves the timer off, and a re-install
 leaves it as it was. Turning it on is a separate step:
@@ -28,6 +30,13 @@ Options:
                  report, and <name> is the VM the reading is for
   --config FILE  the knob (default: .skills/patching-hosts at the root of the
                  repo around the current directory), pinned into the service
+  --scripts-dir DIR
+                 the directory the service runs report.sh from, kept as given
+                 (default: this script's own, its links resolved). For a host
+                 whose units run a release (#882): DIR goes through the live
+                 link, and so does this run. It must be absolute, lead to
+                 the directory this script runs from, and be root's alone
+                 all the way there
   --at HH:MM     the timer's UTC time, over the knob's report line's own
                  `at HH:MM` (#753). With a time, the timer fires at it, each
                  host up to 5 minutes later at the same offset every day:
@@ -52,20 +61,22 @@ Exit codes:
   0  installed, or with --check, up to date
   1  --check: a unit differs; or a write failed
   2  usage error, not root, no report line for the host, a path a unit file
-     can't hold as written, or this script or the knob in a linked worktree,
-     whose removal would break the units
+     can't hold as written, a --scripts-dir that isn't as above, or this
+     script or the knob in a linked worktree, whose removal would break the
+     units
 USAGE
 }
 
-host="" config="" check=0 root="" at="" at_set=0
+host="" config="" check=0 root="" scripts="" scripts_set=0 at="" at_set=0
 while [ "$#" -gt 0 ]; do
   case $1 in
-    --host | --config | --root | --at)
+    --host | --config | --root | --at | --scripts-dir)
       [ "$#" -ge 2 ] || { echo "ERROR $1 needs a value" >&2; exit 2; }
       case $1 in
         --host) host=$2 ;;
         --config) config=$2 ;;
         --root) root=$2 ;;
+        --scripts-dir) scripts=$2 scripts_set=1 ;;
         --at) at=$2 at_set=1 ;;
       esac
       shift 2 ;;
@@ -112,6 +123,11 @@ done
 export LC_ALL=C
 
 # --- what the units name ------------------------------------------------------
+if [ "$scripts_set" -eq 1 ]; then
+  while [ "$scripts" != "${scripts%/}" ]; do scripts=${scripts%/}; done
+else
+  scripts=$_libdir
+fi
 if [ -z "$config" ]; then
   config="$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.skills/patching-hosts"
 fi
@@ -122,14 +138,21 @@ if [ -z "$KNOB_REPORT_LINE" ]; then
   echo "ERROR the knob ($config) has no report line for $host, or only one in a glob section: add report <vm> <url> <key-file> to its [host $host] section (references/knob.md)" >&2
   exit 2
 fi
-for _v in "$_libdir/report.sh" "$config" "$host" "$KNOB_REPORT_KEY"; do
+for _v in "$scripts/report.sh" "$config" "$host" "$KNOB_REPORT_KEY"; do
   if ! unit_value_ok "$_v"; then
     echo "ERROR a unit file can't hold this path or name as written (whitespace, a quote, a backslash, % or \$): ${_v//[![:print:]]/?}" >&2
     exit 2
   fi
 done
 
-for _v in "$_libdir/report.sh" "$config"; do
+if [ "$scripts_set" -eq 1 ]; then
+  unit_scripts_why _w "$scripts" "$_libdir" report.sh
+  if [ -n "$_w" ]; then
+    echo "ERROR $_w" >&2
+    exit 2
+  fi
+fi
+for _v in "$scripts/report.sh" "$config"; do
   unit_worktree_why _w "$_v"
   if [ -n "$_w" ]; then
     echo "ERROR $_w" >&2
@@ -139,7 +162,7 @@ done
 
 svc="" tmr=""
 unit_render svc "$_assets/patching-hosts-report.service.tmpl" \
-  "REPORT=$_libdir/report.sh" "CONFIG=$config" "HOST=$host" "KEY=$KNOB_REPORT_KEY" || {
+  "REPORT=$scripts/report.sh" "CONFIG=$config" "HOST=$host" "KEY=$KNOB_REPORT_KEY" || {
   echo "ERROR the service's template left a placeholder unreplaced" >&2
   exit 2
 }

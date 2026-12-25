@@ -39,9 +39,20 @@ This file is a library. Source it; do not run it:
       value, nor any other text a hand-edited unit holds (#849)
   unit_only_comments
       0 when some unit differs, and none in a directive
+  unit_steps <absolute path>
+      UNIT_STEPS := each directory and link on the way to PATH, links
+      followed one at a time as the kernel does, and what it ends at;
+      UNIT_END := that end, with no link in it. Returns 1 when PATH leads
+      nowhere, UNIT_STEPS then holding the way that far
   unit_worktree_why <var> <path>
       VAR := why a unit can't be left pointing at PATH, or empty: a linked
-      worktree holds it, by itself or around a submodule (#829)
+      worktree holds it, or a link on the way to it, by itself or around a
+      submodule (#829, #882)
+  unit_scripts_why <var> <dir> <own directory> <script>
+      VAR := why a unit can't run DIR/SCRIPT, DIR kept as given, or empty:
+      DIR isn't absolute, doesn't lead to the installer's OWN DIRECTORY, or
+      somebody but root (or whoever runs this) could change where it leads
+      or what it holds (#882)
   unit_reload
       systemctl daemon-reload, when UNIT_CHANGED names any unit
 
@@ -60,6 +71,7 @@ esac
 # UNIT_DIRECTIVES holds one entry per unit that differs: its name, a colon,
 # then ! where it wasn't installed, or the names that differ, one a line.
 UNIT_CHANGED=() UNIT_DIFFERS=() UNIT_DIRECTIVES=()
+UNIT_STEPS=() UNIT_END=""
 
 unit_value_ok() {  # <value>
   case $1 in
@@ -83,19 +95,54 @@ unit_render() {  # <var> <template file> <KEY=VALUE>...
   return 0
 }
 
+# A unit keeps a path as given, so what matters is every place it passes
+# through, not only where it ends: a link in the middle can be moved, or
+# removed, on its own. A .. is the parent of where the links before it led, as
+# the kernel has it, where bash's cd would drop the link's own name.
+unit_steps() {  # <absolute path>
+  local _us_r=${1#/} _us_d="" _us_c _us_t _us_n=0
+  UNIT_STEPS=(/) UNIT_END=""
+  while [ -n "$_us_r" ]; do
+    _us_c=${_us_r%%/*}
+    case $_us_r in */*) _us_r=${_us_r#*/} ;; *) _us_r="" ;; esac
+    case $_us_c in
+      "" | .) continue ;;
+      ..) _us_d=${_us_d%/*}; continue ;;
+    esac
+    _us_c=$_us_d/$_us_c
+    if [ -L "$_us_c" ]; then
+      UNIT_STEPS+=("$_us_c")
+      # Linux's own limit on the links in one path.
+      _us_n=$((_us_n + 1))
+      [ "$_us_n" -le 40 ] || return 1
+      _us_t=$(readlink "$_us_c" 2>/dev/null) || return 1
+      case $_us_t in /*) _us_d="" ;; esac
+      _us_r=$_us_t/$_us_r
+    elif [ -e "$_us_c" ]; then
+      UNIT_STEPS+=("$_us_c")
+      _us_d=$_us_c
+    else
+      return 1
+    fi
+  done
+  UNIT_END=${_us_d:-/}
+}
+
 # A linked worktree is removed when its branch is done, and a unit whose
 # ExecStart= names a path in it then breaks with nobody at a terminal (#829).
 # Its .git is a file whose git directory holds a commondir. Every checkout
 # around PATH is read, not the innermost alone: a skill vendored as a
 # submodule of a linked worktree is its own checkout, whose --git-dir equals
-# its --git-common-dir. Read from the files, since git refuses root a tree
-# it doesn't own. A bare repo's worktrees have no main checkout to run from,
-# so they pass.
+# its --git-common-dir. Around each link on the way too: one that sits in a
+# worktree and leads out of it goes with it (#882). Read from the files, since
+# git refuses root a tree it doesn't own. A bare repo's worktrees have no main
+# checkout to run from, so they pass.
 unit_worktree_why() {  # <var> <absolute path>
-  local _uw_d _uw_l _uw_g _uw_c
+  local _uw_i _uw_d _uw_l _uw_g _uw_c
   printf -v "$1" '%s' ""
-  _uw_d=$(cd "${2%/*}/" 2>/dev/null && pwd -P) || return 0
-  while [ -n "$_uw_d" ]; do
+  unit_steps "$2" || true
+  for ((_uw_i = ${#UNIT_STEPS[@]} - 1; _uw_i >= 0; _uw_i--)); do
+    _uw_d=${UNIT_STEPS[_uw_i]}
     _uw_l="" _uw_c=""
     if [ -f "$_uw_d/.git" ]; then IFS= read -r _uw_l <"$_uw_d/.git" || true; fi
     _uw_g=${_uw_l#gitdir: }
@@ -114,7 +161,33 @@ unit_worktree_why() {  # <var> <absolute path>
         return 0
       fi
     fi
-    _uw_d=${_uw_d%/*}
+  done
+}
+
+# The unit runs DIR/SCRIPT as root, whatever DIR leads to by then, so the way
+# there is held to what the deploy core holds /srv/<project> to (its
+# roots_alone): root's, and writable by nobody else. An install runs as root;
+# under --root, into a fixture, the runner's own directories pass too. A
+# sticky directory passes: nobody moves another's entry in /tmp. A link has no
+# mode of its own.
+unit_scripts_why() {  # <var> <dir> <own directory> <script>
+  local _uc_s _uc_me
+  printf -v "$1" '%s' ""
+  case $2 in
+    /*) ;;
+    *) printf -v "$1" '%s' "--scripts-dir takes an absolute path"; return 0 ;;
+  esac
+  if ! unit_steps "$2" || [ "$UNIT_END" != "$3" ]; then
+    printf -v "$1" '%s' "--scripts-dir $2 doesn't lead to $3, where this installer runs from: run the installer that's in it"
+    return 0
+  fi
+  unit_steps "$2/$4" || true
+  _uc_me=$(id -u)
+  for _uc_s in "${UNIT_STEPS[@]}"; do
+    [ -z "$(find "$_uc_s" -maxdepth 0 \( -user 0 -o -user "$_uc_me" \) \
+      \( -type l -o ! \( -perm -0020 -o -perm -0002 \) -o -type d -perm -1000 \) 2>/dev/null)" ] || continue
+    printf -v "$1" '%s' "$_uc_s isn't root's alone, so another user could change what the units run as root through $2: chown root:root and chmod go-w it, or install without --scripts-dir"
+    return 0
   done
 }
 

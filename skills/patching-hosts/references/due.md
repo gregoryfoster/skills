@@ -57,7 +57,9 @@ Every step that changes the host needs the owner's approval, given in the host's
    sudo install -D -m 0600 -o root -g root /dev/null /etc/patching-hosts/status-checkin.key
    sudoedit /etc/patching-hosts/status-checkin.key
    ```
-4. **The units:** `sudo bash "<install-due.sh>" --host <name>`. It refuses a host with no `patch-due` line, not `scheduled`, or with no weekday or `#N` window, never enables the timer, and prints `key_file_ok`. **Run it from the deploy checkout:** the units keep the paths it ran from, so it also refuses a linked worktree, whose removal would leave them pointing at nothing.
+4. **The units:** `sudo bash "<install-due.sh>" --host <name>`. It refuses a host with no `patch-due` line, not `scheduled`, or with no weekday or `#N` window, never enables the timer, and prints `key_file_ok`. **Where to run it from:** the units keep that path.
+   - **A host whose units run its checkout:** the deploy checkout. It refuses a linked worktree, whose removal would leave the units pointing at nothing.
+   - **A host whose units run a release:** through the `live` link, with `--scripts-dir` ([below](#on-a-host-that-runs-releases)). From the checkout, the check would run code that was never deployed, as root, every hour.
 5. **The first reading:** `sudo bash "<patch-due.sh>" --host <name> --print`. **A disabled monitor still pages on an alert** (found on CannObserv/processor#118): where it reads `missed` or `no-run`, run the catch-up first, in a dated window if need be ([knob.md](knob.md)).
 6. **The first check-in, then the monitor, then the timer:** `sudo systemctl start patching-hosts-due.service`, and read `checked in ok (…): HTTP 202` in `sudo journalctl -u patching-hosts-due.service -n 5`. Then enable the monitor, then:
 
@@ -77,6 +79,34 @@ Every step that changes the host needs the owner's approval, given in the host's
    Success is `checked in alert (test): HTTP 202`, **on the terminal only**: `--pipe` sends the output to the caller, so no journal holds it. Copy the line into the record from there.
 
 A host that runs a check of its own (CannObserv/processor#118) retires it onto this one in the same change that turns this one on, so the monitor hears one check.
+
+## On a host that runs releases
+
+Where [deploying-releases](../../deploying-releases/SKILL.md) lays the host out, both installers take the skill's own directory by way of the link ([#882](https://github.com/gregoryfoster/skills/issues/882)):
+
+```bash
+S=/srv/<p>/live/skills-vendor/gregoryfoster-skills/skills/patching-hosts/scripts
+sudo bash "$S/install-due.sh" --host <name> --scripts-dir "$S" \
+  --config /srv/<p>/live/.skills/patching-hosts
+```
+
+`--scripts-dir` goes into `ExecStart=` as given, so each deploy moves the script and the knob together, and `--check` with the same options stays clean until a release changes the templates. Without it, the unit names the one release behind the link, and has no script once that's pruned. A run that spans a deploy keeps to one release's files: each script resolves its own directory once, at the start.
+
+**What the release must carry:** the skill's `scripts/` and `assets/`, since the installer runs from there too, and the knob. A committed knob is there already. `git archive` leaves a submodule's files out, so the build adds them, at the commit the release pins, in `scripts/deploy_hooks.sh`:
+
+```bash
+build_extra() {
+  local vendor=skills-vendor/gregoryfoster-skills checkout pin
+  checkout="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
+  pin="$(git -C "$checkout" rev-parse "$sha:$vendor")"
+  mkdir -p "$release/$vendor"
+  git -C "$checkout/$vendor" archive "$pin" skills/patching-hosts | tar -x -C "$release/$vendor"
+}
+```
+
+Then deploy, and only then install the units. If the drift check runs here, count `skills-vendor/gregoryfoster-skills` and `.skills/patching-hosts` in its `runtime_paths`: both now run. A rollback to a release built before this has no scripts, so the unit fails until the next deploy, and the monitor's grace says so.
+
+**The link and everything on the way to it must be root's.** The unit runs as root whatever `live` leads to, so the installer refuses `--scripts-dir` when a directory, a link or the script on that path belongs to anyone else, or is writable by them. The deploy core holds `/srv/<p>` to the same.
 
 ## The units
 

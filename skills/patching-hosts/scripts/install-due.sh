@@ -4,12 +4,14 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: sudo bash install-due.sh [--host NAME] [--config FILE] [--check] [--root DIR]
+Usage: sudo bash install-due.sh [--host NAME] [--config FILE]
+                                [--scripts-dir DIR] [--check] [--root DIR]
 
 Installs patching-hosts-due.service and patching-hosts-due.timer into
-/etc/systemd/system, rendered from assets/due/ with this checkout's
-patch-due.sh, the knob, the host and the knob's key file
-(references/due.md, #625). Run it as root from the repo's checkout. It's
+/etc/systemd/system, rendered from assets/due/ with the patch-due.sh beside
+this script, the knob, the host and the knob's key file (references/due.md,
+#625). Run it as root from the repo's checkout, or, on a host whose units
+run a release, through its live link with --scripts-dir. It's
 non-interactive and idempotent: a unit whose bytes already match isn't
 written, and systemd is reloaded only when one was. It never enables,
 disables, starts or stops anything: a first install leaves the timer off,
@@ -27,6 +29,13 @@ Options:
                  (default: `hostname`)
   --config FILE  the knob (default: .skills/patching-hosts at the root of the
                  repo around the current directory), pinned into the service
+  --scripts-dir DIR
+                 the directory the service runs patch-due.sh from, kept as given
+                 (default: this script's own, its links resolved). For a host
+                 whose units run a release (#882): DIR goes through the live
+                 link, and so does this run. It must be absolute, lead to
+                 the directory this script runs from, and be root's alone
+                 all the way there
   --check        write nothing: exit 0 when the installed units match, 1
                  when they'd change, in a comment alone too: directives says
   --root DIR     install under DIR, reloading nothing: for fixtures
@@ -43,20 +52,22 @@ Exit codes:
   0  installed, or with --check, up to date
   1  --check: a unit differs; or a write failed
   2  usage error, not root, no patch-due line for the host, a posture other
-     than scheduled, a path a unit file can't hold as written, or this script
-     or the knob in a linked worktree, whose removal would break the units
+     than scheduled, a path a unit file can't hold as written, a --scripts-dir
+     that isn't as above, or this script or the knob in a linked worktree,
+     whose removal would break the units
 USAGE
 }
 
-host="" config="" check=0 root=""
+host="" config="" check=0 root="" scripts="" scripts_set=0
 while [ "$#" -gt 0 ]; do
   case $1 in
-    --host | --config | --root)
+    --host | --config | --root | --scripts-dir)
       [ "$#" -ge 2 ] || { echo "ERROR $1 needs a value" >&2; exit 2; }
       case $1 in
         --host) host=$2 ;;
         --config) config=$2 ;;
         --root) root=$2 ;;
+        --scripts-dir) scripts=$2 scripts_set=1 ;;
       esac
       shift 2 ;;
     --check) check=1; shift ;;
@@ -98,6 +109,11 @@ done
 export LC_ALL=C
 
 # --- what the units name ------------------------------------------------------
+if [ "$scripts_set" -eq 1 ]; then
+  while [ "$scripts" != "${scripts%/}" ]; do scripts=${scripts%/}; done
+else
+  scripts=$_libdir
+fi
 if [ -z "$config" ]; then
   config="$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.skills/patching-hosts"
 fi
@@ -125,14 +141,21 @@ if [ "$_recurring" -ne 1 ]; then
   echo "ERROR $host's knob has no weekday or #N window line, so no window says when a run is due, and a dated one is a one-off: add one (references/knob.md) before installing the check" >&2
   exit 2
 fi
-for _v in "$_libdir/patch-due.sh" "$config" "$host" "$KNOB_DUE_KEY"; do
+for _v in "$scripts/patch-due.sh" "$config" "$host" "$KNOB_DUE_KEY"; do
   if ! unit_value_ok "$_v"; then
     echo "ERROR a unit file can't hold this path or name as written (whitespace, a quote, a backslash, % or \$): ${_v//[![:print:]]/?}" >&2
     exit 2
   fi
 done
 
-for _v in "$_libdir/patch-due.sh" "$config"; do
+if [ "$scripts_set" -eq 1 ]; then
+  unit_scripts_why _w "$scripts" "$_libdir" patch-due.sh
+  if [ -n "$_w" ]; then
+    echo "ERROR $_w" >&2
+    exit 2
+  fi
+fi
+for _v in "$scripts/patch-due.sh" "$config"; do
   unit_worktree_why _w "$_v"
   if [ -n "$_w" ]; then
     echo "ERROR $_w" >&2
@@ -142,7 +165,7 @@ done
 
 svc="" tmr=""
 unit_render svc "$_assets/patching-hosts-due.service.tmpl" \
-  "DUE=$_libdir/patch-due.sh" "CONFIG=$config" "HOST=$host" "KEY=$KNOB_DUE_KEY" || {
+  "DUE=$scripts/patch-due.sh" "CONFIG=$config" "HOST=$host" "KEY=$KNOB_DUE_KEY" || {
   echo "ERROR the service's template left a placeholder unreplaced" >&2
   exit 2
 }

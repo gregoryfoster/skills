@@ -23,6 +23,7 @@ skill and a knob in each release:
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -273,6 +274,70 @@ def test_a_knob_reached_through_a_linked_worktree_is_refused(app, trees, job):
 
 
 # --- what says so ------------------------------------------------------------
+
+
+def test_the_build_step_due_md_gives_carries_what_the_install_needs(tmp_path, job):
+    """The core archives the release, which leaves the submodule empty, then
+    runs build_extra in it with $sha and $release set. The skill comes at the
+    commit the release pins, not the one the checkout's submodule is at."""
+    doc = (SKILL / "references" / "due.md").read_text()
+    (hook,) = re.findall(
+        r"```bash\n(build_extra\(\) \{\n.*?^\}\n)```", doc, re.M | re.S
+    )
+    top = tmp_path.resolve()
+    vendor = "skills-vendor/gregoryfoster-skills"
+    skill, host, app = top / "skills", top / "host", top / "app"
+
+    def git(cwd: Path, *args: str) -> str:
+        return subprocess.run(
+            ["git", "-c", "protocol.file.allow=always", "-c", "user.name=t"]
+            + ["-c", "user.email=t@example.invalid", *args],
+            cwd=cwd,
+            env=clean_env(),
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    for sub in ("scripts", "assets"):
+        shutil.copytree(SKILL / sub, skill / "skills/patching-hosts" / sub)
+    git(skill, "init", "-q", ".")
+    git(skill, "add", "-A")
+    git(skill, "commit", "-qm", "pinned")
+    (host / KNOB_AT).parent.mkdir(parents=True)
+    (host / KNOB_AT).write_text(KNOB)
+    (host / "scripts").mkdir()
+    (host / "scripts/deploy_hooks.sh").write_text(hook)
+    git(host, "init", "-q", ".")
+    git(host, "submodule", "add", "-q", str(skill), vendor)
+    git(host, "add", "-A")
+    git(host, "commit", "-qm", "release")
+    sha = git(host, "rev-parse", "HEAD")
+    git(host / vendor, "rm", "-rq", "skills/patching-hosts/scripts")
+    git(host / vendor, "commit", "-qm", "the checkout moved on")
+    release = app / "releases/bbb"
+    release.mkdir(parents=True)
+    build = (
+        'set -euo pipefail; sha=$1 release=$2; git -C "$3" archive "$sha" | '
+        'tar -x -C "$release"; . "$3/scripts/deploy_hooks.sh"; cd "$release"; build_extra'
+    )
+    subprocess.run(
+        ["bash", "-c", build, "_", sha, str(release), str(host)],
+        check=True,
+        env=clean_env(),
+    )
+    _point(app / "live", "releases/bbb")
+    scripts = app / "live" / vendor / "skills/patching-hosts/scripts"
+    r = subprocess.run(
+        ["bash", str(scripts / f"install-{job}.sh"), "--host", "web-1"]
+        + ["--scripts-dir", str(scripts), "--config", str(app / "live" / KNOB_AT)]
+        + ["--root", str(top / "root")],
+        capture_output=True,
+        text=True,
+        env=clean_env(),
+    )
+    assert r.returncode == 0, r.stderr
+    assert f"/bin/bash {scripts}/{JOBS[job]} " in exec_start(app, job)
 
 
 def test_help_and_the_reference_have_the_releases_form(job):
