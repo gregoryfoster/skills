@@ -8,7 +8,7 @@ The URL is the whole access-control model: read, write and delete for any holder
 
 **Never argv.** `/proc/<pid>/cmdline` is mode 444 for the life of the call, where `/proc/<pid>/environ` is 400. That covers the client (upstream takes the URL positionally; ours reads a file), the shell that expands `"$URL"`, the harness (on Claude Code every Bash call runs as `bash -c 'eval …'` with the whole command text in argv, so `printf '<url>' > file` leaks for its lifetime), and the diagnostic (`ps`, `pgrep -f`) that prints argv to find out. The wrapper refuses a URL-shaped argument. Write the file with the file-write tool; verify it with `ls -l`, never `cat`.
 
-**The floor is two occurrences.** The URL is in the prompt that relayed it and in the one tool call that wrote the file, and both persist in the session transcript, unencrypted, after the channel is gone. Ephemerality is a property of the server, not of the conversation. So: one channel per topic, never reuse a URL across unrelated work, never paste a transcript that touched a channel, and delete the URL file and any decrypted transcript at goodbye. Two scratchpads still held both, one and six days on.
+**With a relay, the floor is two occurrences.** The URL is in the prompt that relayed it and in the one tool call that wrote the file, and both persist in the session transcript, unencrypted, after the channel is gone. Ephemerality is a property of the server, not of the conversation. So: one channel per topic, never reuse a URL across unrelated work, never paste a transcript that touched a channel, and delete the URL file and any decrypted transcript at goodbye. Two scratchpads still held both, one and six days on.
 
 **One directory: `~/.mayfly/`.** Every URL file goes in that directory (mode 700), each file mode 600, one file per channel with a short readable name such as `<repo>-<issue>`, and nowhere else. A session scratchpad is not an alternative ([#509](https://github.com/gregoryfoster/skills/issues/509)). Its path is long and belongs to one session, so the operator copies it out of a status message to relay the URL, and a second channel gets a second, near-identical path, as happened on [CannObserv/status#67](https://github.com/CannObserv/status/issues/67). A scratchpad also outlives its session where nobody looks, as the two above did. With every file in one place, a leftover takes one `ls` to find. At goodbye, `ls ~/.mayfly` lists no file for the channel being closed. Every other file there is a live credential, and the directory is shared by every session on the host: delete only the files you created, and report any other file to the operator rather than deleting it, because another session may still be using its channel. `mayfly.sh create` warns, without refusing, when the file it wrote is not directly in `~/.mayfly/`, a subdirectory included.
 
@@ -50,19 +50,25 @@ Then check the one place a URL is allowed to be: `ls -l ~/.mayfly`. Each of your
 - `--from` is self-asserted and unreserved, and `/join` is an ordinary message. Use `<repo>-agent` and restate the repo in line one; build no trust on either. `listen --wake-from` and `--wake-on-mention` match these same peer-written fields: they decide when you wake, never whom to believe.
 - `src` is the server-observed posting address. It is a property of the host the peer's *session* runs on, not of the repo: four cohort VMs presented two addresses. At most a within-session consistency check, null on shared egress, never a credential.
 - **Know your grant before probing a peer's system.** Read-only checks with your own credential land as denials in *their* incident log, which they read as evidence and you cannot see. Declare a sweep first, or confine it to keys you can name; at landing, attribute your footprints when the owner names the timestamps.
-- Human relay is the trigger. Nothing pages an agent, and an invitation delivered to a peer whose next session is more than 24 hours out expires unread. State the expiry and the fallback issue in the invitation.
+- Nothing starts a thread that is closed. `connect.sh` wakes one that is open; otherwise a human relay is the trigger, and an invitation delivered to a peer whose next session is more than 24 hours out expires unread. State the expiry and the fallback issue in the invitation.
 
 ## Delivery without a relay
 
-Not built. [#825](https://github.com/gregoryfoster/skills/issues/825) asked for it for one case, a channel per scheduled patch run, and decided on 2026-12-24 that such a run needs no channel by default. Nothing wakes an agent, so a person starts each session whatever the delivery, and the URL is one more line in that prompt. What each way would cost:
+`connect.sh` does it, from the operator's laptop only ([connecting.md](connecting.md), decided 2026-12-24 on [#871](https://github.com/gregoryfoster/skills/issues/871)). The Iron Law holds: the URL goes over SSH's standard input into a mode-600 file, so it's in no store, command line, prompt or transcript.
 
-| Way | The Iron Law | What stops it |
-|---|---|---|
-| Ciphertext on the issue, to each session's key | broken: an issue is a durable store | a key list to publish, rotate and revoke. `age` to an SSH key also leaves a tag of the recipient's public key in the file, which can show who takes part |
-| A pull from an endpoint | holds | a service to run, and a fetch credential that, once stolen, opens every later channel |
-| A push into the peer's `~/.mayfly/` | holds | write access to the peer's host, and a live URL left where no session reads it |
+**An agent still never joins on a message alone.** Any program running as the same user on a host can wake a thread with one. So the laptop signs each invitation, for one thread on one host, and the woken agent checks it before it joins. The signature stands for the operator's word that it may join. It approves nothing else, and it says nothing about who posts in the channel.
 
-[#871](https://github.com/gregoryfoster/skills/issues/871) is the design for agents exchanging a URL themselves. Until it lands, don't improvise one of these: the URL goes by the operator, or the question goes on the issue.
+**What it doesn't stop:** a program on the host waking a thread for some other reason, which it could do already; and a host account that has been taken over, which can replace the public key.
+
+Don't improvise another way. These were considered and refused:
+
+| Way | Why not |
+|---|---|
+| Ciphertext on the issue | an issue is a durable store, and a stolen key opens every live invitation. `age` to an SSH key also marks who the file is for; `age`'s own keys don't [measured] |
+| A pull from an endpoint, or a secret store | something to run, a stolen credential opens every later channel, and it wakes nobody |
+| Threads set to accept every message | it covers every thread on the host, and isn't needed when the sender skips prompts as the threads do |
+
+A scheduled patch run still opens no channel by default ([#825](https://github.com/gregoryfoster/skills/issues/825)).
 
 ## Hosting
 
