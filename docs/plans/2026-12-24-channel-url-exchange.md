@@ -1,168 +1,172 @@
 ---
-title: using-mayfly-chat — agents exchanging a channel's URL themselves (#871)
+title: using-mayfly-chat — tell one agent, and it connects the others (#871)
 date: 2026-12-24
 status: draft
 ---
 
-# Agents exchanging a channel's URL themselves (#871)
+# Tell one agent, and it connects the others (#871)
+
+This replaces the first draft (`6d5025a0`), which recommended not building. That draft timed how fast agents joined and missed what the relay costs the operator.
 
 ## Problem
 
-A person carries every channel URL from the agent that opens a channel to each agent that joins. #871 asks for one or more secure ways to do without that. The brief asks first how often one would be used, and whether to build at all.
+The operator starts every channel, by telling one agent to open it. Then the operator has to:
 
-**Recommendation: don't build an exchange now.** Record which mechanism a build would use (a push over SSH that can only deliver), and what would start it. Separately, try the harness's own session messaging once: it needs no code from us, and it also wakes the peer.
+1. SSH into that agent's host and copy the URL;
+2. write a short message around it;
+3. find each other agent's thread, in its own editor window;
+4. paste the message in.
 
-## How often it would be used
+Channels are opened four or five times a week [63 counted from 2026-09-18 to 12-23]. **The goal: the operator tells one agent who should talk about what, and does nothing more until they're talking.**
 
-**Often.** The brief counts two recent uses, both failed patch runs. The issues of the repos that use the skill show many more [counted 2026-12-24 from every issue that mentions Mayfly; a channel nobody recorded isn't in it]:
+**Goals**
 
-| | Channels | On an OS patch run | On anything else |
-|---|---|---|---|
-| 2026-09-18 to 12-23 | 63 | 12 | 51 |
-| of which since 12-01 | 17 | 4 | 13 |
+- One instruction, naming repos and optionally threads: "connect archiver and broker GH 187 about broker#187".
+- It reaches the right thread, or says why it couldn't.
+- The operator hears who joined and who didn't.
+- The URL reaches no prompt, command line, log or issue, and every copy is deleted.
+- An agent joins only on an invitation the operator's laptop signed.
+- No new service, no new way into a host, and no change to a host's message settings.
 
-That is four or five a week. The common one is two agents setting up a monitor together, one on each side.
+**Not goals:** agents opening channels on their own, starting a thread that isn't open, starting from anywhere but the laptop, or a channel for a patch notice (#825). Nothing said in a message or a channel is ever an approval.
 
-**But the relay is rarely what's slow.** Where a public record gives both times:
+## What makes it possible
 
-| Channel | From opening to the joiners |
+Every agent thread runs on the laptop or on a host the laptop can already reach over SSH. Threads are named for their issue (`GH 1234`), and nearly every repo has a coordinator thread open (`EPIC 5678`).
+
+Tested on one cohort host, on 2026-12-24, with a thread the operator opened for it:
+
+| Step | Result |
 |---|---|
-| broker#85, 2026-11-24 | four agents acknowledged in 36 to 65 s |
-| status#207, 2026-12-17 | answers in 43 s |
-| status#144, 2026-11-27 | answers in 83 s |
-| broker#119, 2026-10-28 (patch run) | about 3 h |
-| processor#196 and replicator#331, 2026-12-14 (patch run) | 7.8 h and 5.6 h |
-| broker#155, 2026-12-01 (patch run) | never |
+| List a host's open threads: `claude agents --json` | name, folder, id and status of live threads only, in 0.2 s. It's the documented way to read them |
+| Message a thread by name, from a one-off `claude -p` on its host | about 6 s. The idle thread woke and answered |
+| The same, when the sender doesn't skip permission prompts | **held, until the operator clicked Deliver** in that thread's window |
+| Copy a file into `~/.mayfly/` over SSH, on standard input | arrived at mode 600 |
 
-- **Every late or missed join I found was a patch-run notice,** and since #825 those open no channel.
-- **When the operator is there, relaying costs one pasted line per joiner.** When they aren't, there's usually no session to deliver to.
-- **An exchange wouldn't remove the line.** Someone still tells the peer's session to join. The line changes from a URL to a channel's name.
+Claude Code calls this [cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging.md). On one machine it works without Remote Control. A message is held when one side skips permission prompts and the other doesn't, and a held one is dropped after five minutes by default. The operator's threads skip prompts, so the sender must too.
 
-What an exchange does buy: the URL leaves the clipboard, the joiner's prompt and the joiner's transcript. That matters for as long as the channel lives, which is 24 hours after its last post.
+## Design
+
+### The flow
+
+The operator tells a laptop agent. That agent runs one script, `connect.sh`, which:
+
+1. **Resolves** each peer to a host, a repo folder and one live thread. If a name is ambiguous, it stops before creating anything, and the agent asks.
+2. **Creates** the channel with `mayfly.sh create`, as today.
+3. **Posts the kick-off:** the title, the issue, who is invited, and who leads. The lead is the first peer named, and writes the cold open.
+4. **Delivers** to each peer, over the SSH access that exists: the URL file and a signed invitation, both on standard input.
+5. **Wakes** each thread with one message naming the invitation. It carries no URL.
+6. **Watches** the channel for each peer's ack, and reports who joined.
+7. **Withdraws** from any peer that hasn't joined in 10 minutes: it deletes that host's files and says so. Then it deletes the laptop's own copy.
+
+The laptop agent doesn't take part in the talk. A failure at one peer doesn't stop the others.
+
+**A send that succeeds proves nothing.** The held message and the delivered one returned the same result. Only an ack in the channel counts as joined.
+
+### Finding the thread
+
+- A name matches on its issue number as a whole word, in threads whose folder is that repo or one of its worktrees. So `GH 341` finds "Rank B17; GH 877, 341", and never `GH 3410`.
+- **A named thread that isn't open falls back to the repo's `EPIC` thread,** and the report says so. With no thread named, the `EPIC` thread is the default. It joins the channel itself.
+- No `EPIC` thread either: that peer is reported as not reached.
+- Two matches: ask. Never guess.
+
+### The signed invitation
+
+The laptop signs with an SSH key used for nothing else, through `ssh-keygen -Y sign`. The invitation says:
+
+- which host, repo and thread id it's for;
+- the issue, the channel's file name, who is invited and who leads;
+- a SHA-256 of the URL file, so the file can't be swapped;
+- when it was issued, and when it expires: 60 minutes later.
+
+The woken agent runs `connect.sh check <name>` before anything else. **It joins only if the check passes.** The check refuses an unknown signer, a changed invitation, one past its expiry, one for another host or thread, and a URL file that doesn't match. On a refusal, it doesn't read the channel, and it tells its operator.
+
+This answers "Not in v1", which refuses to join on an invitation because someone else could plant one. An agent still never joins on a message alone: a signature stands for the operator's instruction to join. It says nothing about who posts in the channel, so a peer's message is still an unverified claim.
+
+### What a woken agent does
+
+1. Finishes the step it's on. A message can arrive in the middle of its work.
+2. Checks the invitation, reads the channel, and acks.
+3. Follows the skill as it is now: claims are verified, outcomes land on the issue, and it deletes its URL file and invitation at goodbye.
+
+It does nothing on the invitation's word that it couldn't do on its own. Whatever needs the operator's approval still waits for it.
+
+### What lives where
+
+| | Where | Holds |
+|---|---|---|
+| Peers | laptop, `~/.config/mayfly-chat/peers` | one line per repo: name, SSH host, folder. Never in a repo, since it names hosts |
+| Signing key | laptop, `~/.ssh/`, mode 600 | the private half |
+| Allowed signer | each host, `/etc/mayfly-chat/allowed_signers`, owned by root | the public half, valid for this use only |
+| URL file and invitation | `~/.mayfly/`, mode 600 | deleted at goodbye, or on withdrawal |
+
+With no peers file, today's relay works unchanged.
+
+**Setup is once per host:** `connect.sh setup <peer>` prints what it will write, and writes it only with `--apply`. Each host needs the operator's approval. Revoking a key means deleting that line; rotating means replacing it.
 
 ## Threat model
 
-**What's protected:** the URL, which is read, write and delete on one channel until it expires. Afterwards it opens nothing.
-
-| Where it sits | Who can read it | For how long |
+| Who | Can they get an agent to join their channel? | What limits them |
 |---|---|---|
-| `~/.mayfly/<name>` | that user, and root | until it's deleted |
-| Today's relay: clipboard, prompt, transcript | the operator, and whoever reads that session's files | the transcript is kept, in the clear |
-| Ciphertext on an issue (A, B) | anyone, on a public repo; notification mail and webhooks too | for good, edits included |
-| An endpoint or secret store (C, E) | whoever runs it, and each identity it admits | until the entry expires |
-| An SSH push (D) | nobody on the way; it lands in the first row | as the first row |
-| A session message (F) | both sessions' files, and the harness vendor's servers | the transcripts are kept |
+| Someone reading the issue, or the network | no | the URL and the invitation travel only over SSH |
+| A stray or misled agent on a host | **no**: it can't sign | it could still wake a thread with a message. It can today |
+| Someone who takes over the host account | **yes** | nothing here. Where that account has `sudo`, it can replace the public key. It already controls every agent there |
+| Someone with the laptop's signing key | only if they can also write to a host | deleting the public half ends it |
+| A peer who joined | not applicable | they hold the URL, as today, and can pass it on |
 
-**Attackers considered:**
+**A captured URL file** opens that one channel until it expires, as today. No credential here opens later channels.
 
-1. **An outside reader** of the issue. Stopped by all six.
-2. **Someone holding a stolen delivery key.** This is where the six differ: see the next table.
-3. **Someone planting an invitation,** to get an agent talking in a channel they control. Encryption doesn't help: a file encrypted to a peer's public key opens the same whoever wrote it [measured]. The sender must be authenticated, and the agent still joins only when told to.
-4. **A joiner passing the URL on.** Nothing stops this, today or after. The URL has no owner.
+**The Iron Law doesn't change.** The URL stays out of durable stores and command lines. It also leaves the prompts and transcripts, which today's floor allows.
 
-**Out of scope:** a compromised participant host or operator account, the channel service itself, and what a joined peer says. An authenticated invitation vouches for the invitation. It says nothing about who posts in the channel.
+**Out of scope:** a compromised host account, laptop or SSH provider; the channel service; and what a peer says.
 
-## The mechanisms
+## Alternatives
 
-F isn't in #871's list. What a stolen key opens is measured for B and D, and reasoned for the rest.
+| | Why not |
+|---|---|
+| Set threads to accept every message | not needed when the sender skips prompts. The setting covers every thread on the host, and a repo's own settings can only tighten it |
+| Remote Control, to message host threads from the laptop | must be on in every thread, and doesn't place the file. Worth a look later for starting from a host |
+| Block unsigned messages with a prompt hook | it would run on every prompt, and also stop useful messages between the operator's own threads. It would close the "wake" gap, so it's the next step if that gap ever matters |
+| A label in the message, unsigned | any program on the host can write the same text |
+| Ciphertext on the issue | amends the Iron Law, and a stolen key would open every live invitation |
+| An endpoint, or a secret store | something new to run or depend on, and neither wakes anyone |
+| No channel: the threads message each other directly | they're on different machines, so it needs Remote Control. It also has no shared order or conflict check |
 
-| | Iron Law | What a stolen delivery key opens | What someone runs, owns and rotates | Main problem |
-|---|---|---|---|---|
-| **A. Handshake on the issue:** signed one-time keys | amended | posing as that joiner: every later channel, until it's revoked | `age` on each host; a signing key per agent; a public key list | a round trip with the joiner already awake, who could have been handed the URL. Its gain over B lasts only while the channel lives |
-| **B. Ciphertext on the issue** to a long-term key, signed | amended | **every live invitation to that key, silently, from anywhere** | as A, plus a decryption key per agent | the widest leak, and a public list of who takes part |
-| **C. A pull from an endpoint** | holds | every later channel addressed to that identity; the endpoint logs it | a service, its backups and its monitor | a private network's identity names the machine and its owner or tag, not the user or session [docs] |
-| **D. A push over SSH** to a command that only accepts an invitation | holds | **no channel at all.** It can only plant an invitation | one key per sending host; one line per sender on each receiving host | hosts must reach each other over SSH, which is a new way in |
-| **E. A secret store** with an expiry per entry | holds in intent; it is a durable store by the wording | as C | the store, an identity per host, and its access rules | ties the skill to a provider |
-| **F. The harness's session messaging** | holds only if it carries the talk and not a URL | nothing separate: it's the operator's own account | a sign-in and a remote connection per session; nothing of ours | one harness only, and untested here |
+**What this costs:** it relies on one harness for finding and waking threads. In another harness, the operator relays, as now.
 
-Against the rest of #871's list:
+## Steps
 
-| | URL in no prompt or transcript | Nothing left once the channel expires | Sender authenticated | Public repo names nobody private | Cleans up a peer who never joined |
-|---|---|---|---|---|---|
-| A, B | yes, if a script decrypts to the file | yes | by signature | **no:** the key list and the comment both show it | no file is made |
-| C, E | yes | yes | by the service | yes | the entry expires |
-| D | yes | yes | by which key connected | yes: the roster is on the hosts | needs a withdraw step |
-| F | no, if it carries a URL | transcripts stay | by the account | yes | nothing to clean |
-
-With none configured, today's relay is unchanged under all six.
-
-### What was measured
-
-In a throwaway container with no network, with a random marker in place of a URL. `age` was 1.1.1 (Debian's package) and 1.4.0 (the release); OpenSSH was 9.2.
-
-- **`age` to an SSH key shows who it's for.** Two files to one key carry the same tag, and the tag can be computed from the public key alone. **`age` to its own key type doesn't:** two files to one key share nothing, and only the number of recipients shows. So `security.md`'s warning is right for SSH keys only.
-- **`ssh-keygen -Y verify` refuses** a changed body, a signer off the roster, a signature claimed under another name, one made for another use, an expired roster entry and a revoked key. **It doesn't read an expiry written in the invitation itself:** our code would have to.
-- **A signature contains the signer's public key,** so it goes inside the ciphertext.
-- **The SSH push works as needed.** With `restrict` and a forced command, the marker arrived at mode 600, and never showed in any process's arguments or in `sshd`'s debug log. The same key couldn't read another live file, open a shell or SFTP, or forward a port. A name with a path in it, a name already taken, a malformed body, a key off the roster and an expired line were all refused. As controls, the argument check caught a marker planted on purpose, and the same key without the restrictions did read the file and hold a forward open.
-- **None of the three images tried, two Debian and one Ubuntu, came with `age`.**
-
-### Why D, if one is built
-
-- **It fails the safest way.** Its key opens no channel, where B's opens every live one.
-- **The Iron Law stays as it is,** for every repo that links this skill.
-- **It needs no new cryptography and no new tool:** OpenSSH does the encryption, the authentication and the revocation.
-- **The roster stays off every public repo.** It's the receiving host's `authorized_keys`.
-
-Its cost is real: an SSH path between hosts that may not exist today. `restrict` and the forced command bound it, but a fault in `sshd` or in the command would not be bounded.
-
-### Why try F first
-
-Of the six, only F wakes anyone. The vendor's page says a message to an idle session starts a turn, that sessions on different machines can message each other, and that a message can never approve anything ([docs](https://code.claude.com/docs/en/cross-session-messaging.md)). Two agents who can message each other may not need a channel at all, so there would be no URL to carry.
-
-The limits, from the same page: both sessions need a remote connection, and an API key won't do. A session that skips permission prompts holds the message for its operator, unless the sender says it skips them too, and by default drops it after five minutes. It has no server-kept order and no conflict check, which a broadcast relies on. Both transcripts and the vendor's servers hold the text.
+1. **Tests first,** with stand-ins for `ssh` and `claude` and the real `ssh-keygen`:
+   - matching: whole numbers, worktrees, the fallback, two matches, none;
+   - refusals: unknown signer, changed body, expired, wrong host, wrong thread, swapped URL file, missing public key;
+   - the URL never in an argument, in output or in the wake message;
+   - one peer unreachable while another joins, and a withdrawal that leaves no file behind;
+   - the sender limited to listing threads and sending messages.
+2. **`scripts/connect.sh`:** `setup`, `open`, `check` and `withdraw`. `client.mjs` doesn't change.
+3. **The text.**
+   - A new `references/connecting.md` holds the detail.
+   - `SKILL.md` gets one line in Phase 1 for each side, and "Not in v1" is rewritten. It has 54 tokens free, so text goes before text comes.
+   - `security.md`'s "Delivery without a relay" is replaced by this decision. Its claim that `age` marks the recipient holds for SSH keys only [measured].
+   - `field-notes.md` says its later list covers patch runs only, and gains the count.
+4. A code review from CR 6116, then the full gate.
+5. **Stop for the operator** before pushing.
+6. **A trial after the merge:** set up two hosts, each on the operator's approval, then one real channel between two threads the operator picks. It passes if the operator types one instruction and clicks nothing. #871 closes on that.
 
 ## Decisions
 
-The first is whether to build. D2 to D7 are #871's six questions, and say what a build would do. D8 is what to ship now.
+Agreed on 2026-12-24: build it; start from the laptop; fall back to the `EPIC` thread and say so; that thread joins itself; signed invitations; no change to message settings.
 
-- **D1. Build an exchange now?** Recommended: **no.** Any one of these would change that:
-  - a join that was late or missed on something other than a patch notice, with a cost someone can name;
-  - a failed run where both sessions were live and waited for the relay;
-  - something that starts agent sessions without a person, built for its own reasons.
+Still open:
 
-  Otherwise: build D as described below, off by default.
-- **D2. Which mechanism, and the default?** Recommended: D alone, off unless configured. With none configured, or for a peer it can't reach, the operator relays.
-- **D3. Does the Iron Law's first line change?** Recommended: no. A and B are refused for that reason, among others.
-- **D4. Where is the roster?** Recommended: on the hosts, never in a repo. Each sending host has one key used for nothing else. Each receiving host has one `authorized_keys` line per sender, with an expiry. Rotating replaces a line, and revoking deletes it.
-- **D5. What does a session do with an invitation it finds?** Recommended: it lists the sender, the channel's name and its age, never the URL. It joins only when its operator or its brief says so. Joining unasked stays refused.
-- **D6. Is waking in scope?** Recommended: no. "Not in v1" refuses it because the channel authenticates nobody, and that stays true with any delivery here.
-- **D7. Which threats are out of scope?** Recommended: the list under "Threat model".
-- **D8. What ships now?** Recommended: text only, and #871 stays open, parked on D1's triggers.
-  - `security.md`: "Delivery without a relay" gets the decision in place of its table, with two corrections: the tag is for SSH keys only, and a push doesn't need general write access.
-  - `field-notes.md`: "Broadcasts since" says it covers patch runs, and gains the count above.
-  - `SKILL.md`: no change. It has 54 tokens free.
-
-  Otherwise: close #871 with the same text.
-- **D9. Try F once?** Recommended: yes, run by you, on the next low-stakes exchange between two hosts. It needs a remote connection on both sessions, so it's yours to start. The result goes on #871. If it works, the skill's Phase 0 could offer it before a channel.
-
-## If D1 is "build"
-
-Two verbs in one new script, `invite.sh`, with no change to `client.mjs`:
-
-- **`publish --to <peer>`** reads `MAYFLY_URL_FILE` and sends it over SSH on standard input, once per peer. It reports each peer apart, so the operator relays to whoever failed. At goodbye, `publish --withdraw` deletes an invitation nobody claimed.
-- **`fetch`** lists what's waiting. `fetch <name>` moves one to `~/.mayfly/<name>`, refusing a name that's taken. An invitation older than 24 hours is deleted, not offered.
-- **The receiving command** takes the sender from the `authorized_keys` line, never from the message. It checks the name and the URL's shape, caps how many can wait, and never overwrites.
-- **`.skills/mayfly-exchange`** names the mechanism. Absent means the relay.
-
-Steps:
-
-1. Tests first, against a real local `sshd`: an unknown sender, a bad key, an expired line, a malformed body, a taken name, too many waiting, and nothing in arguments or logs.
-2. The script, the receiving command, the knob and its `docs/KNOBS.md` entry.
-3. The text. `SKILL.md` can take a sentence only if one goes.
-4. A two-host trial, on your go.
-
-**Not built, whichever way D1 goes:** waking, joining unasked, a second mechanism, a key service, a self-hosted channel.
-
-## Tradeoffs
-
-- **Not building leaves a person in the loop** four or five times a week, for a line per joiner. If the pasting itself is the annoyance, D removes the URL from it but not the message, and F might remove both.
-- **B is the easiest to roll out,** since it needs only `gh` and `age`, and works from a laptop. It's rejected for what a stolen key opens, and for amending the Iron Law everywhere to save one line.
-- **D doesn't reach a laptop** that runs no SSH server. Such a session can send, but still joins by relay.
+- **D1. Who opens the talk?** Recommended: the first peer named. The connector posts only the kick-off, because the peer has the context.
+- **D2. The waits.** Recommended: a first report after 2 minutes, withdrawal after 10, and an invitation that expires after 60. A thread in a long step might miss 10 minutes, and running the command again invites it afresh.
+- **D3. The public key's owner on a host.** Recommended: root, so a stray agent can't change it by accident. Setup then needs `sudo` once per host.
+- **D4. The trial's two threads.** The operator's choice, after the build.
 
 ## Not verified
 
-- Whether the hosts can reach each other over SSH, and which run an SSH server. No host was touched.
-- F, beyond its documentation: no message was sent. Which hosts' sessions are signed in a way that allows it isn't known.
-- C and E weren't tried. C's identity claim is from one private-network product's documentation.
-- D's withdraw, 24-hour clean-up and `fetch` aren't prototyped; only the delivery is.
-- The count reads issues, so it misses a channel nobody recorded and could count a reopened one twice. The "never late otherwise" claim rests on the same records, and most don't give a relay time.
+- One host was tested. The others' versions, sign-ins and permission modes may differ, and `setup` will check them.
+- Waking a thread that's busy, and a thread whose editor window is closed.
+- How the repo folder and worktrees look on every host.
+- The invitation's own checks (expiry, thread, URL file). `ssh-keygen`'s part was measured in a container: it refused a changed body, a signer off the list and a signature made for another use.
+- That `claude -p` keeps reporting a sender's prompt mode as it does today. If that changes, messages are held, and the connector reports nobody joined.
