@@ -267,8 +267,8 @@ def test_a_copied_script_is_the_skills_own_and_current(name: str) -> None:
     zeroed = line.sub(rf"\g<1>{'0' * 64}", text)
     digest = hashlib.sha256(zeroed.encode()).hexdigest()
     assert digest in UNMARKED or (recorded and recorded[2] == digest), (
-        f"{name} was edited by hand: restore it, and raise the change on "
-        "gregoryfoster/skills. To keep the edit, put this in place of any marker "
+        f"{name} was edited by hand: restore it from {VENDORED}/{name}, and raise "
+        "the change on gregoryfoster/skills. To keep the edit, put this in place of any marker "
         f"lines it has: {mark}: this repo's own, <reason>"
     )
     mine = _version(text, mark)

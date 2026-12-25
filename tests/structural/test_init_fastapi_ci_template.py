@@ -707,6 +707,7 @@ def test_a_hand_edited_copy_fails(tmp_path, marked, which):
     edited = (text if marked else _unmarked(text)) + "# ours\n"
     r = _copy_guard(tmp_path, which, edited)
     assert r.returncode == 1 and "edited by hand" in r.stdout
+    assert f"assets/{COPIED[which].name}, and raise" in r.stdout, "from where"
     assert "this repo's own, <reason>" in r.stdout, "it says how to declare one"
 
 
