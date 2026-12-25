@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
+# init-project-fastapi-ci-tested: version 1
+# init-project-fastapi-ci-tested-sha256: 9d1bb05391869a0d92b373e80fd1a3e96fbe3ff8c4c0648882fea172a3f31a81
+#
 # The tested-tree rule (skills#537 step 11, from CannObserv/archiver#460):
 # whether a push commit's code already passed CI on a pull request, so its
 # push run need not run it again. Copied to scripts/ci_tested.sh; ci.yml's
-# merge-check job runs it.
+# merge-check job runs it. Never edited here: raise a change upstream, or the
+# next copy drops it. The guard (tests/ci/test_ci_workflow.py) fails on an edit
+# and warns when the vendored skill has a newer version.
 #
 #   scripts/ci_tested.sh [--repo <owner/name>] [--workflow <file>] [--gate <job>] <sha>
 #
