@@ -16,8 +16,9 @@ step to .pre-commit-config.yaml. These fail on:
   since version 2 (skills#776);
 - an image pulled from Docker Hub (skills#793), whether the workflow names it
   or scripts/ci_service.sh would pull it (skills#854);
-- a scripts/ci_service.sh edited by hand. One older than the vendored skill's
-  warns, with the command that updates it;
+- a scripts/ci_service.sh or scripts/ci_tested.sh edited by hand. One older
+  than the vendored skill's warns, with the command that updates it. A script
+  of the repo's own passes (skills#877);
 - under a step-level attestation, a `tested tree` step that would state the
   tree on an attested run (skills#800).
 
@@ -44,8 +45,21 @@ HOOKS = REPO / "scripts" / "deploy_hooks.sh"
 # Starts a job's service container from a second registry when the first
 # refuses the pull (skills#854).
 SERVICE = REPO / "scripts" / "ci_service.sh"
-SERVICE_MARK = "# init-project-fastapi-ci-service"
-VENDORED = "skills-vendor/*/skills/init-project-fastapi/assets/ci_service.sh"
+VENDORED = "skills-vendor/*/skills/init-project-fastapi/assets"
+# The scripts copied from the skill, each with words that every version of it
+# has. They tell an edited copy whose marker is gone from a script of the
+# repo's own, which is not held to the skill's. To keep an edited copy, put
+# this in place of its marker lines, with the reason:
+#   # init-project-fastapi-ci-tested: this repo's own, <reason>
+COPIED = {
+    "ci_service.sh": "gregoryfoster/skills#854",
+    "ci_tested.sh": "skills#537 step 11",
+}
+# ci_tested.sh as it shipped before it had a marker: unedited, and old.
+UNMARKED = {
+    "98f62f2321b13f80dfcbedcec527be65f7c22389eaa6feb2e8218c940a9f65dd",
+    "84861cd82c508c621ffe1e239423b8d2059aa86d476cdf9dbdc39692a20e6a90",
+}
 
 MERGE_CHECK = "merge-check"
 # The local-gate attestation's step (shipping-work's attestation.md). On an
@@ -228,33 +242,43 @@ def test_job_names_are_the_deploy_gates_ci_jobs() -> None:
     assert named == work, f"CI_JOBS {sorted(ci_jobs)}, jobs {sorted(names)}"
 
 
-def _service_version(text: str) -> int:
-    found = re.search(rf"(?m)^{SERVICE_MARK}: version (\d+)$", text)
+def _version(text: str, mark: str) -> int:
+    """A copied script's version; 0 for one from before it had a marker."""
+    found = re.search(rf"(?m)^{mark}: version (\d+)$", text)
     return int(found[1]) if found else 0
 
 
-def test_ci_service_is_the_skills_own_and_current() -> None:
-    """The copy is never edited here: the next one would drop the edit. A lag
+@pytest.mark.parametrize("name", sorted(COPIED))
+def test_a_copied_script_is_the_skills_own_and_current(name: str) -> None:
+    """A copy is never edited here: the next one would drop the edit. A lag
     only warns, so a submodule bump's own pull request stays green, and it's
     seen only where skills-vendor/ is checked out."""
-    if not SERVICE.is_file():
-        pytest.skip("no scripts/ci_service.sh: no job starts a service with it")
-    text = SERVICE.read_text(encoding="utf-8")
-    line = re.compile(rf"(?m)^({SERVICE_MARK}-sha256: )(.*)$")
+    script = REPO / "scripts" / name
+    if not script.is_file():
+        pytest.skip(f"no scripts/{name}: no job runs it")
+    text = script.read_text(encoding="utf-8")
+    mark = f"# init-project-fastapi-{script.stem.replace('_', '-')}"
+    if re.search(rf"(?m)^{mark}: this repo's own, [^\s<]", text):
+        pytest.skip(f"scripts/{name} is declared this repo's own")
+    if mark not in text and COPIED[name] not in text:
+        pytest.skip(f"scripts/{name} is not the skill's")
+    line = re.compile(rf"(?m)^({mark}-sha256: )(.*)$")
     recorded = line.search(text)
     zeroed = line.sub(rf"\g<1>{'0' * 64}", text)
     digest = hashlib.sha256(zeroed.encode()).hexdigest()
-    assert recorded and recorded[2] == digest, (
-        f"{SERVICE.name} was edited by hand: restore it, and raise the change on "
-        "gregoryfoster/skills"
+    assert digest in UNMARKED or (recorded and recorded[2] == digest), (
+        f"{name} was edited by hand: restore it from {VENDORED}/{name}, and raise "
+        "the change on gregoryfoster/skills. To keep the edit, put this in place of any marker "
+        f"lines it has: {mark}: this repo's own, <reason>"
     )
-    mine = _service_version(text)
-    for path in sorted(REPO.glob(VENDORED)):
-        theirs = _service_version(path.read_text(encoding="utf-8"))
+    mine = _version(text, mark)
+    for path in sorted(REPO.glob(f"{VENDORED}/{name}")):
+        theirs = _version(path.read_text(encoding="utf-8"), mark)
         if theirs > mine:
+            has = f"is version {mine}" if mine else "has no version"
             warnings.warn(
-                f"scripts/{SERVICE.name} is version {mine}, the vendored skill's is "
-                f"version {theirs}: cp {path.relative_to(REPO)} scripts/{SERVICE.name}",
+                f"scripts/{name} {has}, the vendored skill's is version {theirs}: "
+                f"cp {path.relative_to(REPO)} scripts/{name}",
                 stacklevel=1,
             )
 

@@ -214,9 +214,12 @@ def _guard(
     texts: dict[str, str] | None = None,
     service: str | None = SERVICE.read_text(encoding="utf-8"),
     vendored: str | None = None,
+    tested: str | None = None,
+    vendored_tested: str | None = None,
 ) -> subprocess.CompletedProcess:
     """Run the guards `mode` copies on `doc`. `texts` replaces a copy's text,
-    `service` is the repo's ci_service.sh and `vendored` the submodule's.
+    `service` is the repo's ci_service.sh and `vendored` the submodule's;
+    `tested` and `vendored_tested` are the same for ci_tested.sh.
     A `yes` scratch repo has no .pre-commit-config.yaml: its guard must not
     need one."""
     root = tmp_path / "repo"
@@ -231,12 +234,16 @@ def _guard(
         text = (texts or {}).get(name, asset.read_text(encoding="utf-8"))
         (root / "tests" / "ci" / name).write_text(text)
     (root / "scripts").mkdir()
-    if service is not None:
-        (root / "scripts" / "ci_service.sh").write_text(service)
-    if vendored is not None:
-        skill = root / "skills-vendor/acme-skills/skills/init-project-fastapi/assets"
-        skill.mkdir(parents=True)
-        (skill / "ci_service.sh").write_text(vendored)
+    skill = root / "skills-vendor/acme-skills/skills/init-project-fastapi/assets"
+    for path, text in {
+        root / "scripts" / "ci_service.sh": service,
+        root / "scripts" / "ci_tested.sh": tested,
+        skill / "ci_service.sh": vendored,
+        skill / "ci_tested.sh": vendored_tested,
+    }.items():
+        if text is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
     if ci_jobs is not None:
         (root / "scripts" / "deploy_hooks.sh").write_text(
             f"PROJECT=demo\nGITHUB_REPO=acme/demo\nCI_JOBS=({ci_jobs})\n"
@@ -295,7 +302,7 @@ def test_the_split_keeps_every_check_once():
         "test_jobs_are_bounded_and_read_only",
         "test_job_names_are_the_deploy_gates_ci_jobs",
         "test_an_attested_run_states_no_tested_tree",  # #800
-        "test_ci_service_is_the_skills_own_and_current",  # #854
+        "test_a_copied_script_is_the_skills_own_and_current",  # #854, #877
     }
     assert _checks(GUARD) == {
         "test_ci_runs_the_local_definition_after_provisioning_only",
@@ -331,11 +338,14 @@ def test_the_docs_name_the_copies_per_mode():
         link = f"[`assets/{asset.name}`](../assets/{asset.name})"
         assert f"{link} to `tests/ci/{name}`" in text, name
     assert "**The guard, under either mode**" in text
+    (other,) = [x for x in text.splitlines() if "no Python tests**" in x]
+    assert "ci_service.sh" in other and "ci_tested.sh" in other, "CR 6069"
     report = (SKILL / "references" / "completion-report.md").read_text(encoding="utf-8")
     assert (
         "when yes: `.github/workflows/ci.yml`, `tests/ci/test_ci_workflow.py`; "
         "when pre-commit: also `tests/ci/test_gate_workflow.py`"
     ) in report
+    assert "either one: also `scripts/ci_tested.sh`" in report, "CR 6068"
     (row,) = [
         line
         for line in (SKILL / "SKILL.md").read_text(encoding="utf-8").splitlines()
@@ -630,45 +640,113 @@ def test_a_repo_with_no_service_needs_no_script(tmp_path):
 # How a repo learns its copy lags: the guard compares it with the vendored
 # skill's, where skills-vendor/ is checked out. A lag warns, so a submodule
 # bump's own PR stays green; a hand edit fails, since the next copy drops it.
+COPIED = {"service": SERVICE, "tested": READER}
+
+
 def _version(text: str, to: int) -> str:
-    return re.sub(r"(ci-service: version )\d+", rf"\g<1>{to}", text)
+    return re.sub(
+        r"(?m)^(# init-project-fastapi-\S+: version )\d+$", rf"\g<1>{to}", text
+    )
 
 
 def _stamped(text: str) -> str:
-    zeroed = re.sub(r"(ci-service-sha256: ).*", rf"\g<1>{'0' * 64}", text)
+    line = re.compile(r"(?m)^(# init-project-fastapi-\S+-sha256: ).*$")
+    zeroed = line.sub(rf"\g<1>{'0' * 64}", text)
     digest = hashlib.sha256(zeroed.encode()).hexdigest()
-    return zeroed.replace("0" * 64, digest, 1)
+    return line.sub(rf"\g<1>{digest}", zeroed)
 
 
-def test_an_older_copy_warns_with_the_command_and_passes(tmp_path):
-    newer = _stamped(_version(SERVICE.read_text(encoding="utf-8"), 99))
-    r = _guard(tmp_path, render("none", "yes"), None, mode="yes", vendored=newer)
+def _copy_guard(tmp_path, which: str, mine: str, theirs: str | None = None, **kw):
+    """The guard on a repo whose copy of one script is `mine`, and whose
+    submodule has `theirs`."""
+    vendored = {"service": "vendored", "tested": "vendored_tested"}[which]
+    doc = render("none", "yes")
+    return _guard(
+        tmp_path, doc, None, mode="yes", **{which: mine, vendored: theirs}, **kw
+    )
+
+
+def _unmarked(text: str) -> str:
+    """A script as it was before it had a marker."""
+    return re.sub(r"(?m)^# init-project-fastapi-.*\n", "", text)
+
+
+@pytest.mark.parametrize("which", COPIED)
+def test_an_older_copy_warns_with_the_command_and_passes(tmp_path, which):
+    mine = COPIED[which].read_text(encoding="utf-8")
+    r = _copy_guard(tmp_path, which, mine, _stamped(_version(mine, 99)))
     assert r.returncode == 0, r.stdout + r.stderr
+    name = COPIED[which].name
     assert (
-        "cp skills-vendor/acme-skills/skills/init-project-fastapi/assets/ci_service.sh"
-        " scripts/ci_service.sh"
+        f"cp skills-vendor/acme-skills/skills/init-project-fastapi/assets/{name}"
+        f" scripts/{name}"
     ) in r.stdout
     assert "version 99" in r.stdout
 
 
+@pytest.mark.parametrize("which", COPIED)
 @pytest.mark.parametrize("vendored", ["same", "older", None])
-def test_a_current_copy_is_silent(tmp_path, vendored):
-    mine = _stamped(_version(SERVICE.read_text(encoding="utf-8"), 5))
+def test_a_current_copy_is_silent(tmp_path, vendored, which):
+    mine = _stamped(_version(COPIED[which].read_text(encoding="utf-8"), 5))
     theirs = {
         "same": mine,
         "older": _stamped(_version(mine, 4)),
         None: None,
     }[vendored]
-    doc = render("none", "yes")
-    r = _guard(tmp_path, doc, None, mode="yes", service=mine, vendored=theirs)
+    r = _copy_guard(tmp_path, which, mine, theirs)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "warning" not in r.stdout.lower()
 
 
-def test_a_hand_edited_copy_fails(tmp_path):
-    edited = SERVICE.read_text(encoding="utf-8") + "# ours\n"
-    r = _guard(tmp_path, render("none", "yes"), None, mode="yes", service=edited)
+@pytest.mark.parametrize("which", COPIED)
+@pytest.mark.parametrize("marked", [True, False])
+def test_a_hand_edited_copy_fails(tmp_path, marked, which):
+    """With its marker or with the marker gone: the script's own words still
+    say whose it is."""
+    text = COPIED[which].read_text(encoding="utf-8")
+    edited = (text if marked else _unmarked(text)) + "# ours\n"
+    r = _copy_guard(tmp_path, which, edited)
     assert r.returncode == 1 and "edited by hand" in r.stdout
+    assert f"assets/{COPIED[which].name}, and raise" in r.stdout, "from where"
+    assert "this repo's own, <reason>" in r.stdout, "it says how to declare one"
+
+
+def test_an_unedited_copy_from_before_the_marker_only_warns(tmp_path):
+    """#877: two cohort repos hold ci_tested.sh as it shipped without one."""
+    current = READER.read_text(encoding="utf-8")
+    old = _unmarked(current)
+    digest = hashlib.sha256(old.encode()).hexdigest()
+    guard = CI_GUARD.read_text(encoding="utf-8")
+    known = "84861cd82c508c621ffe1e239423b8d2059aa86d476cdf9dbdc39692a20e6a90"
+    assert known in guard
+    texts = {"test_ci_workflow.py": guard.replace(known, digest)}
+    r = _copy_guard(tmp_path, "tested", old, current, texts=texts)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "ci_tested.sh has no version" in r.stdout and "cp skills-vendor/" in r.stdout
+
+
+def test_a_script_of_the_repos_own_passes_undeclared(tmp_path):
+    """#877: archiver's ci_tested.sh is the one ours was made from."""
+    own = "#!/usr/bin/env bash\n# The tested-tree rule (archiver#460)\nexit 1\n"
+    r = _copy_guard(tmp_path, "tested", own, READER.read_text(encoding="utf-8"))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "warning" not in r.stdout.lower()
+
+
+@pytest.mark.parametrize("which", COPIED)
+@pytest.mark.parametrize(
+    "reason,ok",
+    [(", it names its jobs", True), ("", False), (", <reason>", False)],
+)
+def test_an_edited_copy_can_be_declared_with_a_reason(tmp_path, which, reason, ok):
+    asset = COPIED[which]
+    stem = asset.stem.replace("_", "-")
+    text = asset.read_text(encoding="utf-8")
+    shebang, rest = _unmarked(text).split("\n", 1)
+    declared = f"# init-project-fastapi-{stem}: this repo's own{reason}"
+    mine = "\n".join([shebang, declared, rest]) + "# ours\n"
+    r = _copy_guard(tmp_path, which, mine, text)
+    assert (r.returncode == 0) is ok, r.stdout + r.stderr
 
 
 def test_a_ci_jobs_mismatch_says_what_each_direction_costs():

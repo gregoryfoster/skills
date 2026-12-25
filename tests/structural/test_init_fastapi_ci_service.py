@@ -7,15 +7,14 @@ that to three runs in two days (`Data limit exceeded`).
 
 A fake `docker` on PATH answers from the environment and logs every call, so
 no test pulls anything. What it can't show, a real registry refusing and the
-time to start, was measured on GitHub's runners (#854).
+time to start, was measured on GitHub's runners (#854). Its version marker is
+`test_init_fastapi_ci_script_versions.py`'s.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
-import re
 import subprocess
 from pathlib import Path
 
@@ -23,7 +22,6 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "skills" / "init-project-fastapi" / "assets" / "ci_service.sh"
-MARK = "# init-project-fastapi-ci-service"
 
 MIRROR = "mirror.gcr.io/library/postgres:16"
 ECR = "public.ecr.aws/docker/library/postgres:16"
@@ -300,25 +298,3 @@ def test_help_and_unknown_options(run):
     assert r.returncode == 0 and "--refs" in r.stdout and "--health-cmd" in r.stdout
     assert run("--nope").returncode == 2
     assert run("--image").returncode == 2
-
-
-# --- the marker a copy is recognised by ------------------------------------
-
-# Each version's digest. A change to the script is a new version: a repo's copy
-# learns that it lags from the number alone.
-SHIPPED: dict[int, str] = {
-    1: "b50e43fa2bf0d513f7105611fb5e5a9be2c130ec288379a6d57fbddc61341158",
-}
-
-
-def test_the_marker_is_the_files_own_and_every_change_is_a_version():
-    text = SCRIPT.read_text(encoding="utf-8")
-    lines = text.splitlines()
-    version = int(lines[1].removeprefix(f"{MARK}: version "))
-    recorded = lines[2].removeprefix(f"{MARK}-sha256: ")
-    zeroed = re.sub(rf"(?m)^({MARK}-sha256: ).*$", rf"\g<1>{'0' * 64}", text)
-    digest = hashlib.sha256(zeroed.encode()).hexdigest()
-    assert recorded == digest, f"line 3 should record {digest}"
-    assert max(SHIPPED) == version and SHIPPED[version] == digest, (
-        "ci_service.sh changed: bump its version, and add it to SHIPPED"
-    )

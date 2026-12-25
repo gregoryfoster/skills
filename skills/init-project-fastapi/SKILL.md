@@ -12,7 +12,7 @@ metadata:
 
 Bootstraps a new CannObserv FastAPI service from an empty git repo to a fully wired foundation: SSH deploy key, Python tooling, FastAPI skeleton, agent skills, and a closed GitHub issue.
 
-When the new service will consume a sibling service's REST API, follow the bootstrap with the [`vendoring-openapi-client`](../vendoring-openapi-client/) skill — client vendoring and its drift guards are deliberately out of scope here.
+When the new service will consume a sibling service's REST API, follow the bootstrap with the [`vendoring-openapi-client`](../vendoring-openapi-client/) skill — client vendoring and its drift guards are deliberately out of scope here. When it will publish a client of its own, follow that skill's [producer mode](../vendoring-openapi-client/references/producer.md).
 
 <HARD-GATE>
 Do NOT create files in the bootstrapped project's working tree or run project-mutating commands until you have collected all required parameters from the user and confirmed them. (Phase 0 below clones this skill's source to a scratch dir under `/tmp`; that does not touch the project tree.) The project name drives file content, package names, and git remotes throughout — getting it wrong means manual cleanup.
