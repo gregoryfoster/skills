@@ -1908,6 +1908,10 @@ def render(template: Path, **values: str) -> str:
 
 
 CONSUMER_TABLE = """
+[tool.deploying-releases.not_run]
+scripts = "the deploy and its hooks, run from the checkout"
+tests = "the suite"
+
 [tool.deploying-releases.drift]
 repo = "CannObserv/acme"
 runtime_paths = ["src/*", "deploy/acme-*", "scripts/deploy_drift.py"]
@@ -1928,6 +1932,9 @@ def consumer(tmp: Path) -> Path:
         text.replace('GITHUB_REPO="<OWNER>/<REPO>"', "GITHUB_REPO=CannObserv/acme")
     )
     (repo / "pyproject.toml").write_text('[project]\nname = "acme"\n' + CONSUMER_TABLE)
+    for module in ("src/api/main.py", "src/sweep.py"):
+        (repo / module).parent.mkdir(parents=True, exist_ok=True)
+        (repo / module).write_text("")
     deploy = repo / "deploy"
     deploy.mkdir()
     (deploy / "acme-api.service").write_text(
@@ -1950,7 +1957,10 @@ def consumer(tmp: Path) -> Path:
     return repo
 
 
-def run_tests(repo: Path, *flags: str) -> subprocess.CompletedProcess:
+def run_tests(repo: Path, *flags: str, add: bool = True) -> subprocess.CompletedProcess:
+    """The consumer's copied test, over what git tracks: a release is no more."""
+    if add:
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True, env=clean_env())
     return subprocess.run(
         [
             sys.executable,
@@ -2136,6 +2146,16 @@ def test_each_invariant_fails_when_broken(acme, name):
     assert test in result.stdout, result.stdout
 
 
+def _declare(acme: Path, path: str, reason: str) -> None:
+    """Name *path* as not run by production, in the table beside the drift one."""
+    pyproject = acme / "pyproject.toml"
+    header = "[tool.deploying-releases.not_run]\n"
+    text = pyproject.read_text()
+    assert header in text
+    entry = f"{json.dumps(path)} = {json.dumps(reason)}\n"
+    pyproject.write_text(text.replace(header, header + entry))
+
+
 def _host_configs(acme: Path, *, table: bool = True, hooks: bool = True) -> None:
     if table:
         pyproject = acme / "pyproject.toml"
@@ -2160,6 +2180,7 @@ def test_host_configs_the_hooks_agree_with_pass_once_in_the_release(acme):
     assert "test_every_host_config_is_in_the_release" in result.stdout
     (acme / "deploy" / "sysctl.d").mkdir()
     (acme / "deploy" / "sysctl.d" / "60-acme.conf").write_text("vm.swappiness = 10\n")
+    _declare(acme, "deploy/sysctl.d", "a host config, installed by hand")
     result = run_tests(acme)
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -2284,12 +2305,14 @@ def test_a_release_root_under_the_repo_finds_the_hooks_above_it(tmp_path):
     repo = consumer(tmp_path)
     service = repo / "service"
     service.mkdir()
-    for rel in ("pyproject.toml", "deploy", "scripts/deploy_drift.py", "tests"):
+    for rel in ("pyproject.toml", "deploy", "src", "scripts/deploy_drift.py", "tests"):
         (service / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.move(repo / rel, service / rel)
     hooks = repo / "scripts" / "deploy_hooks.sh"
     hooks.write_text(hooks.read_text().replace("SERVICE_DIR=.", "SERVICE_DIR=service"))
     pyproject = service / "pyproject.toml"
+    # The deploy stays above the release, so only the counted module is in it.
+    pyproject.write_text(re.sub(r"(?m)^scripts = .*\n", "", pyproject.read_text()))
     result = run_tests(service)
     assert result.returncode == 1, "no service_dir: GitHub's paths would count nothing"
     assert "test_the_service_dir_is_where_the_release_root_is" in result.stdout
