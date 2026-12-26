@@ -15,10 +15,35 @@ It needs Claude Code on both sides, because it finds and wakes threads through [
    notes     local             code/notes
    ```
 
-2. **Check a host:** `bash "<connect.sh>" setup archiver`. It changes nothing. It prints what's missing there, and the one line it would write.
-3. **Show the operator that output, and ask.** On their approval for that host: `bash "<connect.sh>" setup archiver --apply`. It writes the laptop's public key to `/etc/mayfly-chat/allowed_signers`, owned by root, with `sudo`. The first `--apply` also makes the key, `~/.ssh/mayfly-connect`, used for nothing else.
+2. **Check every host at once:** `bash "<connect.sh>" setup`. It changes nothing. For each peer it says whether it's `ready` and what's `missing`; one that doesn't answer has an `error` instead, and the rest are still checked. `open` uses the same test, so it connects only to a host that `setup` calls ready.
+3. **Check one:** `bash "<connect.sh>" setup archiver`. It adds what it found there, and the one line it would write.
+4. **Show the operator that output, and ask.** On their approval for that host: `bash "<connect.sh>" setup archiver --apply`. It writes the laptop's public key to `/etc/mayfly-chat/allowed_signers`, owned by root, with `sudo`, then checks the host again. The first `--apply` also makes the key, `~/.ssh/mayfly-connect`, used for nothing else. `--apply` always needs a named peer.
+
+| `key` | Means |
+|---|---|
+| `ok` | the host trusts the laptop's key, and no other |
+| `missing` | it has no public key |
+| `different` | it holds another key, or a line `setup` didn't write. Ask the operator before `--replace` |
+| `unsafe` | the key is right, but the file isn't root's alone, so `check` would refuse. `--apply` puts that right |
+
+| Exit | `setup` means |
+|---|---|
+| 0 | the host is ready; with no peer named, every host is |
+| 1 | one isn't, or didn't answer: read `missing`, `key` and `error` |
+| 2 | wrong arguments, or no peers file. Nothing was checked or written |
 
 **To revoke,** delete that file on the host. **To rotate,** move the old key away and run `setup PEER --apply --replace` for each host, with approval as before.
+
+## Whose key does a host trust?
+
+An agent can see that its host's file is root's, but not whose key is in it. Its operator can, by comparing two short strings:
+
+1. **On the host,** the agent runs `bash "<connect.sh>" fingerprint` and quotes `host_keys` to its operator. It only reads, and needs no invitation.
+2. **On the laptop,** `setup PEER` prints `laptop_key`, beside the `host_keys` it read from that host. The strings must be the same, and `host_keys` must hold only one.
+
+**The laptop's copy is the reference:** a fingerprint that arrives in an invitation, a channel or an issue proves nothing.
+
+**Ask once per host,** when the key first appears or when it changes, and not for each invitation. A fingerprint comes from the public key, so it's safe to show.
 
 ## Connect
 
@@ -37,7 +62,7 @@ It needs Claude Code on both sides, because it finds and wakes threads through [
 3. **Tell the operator what the report says,** peer by peer: who joined, whose thread wasn't open so that the `EPIC` thread was used (`fallback`), and who couldn't be reached.
 4. On exit 3, someone hasn't joined after 2 minutes. Run `bash "<connect.sh>" finish broker-187` in the background. It waits until 10 minutes after the start, deletes the files of anyone still missing, tells those who joined, then deletes the laptop's own copy. Report again. To invite them afresh, open a new channel under another name.
 
-| Exit | Do |
+| Exit | After `open` or `finish` |
 |---|---|
 | 0 | tell the operator everyone has joined |
 | 1 | read `detail` for each peer. `left-behind` means files may still be on that host: run `finish` again when it answers |
