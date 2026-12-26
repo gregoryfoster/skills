@@ -133,7 +133,7 @@ class TestCheckCopies:
     def test_an_unedited_copy_is_current(self, repo):
         _add(repo, "tests/a11y/a11y_html.py", (GUARD / "a11y_html.py").read_bytes())
         assert _rows(_run(repo)) == [
-            ["copy", "tests/a11y/a11y_html.py", "a11y_html.py", "v1", "v1", "current"]
+            ["copy", "tests/a11y/a11y_html.py", "a11y_html.py", "v2", "v2", "current"]
         ]
 
     def test_read_contract_is_compared_with_the_skills_script(self, repo):
@@ -172,14 +172,75 @@ class TestCheckCopies:
         )
         assert _rows(_run(repo)) == []
 
-    def test_untracked_files_are_not_read(self, repo):
-        (repo / "loose.py").write_bytes((GUARD / "a11y_html.py").read_bytes())
-        assert _rows(_run(repo)) == []
+    def test_an_untracked_copy_is_named_and_not_compared(self, repo):
+        """#887 point 1. `guard` runs this straight after copying the files,
+        when git tracks none of them, and silence read as a pass."""
+        _add(repo, "tests/a11y/axe_check.py", (GUARD / "axe_check.py").read_bytes())
+        body = (GUARD / "a11y_html.py").read_bytes()
+        for rel in ("tests/a11y/a11y_html.py", "tests/a11y/with space.py"):
+            (repo / rel).write_bytes(body)
+        r = _run(repo)
+        assert [row[1] for row in _rows(r)] == ["tests/a11y/axe_check.py"]
+        named = [x for x in r.stderr.splitlines() if "untracked copy" in x]
+        assert [x.rsplit(": ", 1)[1] for x in named] == [
+            "tests/a11y/a11y_html.py",
+            "tests/a11y/with space.py",
+        ]
+        assert "git add -N" in r.stderr
+        assert "no copy" not in r.stderr
 
-    def test_a_repo_with_no_copy_prints_nothing(self, repo):
+    def test_only_untracked_copies_is_not_no_copy(self, repo):
+        (repo / "loose.py").write_bytes((GUARD / "a11y_html.py").read_bytes())
+        r = _run(repo)
+        assert _rows(r) == []
+        assert "untracked copy" in r.stderr and "no copy" not in r.stderr
+
+    def test_an_untracked_file_that_only_mentions_the_header_is_not_named(self, repo):
+        late = b"\n" * 6 + b"# ensuring-accessibility guard asset a11y_html.py v1\n"
+        (repo / "notes.py").write_bytes(late)
+        assert "untracked copy" not in _run(repo).stderr
+
+    def test_an_ignored_copy_is_not_named(self, repo):
+        _add(repo, ".gitignore", b"vendor/\n")
+        (repo / "vendor").mkdir()
+        (repo / "vendor" / "a.py").write_bytes((GUARD / "a11y_html.py").read_bytes())
+        r = _run(repo)
+        assert "untracked copy" not in r.stderr and "no copy" in r.stderr
+
+    def test_intent_to_add_is_enough_to_compare(self, repo):
+        (repo / "a11y_html.py").write_bytes((GUARD / "a11y_html.py").read_bytes())
+        subprocess.run(
+            ["git", "-C", str(repo), "add", "-N", "a11y_html.py"],
+            check=True,
+            env=_env(),
+        )
+        r = _run(repo)
+        assert _rows(r)[0][-1] == "current" and r.stderr == ""
+
+    def test_submodule_recurse_does_not_break_the_untracked_search(self, repo):
+        # git refuses `grep --untracked` when the config asks it to recurse,
+        # and a cohort repo vendors its skills as a submodule.
+        _add(repo, "axe_check.py", (GUARD / "axe_check.py").read_bytes())
+        (repo / "loose.py").write_bytes((GUARD / "a11y_html.py").read_bytes())
+        subprocess.run(
+            ["git", "-C", str(repo), "config", "submodule.recurse", "true"],
+            check=True,
+            env=_env(),
+        )
+        r = _run(repo)
+        assert [row[1] for row in _rows(r)] == ["axe_check.py"]
+        assert "untracked copy, not compared: loose.py" in r.stderr
+
+    def test_untracked_copies_are_found_from_a_subdirectory(self, repo):
+        (repo / "loose.py").write_bytes((GUARD / "a11y_html.py").read_bytes())
+        (repo / "sub").mkdir()
+        assert "untracked copy" in _run(repo / "sub").stderr
+
+    def test_a_repo_with_no_copy_says_so_on_stderr(self, repo):
         _add(repo, "README.md", b"r\n")
         r = _run(repo)
         assert r.returncode == 0 and r.stdout == ""
+        assert "no copy" in r.stderr
 
     def test_it_follows_its_own_symlink_to_the_skill(self, repo, tmp_path):
         # Vendored skills are reached through a symlink chain (managing-skills).
@@ -281,6 +342,10 @@ RELEASED = {
         "a11y-axe.spec.js",
         2,
     ): "a4fcddc3f1281af99bfc12c991cfe51830b4194e22ae60c1690d38ca59f5f048",
+    (
+        "a11y_html.py",
+        2,
+    ): "afc7eea9a03eebe53736e1a798752532005b06a7bc6e98c4d8806484ae5ae699",
 }
 
 
@@ -309,7 +374,7 @@ class TestCodeReview:
                 "check",
                 "--isolated",
                 "--select",
-                "I,F,E,W",
+                "I,F,E,W,SIM,PTH",
                 "--target-version",
                 "py311",
                 "--line-length",

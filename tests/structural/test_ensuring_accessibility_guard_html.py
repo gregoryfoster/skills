@@ -153,6 +153,57 @@ class TestTemplateTitleAndImg:
         assert [(f.rule, f.line) for f in found] == [("img-alt", 1)]
 
 
+class TestThScope:
+    """#887 point 3. `baseline.md` named the lint as the guard for `<th scope>`
+    and nothing read it: two adopters had 77 headers without one. The rule is
+    strict, by the operator's choice on 2026-12-25: a table with one header row
+    is not exempt, although WCAG (H63) lets it go without. 63 of the 77 were in
+    such tables, so an exemption would have missed them."""
+
+    def test_a_header_with_no_scope_is_a_finding_with_its_line(self, h):
+        src = "<table>\n<tr><th>Name</th>\n<th scope='col'>Age</th></tr></table>"
+        found, skipped = h.check_template(src)
+        assert [(f.rule, f.line) for f in found] == [("th-scope", 2)]
+        assert skipped == []
+
+    @pytest.mark.parametrize("scope", ["col", "row", "colgroup", "rowgroup", "COL"])
+    def test_each_scope_value_passes(self, h, scope):
+        assert h.check_template(f'<th scope="{scope}">Name</th>') == ([], [])
+
+    @pytest.mark.parametrize("attr", ['scope=""', "scope", 'scope="column"'])
+    def test_a_value_html_does_not_define_is_a_finding(self, h, attr):
+        found, _ = h.check_template(f"<th {attr}>Name</th>")
+        assert _rules(found) == ["th-scope"]
+
+    @pytest.mark.parametrize(
+        "src",
+        [
+            '<th scope="{{ s }}">Name</th>',
+            '<th scope="{% if r %}row{% else %}col{% endif %}">Name</th>',
+            '<th :scope="kind">Name</th>',
+            '<th scope="col" {% if wide %}class="w"{% endif %}>Name</th>',
+        ],
+    )
+    def test_a_templated_value_and_a_readable_scope_both_pass(self, h, src):
+        assert h.check_template(src) == ([], [])
+
+    def test_a_tag_built_by_template_syntax_is_skipped_and_counted(self, h):
+        found, skipped = h.check_template("<th {{ attrs }}>Name</th>")
+        assert found == [] and [s.line for s in skipped] == [1]
+
+    def test_a_partial_with_no_table_is_read_too(self, h):
+        found, _ = h.check_template("<tr><th>Name</th></tr>")
+        assert _rules(found) == ["th-scope"]
+
+    def test_a_data_cell_needs_none(self, h):
+        assert h.check_template("<tr><td>1</td></tr>") == ([], [])
+
+    def test_a_rendered_page_is_not_held_to_it(self, h):
+        # A Markdown library writes a bare `<th>`, and the render tier has no
+        # allow list: a rule stricter than WCAG would leave no way to green.
+        assert h.check_document("<table><tr><th>Name</th></tr></table>") == []
+
+
 class TestTemplateSyntax:
     def test_a_tag_built_by_template_syntax_is_skipped_and_counted(self, h):
         found, skipped = h.check_template(

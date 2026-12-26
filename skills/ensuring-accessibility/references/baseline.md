@@ -8,7 +8,9 @@ a real defect taught it. The repo's issue is named where there is one.
 
 Each rule names the criterion it serves and the cheapest guard that holds it.
 The tiers are [tooling.md](tooling.md)'s: lint, render, browser, interaction,
-contrast. A rule with no guard is a rule an unrelated commit can undo.
+contrast. It is the cheapest guard that *can* hold the rule, not a promise
+that one is installed: [guard.md](guard.md) says what `guard`'s copies check.
+A rule with no guard is a rule an unrelated commit can undo.
 
 ## Every surface that renders HTML
 
@@ -32,6 +34,16 @@ contrast. A rule with no guard is a rule an unrelated commit can undo.
 | **Rendered contrast is checked too**, because tokens don't see opacity, layering or pseudo-elements. wordpress composites each visible text's background as painted, in every theme (`tests/visual/contrast.spec.js`); axe's `color-contrast` covers single-colour backgrounds | 1.4.3 | browser |
 | **Muted text has a floor.** One token is the lightest allowed, and nothing goes lighter | 1.4.3 | contrast |
 
+**What a contrast pass looks at.** Body text is the part that usually passes.
+address-validator's first pass missed several of the rest, and found them at
+`guard` or in code review. In every theme, measure each of these:
+- placeholder text, muted text, and text on a badge or a coloured row (4.5:1);
+- the border that shows where a field is, when nothing else does (3:1);
+- the checked, selected and current states: the ring, fill or underline that
+  marks them, against what is next to it (3:1);
+- the focus ring, against what it is drawn on (3:1);
+- chart lines, sparklines and meter bars that carry a value (3:1).
+
 ### Focus and keyboard
 
 | Rule | Criterion | Cheapest guard |
@@ -50,8 +62,8 @@ contrast. A rule with no guard is a rule an unrelated commit can undo.
 | **Reduced motion is honoured.** Every animation and any transition over 100 ms collapses under `prefers-reduced-motion: reduce` | 2.3.3 (AAA), 2.2.2 | stylelint `media-prefers-reduced-motion` |
 | **One `h1`, and an outline with no skipped levels.** A visually hidden `h1` is fine | 1.3.1, 2.4.6 | browser (`heading-order` is a best practice) |
 | **`<html lang>` is set** in the base template | 3.1.1 | lint |
-| **Tables use `<th scope>`.** A sortable header's label is a `<button>` inside the `<th>`, with `aria-sort` on the active column only and never `aria-sort="none"` (power-map #895) | 1.3.1, 4.1.2 | lint, then manual |
-| **No reflow break down to 320 CSS px**: no horizontal scroll at any width. wordpress pins its own floor, at 360 px, with a test (#1322) | 1.4.10 | browser at a 320 px viewport, then manual zoom |
+| **Tables use `<th scope>`**, a table with one header row included. That is stricter than WCAG, which lets a table whose headers are its first row or column go without ([H63](https://www.w3.org/WAI/WCAG22/Techniques/html/H63)): there, report the finding as "baseline", not 1.3.1. A sortable header's label is a `<button>` inside the `<th>`, with `aria-sort` on the active column only and never `aria-sort="none"` (power-map #895) | 1.3.1, 4.1.2 | lint (`th-scope`) for the scope; manual for the sort |
+| **No reflow break down to 320 CSS px**: no horizontal scroll at any width. wordpress pins its own floor, at 360 px, with a test (#1322). Visually hidden text can cause it: `sr-only` is `position: absolute`, so a scrolling table wrapper clips it only if the wrapper is positioned (`relative`). Without that, the text of a far column widens the page | 1.4.10 | a browser test the repo writes, at a 320 px viewport (`guard` installs none), then manual zoom |
 
 ### Content swapped in without a page load
 
@@ -75,7 +87,9 @@ These lessons are about the tests themselves (power-map #450, #744, #436):
 - **Infrastructure is not a finding.** An unreachable database or a crashed
   renderer is reported as infrastructure, never filed as an a11y regression.
 - **Routes are enumerated from the app,** not hand-picked. A new route is
-  swept automatically, and one the sweep can't fill fails.
+  swept automatically, and one the sweep can't fill fails. Check that the
+  enumeration sees every router: on FastAPI 0.137 or later a walk of
+  `app.routes` doesn't ([stack-jinja.md](stack-jinja.md)).
 - **The engine is pinned and verified:** one version, one place, with its
   hash checked where it's vendored.
 - **Guards run at the gate,** keyed on a paths list, not on a timer (#740).

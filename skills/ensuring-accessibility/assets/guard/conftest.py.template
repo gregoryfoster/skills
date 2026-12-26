@@ -36,7 +36,11 @@ def a11y_static_allow():
 
 @pytest.fixture
 def a11y_urls():
-    """The pages to check, as paths. List every page a person reaches."""
+    """The pages to check, as paths. List every page a person reaches.
+
+    On FastAPI 0.137 or later `app.routes` hides included routers: walk
+    `fastapi.routing.iter_route_contexts(app.routes)` (0.137.2 or later).
+    """
     pytest.fail("draft: list the app's pages in a11y_urls (tests/a11y/conftest.py)")
 
 

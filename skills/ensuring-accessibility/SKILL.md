@@ -4,7 +4,7 @@ description: Keeps a repo's web pages and command-line output accessible, for an
 compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires bash, git, awk and python3; gh for design-review and GH findings; curl and tar once, for guard's axe download. Audit runs only the guards a repo carries; guard installs them as a diff.
 metadata:
   author: gregoryfoster
-  version: "2.1"
+  version: "2.2"
   triggers: a11y, accessibility, WCAG, a11y style, a11y audit, a11y guard, accessibility design review
 ---
 
@@ -125,6 +125,8 @@ configuration: there is no `.skills/` knob.
    - a rule with no guard, proposing the `guard` tier that would hold it;
    - a guard whose runs-at is `manual`;
    - a second theme the browser guard doesn't sweep;
+   - a contrast failure, measuring everything the baseline's *What a contrast
+     pass looks at* lists, not only text;
    - `uncounted` Python scripts: ask which a person runs;
    - a detected surface the contract doesn't declare, or a declared one
      nothing in scope has;
@@ -194,7 +196,8 @@ Installs the tiers the contract lacks, as a diff, from
      reported.
    - Add the `trigger:` and `guard:` rows, and the gate call in the repo's
      `scripts/pre-ship.sh`.
-   - Re-run `read-contract.sh` and `check-copies.sh`.
+   - `git add -N` the copies (`check-copies.sh` compares only tracked files),
+     then re-run it and `read-contract.sh`.
 
    A tier that can't reach a verdict here (no browser, no database) is
    recorded with what it needs, never as passing.
