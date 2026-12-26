@@ -32,3 +32,31 @@
 # used to report "matched nothing" on a run against another. Scope it instead:
 # `PATH :: WARRANT :: CONTENT` is consulted only by runs whose --file contains
 # PATH, and the report says how many entries sat a run out (#139).
+
+# --- #892: three full reference docs split, 2026-12-26 ---
+# Lines rewritten, no rule among them: each named what its own doc holds,
+# or pointed at a section that is now in the new doc.
+# @run base=d7f5b8983cd5 file=skills/orchestrating-issue-backlog/references/execution.md
+retarget :: Loaded from [`SKILL.md`](../SKILL.md) for Rule 1 at Step 0, whole at Step 8,
+retarget :: whose design doc records the batch→main merge strategy this file asks for, and
+retarget :: before any batch launches. Step and Q numbers refer to `SKILL.md`; Rule,
+retarget :: coordination and Orchestrator step 5. Everything else here still applies.
+# @run base=d7f5b8983cd5 file=skills/init-socraticode/references/host-memory.md
+retarget :: # Host memory — the install peak, and a production service beside the session
+retarget :: check that the setting does. `preflight.sh` reports total memory, swap, and
+retarget :: whether a unit's `MemoryLow=` can take effect here.
+retarget :: # and nowhere else. choom as in row U: a session at -1000 (below) hands that
+retarget :: # score to the install, and at -1000 the cap stalls it instead of killing it.
+retarget :: The section above. It removes the 1.2 G peak (broker's), the only step that makes
+# @run base=d7f5b8983cd5 file=skills/init-socraticode/references/troubleshooting.md
+retarget :: The procedure, the pin included: [`host-memory.md`](host-memory.md).
+# @run base=d7f5b8983cd5 file=skills/orchestrating-issue-backlog/SKILL.md
+retarget :: Rule and Worker-step numbers cited in this file refer to [references/execution.md]
+retarget :: before writing it: the doc records the batch→main merge strategy that file has you ask for
+retarget :: Branch Hygiene Rules 1–6 and the recovery procedure are in [references/execution.md]
+retarget :: running the approved plan: branch strategy, orchestrator and worker protocols, Branch Hygiene Rules 1–6, recovery
+# @run base=d7f5b8983cd5 file=skills/init-socraticode/SKILL.md
+retarget :: launch, 1.2 G against 75 MB pinned — and on a shared one
+retarget :: [`references/troubleshooting.md`](references/troubleshooting.md) beside the
+retarget :: gotcha matrix (A–V) and the native-vs-fallback decision tree.
+# @run end

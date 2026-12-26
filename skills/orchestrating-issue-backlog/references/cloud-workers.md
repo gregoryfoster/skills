@@ -1,8 +1,10 @@
 # Cloud workers
 
 Loaded from Q4 in [`SKILL.md`](../SKILL.md) when the answer is cloud sessions.
-Rule, Orchestrator-step and Worker-step numbers refer to
-[`execution.md`](execution.md), and this file replaces only what it names there.
+Orchestrator-step and Worker-step numbers refer to
+[`execution.md`](execution.md), Rule numbers to
+[`branch-rules.md`](branch-rules.md), and this file replaces only what it names
+there.
 Built from the #479 pilot (process-log 2026-10-24/25 skills #479), which ran
 four issues through one cloud worker and two review rounds.
 
@@ -230,7 +232,7 @@ Orchestrator step 5, adapted:
    pushes `main` (Orchestrator step 10, between batches). Any other difference
    halts the batch until `git log <recorded>..origin/main` accounts for every
    commit: another session's push is routine (Rule 2 in
-   [`execution.md`](execution.md)), but for one nobody claims, a worker is the
+   [`branch-rules.md`](branch-rules.md)), but for one nobody claims, a worker is the
    first suspect. Once all are accounted for, record the new tip.
 2. `git fetch`, then find the worker's branch: the briefed name, or
    `git branch -r --no-merged <base>`.

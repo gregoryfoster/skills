@@ -14,7 +14,7 @@ that answers it "feature branch" needs the routes.
 ## Why the push is half of the default
 
 Worker worktrees are cut from `origin/main`, independent of the orchestrator's
-checked-out branch (Rule 3 in [`execution.md`](execution.md)). A doc committed
+checked-out branch (Rule 3 in [`branch-rules.md`](branch-rules.md)). A doc committed
 in the orchestrator's worktree and left unpushed is therefore on disk for the orchestrator and
 for nobody else — and the gap is invisible from the orchestrator's side, since
 it can read the very plan it is briefing from while every worker's tree lacks

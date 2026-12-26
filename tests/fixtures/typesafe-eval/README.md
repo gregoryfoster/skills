@@ -22,6 +22,9 @@ the set can be rebuilt without the source repos:
 `typesafe-eval.py <set> --cache <cache> --offline --public` and holds it to its
 headline numbers. It needs no network and no key.
 
+`log-recurrence/` is the exception: it has no `set.jsonl`, and
+`tests/structural/test_log_recurrence_set.py` replays it (see its section).
+
 ## Only public material lands here
 
 **Decided 2026-10-21 by the operator** (epic #451): a set built from public
@@ -67,6 +70,7 @@ often at an old commit. A change there shows up only when someone re-measures.
 | `section-class/` | #435 | `a24ecb5ef667` | [report](https://github.com/gregoryfoster/skills/issues/435#issuecomment-6372110302) |
 | `harvest-candidates/` | #436 | `62b1b7ea0fc9` | [report](https://github.com/gregoryfoster/skills/issues/436#issuecomment-6376428787) |
 | `epic-slotting/` | #439 | `a2ee4d2a5e2a` | [labels and baseline](https://github.com/gregoryfoster/skills/issues/439#issuecomment-6387078141) |
+| `log-recurrence/` | #444 | none (below) | [report](https://github.com/gregoryfoster/skills/issues/444#issuecomment-8102191075) |
 
 `stale-issue-prose/` is 130 cases from gregoryfoster/skills and 11 public
 CannObserv repos (`still_open` 15 positive, `already_done` 3), labelled by one
@@ -285,3 +289,40 @@ The suite pins what #439 closed on:
 - **The pairs.** `pairs.jsonl` asks again, for 7 items whose slot changed at
   a later check-in, with the epic as it read before that edit. Past the
   noise, the later slot's probability rose in none, and fell in 4.
+
+`log-recurrence/` asks which earlier findings a process log's new finding
+repeats. It is 638 findings from the 31 public entries of coordinating-epics'
+log at `d7f5b898`. Two findings match when one promoted rule cites both and
+their runs' dates differ. Each finding with an earlier match is ranked against
+every finding from an earlier-dated run, one Noul per candidate, asked twice.
+
+Its requests repeat those candidates and come to about 32 MB, so there is no
+`set.jsonl`:
+- **`findings.jsonl`** holds each finding's text once, in the order candidates
+  are sent.
+- **`labels.tsv`** gives the rules that cite a finding, and its split. `seed`
+  is the first 11 runs, whose entries landed with the first rules, often in the
+  same words. `new` is a later finding whose rule was first written in the
+  commit that first cited it. `existing` is a later finding cited under a rule
+  that was already there.
+- **`cache.jsonl`** holds each request's Nouls in question order. `mine.py`
+  rebuilds every request, and its sha256 is the key.
+- **`blind.tsv`** holds both methods' first three for the 62 later findings and
+  one random finding each, 410 pairs. Three Claude subagents judged them
+  without being told which method chose what. They read at most 900
+  characters of the finding and 600 of each candidate.
+
+The suite pins what #444 closed on:
+- **The Noul against BM25.** On the 62 later findings, a match is in the first
+  three for 30 with BM25, 25 with the Noul and 1.0 by chance. Paired, the Noul
+  alone is right on 10 and BM25 alone on 15 (p = 0.42).
+- **Repeat noise.** p90 0.03, max 0.20.
+- **The blind check.** The judges found a match in the first three for 33
+  findings with the Noul and 24 with BM25 (p = 0.06). It was added after the
+  scores were read, and the judges were asked nearly the Noul's own question.
+
+A label is a citation, so it undercounts: the judges said yes to 28 of the
+Noul's 156 uncited picks and 11 of BM25's 152. Nouls come back to two decimals
+and tie. A tie takes its average place in the ranks, but its log order in
+`blind.tsv`. `mine.py build` rebuilds `findings.jsonl` and `labels.tsv` from
+the logs through git. Nothing rebuilds the judges' labels.
