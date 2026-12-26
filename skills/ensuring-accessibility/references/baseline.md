@@ -63,7 +63,7 @@ address-validator's first pass missed several of the rest, and found them at
 | **One `h1`, and an outline with no skipped levels.** A visually hidden `h1` is fine | 1.3.1, 2.4.6 | browser (`heading-order` is a best practice) |
 | **`<html lang>` is set** in the base template | 3.1.1 | lint |
 | **Tables use `<th scope>`**, a table with one header row included. That is stricter than WCAG, which lets a table whose headers are its first row or column go without ([H63](https://www.w3.org/WAI/WCAG22/Techniques/html/H63)): there, report the finding as "baseline", not 1.3.1. A sortable header's label is a `<button>` inside the `<th>`, with `aria-sort` on the active column only and never `aria-sort="none"` (power-map #895) | 1.3.1, 4.1.2 | lint (`th-scope`) for the scope; manual for the sort |
-| **No reflow break down to 320 CSS px**: no horizontal scroll at any width. wordpress pins its own floor, at 360 px, with a test (#1322). Visually hidden text can cause it: `sr-only` is `position: absolute`, so a scrolling table wrapper clips it only if the wrapper is positioned (`relative`). Without that, the text of a far column widens the page | 1.4.10 | a browser test the repo writes, at a 320 px viewport (`guard` installs none), then manual zoom |
+| **No reflow break down to 320 CSS px**: no horizontal scroll at any width. wordpress pins its own floor, at 360 px, with a test (#1322). Visually hidden text can cause it: `sr-only` is `position: absolute`, so a scrolling table wrapper clips it only if the wrapper is positioned (`relative`). Without that, the text of a far column widens the page | 1.4.10 | interaction: every page at a 320 px viewport, then manual zoom |
 
 ### Content swapped in without a page load
 

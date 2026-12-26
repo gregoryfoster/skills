@@ -1,31 +1,41 @@
 # Manual checks: what no tool sees
 
 Read by `audit`, to print a scoped checklist, and by `design-review`, to name
-the checks an issue's change will need. An agent can't run these: it can list
-them, scope them to what changed, and ask the operator for the result. A
-manual check that was never done is reported as **not done**, never as
-passed.
+the checks an issue's change will need. Most keyboard checks can be held by the
+`interaction` guard ([guard.md](guard.md)), and then nobody owes them by hand.
+What's left needs a person: an agent lists it, scopes it to what changed, and
+asks the operator for the result. A check that was never done is **not done**,
+never passed.
 
 ## When a manual pass is owed
 
-| The change adds or restructures | Owed |
-|---|---|
-| a form, a field, a validation message | keyboard and screen reader, on that form |
-| a table, a row action, sorting | screen reader on the table; keyboard on the actions |
-| a modal, a menu, a disclosure, an off-canvas panel | keyboard (trap, Escape, focus return); screen reader on open and close |
-| a badge, a status, an icon carrying meaning | screen reader: the state word is spoken |
-| a live region, a swap, a toast | screen reader: one sentence, no stolen focus |
-| sticky chrome (a header, a footer, a banner) | keyboard: focus never lands under it (2.4.11) |
-| a drag interaction | a single-pointer alternative exists (2.5.7) |
-| a login or sign-up flow | paste and password managers work, with no puzzle (3.3.8) |
-| a multi-step form | nothing asked twice (3.3.7) |
-| CLI output a person reads | VoiceOver plus Terminal on the long or tabular output ([stack-cli.md](stack-cli.md)) |
+A guard settles a check only for what it lists: a dialog missing from
+`a11y_interactions` is still owed in full.
+
+| The change adds or restructures | Settled by a guard that covers it | Still a person's |
+|---|---|---|
+| a form, a field, a validation message | render: names and references | keyboard and screen reader, on that form |
+| a table, a row action, sorting | lint, render: each action has a name | screen reader on the table; the action names its row |
+| a modal | interaction `modals`: focus in, no Tab behind it, Escape, focus return, axe while open | screen reader on open and close |
+| a menu, a disclosure, an off-canvas panel | interaction `disclosures`: opens, Escape, focus return, never covers focus, axe while open | screen reader: expanded or collapsed is spoken; Tab skips a panel slid off screen |
+| a badge, a status, an icon carrying meaning | nothing | screen reader: the state word is spoken |
+| a live region, a swap, a toast | interaction `swaps`: the region is given one sentence, on failure too; focus kept | screen reader: it is spoken, once, and helps |
+| scripted navigation, a pushed address | interaction `back`: the page still works after Back | Back in a real browser, which may restore the page from memory |
+| sticky chrome (a header, a footer, a banner) | interaction `sticky`: focus is never wholly under it (2.4.11) | nothing |
+| an error page, a signed-out view, a state no page loads in | interaction `states`: axe | the message says what to do next |
+| a layout | interaction: no sideways scroll at 320 px (1.4.10) | nothing is clipped |
+| a drag interaction | nothing | a single-pointer alternative exists (2.5.7) |
+| a login or sign-up flow | nothing | paste and password managers work, with no puzzle (3.3.8) |
+| a multi-step form | nothing | nothing asked twice (3.3.7) |
+| CLI output a person reads | other: no colour when piped | VoiceOver plus Terminal on the long or tabular output ([stack-cli.md](stack-cli.md)) |
 
 A change to copy or style alone, with no structural change, owes none.
 
 ## The checklist
 
-**Keyboard only.** Unplug the mouse.
+The name in brackets is the one a descoped row uses.
+
+**Keyboard only** (`keyboard`). Unplug the mouse.
 - Tab order follows the visual order (2.4.3).
 - Focus is always visible (2.4.7), and never hidden under sticky chrome
   (2.4.11).
@@ -35,7 +45,7 @@ A change to copy or style alone, with no structural change, owes none.
 - The first Tab reveals the skip link, and it lands on the main content
   (2.4.1).
 
-**Screen reader.** At least one pairing; both on a high-traffic flow.
+**Screen reader** (`screen-reader`). At least one pairing; both on a high-traffic flow.
 - Each field announces its name, role, state, hint and error.
 - Each repeated button says which row it acts on.
 - A status is spoken as a word.
@@ -45,7 +55,7 @@ A change to copy or style alone, with no structural change, owes none.
   users navigate by headings first
   ([WebAIM](https://webaim.org/projects/screenreadersurvey11/)).
 
-**Zoom and text.**
+**Zoom and text** (`zoom`).
 - At 400% zoom (320 CSS px wide), no horizontal scroll and nothing clipped
   (1.4.10).
 - With text spacing raised (line height 1.5, paragraph spacing 2×, letter
@@ -53,15 +63,18 @@ A change to copy or style alone, with no structural change, owes none.
 - Content that appears on hover or focus can be dismissed, hovered and stays
   put (1.4.13).
 
-**Motion.** With reduced motion turned on in the OS, nothing animates beyond
+**Motion** (`motion`). With reduced motion turned on in the OS, nothing animates beyond
 a fade.
 
-**Meaning.** Tools see that text is missing, never that it's wrong.
+**Contrast** (`contrast`). Whatever the contrast and browser guards don't
+measure: [baseline.md](baseline.md), *What a contrast pass looks at*.
+
+**Meaning** (`meaning`). Tools see that text is missing, never that it's wrong.
 - Alt text says what the image is for.
 - Link text makes sense out of context, or in its row.
 - Error messages say what went wrong and how to fix it (3.3.1, 3.3.3).
 
-**The 2.2 criteria no tool tests:**
+**The 2.2 criteria no tool tests** (`other`):
 - 2.5.7 a drag alternative;
 - 3.2.6 help in the same place on every page;
 - 3.3.7 no redundant entry;
@@ -97,8 +110,36 @@ These are for the operator, not for CI:
 - **The WAVE extension** overlays errors on the page. It's free; its API is
   billed, and no skill run uses it.
 
+## Writing a check down
+
+Write each one as an address, the keys to press and the words to expect. A
+person can then run it without asking, and a guard can assert the same words
+later:
+
+| Where | Do | Expect |
+|---|---|---|
+| `/people`, a row | press Delete, then Escape | "Delete person, dialog"; then "Delete Ann, button" |
+
+## Descoping a check
+
+An operator can put a check off until an issue ships. Record it in the contract,
+one row per check, naming what in the repo it covers:
+
+```
+- manual: screen-reader | descoped until gregoryfoster/skills#888 | the delete dialog
+```
+
+`audit` reports it as **descoped until** that issue, neither passed nor not
+done. Once the issue is closed the row has lapsed: the check is **not done**
+again, and the row is a finding to remove. Never write one without the
+operator's word, and never one row for a whole repo's checks.
+
 ## Reporting a manual check
 
-`audit` prints the owed checks as a list. When the operator reports a
-result, it becomes a finding like any other, with the criterion and the
-element. A check that wasn't done stays in the report as **not done**.
+`audit` prints the owed checks as a list, each one **not done** or **descoped
+until** its issue. When the operator reports a result, it becomes a finding like
+any other, with the criterion and the element.
+
+Report a pass by the name of what ran: "interaction guard", "VoiceOver with
+Safari". A guard's pass is reported never as "screen reader tested": no guard
+here listens to one.

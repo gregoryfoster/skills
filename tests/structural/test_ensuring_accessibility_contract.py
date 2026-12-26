@@ -437,3 +437,77 @@ class TestTrigger:
             )
             for h in head
         ), head
+
+
+BASE = ("- target: WCAG 2.2 AA", "- surface: jinja")
+
+
+class TestDescopedChecks:
+    """#888: a manual check can be descoped until an issue ships, one row per
+    check, on the `manual:` key, which readers before v2 pass through."""
+
+    def test_a_descoped_check_is_printed_in_columns(self, repo):
+        row = "- manual: screen-reader | descoped until o/r.x#88 | the delete dialog"
+        _doc(repo, _contract(*BASE, row))
+        r = _run(repo)
+        assert r.returncode == 0, r.stderr
+        assert (
+            r.stdout.splitlines()[-1]
+            == "manual\tscreen-reader\tdescoped\to/r.x#88\tthe delete dialog"
+        )
+
+    def test_a_pointer_and_several_descoped_checks_stand_together(self, repo):
+        rows = (
+            "- manual: docs/ACCESSIBILITY.md#manual-checks",
+            "- manual: keyboard | descoped until o/r#1 | the menu",
+            "- manual: screen-reader | descoped until o/r#1 | the menu",
+        )
+        _doc(repo, _contract(*BASE, *rows))
+        r = _run(repo)
+        assert r.returncode == 0, r.stderr
+        assert [x.split("\t")[1] for x in r.stdout.splitlines()[2:]] == [
+            "docs/ACCESSIBILITY.md#manual-checks",
+            "keyboard",
+            "screen-reader",
+        ]
+
+    @pytest.mark.parametrize(
+        ("row", "says"),
+        [
+            ("speech | descoped until o/r#1 | the menu", "check 'speech'"),
+            ("keyboard | descoped | the menu", "descoped until <owner/repo#N>"),
+            (
+                "keyboard | descoped until #1 | the menu",
+                "descoped until <owner/repo#N>",
+            ),
+            ("keyboard | descoped until o/r#1 |", "names nothing"),
+            ("keyboard | descoped until o/r#1", "a descoped check is"),
+            ("keyboard | descope until o/r#1 | the menu", "descoped until"),
+            ("keyboard | later | the menu", "descoped until <owner/repo#N>"),
+        ],
+    )
+    def test_a_malformed_one_is_refused_by_line(self, repo, row, says):
+        _doc(repo, _contract(*BASE, f"- manual: {row}"))
+        r = _run(repo)
+        assert r.returncode == 2 and r.stdout == ""
+        assert "line 8" in r.stderr and says in r.stderr, r.stderr
+
+    @pytest.mark.parametrize(
+        "text", ["docs/x.md | run quarterly", "ask Ann | or Bo | before a release"]
+    )
+    def test_6331_free_text_with_a_pipe_is_still_a_pointer(self, repo, text):
+        """v1 printed these; only a row that means to descope is held to the form."""
+        _doc(repo, _contract(*BASE, f"- manual: {text}"))
+        r = _run(repo)
+        assert r.returncode == 0, r.stderr
+        assert r.stdout.splitlines()[-1] == f"manual\t{text}"
+
+    def test_the_help_and_the_reference_name_the_same_checks(self):
+        text = subprocess.run(
+            ["bash", str(SCRIPT), "--help"], capture_output=True, text=True
+        ).stdout
+        named = re.search(r"^  check +(\S+)$", text, re.M)
+        assert named, text
+        doc = (SKILL / "references" / "manual-checks.md").read_text()
+        for check in named.group(1).split("|"):
+            assert f"`{check}`" in doc, check

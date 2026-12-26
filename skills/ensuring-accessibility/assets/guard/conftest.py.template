@@ -132,6 +132,50 @@ def a11y_base_url():
         server.wait(timeout=10)
 
 
+# --- interaction tier: test_a11y_interaction.py, beside the browser tier -------
+
+
+@pytest.fixture
+def a11y_interactions():
+    """What a person operates, by group: a list, or a sentence saying why the
+    repo has none. The copied test's docstring has every key."""
+    pytest.fail("draft: list the app's controls in a11y_interactions")
+    return {
+        "modals": [
+            {
+                "name": "delete dialog",
+                "url": "/people",
+                "press": 'role=button[name="Delete Ann"]',
+                "panel": 'role=dialog[name="Delete person"]',
+            },
+        ],
+        "disclosures": [
+            {
+                "name": "phone menu",
+                "url": "/",
+                "width": 320,
+                "press": "#menu-button",
+                "panel": "#menu",
+                "leave": '#menu a[href="/people"]',  # then Back: it opens again
+            },
+        ],
+        "swaps": [
+            {
+                "name": "paging",
+                "url": "/people?q=a",
+                "press": 'role=link[name="Next"]',
+                "says": "60 people, page 2 of 2",
+                "focus": "#results",
+                "request": "**/people?*",
+                "fails": "Failed: the list could not be loaded.",
+            },
+        ],
+        "states": [{"url": "/no-such-page", "status": 404}],
+        "sticky": "no sticky header, footer or bar",
+        # "back": "why nothing goes Back", only when no scenario above does
+    }
+
+
 # --- CLI tier: test_a11y_cli.py ----------------------------------------------
 
 

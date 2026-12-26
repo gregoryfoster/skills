@@ -1,10 +1,10 @@
 ---
 name: ensuring-accessibility
-description: Keeps a repo's web pages and command-line output accessible, for any stack it renders (Jinja2 with HTMX, WordPress Blade, static HTML, Click and bash CLIs). Style mode documents the repo's a11y practice in docs/ACCESSIBILITY.md with a machine-read contract (target WCAG 2.2 AA, surfaces in scope, the guard that holds each rule) and reports gaps against the target and the cohort baseline. Audit mode requires that contract, runs the repo's own guards, reviews templates and scripts against the rules, and lists the manual checks owed. Guard mode installs the missing test tiers (template lint, rendered pages, SHA-pinned axe, CLI colour) as a reviewed diff. Design-review mode drafts a11y done-when lines for issues. Findings use numbered fix/stet/GH directives. Use when the user says "a11y", "accessibility", "WCAG", "a11y style", "a11y audit", "a11y guard", or "accessibility design review".
+description: Keeps a repo's web pages and command-line output accessible, for any stack it renders (Jinja2 with HTMX, WordPress Blade, static HTML, Click and bash CLIs). Style mode documents the repo's a11y practice in docs/ACCESSIBILITY.md with a machine-read contract (target WCAG 2.2 AA, surfaces in scope, the guard that holds each rule) and reports gaps against the target and the cohort baseline. Audit mode requires that contract, runs the repo's own guards, reviews templates and scripts against the rules, and lists the manual checks owed. Guard mode installs the missing test tiers (template lint, rendered pages, SHA-pinned axe, keyboard and swaps, CLI colour) as a reviewed diff. Design-review mode drafts a11y done-when lines for issues. Findings use numbered fix/stet/GH directives. Use when the user says "a11y", "accessibility", "WCAG", "a11y style", "a11y audit", "a11y guard", or "accessibility design review".
 compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires bash, git, awk and python3; gh for design-review and GH findings; curl and tar once, for guard's axe download. Audit runs only the guards a repo carries; guard installs them as a diff.
 metadata:
   author: gregoryfoster
-  version: "2.2"
+  version: "2.3"
   triggers: a11y, accessibility, WCAG, a11y style, a11y audit, a11y guard, accessibility design review
 ---
 
@@ -38,7 +38,7 @@ NO GUARD OR MANUAL CHECK COUNTS AS PASSED UNLESS IT RAN
 | "The rules are in STYLE.md; I'll move them" | Link them from `docs/ACCESSIBILITY.md`. Don't move another doc's rules. |
 | "They're on 2.1 AA; I'll just write 2.2" | Each 2.2 criterion is a finding the operator can stet ([standards.md](references/standards.md)). |
 | "The browser tier skipped, but nothing failed" | A skip is **not run**, and the guard is a finding. |
-| "No one will screen-read this, so call it done" | A manual check nobody did is reported **not done**. |
+| "No one will screen-read this, so call it done" | A manual check nobody did is **not done**, or **descoped** when a contract row says so. |
 | "These are just dev scripts" | Shell scripts are in scope unless the contract excludes them. |
 | "I'll tweak the copied test for this repo" | Copies stay unedited; the repo's part goes in its conftest. `check-copies.sh` reports an edited copy. |
 
@@ -171,7 +171,12 @@ configuration: there is no `.skills/` knob.
    read. Cite `file:line`.
 5. **List the manual checks** the scoped changes owe
    ([manual-checks.md](references/manual-checks.md), *When a manual pass is
-   owed*). Each one is **not done** until the operator reports it.
+   owed*). Leave out what a guard that passed settles, and say which guard.
+   The rest are **not done** until the operator reports them, except one a
+   contract row descopes: read the issue it names
+   (`gh issue view N -R owner/repo --json state`). While it's open, the check
+   is **descoped until owner/repo#N**; once it's closed, the check is
+   **not done** and the row is a 🟡 finding.
 6. **Report, then wait for directives.**
 
 ## Mode: `guard`

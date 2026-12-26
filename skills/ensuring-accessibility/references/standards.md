@@ -65,7 +65,7 @@ still leaves cases the rule can't see. The rule IDs are axe-core 4.14's.
 | 1.4.3 Contrast (Minimum) | AA | yes: `color-contrast`; gradients, images and pseudo-elements need review |
 | 1.4.4 Resize Text | AA | partly: `meta-viewport` |
 | 1.4.5 Images of Text | AA | no |
-| 1.4.10 Reflow | AA | no: 320 CSS px (400% zoom), no horizontal scroll |
+| 1.4.10 Reflow | AA | no rule; the interaction guard lays each page out at 320 CSS px (400% zoom) |
 | 1.4.11 Non-text Contrast | AA | no rule; a token test can hold it (see [baseline.md](baseline.md)) |
 | 1.4.12 Text Spacing | AA | partly: `avoid-inline-spacing` |
 | 1.4.13 Content on Hover or Focus | AA | no |
@@ -80,7 +80,7 @@ still leaves cases the rule can't see. The rule IDs are axe-core 4.14's.
 | 2.4.4 Link Purpose (In Context) | A | partly: `link-name` sees an empty link, not a vague one |
 | 2.4.5 Multiple Ways, 2.4.6 Headings and Labels | AA | no |
 | 2.4.7 Focus Visible | AA | no rule; stylelint's `no-outline-none` catches the usual cause |
-| 2.4.11 Focus Not Obscured (Minimum) | AA | no |
+| 2.4.11 Focus Not Obscured (Minimum) | AA | no rule; the interaction guard tabs through |
 | 2.5.1 Pointer Gestures, 2.5.2 Pointer Cancellation | A | no |
 | 2.5.3 Label in Name | A | partly: `label-content-name-mismatch` |
 | 2.5.4 Motion Actuation | A | no |
@@ -96,7 +96,7 @@ still leaves cases the rule can't see. The rule IDs are axe-core 4.14's.
 | 3.3.7 Redundant Entry | A | no |
 | 3.3.8 Accessible Authentication (Minimum) | AA | no |
 | 4.1.2 Name, Role, Value | A | yes, mostly: `button-name`, the `aria-*` rules, `nested-interactive` |
-| 4.1.3 Status Messages | AA | no: whether a live region announces the right thing is manual |
+| 4.1.3 Status Messages | AA | no rule; the interaction guard holds the text a live region is given. How it's spoken is manual |
 
 Some axe rules are **best practices, not WCAG**: `region`,
 `landmark-one-main`, `heading-order`, `empty-heading`, `aria-allowed-role`. A

@@ -395,3 +395,13 @@ class TestHeldStill:
 
     def test_5923_what_an_inflight_region_hides_stays_hidden(self):
         assert ".htmx-request *" not in self.HELPER
+
+
+def test_6316_a_skip_in_prepare_page_is_not_a_skipped_sweep(tmp_path):
+    """#888: a login helper that skips left the whole tier green."""
+    skipper = (
+        "\n@pytest.fixture\ndef a11y_prepare_page():\n"
+        "    return lambda page: pytest.skip('no test user')\n"
+    )
+    r, _ = _sweep(tmp_path, {}, skipper)
+    assert r.returncode == 1 and "no test user" in r.stdout, r.stdout

@@ -73,7 +73,7 @@ covers what the one before it can't.
 | `lint` | template or CSS source, no render | `commit` | `guard`'s `test_a11y_static.py` (names, icon-only controls, `title=`, `alt`, `<th scope>`); djlint; stylelint-a11y |
 | `render` | rendered HTML from the app's test client, no browser | `commit` or `ship` | `guard`'s `test_a11y_render.py` over every GET route: names resolve, `id` references resolve (power-map does it with lxml) |
 | `browser` | a real browser on every full page | `ship` | axe over each route in headless Chromium |
-| `interaction` | states no route renders | `ship` | open the modal, the edit row or the swapped list, then run axe; aria snapshots |
+| `interaction` | states no route renders | `ship` | `guard`'s `test_a11y_interaction.py`: focus, Escape, Back, what a swap announces, 320 px, and axe on what is open |
 | `contrast` | colour tokens, or painted pixels | `commit` (tokens), `ship` (pages) | a unit test over the palette; a Playwright pass that composites backgrounds |
 | `other` | anything else | any | a CLI output test: `guard`'s `test_a11y_cli.py` (see [stack-cli.md](stack-cli.md)) |
 
