@@ -41,14 +41,24 @@ Each run also compares the host with the live release. It reads files only: no G
 ## Install
 
 1. **From the release root**, `bash "<install.sh>" --drift`. That's the repo root, or `--repo <repo>/<SERVICE_DIR>` when `SERVICE_DIR` isn't `.` (provisioner), since the module reads `REVISION` and `pyproject.toml` beside itself. It writes `scripts/deploy_drift.py` and, once, `tests/deploy/test_deploy_drift.py`, which is the repo's from then on: to take a newer one, delete it and run this again, or apply its diff by hand.
-2. **Fill in the table** in `pyproject.toml`:
+2. **Fill in the two tables** in `pyproject.toml`: what a release runs, and what in it production never runs:
 
    ```toml
    [tool.deploying-releases.drift]
    repo = "CannObserv/acme"
-   runtime_paths = ["src/*", "deploy/acme-*", "scripts/deploy_drift.py"]
+   runtime_paths = ["src/*", "alembic/*", "alembic.ini", "deploy/acme-*", "scripts/deploy_drift.py"]
    monitor = "01M46EXP45TVCVAMQXK043N1Q7"
+
+   [tool.deploying-releases.not_run]
+   ".github" = "CI"
+   docs = "prose"
+   scripts = "the deploy and developer tools, run from the checkout"
+   tests = "the suite"
    ```
+
+   **Every directory gets a decision** ([#886](https://github.com/gregoryfoster/skills/issues/886)). Each file git tracks under a top-level directory counts, or it's under a path `not_run` names, with why. A pattern that counts part of a directory settles that part alone: with `src/*.py`, `src/acme/templates/` still needs one. A `not_run` path is a directory at any depth, never a pattern, and is quoted when it holds a dot or a slash. The copied test reads this table and the module never does, so it changes nothing on a host. It's in `pyproject.toml`, which always counts, so a new entry is a change to deploy.
+
+   The drift table's keys:
 
    | Key | Default | Meaning |
    |---|---|---|
@@ -69,16 +79,17 @@ Each run also compares the host with the live release. It reads files only: no G
 5. **Run the copied test**, which holds:
    - the module unedited;
    - the table loading;
-   - every path, script and module a unit runs counting, a script run through python or a shell (`sh`, `bash`, `dash`) too;
+   - every path, script and module a unit runs counting, a script run through python or a shell (`sh`, `bash`, `dash`) too. A module is looked up at the root, under `src/`, in each `[tool.uv.workspace]` member, and where hatch's `packages` say; one found nowhere fails;
+   - every directory in the release counted or declared, and every `not_run` entry giving a reason and excusing something;
    - every unit the deploy installs counting;
    - the drift unit's shape;
    - `service_dir` being where the release root is in the checkout;
    - with the core, `repo`, `workflow`, `units_dir` and `host_configs` agreeing with the hooks;
    - the drift unit naming the project and running live, and every `host_configs` file in the release.
 
-   A new runtime directory that's missing from `runtime_paths` fails here, not silently on the host.
+   A new directory that neither table names fails here, not silently on the host.
 
-   A script the *service's own process* runs (replicator's `browser_exec.sh`, which Playwright launches) is in no unit, so the test can't see it: name it in `runtime_paths` by hand.
+   **Two things the test can't see,** so name them in `runtime_paths` by hand: a file at the release's root that production reads (`alembic.ini`), and a script the *service's own process* runs from a directory `not_run` names (replicator's `browser_exec.sh`, which Playwright launches).
 6. **With the core, in the hooks:**
    - `verify` returns 2 for `<p>-drift.service`: its exit code is GitHub's state, not the build's.
    - `ENABLE_NEW` names `<p>-drift.timer` only once the monitor exists. It enables only a unit that deploy adds, read from the checkout's hooks. When the units went in before the monitor, or from a checkout not yet pulled, enable the timer by hand: `sudo systemctl enable --now <p>-drift.timer`.
@@ -94,6 +105,8 @@ Each run also compares the host with the live release. It reads files only: no G
 **From version 3:** `install.sh --drift --check` reads `drift 3 4`, and `install.sh --drift` takes the diff. The repo's test stays as it is. Version 4 ([#795](https://github.com/gregoryfoster/skills/issues/795)) changes one case: the host half hitting a bug. GitHub's verdict is kept, with its `live`, `main` and `clock`, and its body is followed by the host failure. A verdict with no alert still becomes silence:
 - An unstamped alert sends `live: unknown`, as an unstamped release always should. Before, it sent what `REVISION` read as: `dev` when the file is absent, or a value that names no commit.
 - The silent run's record keeps GitHub's `clock`, which it had dropped, and GitHub's body, such as why GitHub didn't answer. Before, the body was the host failure alone.
+
+**A test copied before #886** asked only about what the units name, so it passes with `templates/` or `alembic/` in neither table. `install.sh --drift --check` names a copy that lags. An unedited one: delete it and run `install.sh --drift`. An edited one: merge by hand, or delete it if #886 covers the edit (a module under `src/`, a test holding paths no unit names). Then run it, and put each directory it lists in one of the tables. The module stays at version 4.
 
 **The timer's comment,** in a repo that rendered `deploy/<p>-drift.timer` before core version 3 ([#844](https://github.com/gregoryfoster/skills/issues/844)): it says `systemctl disable --now` silences a lag. It doesn't ([below](#silencing-a-lag-kept-on-purpose)). The template reaches no existing repo, so replace the comment with the one in `assets/units/drift.timer.tmpl`. The next deploy reinstalls the timer.
 
