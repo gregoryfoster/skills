@@ -188,6 +188,7 @@ same time. Lines are not tokens; neither cap substitutes for the other.
 import functools
 import json
 import os
+import statistics
 import subprocess
 import warnings
 from pathlib import Path
@@ -535,8 +536,11 @@ def _doc_over(doc: dict, doc_budget: int) -> bool:
 # look. TWO bands, because the surface is two populations and #159 found that one
 # number cannot honestly describe both.
 #
-# Widening either is not a fix — it is the record of a blind spot getting bigger,
-# and the reason to recalibrate `.skills/context-token-ratio` instead. Both are
+# Widening one to pass a failure is not a fix by itself — it is the record of a
+# blind spot getting bigger. When the MEDIAN file has moved, the ratio is what
+# moved: recalibrate `.skills/context-token-ratio`. When the median still reads
+# near zero, one file's content is the outlier, and a new ratio would misprice
+# every other file to suit it (#885). Both were first
 # set from a full both-ways measurement of all 87 files (18 SKILL.md + 69
 # reference docs) on 2026-08-17, at the 2.68 ratio in force since #172.
 #
@@ -582,7 +586,62 @@ POLICY_ESTIMATE_BAND = (-0.15, 0.15)
 # it is sized: refitting the ratio from 2.65 to 2.68 in #172 moved every reading
 # here by about 1.1 points, so a band with one point of slack would be a band
 # that fires on the next recalibration rather than on a content change.
-DOC_ESTIMATE_BAND = (-0.30, 0.20)
+#
+# RE-SIZED AT THE UPPER EDGE, 2026-12-25 (#885), from +20% to +28%. All 301
+# reference docs were counted again at the 2.67 ratio: median +0.3%, so the
+# ratio still fits. The high extreme is now +21.3%
+# (`coordinating-epics/references/process-log/2026/2026-12-24-private-design.md`,
+# 3.24 bytes a token): short, plain prose, as most of the high tail is, which
+# costs fewer tokens a byte than the mix the ratio describes. High is the safe
+# direction: such a doc is under its budget by more than the estimate says.
+#
+# The LOWER edge did not move, and has less room than the rule asks for: the low
+# extreme is -27.3% (`init-project-fastapi/references/completion-report.md`,
+# 1,179 tokens), 2.7 points inside. It is the edge `_stale_doc_exceptions` reads
+# and the permissive direction, so moving it wants its own argument.
+DOC_ESTIMATE_BAND = (-0.30, 0.28)
+
+
+def median_doc_drift(surfaces: dict) -> float:
+    """The library's median ratio-priced drift over every exactly counted doc.
+
+    Of every skill's docs, not the failing skill's: one skill's can all lean
+    one way (seven of #885's twelve highest were one skill's log entries).
+    """
+    docs = [d for s in surfaces.values() for d in s["docs"]]
+    priced = ratio_estimates([d["bytes"] for d in docs])
+    return statistics.median(
+        (est - d["tokens"]) / d["tokens"] for d, est in zip(docs, priced)
+    )
+
+
+def doc_band_failure(
+    skill: str, outside: list[tuple[str, int, int, float]], median: float
+) -> str:
+    """What the doc pin says when it fails, with the number that picks the fix."""
+    low, high = DOC_ESTIMATE_BAND
+    return (
+        f"skills/{skill} reference docs outside the pinned "
+        f"{low:+.0%}..{high:+.0%} DOC band:\n"
+        + "\n".join(
+            f"  {p} priced by the repo ratio at {e:,} vs exact {x:,} is {dr:+.1%}"
+            for p, e, x, dr in outside
+        )
+        + f"\n\nAcross every skill's docs the median drift is {median:+.1%}. That "
+        "says which of two things happened:\n"
+        "- The median has moved away from zero: the ratio no longer fits the "
+        "library. Recalibrate .skills/context-token-ratio (currently "
+        f"{RATIO_KNOB.read_text().strip()} bytes/token) and leave the band.\n"
+        "- The median is near zero: the ratio fits, and the docs above are "
+        "outliers. Leave the ratio alone, since a new one would misprice every "
+        "other doc to suit these. Re-size that edge of DOC_ESTIMATE_BAND to 6-7 "
+        "points past the measured extreme, and put the extreme and its date in "
+        "the band's comment.\n\n"
+        "Below the band is the permissive side: docs like these load more than "
+        "the offline gate says. Above it only wastes headroom. An anchor in "
+        f"{COUNTS_KNOB.name} protects the gate's reading of one file, not the "
+        "ratio this pin calibrates."
+    )
 
 
 def _stale_doc_exceptions(measured: dict[str, int], doc_budget: int) -> list[str]:
@@ -1439,6 +1498,17 @@ class TestTheExemptionMechanism:
             DOC_BUDGET_EXCEPTIONS.clear()
             DOC_BUDGET_EXCEPTIONS.update(exempt)
 
+    def test_only_the_lower_edge_decides_staleness(self, monkeypatch):
+        """#885 re-sized the band's upper edge, and this is why that could not
+        touch the exemption mechanism: the threshold is the budget discounted
+        by the LOWER edge, held here at its exact boundary."""
+        monkeypatch.setitem(DOC_BUDGET_EXCEPTIONS, "x/y.md", 10_000)
+        lower, upper = DOC_ESTIMATE_BAND
+        for edge in (upper, 0.20, 0.90):
+            monkeypatch.setitem(globals(), "DOC_ESTIMATE_BAND", (lower, edge))
+            assert _stale_doc_exceptions({"x/y.md": 7_000}, 10_000) == ["x/y.md"]
+            assert _stale_doc_exceptions({"x/y.md": 7_001}, 10_000) == []
+
     def test_the_exemption_is_scoped_to_the_named_path(self):
         """The exemption must not leak to a sibling in the same directory."""
         exempt = dict(DOC_BUDGET_EXCEPTIONS)
@@ -1633,22 +1703,10 @@ class TestTheContractMeasuredExactly:
             drift = (est - exact) / exact
             if not low <= drift <= high:
                 outside.append((d["path"], est, exact, drift))
-        assert not outside, (
-            f"skills/{skill} reference docs outside the pinned "
-            f"{low:+.0%}..{high:+.0%} DOC band:\n"
-            + "\n".join(
-                f"  {p} priced by the repo ratio at {e:,} vs exact {x:,} is {dr:+.1%}"
-                for p, e, x, dr in outside
+        if outside:
+            pytest.fail(
+                doc_band_failure(skill, outside, median_doc_drift(exact_surfaces))
             )
-            + "\n\nBelow the band means the ratio prices docs like this one "
-            "well under what a run actually loads. Recalibrate "
-            ".skills/context-token-ratio (currently "
-            f"{RATIO_KNOB.read_text().strip()} bytes/token) rather than "
-            "widening DOC_ESTIMATE_BAND — this band is already 6-7 points wider "
-            "than the measured spread it was set from. An anchor in "
-            f"{COUNTS_KNOB.name} protects the gate's reading of this one file, "
-            "not the ratio this pin calibrates."
-        )
 
 
 class TestTheCalibrationPinReadsTheRatio:
@@ -1700,6 +1758,58 @@ class TestTheCalibrationPinReadsTheRatio:
         assert ratio_estimates([anchored["bytes"]], root=repo) == [4_000], (
             "the calibration pin would be reading the anchor again"
         )
+
+
+class TestTheDocBandTellsAnOutlierFromADrift:
+    """#885. The doc pin failed on one doc at +21.3% while the median doc sat
+    at +0.3%, and its message said to recalibrate the ratio — which would have
+    moved every other reading to suit one file. The two cases need opposite
+    fixes, and the median is what separates them. Offline, because the pin
+    itself runs weekly and its message is only read when it fails."""
+
+    OUTLIER = [("x/log.md", 2_037, 1_679, 0.2133)]
+
+    def test_the_message_carries_the_median_and_both_readings(self):
+        message = doc_band_failure("x", self.OUTLIER, 0.0029)
+        assert "x/log.md" in message and "+21.3%" in message
+        assert "median drift is +0.3%" in message
+        moved = message.index("median has moved")
+        lone = message.index("median is near zero")
+        assert ".skills/context-token-ratio" in message[moved:lone]
+        assert "DOC_ESTIMATE_BAND" in message[lone:]
+        assert "Leave the ratio alone" in message[lone:]
+
+    def test_a_moved_median_is_quoted_as_measured(self):
+        assert "median drift is -9.4%" in doc_band_failure("x", self.OUTLIER, -0.094)
+
+    def test_the_median_is_of_every_doc_in_the_library(self):
+        """Not of the failing skill's: one skill's docs can all lean one way."""
+        docs = {
+            "a": {"docs": [{"path": "a/1.md", "bytes": 1_000, "tokens": 100}]},
+            "b": {
+                "docs": [
+                    {"path": "b/1.md", "bytes": 1_000, "tokens": 400},
+                    {"path": "b/2.md", "bytes": 1_000, "tokens": 500},
+                ]
+            },
+        }
+        (est,) = ratio_estimates([1_000])
+        assert median_doc_drift(docs) == pytest.approx((est - 400) / 400)
+
+    def test_the_pin_fails_with_that_message(self):
+        """The pin itself, on counts no API call made."""
+        (est,) = ratio_estimates([10_000])
+        fits = {"path": "a/fits.md", "bytes": 10_000, "tokens": est}
+        high = DOC_ESTIMATE_BAND[1]
+        out = {"path": "a/out.md", "bytes": 10_000, "tokens": int(est / (high + 1.05))}
+        pin = TestTheContractMeasuredExactly()
+        check = pin.test_the_offline_estimate_tracks_the_exact_count_for_docs
+        check("a", {"a": {"docs": [fits]}})
+        with pytest.raises(pytest.fail.Exception) as failed:
+            check("a", {"a": {"docs": [fits, fits, out]}})
+        assert "a/out.md" in str(failed.value)
+        assert "a/fits.md" not in str(failed.value)
+        assert "median drift is +0.0%" in str(failed.value)
 
 
 class TestCuratingContextsExtraProcedure:

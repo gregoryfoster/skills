@@ -17,9 +17,9 @@
 5632 2247 skills/adopting-dependabot/references/inventory.md
 8226 3035 skills/adopting-dependabot/references/merge-paths.md
 4206 1582 skills/adopting-dependabot/references/security-updates.md
-12092 4481 skills/auditing-ci-cost/SKILL.md
+13364 4969 skills/auditing-ci-cost/SKILL.md
 10745 4192 skills/auditing-ci-cost/references/measurement.md
-7014 2529 skills/auditing-ci-cost/references/non-levers.md
+7429 2687 skills/auditing-ci-cost/references/non-levers.md
 4171 1459 skills/auditing-ci-cost/references/path-filter-replay.md
 6439 2303 skills/auditing-ci-cost/references/traps.md
 13546 4969 skills/coordinating-epics/SKILL.md
@@ -87,7 +87,7 @@
 3917 1401 skills/deploying-releases/references/pin-moves.md
 11400 4311 skills/deploying-releases/references/retrofit.md
 6925 2578 skills/enforcing-architecture/SKILL.md
-7945 3165 skills/enforcing-architecture/references/fitness-functions.md
+8106 3221 skills/enforcing-architecture/references/fitness-functions.md
 13946 5552 skills/ensuring-accessibility/SKILL.md
 8035 3169 skills/ensuring-accessibility/references/baseline.md
 10304 4227 skills/ensuring-accessibility/references/guard.md
@@ -97,15 +97,15 @@
 8608 3470 skills/ensuring-accessibility/references/stack-jinja.md
 7343 3440 skills/ensuring-accessibility/references/standards.md
 8183 3551 skills/ensuring-accessibility/references/tooling.md
-34568 14572 skills/init-project-fastapi/SKILL.md
+34699 14614 skills/init-project-fastapi/SKILL.md
 13258 5263 skills/init-project-fastapi/references/admin-ui.md
 13882 6065 skills/init-project-fastapi/references/agents-md-template.md
 1189 508 skills/init-project-fastapi/references/claude-settings.md
 4565 1823 skills/init-project-fastapi/references/cohort-context.md
-2261 1163 skills/init-project-fastapi/references/completion-report.md
+2289 1179 skills/init-project-fastapi/references/completion-report.md
 1259 585 skills/init-project-fastapi/references/core-config-files.md
 9610 3871 skills/init-project-fastapi/references/database-scaffolding.md
-19450 7711 skills/init-project-fastapi/references/github-ci.md
+19828 7859 skills/init-project-fastapi/references/github-ci.md
 4032 1900 skills/init-project-fastapi/references/postgres-provisioning.md
 9020 3788 skills/init-project-fastapi/references/private-index.md
 7259 3150 skills/init-project-fastapi/references/pyproject-toml.md
@@ -149,7 +149,7 @@
 12812 4346 skills/orchestrating-issue-backlog/references/batch-design.md
 13295 5091 skills/orchestrating-issue-backlog/references/cloud-workers.md
 2890 1046 skills/orchestrating-issue-backlog/references/design-doc-authoring.md
-28430 9984 skills/orchestrating-issue-backlog/references/execution.md
+28398 9998 skills/orchestrating-issue-backlog/references/execution.md
 7717 2630 skills/orchestrating-issue-backlog/references/issue-audit.md
 13385 5324 skills/orchestrating-issue-backlog/references/process-log.md
 4861 1726 skills/orchestrating-issue-backlog/references/process-log/2026/2026-03-23-skills.md
@@ -312,7 +312,7 @@
 10679 4225 skills/shipping-work/references/gate-topology.md
 18382 7122 skills/shipping-work/references/pr-mode.md
 2146 827 skills/shipping-work/references/stack-click.md
-2641 1077 skills/shipping-work/references/stack-fastapi.md
+2932 1183 skills/shipping-work/references/stack-fastapi.md
 2963 1170 skills/shipping-work/references/stack-php.md
 15989 5997 skills/using-git-worktrees/SKILL.md
 4224 1460 skills/using-git-worktrees/references/destroy-flags.md
@@ -335,4 +335,4 @@
 8725 3660 skills/vendoring-openapi-client/references/live-drift.md
 9153 3413 skills/vendoring-openapi-client/references/producer.md
 6080 2756 skills/vendoring-openapi-client/references/provenance-sidecar.md
-7987 2969 skills/writing-plans/SKILL.md
+9242 3365 skills/writing-plans/SKILL.md
