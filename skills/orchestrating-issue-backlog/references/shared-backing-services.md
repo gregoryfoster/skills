@@ -5,7 +5,8 @@ service the worktrees do not clone — a shared test database above all — or i
 third finds a commit hook that runs the suite. Q and
 Step numbers refer to `SKILL.md`, so "item 2" below is its Step 5 item 2
 (procedure in [`shared-files.md`](shared-files.md));
-Rule and Worker-step numbers refer to [`execution.md`](execution.md).
+Rule numbers refer to [`branch-rules.md`](branch-rules.md),
+Worker-step numbers to [`execution.md`](execution.md).
 
 ## Before accepting a ceiling (Q5)
 

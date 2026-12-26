@@ -521,7 +521,9 @@ class TestOrchestratingIssueBacklog:
         # Each pin below follows its content rather than the file it used to
         # live in. `surface` is the body plus every top-level reference doc; the
         # session journal under process-log/<year>/ is history, not guidance.
+        # #892 split the Branch Hygiene Rules out of execution.md.
         self.execution = (refs / "execution.md").read_text()
+        self.rules = (refs / "branch-rules.md").read_text()
         self.shared_files = (refs / "shared-files.md").read_text()
         self.surface = "\n".join(
             [self.s.body] + [p.read_text() for p in sorted(refs.glob("*.md"))]
@@ -547,7 +549,7 @@ class TestOrchestratingIssueBacklog:
     # is unfalsifiable advice and produced no action.
 
     def test_worktree_base_stated_as_fact_not_variance(self):
-        body = self.execution
+        body = self.rules
         assert "independent of the orchestrator's checked-out branch" in body, (
             "Rule 3 must state the worktree base as fact: worktrees are created "
             "from `origin/main`, independent of the orchestrator's checked-out "
@@ -607,7 +609,7 @@ class TestOrchestratingIssueBacklog:
         body = self.surface
         protocol = self.execution[
             self.execution.index("### Worker agents") : self.execution.index(
-                "## Branch Hygiene Rules"
+                "## Recovery"
             )
         ]
         steps = {
@@ -654,7 +656,7 @@ class TestOrchestratingIssueBacklog:
         )
 
     def test_worker_prompts_must_carry_a_falsifiable_baseline(self):
-        body = self.execution
+        body = self.rules
         assert "expected test count on `batch/<X>`" in body, (
             "Every worker prompt must carry the expected test count on the "
             "batch branch with a stop-if-it-does-not-match instruction. That "
@@ -715,11 +717,9 @@ class TestOrchestratingIssueBacklog:
         a caller reading output alone. The corruption disables the detector
         instead of tripping it (#189, twice in one four-agent batch).
         """
-        body = self.execution
+        body = self.rules
         rule6 = body[
-            body.index(
-                "### Rule 6 — Detect worktree fall-through at runtime"
-            ) : body.index("## Recovery")
+            body.index("## Rule 6 — Detect worktree fall-through at runtime") :
         ]
         assert "exit" in rule6, (
             "Rule 6 must instruct the orchestrator to read the exit code of "

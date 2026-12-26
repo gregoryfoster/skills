@@ -38,6 +38,7 @@ SKILL = Path(__file__).resolve().parents[2] / "skills" / "init-socraticode"
 DRIVER = SKILL / "scripts" / "mcp-driver.mjs"
 PREFLIGHT = SKILL / "scripts" / "preflight.sh"
 HOST_MEMORY = SKILL / "references" / "host-memory.md"
+PRODUCTION = SKILL / "references" / "production-memory.md"
 TROUBLESHOOTING = SKILL / "references" / "troubleshooting.md"
 
 requires_node = pytest.mark.skipif(
@@ -461,7 +462,7 @@ class TestAPathDefinitionIsNotAnNpxSpec:
 
 
 class TestTheDocsNoLongerSayItCannotBeDone:
-    SOURCES = (HOST_MEMORY, TROUBLESHOOTING, PREFLIGHT, DRIVER)
+    SOURCES = (HOST_MEMORY, PRODUCTION, TROUBLESHOOTING, PREFLIGHT, DRIVER)
 
     @pytest.mark.parametrize("path", SOURCES, ids=lambda p: p.name)
     def test_the_refuted_claim_is_gone(self, path: Path) -> None:

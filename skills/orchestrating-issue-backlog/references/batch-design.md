@@ -1,7 +1,8 @@
 # Batch geometry: special cases and priors
 
 Loaded from [`SKILL.md`](../SKILL.md) Steps 5–8, whose Step numbers it cites.
-Rule and Orchestrator-step numbers refer to [`execution.md`](execution.md).
+Rule numbers refer to [`branch-rules.md`](branch-rules.md),
+Orchestrator-step numbers to [`execution.md`](execution.md).
 
 ## Special cases that force a shape (Step 7)
 

@@ -712,13 +712,14 @@ class TestSwapIsBounded:
         assert len(harness.calls("systemd-run")) == 1, harness.calls("systemd-run")
 
     def test_every_documented_capped_command_bounds_swap(self) -> None:
-        """Row U, host-memory.md's commands and preflight's hints: an operator
+        """Row U, the memory docs' commands and preflight's hints: an operator
         copies these, and a copy without the bound has #340's gap."""
         skill = HOOK.parent.parent
         checked, missing = 0, []
         for path in (
             skill / "references" / "troubleshooting.md",
             skill / "references" / "host-memory.md",
+            skill / "references" / "production-memory.md",
             skill / "scripts" / "preflight.sh",
         ):
             text = path.read_text().replace("\\\n", " ")

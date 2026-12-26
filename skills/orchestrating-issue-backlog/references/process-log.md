@@ -19,8 +19,8 @@ two things: write the entry file, and add one row to that year's index — see
 Which sessions each of the skill's rules came from, wherever it now lives —
 [`SKILL.md`](../SKILL.md) or one of its references. Moved here from its Process
 Logs section in the #285 curation: it is provenance, not runtime instruction.
-Step and Q numbers refer to `SKILL.md`; Rule and Worker-step numbers to
-[`execution.md`](execution.md).
+Step and Q numbers refer to `SKILL.md`; Rule numbers to [`branch-rules.md`](branch-rules.md)
+and Worker-step numbers to [`execution.md`](execution.md).
 
 - Rules 5/6 (per-batch ceiling, runtime fall-through detection) — 2026-05-22 port-pool incident; Rule 5 slot-reclaim semantics + cheap ceiling re-verification — 2026-06-09
 - Rule 3 revision (verify-and-merge per worker; reconciliation checklist) — 2026-05-09, 2026-05-11; **the main checkout's branch never moves where the repo deploys from it** — 2026-08-13 usa-wa; generalised by Rules 1–2 to **the orchestrator works in its own worktree, never the main checkout, and pushes a fast-forward rebased on a fresh fetch**, with the baseline measured where the plan lands — 2026-10-27 skills (#505); a batch's merge is re-made on the fresh `origin/main`, not rebased — 2026-11-02 skills (#516 Wave 8)
@@ -46,7 +46,7 @@ Step and Q numbers refer to `SKILL.md`; Rule and Worker-step numbers to
 - Report-back slot ([`execution.md`](execution.md)) a decision taken at the gate is a hypothesis too — 2026-08-21 and 2026-08-27 recorded the converse, reversed 2026-09-15 observo execution, and the orchestrator's own launch notes 2026-09-16/21 wordpress execution; reconcile on tests, not assertions — 2026-09-16/21 wordpress execution
 - Step 10 ("Adding an entry", below) a vendored copy is not where the entry goes — 2026-09-14 observo, 2026-09-15 observo execution, 2026-09-16 wordpress
 - Step 7 count the table's items before approval, and quote that count ([`batch-design.md`](batch-design.md)) — 2026-09-14 observo (found by 2026-09-15 observo execution), 2026-09-16 observo; pairing as a constraint problem once the conflict matrix is dense — 2026-09-16 observo
-- Rule 3 ([`execution.md`](execution.md)) measure the briefed baseline in a tree cut the way the workers' are, and name the delta; that delta's skipped tests as a finder for a verification-mode asymmetry ([`batch-design.md`](batch-design.md)) — 2026-09-16 observo
+- Rule 3 ([`branch-rules.md`](branch-rules.md)) measure the briefed baseline in a tree cut the way the workers' are, and name the delta; that delta's skipped tests as a finder for a verification-mode asymmetry ([`batch-design.md`](batch-design.md)) — 2026-09-16 observo
 - Steps 1–2 ([`issue-audit.md`](issue-audit.md)) a closed upstream prerequisite is not a landed one: resolve the gate against the dependency's changelog, not the issue's state — 2026-08-20, 2026-09-17 cli
 - Q5's third sub-question, the commit hook's own parallelism ([`shared-backing-services.md`](shared-backing-services.md)), and Worker step 6's pointer to it — 2026-09-17 cli
 - Orchestrator protocol ([`execution.md`](execution.md)) a review round's fix commits are new code, and a prescribed fix is verified by mutation — 2026-08-17 skills #182 execution, 2026-08-17 watcher #268 execution, 2026-08-21 skills #219 execution, 2026-09-16/21 wordpress execution

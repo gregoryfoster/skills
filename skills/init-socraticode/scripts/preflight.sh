@@ -491,7 +491,7 @@ case "$MEM_KB" in
       # a -1000 process, earlyoom included, so nothing on the service's side
       # can put a session behind it, and the lever there is the session's own
       # score (#307 CR 1) — named with the check that tells the hosts apart.
-      hint "If this host also runs a production service, give that service the reservation first — MemoryLow=, granted on every slice above it, and OOMScoreAdjust= — on any host (references/host-memory.md)"
+      hint "If this host also runs a production service, give that service the reservation first — MemoryLow=, granted on every slice above it, and OOMScoreAdjust= — on any host (references/production-memory.md)"
       hint "Where session processes sit at oom_score_adj -1000 (cat /proc/<pid>/oom_score_adj), no killer can take one and a cgroup cap STALLS it rather than killing it — launch it under choom -n 500 -- <cmd> (raising is unprivileged), as the capped install above does"
     else
       pass "Host memory $MEM_HUMAN"
@@ -602,14 +602,14 @@ memory_protection() {
   fi
 
   if [ "$flagged" -ne 0 ]; then
-    hint "Give system.slice — and every slice between it and the unit, such as a templated unit's system-<name>.slice — a MemoryLow= at least the sum of its children's, daemon-reload, then check the unit's EFFECTIVE value, not its own (references/host-memory.md). cgroup2 is mounted $rp"
+    hint "Give system.slice — and every slice between it and the unit, such as a templated unit's system-<name>.slice — a MemoryLow= at least the sum of its children's, daemon-reload, then check the unit's EFFECTIVE value, not its own (references/production-memory.md). cgroup2 is mounted $rp"
   elif [ -n "$claims" ]; then
     pass "Memory protection: $claims — each within every slice's grant above it, alone and summed with its siblings (cgroup2 mounted $rp)"
   elif [ -z "$deep" ]; then
     # "Nothing under it claims" is said only of a tree read to the bottom.
     if [ "$low" = 0 ]; then
       pass "Memory protection: nothing under system.slice claims MemoryLow=, and system.slice grants none (cgroup2 mounted $rp)"
-      hint "A MemoryLow= given to a production unit here would be inert until every slice above it grants one (references/host-memory.md)"
+      hint "A MemoryLow= given to a production unit here would be inert until every slice above it grants one (references/production-memory.md)"
     else
       pass "Memory protection: system.slice grants $(low_human "$low"), and nothing under it claims MemoryLow= (cgroup2 mounted $rp)"
     fi
@@ -676,7 +676,7 @@ PROTECTION_DEPTH=6
 # DIR so — what reached the slice above, less its siblings' claims — and SHARED
 # the clause naming where it comes from; both are empty without the option, or
 # where no share reaches past GRANT. CR 43 walked SOFT in GRANT's place, and a
-# chain granted in full, host-memory.md's own remedy, read as "not a
+# chain granted in full, production-memory.md's own remedy, read as "not a
 # reservation" on every host mounted with the option (#307 CR 66). The claims
 # are summed before any slice is descended, since the bound needs them.
 protection_walk() {

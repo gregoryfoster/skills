@@ -37,6 +37,7 @@ import pytest
 SKILL = Path(__file__).resolve().parents[2] / "skills" / "init-socraticode"
 PREFLIGHT = SKILL / "scripts" / "preflight.sh"
 HOST_MEMORY = SKILL / "references" / "host-memory.md"
+PRODUCTION = SKILL / "references" / "production-memory.md"
 
 BLOCK = "pin-install-scripts"
 
@@ -937,7 +938,7 @@ class TestTheDocSaysIt:
     def test_the_swap_reading_keeps_its_date(self) -> None:
         """CR 2475: replicator's 4 G of swap was a reading at #331, and the
         date is what squares it with co-replicator's no swap (#330)."""
-        text = " ".join(HOST_MEMORY.read_text().split())
+        text = " ".join(PRODUCTION.read_text().split())
         assert "4 G swap when #331 measured it" in text, (
-            "host-memory.md lost when replicator's swap was measured"
+            "production-memory.md lost when replicator's swap was measured"
         )

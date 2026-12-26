@@ -44,12 +44,18 @@ def execution(refs):
     return (refs / "execution.md").read_text()
 
 
-def _rule(execution: str, n: int) -> str:
-    """Rule n's section, up to the next heading of any level (Rule 6 is
-    followed by `## Recovery`, not by another rule)."""
-    start = execution.index(f"### Rule {n} ")
-    end = re.compile(r"\n#{2,3} ").search(execution, start + 1)
-    return execution[start : end.start() if end else len(execution)]
+@pytest.fixture(scope="module")
+def rules(refs):
+    """Branch Hygiene Rules 1–6, split out of execution.md by #892."""
+    return (refs / "branch-rules.md").read_text()
+
+
+def _rule(rules: str, n: int) -> str:
+    """Rule n's section, up to the next heading of any level (Rule 6 ends the
+    file)."""
+    start = rules.index(f"## Rule {n} ")
+    end = re.compile(r"\n#{2,3} ").search(rules, start + 1)
+    return rules[start : end.start() if end else len(rules)]
 
 
 def test_no_step_moves_the_main_checkout(s, refs):
@@ -91,7 +97,7 @@ def test_checklist_item_0_cuts_a_worktree(s):
     )
 
 
-def test_rule_1_cuts_the_worktree_from_a_fresh_origin_main(execution):
+def test_rule_1_cuts_the_worktree_from_a_fresh_origin_main(rules):
     """The branch is cut from `origin/main` first, then given a worktree.
 
     `worktree-create.sh --new` would be the obvious one-liner, and it is
@@ -99,7 +105,7 @@ def test_rule_1_cuts_the_worktree_from_a_fresh_origin_main(execution):
     the branch is cut from the main checkout's HEAD — whatever branch the user
     happens to be on.
     """
-    rule = _rule(execution, 1)
+    rule = _rule(rules, 1)
     fetch = rule.find("git fetch origin")
     branch = rule.find("git branch orchestrate/<topic> origin/main")
     create = rule.find("worktree-create.sh orchestrate/<topic>")
@@ -116,8 +122,8 @@ def test_rule_1_cuts_the_worktree_from_a_fresh_origin_main(execution):
     )
 
 
-def test_rule_1_fast_forwards_local_main_only_when_safe(execution):
-    rule = _rule(execution, 1)
+def test_rule_1_fast_forwards_local_main_only_when_safe(rules):
+    rule = _rule(rules, 1)
     assert "`git -C <main> merge --ff-only origin/main`" in rule, (
         "Rule 1 must name the one move it allows in the main checkout: a "
         "fast-forward of local `main` from `origin/main` (#505)."
@@ -129,14 +135,14 @@ def test_rule_1_fast_forwards_local_main_only_when_safe(execution):
     )
 
 
-def test_rule_2_rebases_on_a_fresh_fetch_before_a_fast_forward_push(execution):
+def test_rule_2_rebases_on_a_fresh_fetch_before_a_fast_forward_push(rules):
     """Fetch, rebase, then push the named branch — and never force.
 
     In #503 `origin/main` moved 17 commits while the plan sat in two commit
     hooks; a push built on the morning's fetch was refused. `--rebase-merges`
     because a batch merge is a merge commit, which a plain rebase flattens.
     """
-    rule = _rule(execution, 2)
+    rule = _rule(rules, 2)
     fetch = rule.find("git fetch origin")
     rebase = rule.find("git rebase --rebase-merges origin/main")
     push = rule.find("git push origin orchestrate/<topic>:main")
@@ -150,18 +156,18 @@ def test_rule_2_rebases_on_a_fresh_fetch_before_a_fast_forward_push(execution):
     )
 
 
-def test_baseline_is_measured_where_the_plan_lands(execution):
+def test_baseline_is_measured_where_the_plan_lands(rules):
     """A baseline belongs to the commit workers are cut from.
 
     #503 measured 7871 / 326 before the push; after the rebase it was
     8030 / 332. Measuring before the push briefs workers a number for a tree
     none of them will have.
     """
-    assert "after the Step 8 push" in _rule(execution, 3), (
+    assert "after the Step 8 push" in _rule(rules, 3), (
         "Rule 3 must have the briefed baseline measured at the commit the "
         "plan lands on — after the Step 8 push (#505)."
     )
-    assert "re-measure the baseline after it" in _rule(execution, 2), (
+    assert "re-measure the baseline after it" in _rule(rules, 2), (
         "Rule 2 must send a rebase that moved the tip back to Rule 3's "
         "re-measurement, after the push rather than before it (#505)."
     )
@@ -183,14 +189,14 @@ def test_step_8_writes_the_plan_in_the_orchestrators_worktree(s):
     )
 
 
-def test_rule_6_diffs_against_a_launch_snapshot(execution, refs):
+def test_rule_6_diffs_against_a_launch_snapshot(execution, rules, refs):
     """The detector compares against a snapshot, because it is not ours.
 
     The orchestrator no longer cleans the main checkout, which may hold the
     user's own edits. Read against "any output", those edits would halt every
     batch; read against the snapshot, only a change is a fall-through.
     """
-    assert "snapshot" in _rule(execution, 6), (
+    assert "snapshot" in _rule(rules, 6), (
         "Rule 6 must snapshot the main checkout's status and HEAD at launch "
         "and treat a difference from it as the signal (#505)."
     )
