@@ -54,8 +54,8 @@ Exit codes:
   4  node is missing or older than 18, or connect.mjs is not beside this script
   5  final, and someone is missing: read the report; there is nothing to finish
   6  a name matches more than one thread: ask the operator; nothing was created
-  7  check refused the invitation, or this host's public key is missing or not
-     root's alone: do not join
+  7  check refused the invitation, or this host's public key is missing, can't
+     be read, or isn't root's alone: do not join
 EOF
 }
 

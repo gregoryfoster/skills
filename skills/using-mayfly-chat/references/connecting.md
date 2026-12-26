@@ -23,7 +23,7 @@ It needs Claude Code on both sides, because it finds and wakes threads through [
 |---|---|
 | `ok` | the host trusts the laptop's key, and no other |
 | `missing` | it has no public key |
-| `different` | it holds another key, or a line `setup` didn't write. Ask the operator before `--replace` |
+| `different` | it holds another key, a line `setup` didn't write, or something it can't read. Ask the operator before `--replace` |
 | `unsafe` | the key is right, but the file isn't root's alone, so `check` would refuse. `--apply` puts that right |
 
 | Exit | `setup` means |

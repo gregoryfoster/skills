@@ -65,15 +65,19 @@ host=$1; shift
 [ -d "$RIG/hosts/$host" ] || { echo "ssh: connect to host $host: refused" >&2; exit 255; }
 export HOME="$RIG/hosts/$host" FAKE_HOST="$host"
 line=$*
-shared=$RIG/allowed_signers own=$HOME/etc/allowed_signers
+shared=$RIG/etc own=$HOME/etc
 [ ! -d "$HOME/etc" ] || line=${line//"$shared"/$own}
 cd "$HOME" && exec "${RIG_SHELL:-bash}" -c "$line"
 """
 
-# `sudo -n CMD`: run it as this user, and make the folder without its owner.
+# `sudo -n CMD`: run it as this user, and make the folder without its owner. A
+# host's `sudo` file makes it ask for a password, or lose what it was to move.
 FAKE_SUDO = """#!/usr/bin/env bash
 printf '%s\\n' "sudo $*" >> "$RIG/argv.log"
+mode=$(cat "$HOME/sudo" 2>/dev/null)
 shift
+[ "$mode" != password ] || exit 1
+[ "$mode$1" != losesmv ] || exit 0
 [ "$1" != install ] || exec mkdir -p "${!#}"
 exec "$@"
 """
@@ -140,7 +144,8 @@ class Rig:
         self.scripts = tmp / "scripts"
         shutil.copytree(SCRIPTS, self.scripts)
         core = self.scripts / "connect.mjs"
-        self.signers = tmp / "allowed_signers"
+        self.signers = tmp / "etc" / "allowed_signers"
+        self.signers.parent.mkdir()
         text = core.read_text()
         for old, new in (
             ("'/etc/mayfly-chat/allowed_signers'", json.dumps(str(self.signers))),
@@ -804,6 +809,20 @@ def test_a_missing_or_loosely_owned_public_key_is_refused(invited) -> None:
     _refused(rig.check(home, rig.file("alpha"), "alpha-session-0", **HOST), "set up")
 
 
+def test_a_public_key_that_is_not_roots_is_refused(invited) -> None:
+    rig, home = invited
+    _not_roots(rig, home)
+    _refused(rig.check(home, rig.file("alpha"), "alpha-session-0", **HOST), "root")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read any file")
+def test_a_public_key_the_agent_cannot_read_is_refused(invited) -> None:
+    rig, home = invited
+    rig.signers.chmod(0o000)
+    _refused(rig.check(home, rig.file("alpha"), "alpha-session-0", **HOST), "read")
+    _refused(rig.run("fingerprint", home=home), "read")
+
+
 def test_a_symlinked_file_is_refused(invited) -> None:
     rig, home = invited
     name = rig.file("alpha")
@@ -872,6 +891,18 @@ def _anyone_can_write_it(rig: Rig, home: Path) -> None:
     rig.own_signers(home, rig.line(rig.key)).chmod(0o666)
 
 
+def _its_group_can_write_it(rig: Rig, home: Path) -> None:
+    rig.own_signers(home, rig.line(rig.key)).chmod(0o664)
+
+
+def _not_roots(rig: Rig, home: Path) -> None:
+    core = rig.scripts / "connect.mjs"
+    text = core.read_text()
+    uid = f"const SIGNERS_UID = {os.getuid()};"
+    assert text.count(uid) == 1
+    core.write_text(text.replace(uid, f"const SIGNERS_UID = {os.getuid() + 1};"))
+
+
 def _a_symlink(rig: Rig, home: Path) -> None:
     path = rig.own_signers(home, None)
     path.symlink_to(rig.signers)
@@ -907,6 +938,8 @@ NOT_READY = [
     (_a_second_key, ["key"], "different"),
     (_another_use, ["key"], "different"),
     (_anyone_can_write_it, ["key"], "unsafe"),
+    (_its_group_can_write_it, ["key"], "unsafe"),
+    (_not_roots, ["key"], "unsafe"),
     (_a_symlink, ["key"], "unsafe"),
     (_no_skill, ["skill"], "ok"),
     (_old_node, ["node"], "ok"),
@@ -1076,6 +1109,64 @@ def test_a_key_file_that_cannot_be_read_is_not_an_absent_one(rig: Rig) -> None:
     assert "--replace" in result.stderr
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can search any folder")
+def test_a_key_file_in_a_closed_folder_is_not_an_absent_one(rig: Rig) -> None:
+    home = rig.host("alpha")
+    _another_key(rig, home)
+    path = home / "etc" / "allowed_signers"
+    before = path.read_text()
+    path.parent.chmod(0o600)
+    try:
+        said = json.loads(rig.run("setup", "alpha").stdout)
+        result = rig.run("setup", "alpha", "--apply")
+    finally:
+        path.parent.chmod(0o700)
+    assert (said["key"], said["host_keys"]) == ("different", [])
+    assert result.returncode == 1
+    assert "--replace" in result.stderr
+    assert path.read_text() == before
+
+
+def test_apply_puts_a_loose_file_right_without_replace(rig: Rig) -> None:
+    home = rig.host("alpha")
+    _anyone_can_write_it(rig, home)
+    result = rig.run("setup", "alpha", "--apply")
+    said = json.loads(result.stdout)
+    assert (result.returncode, said["applied"], said["key"]) == (0, True, "ok")
+    path = home / "etc" / "allowed_signers"
+    assert stat.S_IMODE(path.stat().st_mode) == 0o644
+
+
+def test_apply_says_when_sudo_wants_a_password(rig: Rig) -> None:
+    home = rig.host("alpha")
+    path = rig.own_signers(home, None)
+    assert json.loads(rig.run("setup", "alpha").stdout)["sudo"] is True
+    (home / "sudo").write_text("password")
+    assert json.loads(rig.run("setup", "alpha").stdout)["sudo"] is False
+    result = rig.run("setup", "alpha", "--apply")
+    assert result.returncode == 1
+    assert "password for sudo" in result.stderr
+    assert not path.exists()
+
+
+def test_apply_reports_what_the_host_has_and_not_what_was_sent(rig: Rig) -> None:
+    home = rig.host("alpha")
+    rig.own_signers(home, None)
+    (home / "sudo").write_text("loses")
+    result = rig.run("setup", "alpha", "--apply")
+    said = json.loads(result.stdout)
+    assert (result.returncode, said["ready"], said["key"]) == (1, False, "missing")
+
+
+def test_open_needs_the_laptops_key(rig: Rig) -> None:
+    rig.host("alpha", "EPIC 1")
+    rig.host("beta", "EPIC 1")
+    rig.key.unlink()
+    result = rig.open("--peer", "alpha", "--peer", "beta")
+    assert result.returncode == 2
+    assert "no signing key" in result.stderr
+
+
 def test_setup_shows_both_fingerprints_when_they_differ(rig: Rig) -> None:
     _another_key(rig, rig.host("alpha"))
     rig.host("beta")
@@ -1103,6 +1194,43 @@ def test_a_line_cannot_show_a_key_it_does_not_trust(rig: Rig, where) -> None:
     assert said["key"] == "different"
 
 
+@pytest.mark.parametrize(
+    "start",
+    ["\f#,", "\v#,", "\u00a0#,", "\ufeff#,", "\udcff,"],
+    ids=["form-feed", "vertical-tab", "nbsp", "bom", "not-utf8"],
+)
+def test_a_line_openssh_reads_is_not_skipped(rig: Rig, start) -> None:
+    """Ours, then another key on a line OpenSSH doesn't take for a comment."""
+    path = rig.own_signers(rig.host("alpha"), None)
+    text = rig.line(rig.key) + start + rig.line(rig.stray())
+    path.write_bytes(text.encode("utf-8", "surrogateescape"))
+    path.chmod(0o644)
+    said = json.loads(rig.run("setup", "alpha").stdout)
+    assert said["key"] == "different"
+    assert said["host_keys"] == [_fingerprint(rig.key), _fingerprint(rig.tmp / "stray")]
+
+
+def test_the_key_shown_is_the_one_openssh_trusts(rig: Rig) -> None:
+    """A principal has no escaped quote, so this line trusts the stray key."""
+    ours, stray = (
+        " ".join(Path(f"{key}.pub").read_text().split()[:2])
+        for key in (rig.key, rig.stray())
+    )
+    path = rig.own_signers(rig.host("alpha"), f'"operator,x\\" {stray} " {ours}\n')
+    said = json.loads(rig.run("setup", "alpha").stdout)
+    assert said["host_keys"] == [_fingerprint(rig.tmp / "stray")]
+    text = rig.tmp / "text"
+    text.write_text("x")
+    for key, trusted in ((rig.tmp / "stray", True), (rig.key, False)):
+        sign = ["ssh-keygen", "-q", "-Y", "sign", "-n", "t", "-f", str(key), str(text)]
+        subprocess.run(sign, check=True, capture_output=True)
+        verify = ["ssh-keygen", "-Y", "verify", "-f", str(path), "-I", "operator"]
+        verify += ["-n", "t", "-s", f"{text}.sig"]
+        done = subprocess.run(verify, stdin=text.open(), capture_output=True)
+        assert (done.returncode == 0) is trusted
+        Path(f"{text}.sig").unlink()
+
+
 def test_a_host_tells_its_agent_which_key_it_trusts(rig: Rig) -> None:
     """With no invitation, and leaving everything as it was."""
     home = rig.host("alpha")
@@ -1118,6 +1246,8 @@ def test_a_host_tells_its_agent_which_key_it_trusts(rig: Rig) -> None:
 
 def test_a_public_key_that_proves_nothing_has_no_fingerprint(rig: Rig) -> None:
     home = rig.host("alpha")
+    rig.signers.write_text("# nobody yet\n")
+    _refused(rig.run("fingerprint", home=home), "no key")
     rig.signers.chmod(0o666)
     _refused(rig.run("fingerprint", home=home), "writable")
     rig.signers.unlink()

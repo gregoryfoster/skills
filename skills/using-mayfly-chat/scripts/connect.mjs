@@ -132,15 +132,22 @@ async function laptopKey() {
   return pub;
 }
 
-// What `ssh-keygen -lf` prints. It refuses a file of allowed signers, so this takes the key alone: the
-// first one outside quotes, since an option or a trailing comment can hold any text, another key included.
+// What `ssh-keygen -lf` prints. It refuses a file of allowed signers, so this finds the key in a line as
+// OpenSSH does: names, perhaps options, then the key. A name, an option or a comment can hold any text,
+// another key included. Only an option can hold an escaped quote.
+const SIGNER = new RegExp([
+  /^(?:"[^"]*"|[^" \t]+)[ \t]+/,
+  /(?:(?:"(?:\\"|\\(?!")|[^"\\])*"|[^" \t])+[ \t]+)?/,
+  /(?:ssh|ecdsa|sk)-\S+[ \t]+(AAAA[A-Za-z0-9+/=]+)/,
+].map(part => part.source).join(''));
 function fingerprint(line) {
-  const body = line.replace(/"(?:\\.|[^"\\])*"/g, '""').match(/(?:^|\s)(?:ssh|ecdsa|sk)-\S+\s+(AAAA\S+)/)?.[1];
+  const body = line.match(SIGNER)?.[1];
   if (!body) return 'unreadable';
   return `SHA256:${createHash('sha256').update(Buffer.from(body, 'base64')).digest('base64').replace(/=+$/, '')}`;
 }
 
-const signerLines = text => text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+// OpenSSH's idea of a blank, and not trim()'s: a line dropped here is a key that nobody is shown.
+const signerLines = text => text.split('\n').map(l => l.replace(/^[ \t]+|[ \t\r]+$/g, '')).filter(l => l && !l.startsWith('#'));
 
 // The one test of a host, for `setup` and `open` both (#883): the tools, the skill in the repo or the
 // home directory, and the laptop's key and no other, in a file `check` will accept. It only reads.
@@ -154,9 +161,10 @@ async function look({ host, folder }, pub, then = 'true') {
     'printf "node=%s\\n" "$(node --version 2>/dev/null)"',
     'printf "ssh_keygen=%s\\n" "$(command -v ssh-keygen)"',
     `printf "skill=%s\\n" "$(ls ${SKILL} 2>/dev/null || ls "$HOME/${SKILL}" 2>/dev/null)"`,
-    `[ ! -e ${SIGNERS} ] || echo signers=yes`,
+    // In a folder this user can't search, a file only looks absent: --apply must not write over it unasked.
+    `{ [ ! -e ${SIGNERS} ] && { [ ! -d ${dirname(SIGNERS)} ] || [ -x ${dirname(SIGNERS)} ]; }; } || echo signers=yes`,
     `[ -z "$(find ${SIGNERS} -type f -uid ${SIGNERS_UID} ! -perm -020 ! -perm -002 2>/dev/null)" ] || echo safe=yes`,
-    `sed "s/^/key=/" ${SIGNERS} 2>/dev/null`,
+    `LC_ALL=C sed "s/^/key=/" ${SIGNERS} 2>/dev/null`,
     'printf "\\nlooked=yes\\n"',
     then,
   ].join('; '));
@@ -516,12 +524,14 @@ function trustedSigners() {
   let st;
   try { st = lstatSync(SIGNERS); } catch { throw new Refused(`${SIGNERS} is missing: this host was not set up (connect.sh setup, from the laptop)`); }
   if (!st.isFile() || st.uid !== SIGNERS_UID || (st.mode & 0o022) !== 0) throw new Refused(`${SIGNERS} is writable by someone other than root`);
-  return readFileSync(SIGNERS, 'utf8');
+  try { return readFileSync(SIGNERS, 'utf8'); } catch (error) { throw new Refused(`${SIGNERS} can't be read: ${error.code}`); }
 }
 
 // For an agent to quote to its operator (#884). It says which key this host trusts, never whose it is.
 function showFingerprint() {
-  say({ host_keys: signerLines(trustedSigners()).map(fingerprint), file: SIGNERS });
+  const held = signerLines(trustedSigners());
+  if (held.length === 0) throw new Refused(`${SIGNERS} holds no key`);
+  say({ host_keys: held.map(fingerprint), file: SIGNERS });
   return 0;
 }
 
@@ -571,7 +581,7 @@ async function setup(name, opts) {
   }
   const pub = await laptopKey();
   const line = signersLine(pub ?? '(the key --apply makes)');
-  const common = { laptop_key: pub && fingerprint(pub), will_write: line, to: SIGNERS };
+  const common = { laptop_key: pub && fingerprint(line), will_write: line, to: SIGNERS };
 
   if (!name) {
     const all = await Promise.all([...peers].map(async ([each, at]) => {
