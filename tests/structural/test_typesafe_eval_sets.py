@@ -133,7 +133,8 @@ def _row(report: dict, question: str, threshold: float) -> tuple:
 
 def test_every_set_directory_is_listed():
     dirs = {p.name for p in SETS_DIR.iterdir() if p.is_dir()}
-    assert dirs == set(SETS)
+    # log-recurrence has no set.jsonl: test_log_recurrence_set.py replays it.
+    assert dirs == set(SETS) | {"log-recurrence"}
 
 
 @pytest.mark.parametrize("child", sorted(SETS))
