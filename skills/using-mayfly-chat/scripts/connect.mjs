@@ -2,7 +2,7 @@
 //
 // Run through connect.sh, which checks for Node 18+ and refuses a channel URL as an argument.
 // The operator's laptop runs `setup`, `open` and `finish`; a woken agent runs `check` on its own
-// host (gregoryfoster/skills#871, references/connecting.md).
+// host, and any agent there `fingerprint` (gregoryfoster/skills#871, references/connecting.md).
 //
 // What this file must keep true:
 //   1. The URL goes from file to file: read here, written to ssh's standard input. It is never an
@@ -33,7 +33,6 @@ const KEY = join(homedir(), '.ssh', 'mayfly-connect');
 const SIGNERS = '/etc/mayfly-chat/allowed_signers';
 const SIGNERS_UID = 0;
 const SKILL = '.claude/skills/using-mayfly-chat/scripts/connect.sh';
-const NOT_SET_UP = 21;
 const CLAIMED = 23;
 const LATE_S = 120;
 const NAMESPACE = 'mayfly-chat-invitation';
@@ -121,14 +120,81 @@ function lookup(peers, name) {
   return found;
 }
 
+// --- is a host ready? -------------------------------------------------------------
+
+const signersLine = pub => `${PRINCIPAL} namespaces="${NAMESPACE}" ${pub}`;
+
+async function laptopKey() {
+  if (!existsSync(KEY)) return null;
+  const { code, out, err } = await exec('ssh-keygen', ['-y', '-P', '', '-f', KEY]);
+  const pub = out.trim().split(/\s+/).slice(0, 2).join(' ');
+  if (code !== 0 || !/^ssh-\S+ \S+$/.test(pub)) throw new Error(`cannot read the key at ${KEY}: ${lastLine(err)}`);
+  return pub;
+}
+
+// What `ssh-keygen -lf` prints. It refuses a file of allowed signers, so this finds the key in a line as
+// OpenSSH does: names, perhaps options, then the key. A name, an option or a comment can hold any text,
+// another key included. Only an option can hold an escaped quote.
+const SIGNER = new RegExp([
+  /^(?:"[^"]*"|[^" \t]+)[ \t]+/,
+  /(?:(?:"(?:\\"|\\(?!")|[^"\\])*"|[^" \t])+[ \t]+)?/,
+  /(?:ssh|ecdsa|sk)-\S+[ \t]+(AAAA[A-Za-z0-9+/=]+)/,
+].map(part => part.source).join(''));
+function fingerprint(line) {
+  const body = line.match(SIGNER)?.[1];
+  if (!body) return 'unreadable';
+  return `SHA256:${createHash('sha256').update(Buffer.from(body, 'base64')).digest('base64').replace(/=+$/, '')}`;
+}
+
+// OpenSSH's idea of a blank, and not trim()'s: a line dropped here is a key that nobody is shown.
+const signerLines = text => text.split('\n').map(l => l.replace(/^[ \t]+|[ \t\r]+$/g, '')).filter(l => l && !l.startsWith('#'));
+
+// The one test of a host, for `setup` and `open` both (#883): the tools, the skill in the repo or the
+// home directory, and the laptop's key and no other, in a file `check` will accept. It only reads.
+// `then` runs last, and its output and exit code come back as `tail` and `code`.
+async function look({ host, folder }, pub, then = 'true') {
+  const { code, out, err } = await on(host, [
+    `cd -- ${shq(folder)} || exit 9`,
+    'printf "folder=%s\\n" "$(pwd -P)"',
+    'printf "claude=%s\\n" "$(claude --version 2>/dev/null)"',
+    'printf "signed_in=%s\\n" "$(claude auth status 2>/dev/null | grep -c \'"loggedIn": *true\')"',
+    'printf "node=%s\\n" "$(node --version 2>/dev/null)"',
+    'printf "ssh_keygen=%s\\n" "$(command -v ssh-keygen)"',
+    `printf "skill=%s\\n" "$(ls ${SKILL} 2>/dev/null || ls "$HOME/${SKILL}" 2>/dev/null)"`,
+    // In a folder this user can't search, a file only looks absent: --apply must not write over it unasked.
+    `{ [ ! -e ${SIGNERS} ] && { [ ! -d ${dirname(SIGNERS)} ] || [ -x ${dirname(SIGNERS)} ]; }; } || echo signers=yes`,
+    `[ -z "$(find ${SIGNERS} -type f -uid ${SIGNERS_UID} ! -perm -020 ! -perm -002 2>/dev/null)" ] || echo safe=yes`,
+    `LC_ALL=C sed "s/^/key=/" ${SIGNERS} 2>/dev/null`,
+    'printf "\\nlooked=yes\\n"',
+    then,
+  ].join('; '));
+  const [seen, tail] = out.split('\nlooked=yes\n');
+  if (tail === undefined) return { ready: false, error: code === 9 ? `no folder ${folder}` : lastLine(err) || `exit ${code}` };
+
+  const pairs = seen.split('\n').map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]);
+  const held = signerLines(pairs.filter(([k]) => k === 'key').map(([, v]) => v).join('\n'));
+  const { signers, safe, key: _, ...rest } = Object.fromEntries(pairs.filter(([k]) => k));
+  const line = signersLine(pub);
+  const ours = Boolean(pub) && held.length > 0 && held.every(l => l === line || l.startsWith(`${line} `));
+  const key = !signers ? 'missing' : !ours ? 'different' : safe ? 'ok' : 'unsafe';
+
+  const missing = ['claude', 'node', 'ssh_keygen', 'skill'].filter(k => !rest[k]);
+  if (rest.node && !(Number(rest.node.match(/\d+/)?.[0]) >= 18)) missing.push('node');
+  if (rest.signed_in === '0') missing.push('signed_in');
+  if (key !== 'ok') missing.push('key');
+  return { ready: missing.length === 0, missing, key, host_keys: held.map(fingerprint), ...rest, code, err, tail };
+}
+
 // `claude agents --json` is the documented listing, and holds live threads only.
-async function threadsOf({ host, folder }) {
-  const ready = `{ [ -f ${SKILL} ] || [ -f "$HOME/${SKILL}" ]; } && [ -f ${shq(SIGNERS)} ] || exit ${NOT_SET_UP}`;
-  const { code, out, err } = await on(host,
-    `cd -- ${shq(folder)} && pwd -P && hostname && { ${ready}; } && claude agents --json`);
-  if (code === NOT_SET_UP) return { state: 'not-set-up', detail: 'its skill has no connect.sh, or it has no public key: run setup' };
+async function threadsOf(peer, pub) {
+  const { ready, missing, key, error, folder: cwd, code, err, tail } = await look(peer, pub, 'hostname && claude agents --json');
+  if (error) return { state: 'unreachable', detail: error };
+  if (!ready) {
+    const lacks = missing.map(what => (what === 'key' ? `key (${key})` : what)).join(', ');
+    return { state: 'not-set-up', detail: `not ready: ${lacks}. Run setup ${peer.peer}` };
+  }
   if (code !== 0) return { state: 'unreachable', detail: lastLine(err) || `exit ${code}` };
-  const [cwd, hostname, ...rest] = out.split('\n');
+  const [hostname, ...rest] = tail.split('\n');
   let all;
   try { all = JSON.parse(rest.join('\n')); } catch { /* reported below */ }
   if (!Array.isArray(all)) return { state: 'unreachable', detail: 'claude agents --json gave no list' };
@@ -346,8 +412,10 @@ async function open(opts) {
   if (names.length < 2) throw new Usage('a channel needs two agents: two --peer, or --self and one --peer');
   if (opts.lead && !names.includes(opts.lead)) throw new Usage('--lead names one of the peers');
 
+  const pub = await laptopKey();
+  if (!pub) throw new Usage(`no signing key at ${KEY}: run connect.sh setup PEER --apply for each peer first`);
   await Promise.all(state.peers.filter(p => p.state !== 'self').map(async p => {
-    const found = await threadsOf(p).catch(error => ({ state: 'unreachable', detail: error.message }));
+    const found = await threadsOf(p, pub).catch(error => ({ state: 'unreachable', detail: error.message }));
     Object.assign(p, found.state ? found : { hostname: found.hostname, ...choose(p.want, found) });
     if (p.state !== 'found') return;
     p.mode = await modeOf(p);
@@ -360,7 +428,6 @@ async function open(opts) {
   if (opts['dry-run']) { say({ ...report(state), dry_run: true }); return 0; }
   if (able.length < 2) { say(report(state)); return 1; }
 
-  if (!existsSync(KEY)) throw new Usage(`no signing key at ${KEY}: run connect.sh setup PEER --apply for each peer first`);
   mkdirSync(DIR, { mode: 0o700, recursive: true });
   if (existsSync(stateFile(state.name))) throw new Usage(`${state.name} is already open: finish it, or use another --name`);
   const made = await mayfly(ownUrl(state.name), ['create', opts.origin ?? 'https://mayfly.chat']);
@@ -453,15 +520,27 @@ function ours(path) {
   return readFileSync(path);
 }
 
+function trustedSigners() {
+  let st;
+  try { st = lstatSync(SIGNERS); } catch { throw new Refused(`${SIGNERS} is missing: this host was not set up (connect.sh setup, from the laptop)`); }
+  if (!st.isFile() || st.uid !== SIGNERS_UID || (st.mode & 0o022) !== 0) throw new Refused(`${SIGNERS} is writable by someone other than root`);
+  try { return readFileSync(SIGNERS, 'utf8'); } catch (error) { throw new Refused(`${SIGNERS} can't be read: ${error.code}`); }
+}
+
+// For an agent to quote to its operator (#884). It says which key this host trusts, never whose it is.
+function showFingerprint() {
+  const held = signerLines(trustedSigners());
+  if (held.length === 0) throw new Refused(`${SIGNERS} holds no key`);
+  say({ host_keys: held.map(fingerprint), file: SIGNERS });
+  return 0;
+}
+
 async function check(file) {
   if (!FILE.test(file ?? '')) throw new Usage('check FILE: the name in the message, a file in ~/.mayfly/');
   const [urlPath, invitePath, sigPath] = filesOf(file).map(name => join(DIR, name));
   const [url, invite] = [urlPath, invitePath, sigPath].map(ours);
 
-  let st;
-  try { st = lstatSync(SIGNERS); } catch { throw new Refused(`${SIGNERS} is missing: this host was not set up (connect.sh setup, from the laptop)`); }
-  if (!st.isFile() || st.uid !== SIGNERS_UID || (st.mode & 0o022) !== 0) throw new Refused(`${SIGNERS} is writable by someone other than root`);
-
+  trustedSigners();
   const verified = await exec('ssh-keygen',
     ['-Y', 'verify', '-f', SIGNERS, '-I', PRINCIPAL, '-n', NAMESPACE, '-s', sigPath], { input: invite });
   if (verified.code !== 0) throw new Refused('the signature is not the operator\'s: do not join, and tell your operator');
@@ -489,50 +568,48 @@ async function check(file) {
 
 // --- setup: once per host, with the operator's approval ---------------------------
 
+// With no peer it looks at every host at once and can write to none: each key has its own approval.
 async function setup(name, opts) {
-  if (!name) throw new Usage('setup PEER [--apply] [--replace]');
-  const { host, folder } = lookup(roster(), name);
-  if (!existsSync(KEY) && opts.apply) {
+  if (!name && (opts.apply || opts.replace)) throw new Usage('setup PEER --apply [--replace]: one named peer at a time');
+  const peers = roster();
+  if (!name && peers.size === 0) throw new Usage(`${PEERS} lists no peers`);
+  const peer = name && lookup(peers, name);
+  if (opts.apply && !existsSync(KEY)) {
     mkdirSync(dirname(KEY), { mode: 0o700, recursive: true });
     const made = await exec('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', NAMESPACE, '-f', KEY]);
     if (made.code !== 0) throw new Error(`cannot make ${KEY}: ${lastLine(made.err)}`);
   }
-  let pub = null;
-  if (existsSync(KEY)) {
-    const read = await exec('ssh-keygen', ['-y', '-P', '', '-f', KEY]);
-    pub = read.out.trim().split(/\s+/).slice(0, 2).join(' ');
-    if (read.code !== 0 || !/^ssh-\S+ \S+$/.test(pub)) throw new Error(`cannot read the key at ${KEY}: ${lastLine(read.err)}`);
+  const pub = await laptopKey();
+  const line = signersLine(pub ?? '(the key --apply makes)');
+  const common = { laptop_key: pub && fingerprint(line), will_write: line, to: SIGNERS };
+
+  if (!name) {
+    const all = await Promise.all([...peers].map(async ([each, at]) => {
+      const { ready, missing, key, host_keys, error } = await look(at, pub).catch(e => ({ ready: false, error: e.message }));
+      return { peer: each, ready, missing, key, host_keys, error };
+    }));
+    const ready = all.every(p => p.ready);
+    say({ ready, ...common, peers: all });
+    return ready ? 0 : 1;
   }
-  const line = `${PRINCIPAL} namespaces="${NAMESPACE}" ${pub ?? '(the key --apply makes)'}`;
 
-  const probe = await on(host, [
-    `cd -- ${shq(folder)} || exit 9`,
-    'printf "folder=%s\\n" "$(pwd -P)"',
-    'printf "claude=%s\\n" "$(claude --version 2>/dev/null)"',
-    'printf "signed_in=%s\\n" "$(claude auth status 2>/dev/null | grep -c \'"loggedIn": *true\')"',
-    'printf "node=%s\\n" "$(node --version 2>/dev/null)"',
-    'printf "ssh_keygen=%s\\n" "$(command -v ssh-keygen)"',
-    'printf "skill=%s\\n" "$(ls .claude/skills/using-mayfly-chat/scripts/connect.sh 2>/dev/null)"',
-    'printf "sudo=%s\\n" "$(sudo -n true 2>/dev/null && echo yes)"',
-    `printf "key=%s\\n" "$(cat ${SIGNERS} 2>/dev/null)"`,
-  ].join('; '));
-  if (probe.code !== 0) throw new Error(`${name}: ${probe.code === 9 ? `no folder ${folder}` : lastLine(probe.err) || `exit ${probe.code}`}`);
-  const found = Object.fromEntries(probe.out.trim().split('\n').map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
-  const { key: present, ...rest } = found;
-  const missing = ['claude', 'node', 'ssh_keygen', 'skill'].filter(k => !found[k]);
-  if (found.signed_in === '0') missing.push('signed_in');
-  const result = { peer: name, ...rest, missing, will_write: line, to: SIGNERS, key_present: present === line, applied: false };
-
-  if (!opts.apply || present === line) { say(result); return missing.length ? 1 : 0; }
-  if (present && !opts.replace) throw new Error(`${SIGNERS} on ${name} holds another key: --replace writes over it`);
-  if (!found.sudo) throw new Error(`${name} needs a password for sudo: write the line from "will_write" to ${SIGNERS} yourself, owned by root, mode 644`);
-  const dir = dirname(SIGNERS);
-  const wrote = await on(host,
-    `sudo -n install -d -m 755 -o 0 -g 0 ${dir} && sudo -n tee ${SIGNERS}.new >/dev/null && sudo -n chmod 644 ${SIGNERS}.new && sudo -n mv ${SIGNERS}.new ${SIGNERS}`,
+  const withSudo = 'printf "sudo=%s\\n" "$(sudo -n true 2>/dev/null && echo yes)"';
+  const shown = ({ tail, code, err, ...found }, applied) => {
+    say({ peer: name, ...found, sudo: found.error ? undefined : tail.includes('sudo=yes'), ...common, applied });
+    return found.ready ? 0 : 1;
+  };
+  const found = await look(peer, pub, withSudo);
+  if (!opts.apply || found.key === 'ok') return shown(found, false);
+  if (found.error) throw new Error(`${name}: ${found.error}`);
+  if (found.key === 'different' && !opts.replace) throw new Error(`${SIGNERS} on ${name} holds something else: --replace writes over it`);
+  if (!found.tail.includes('sudo=yes')) {
+    throw new Error(`${name} needs a password for sudo: write the line from "will_write" to ${SIGNERS} yourself, owned by root, mode 644`);
+  }
+  const wrote = await on(peer.host,
+    `sudo -n install -d -m 755 -o 0 -g 0 ${dirname(SIGNERS)} && sudo -n tee ${SIGNERS}.new >/dev/null && sudo -n chmod 644 ${SIGNERS}.new && sudo -n mv ${SIGNERS}.new ${SIGNERS}`,
     { input: `${line}\n` });
   if (wrote.code !== 0) throw new Error(`${name}: ${lastLine(wrote.err) || `exit ${wrote.code}`}`);
-  say({ ...result, applied: true, key_present: true });
-  return missing.length ? 1 : 0;
+  return shown(await look(peer, pub, withSudo), true); // what the host has now, and not what was sent
 }
 
 // --- arguments ----------------------------------------------------------------------
@@ -542,6 +619,7 @@ const OPTIONS = {
   finish: { value: [], list: [], flag: ['now'] },
   check: { value: [], list: [], flag: [] },
   setup: { value: [], list: [], flag: ['apply', 'replace'] },
+  fingerprint: { value: [], list: [], flag: [] },
 };
 
 function parse(argv) {
@@ -560,7 +638,7 @@ function parse(argv) {
     if (known.list.includes(key)) (opts[key] ??= []).push(rest[i]);
     else opts[key] = rest[i];
   }
-  if (words.length > (command === 'open' ? 0 : 1)) throw new Usage(`${command}: too many arguments`);
+  if (words.length > (['open', 'fingerprint'].includes(command) ? 0 : 1)) throw new Usage(`${command}: too many arguments`);
   if (opts.wait !== undefined && !/^\d{1,3}$/.test(opts.wait)) throw new Usage('--wait: seconds, at most 999');
   return { command, opts, word: words[0] };
 }
@@ -571,6 +649,7 @@ async function main() {
     if (command === 'open') return await open(opts);
     if (command === 'finish') return await finish(word, opts);
     if (command === 'check') return await check(word);
+    if (command === 'fingerprint') return showFingerprint();
     return await setup(word, opts);
   } catch (error) {
     if (error instanceof Usage) { process.stderr.write(`error: ${error.message}\n`); return 2; }

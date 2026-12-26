@@ -3,9 +3,10 @@
 # person carries its URL (gregoryfoster/skills#871, references/connecting.md).
 #
 # The operator's laptop runs setup, open and finish. A woken agent runs check on
-# its own host, and joins only if that passes. The work is in connect.mjs beside
-# this file; this wrapper prints the usage, refuses a channel URL as an argument
-# before it can reach any process's argv, and checks for Node 18+.
+# its own host, and joins only if that passes; any agent there can run
+# fingerprint. The work is in connect.mjs beside this file; this wrapper prints
+# the usage, refuses a channel URL as an argument before it can reach any
+# process's argv, and checks for Node 18+.
 #
 # Usage: bash "<connect.sh>" COMMAND [options]
 set -euo pipefail
@@ -15,8 +16,10 @@ usage() {
 Usage: bash "<connect.sh>" COMMAND [options]      (each prints one JSON object)
 
 On the operator's laptop:
+  setup  check every peer's host at once: which are ready, and what the others
+         lack. It writes nothing
   setup PEER [--apply] [--replace]
-         check a host and show the public-key line it needs; --apply writes it
+         check one, and show the public-key line it needs; --apply writes it
          (once per host, on the operator's approval), --replace changes the key
   open   --name NAME --issue OWNER/REPO#N --topic-file PATH
          --peer PEER[=THREAD] [--peer ...] [--self PEER] [--lead PEER]
@@ -31,6 +34,9 @@ On the operator's laptop:
 On an invited host:
   check  FILE
          verify the signed invitation for ~/.mayfly/FILE: join only on exit 0
+  fingerprint
+         show which key this host trusts, to compare with "laptop_key" in the
+         output of setup. It changes nothing, and needs no invitation
 
 Peers are read from ~/.config/mayfly-chat/peers: "name ssh-host folder" a line,
 with "local" as the host for a repo on this machine.
@@ -40,15 +46,16 @@ not posted), unreachable, not-set-up, no-thread, ambiguous, not-delivered,
 withdrawn, or left-behind (its files may still be on that host).
 
 Exit codes:
-  0  everyone joined, or the check passed
-  1  error, or fewer than two agents could be reached, or files left behind
-     ("next":"finish": run finish again)
+  0  everyone joined, the check passed, or (setup) every host asked is ready
+  1  error, (setup) a host isn't ready, fewer than two agents could be reached,
+     or files left behind ("next":"finish": run finish again)
   2  usage error, or a channel URL was passed as an argument
   3  someone has not joined yet: run finish
   4  node is missing or older than 18, or connect.mjs is not beside this script
   5  final, and someone is missing: read the report; there is nothing to finish
   6  a name matches more than one thread: ask the operator; nothing was created
-  7  check refused the invitation: do not join
+  7  check refused the invitation, or this host's public key is missing, can't
+     be read, or isn't root's alone: do not join
 EOF
 }
 
