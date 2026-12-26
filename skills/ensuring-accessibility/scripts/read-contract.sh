@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ensuring-accessibility guard asset read-contract.sh v1
+# ensuring-accessibility guard asset read-contract.sh v2
 # read-contract.sh: print the a11y contract in a repo's docs/ACCESSIBILITY.md
 # as TSV (#790). `style` writes the block, `audit` refuses to run without it,
 # and detect-surface.sh scopes its counts by it.
@@ -12,6 +12,7 @@
 #   - exclude: scripts/dev/
 #   - trigger: src/templates/
 #   - guard: lint | commit | uv run pytest tests/test_a11y_lint.py
+#   - manual: screen-reader | descoped until owner/repo#9 | the delete dialog
 #   <!-- /a11y:contract -->
 #
 # A malformed block is exit 2, never "absent": an audit that read half a
@@ -37,6 +38,9 @@ in document order:
   trigger  <path>                          a change here runs the ship guards
   guard    <tier> <runs-at> <command>      a check that holds the rules
   manual   <text>                          a pointer to a manual checklist
+  manual   <check> descoped <owner/repo#N> <what>
+                                           a manual check put off until that
+                                           issue ships
 
 include, exclude and trigger take a path. A path ending in / is a directory prefix; any other is an exact path. Paths
 are repo-relative and literal: no spaces, no leading ./, no // and no . or ..
@@ -46,6 +50,11 @@ A guard line is `- guard: <tier> | <runs-at> | <command>`:
   tier     lint|render|browser|interaction|contrast|other
   runs-at  commit|ship|ci|manual
   command  the rest of the line, run from the repo root
+
+A descoped check is `- manual: <check> | descoped until <owner/repo#N> | <what>`,
+one line per check. Any other manual line is a pointer.
+  check    keyboard|screen-reader|zoom|motion|meaning|contrast|other
+  what     what in the repo it covers: the delete dialog, the search results
 
 Lines inside the block are `- key: value` or blank; a code fence inside it is
 an error. The markers are `<!-- a11y:contract -->` and
@@ -107,6 +116,7 @@ ENTRY_RE='^- ([a-z]+):(.*)$'
 # A fence line, CommonMark's way: at most three spaces, then three or more of
 # one character. A backtick fence's info string may not hold a backtick.
 FENCE_RE='^( {0,3})(`{3,}|~{3,})(.*)$'
+DESCOPED_RE='^descoped until ([A-Za-z0-9._-]+/[A-Za-z0-9._-]+#[0-9]+)$'
 DOTSEG_RE='(^|/)\.{1,2}(/|$)'
 BOM=$'\xEF\xBB\xBF'
 
@@ -216,7 +226,25 @@ while IFS= read -r LINE <&3 || [[ -n $LINE ]]; do
       [[ -n $CMD ]] || fail "$N" "the guard has no command"
       OUT+="guard"$'\t'"$TIER"$'\t'"$RUNS"$'\t'"$CMD"$'\n' ;;
     manual)
-      OUT+="manual"$'\t'"$VAL"$'\n' ;;
+      # A row that means to descope names a check first or says "descope" next.
+      # Anything else with a | in it is prose, as every version printed it.
+      CHECK=$(trim "${VAL%%|*}")
+      REST=$(trim "${VAL#*|}")
+      CHECK_RE='^(keyboard|screen-reader|zoom|motion|meaning|contrast|other)$'
+      if [[ $VAL != *"|"* || ! ( $CHECK =~ $CHECK_RE || $REST == [Dd]escope* ) ]]; then
+        OUT+="manual"$'\t'"$VAL"$'\n'
+        continue
+      fi
+      [[ $VAL == *"|"*"|"* ]] || fail "$N" "a descoped check is '<check> | descoped until <owner/repo#N> | <what>'"
+      REST=${VAL#*|}
+      UNTIL=$(trim "${REST%%|*}")
+      WHAT=$(trim "${REST#*|}")
+      [[ $CHECK =~ $CHECK_RE ]] \
+        || fail "$N" "check '$CHECK' is not one of keyboard, screen-reader, zoom, motion, meaning, contrast, other"
+      [[ $UNTIL =~ $DESCOPED_RE ]] || fail "$N" "'$UNTIL' is not 'descoped until <owner/repo#N>'"
+      ISSUE=${BASH_REMATCH[1]}
+      [[ -n $WHAT ]] || fail "$N" "the descoped check names nothing it covers"
+      OUT+="manual"$'\t'"$CHECK"$'\t'"descoped"$'\t'"$ISSUE"$'\t'"$WHAT"$'\n' ;;
     *)
       fail "$N" "unknown key '$KEY' (target, surface, include, exclude, trigger, guard, manual)" ;;
   esac

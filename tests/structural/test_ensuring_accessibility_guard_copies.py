@@ -40,6 +40,7 @@ COPIED = {
     "test_a11y_render.py",
     "axe_check.py",
     "test_a11y_axe.py",
+    "test_a11y_interaction.py",
     "test_a11y_cli.py",
     "a11y-gate.sh",
     "a11y-axe.spec.js",
@@ -88,6 +89,7 @@ class TestAssets:
             "a11y_axe_tags",
             "a11y_prepare_page",
             "a11y_themes",
+            "a11y_interactions",
             "a11y_cli_commands",
             "a11y_cli_skip",
         ):
@@ -346,6 +348,18 @@ RELEASED = {
         "a11y_html.py",
         2,
     ): "afc7eea9a03eebe53736e1a798752532005b06a7bc6e98c4d8806484ae5ae699",
+    (
+        "test_a11y_interaction.py",
+        1,
+    ): "5e88b8b5ba3be1b4926421edd28305c5eefdb2ab59c7f08842f464d8bd7389ce",
+    (
+        "test_a11y_axe.py",
+        3,
+    ): "81992bad9015d4fbccd4f073675d44c7e3946412b5344bf05bf385442352335b",
+    (
+        "read-contract.sh",
+        2,
+    ): "405c10a1288ab01eed821be362180c170a2e00d035d9338b67030d8526e7b560",
 }
 
 

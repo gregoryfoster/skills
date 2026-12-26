@@ -324,10 +324,6 @@ class TestRun:
         ax.axe_check(FakePage([FakeFrame("https://h/")]), "/", "src", ["wcag2a"])
 
 
-def _no_playwright() -> bool:
-    return importlib.util.find_spec("playwright") is None
-
-
 class TestCopiedAxeTest:
     def _project(self, tmp_path):
         proj = tmp_path / "proj"
@@ -366,11 +362,35 @@ class TestCopiedAxeTest:
         assert r.returncode == 0, r.stdout + r.stderr
         assert "skipped" in r.stdout and "A11Y_TIERS" in r.stdout
 
-    @pytest.mark.skipif(not _no_playwright(), reason="Playwright is installed here")
-    def test_asked_for_without_playwright_it_skips_naming_it(self, tmp_path):
-        r = self._pytest(self._project(tmp_path), {"A11Y_TIERS": "browser"})
-        assert r.returncode == 0, r.stdout + r.stderr
-        assert "skipped" in r.stdout and "playwright" in r.stdout.lower()
+    def test_asked_for_without_playwright_it_errors_naming_it(self, tmp_path):
+        """#888: a skip here left a plain `pytest` command in CI green."""
+        shim = tmp_path / "shim" / "playwright"
+        shim.mkdir(parents=True)
+        (shim / "__init__.py").write_text("raise ImportError('no playwright here')\n")
+        env = {"A11Y_TIERS": "browser", "PYTHONPATH": str(shim.parent)}
+        r = self._pytest(self._project(tmp_path), env)
+        assert r.returncode == 1 and "1 error" in r.stdout, r.stdout + r.stderr
+        assert "no playwright here" in r.stdout
+
+    def test_asked_for_a_skip_in_the_repos_setup_is_an_error(self, tmp_path):
+        proj = self._project(tmp_path)
+        (proj / "tests" / "a11y" / "conftest.py").write_text(
+            "import pytest\n\n@pytest.fixture\ndef a11y_urls():\n"
+            "    pytest.skip('the test database URL is not set')\n"
+        )
+        shim = tmp_path / "shim" / "playwright"
+        shim.mkdir(parents=True)
+        (shim / "__init__.py").write_text("")
+        (shim / "sync_api.py").write_text("")
+        env = {"A11Y_TIERS": "browser", "PYTHONPATH": str(shim.parent)}
+        r = self._pytest(proj, env)
+        assert r.returncode == 1 and "1 error" in r.stdout, r.stdout + r.stderr
+        assert "the test database URL is not set" in r.stdout
+
+    def test_6316_a_space_in_the_tier_list_still_asks_for_it(self, tmp_path):
+        env = {"A11Y_TIERS": "render, browser"}
+        r = self._pytest(self._project(tmp_path), env)
+        assert r.returncode == 1 and "error" in r.stdout, r.stdout
 
 
 class TestBladeSpec:

@@ -116,12 +116,19 @@ Neither one enters a mounted sub-app: list its pages by hand.
 
 **interaction** (`runs-at: ship`):
 - **What it drives.** Playwright opens each state no route renders: a modal,
-  an inline edit row, a swapped list, an error.
-- **What it checks.** axe on that state, plus
+  an inline edit row, a swapped list, an error. `guard` installs it as
+  `test_a11y_interaction.py`, driven by the repo's own list of scenarios
+  ([guard.md](guard.md)).
+- **What it checks.** Keyboard, focus, Back and axe on that state. A repo can add
   `expect(locator).to_match_aria_snapshot(...)` to hold the subtree's roles
   and names.
-- **The announcement test.** Fire a list swap, then assert the status line's
-  text changed and the region itself isn't live.
+- **The announcement test.** Fire a list swap, then assert that live regions
+  were given one sentence and nothing else. Fail the request two ways, an error
+  status and a dropped connection: htmx raises `htmx:responseError` for one and
+  `htmx:sendError` for the other.
+- **To find the pressed control after a swap,** read `detail.requestConfig.elt`.
+  htmx overwrites `detail.elt` on every event, so a focus fix that reads it does
+  nothing, silently (wslcb-licensing-tracker #330).
 
 **contrast** (`runs-at: commit`): a pytest that parses the CSS custom
 properties (`:root` and each theme's selector) and asserts each declared

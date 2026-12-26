@@ -94,6 +94,15 @@ version traced (#618). A map that records no versions runs the full suite.
   its only record. A full-run failure after selected passes is what a false
   skip looks like.
 
+## The browser tests
+
+`test_ensuring_accessibility_guard_interaction.py` runs the copied asset in a
+real Chromium ([#888](https://github.com/gregoryfoster/skills/issues/888)). Run
+`playwright install chromium` once after `pip install`. Without it those tests
+skip and say so; `A11Y_BROWSER_REQUIRED=1` fails them instead. They use a stub
+of axe, so the suite makes no network call. To use the real one, point
+`A11Y_AXE_VENDOR` at a directory filled by the skill's `fetch-axe.sh --dest`.
+
 ## Installing the hooks
 
 `pre-commit install` installs both stages, because `.pre-commit-config.yaml`

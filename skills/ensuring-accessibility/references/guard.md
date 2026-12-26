@@ -8,7 +8,8 @@ installed tier is **recorded** as a `guard:` row in the contract, so `audit`
 runs it from then on.
 
 Everything here is built from power-map's tiers (`tests/api/admin/`, read
-2026-12-21) and cannabis.observer-wordpress's Playwright suite, generalised.
+2026-12-21), cannabis.observer-wordpress's Playwright suite and
+wslcb-licensing-tracker's opened-states tests, generalised.
 
 ## What each tier installs
 
@@ -20,6 +21,7 @@ Node Playwright repo's go in its config's `testDir`.
 | lint | `a11y_html.py`, `test_a11y_static.py` | `a11y_template_paths`, `a11y_static_allow` | none (stdlib) | commit |
 | render | `a11y_html.py`, `test_a11y_render.py` | `a11y_urls`, `a11y_request`, `a11y_min_controls` | none; the repo's own test client | commit, or ship when pages need a database |
 | browser (Python) | `axe_check.py`, `test_a11y_axe.py`, `vendor/axe-core-4.14.1.min.js` via `fetch-axe.sh` | `a11y_base_url`, `a11y_axe_tags`, `a11y_prepare_page`, `a11y_min_pages`, `a11y_themes` | `playwright==1.66.1`, plus `playwright install chromium` | ship |
+| interaction (Python) | `test_a11y_interaction.py`, beside the browser tier's files | `a11y_interactions` | the browser tier's | ship, or ci |
 | browser (Blade, Node) | `a11y-axe.spec.js` | `a11y-screens.json` | `@axe-core/playwright@4.14.1`, `@playwright/test@1.66.1` (Node ≥ 22.12) | ship, or manual where no site is served |
 | other (CLI) | `test_a11y_cli.py` | `a11y_cli_commands`, `a11y_cli_skip` | none (stdlib, POSIX) | commit |
 | (the gate) | `a11y-gate.sh`, plus `read-contract.sh` from `scripts/` | `trigger:` rows | none | ship, from the repo's `scripts/pre-ship.sh` |
@@ -83,6 +85,21 @@ under `[tool.djlint] ignore`. Its a11y codes are in
   a page from every router: a floor set too early keeps the miss. power-map's
   floors (250 controls, 20 pages) are what keep a sweep that rendered less
   from passing.
+- **`a11y_interactions`:** what a person operates: which control opens what,
+  and the sentence each swap announces. The copied test's docstring has every
+  key. To find them, grep the templates for `<dialog`, `aria-expanded`,
+  `<details`, `aria-haspopup`, `hx-get`, `hx-post`, `role="status"`,
+  `role="alert"` and `sticky`.
+  - **A group with nothing in it takes a sentence** saying why. The test skips
+    and shows it, and `audit` checks that it's still true.
+  - **`says` is the exact sentence,** so silence fails and so does reading out
+    the table. Use a compiled pattern where a count varies, and `busy` for a
+    "Loading" that comes first.
+  - **Seed what it opens.** A scenario that submits a change changes the seed
+    for the next one, and one with `fails` submits twice: prefer a GET, or a
+    row of its own.
+  - **Reach any other state through `states`,** with `before` and `shows`: an
+    inline edit row, a filled typeahead, a merge mode.
 - **`a11y_cli_commands`:** the in-scope shell commands that answer `--help`,
   as `{name: [argv]}`. `[project.scripts]` entries are found without it.
 
@@ -101,6 +118,7 @@ that dimming gave power-map false `color-contrast` failures.
 - guard: lint | commit | uv run pytest tests/a11y/test_a11y_static.py
 - guard: render | commit | uv run pytest tests/a11y/test_a11y_render.py
 - guard: browser | ship | A11Y_TIERS=browser uv run pytest tests/a11y/test_a11y_axe.py
+- guard: interaction | ship | A11Y_TIERS=interaction uv run pytest tests/a11y/test_a11y_interaction.py
 - guard: other | commit | uv run pytest tests/a11y/test_a11y_cli.py
 ```
 
@@ -120,7 +138,10 @@ the ship guards on every change.
 path, and reads each tier's verdict. A pytest guard is read from a JUnit
 report the gate adds through `PYTEST_ADDOPTS`, so a quiet `-qq` can't hide
 its counts; anything else from its exit and output:
-- nothing passed (all skipped, none collected) is **vacuous**;
+- nothing passed (all skipped, none collected) is **vacuous**. The browser and
+  interaction tiers error instead of skipping once `A11Y_TIERS` names them, so a
+  CI job that runs `pytest` without this gate goes red too (#888). One gap: a
+  skip raised in the repo's own autouse fixture comes first, and still skips;
 - errors with no failure, or a Playwright `webServer` that never started, is
   **infra**, exit 2.
 
@@ -159,6 +180,12 @@ At v1:
 - `test_a11y_cli.py` can miss a command's last output on a busy host, and
   pass.
 
+A repo that copied `test_a11y_axe.py` before
+[#888](https://github.com/gregoryfoster/skills/issues/888) reads `stale`, at `v3`
+now. Before v3, asking for the tier with no Playwright, or with a conftest that
+skips for want of a database, skipped to green. `read-contract.sh` is at `v2`:
+v1 prints a descoped row as plain text, unchecked, and nothing else differs.
+
 A repo that copied `a11y_html.py` before
 [#887](https://github.com/gregoryfoster/skills/issues/887) reads `stale`, `v1`
 against `v2`. v2 adds `th-scope`: every `<th>` in a template with no `scope`
@@ -193,12 +220,20 @@ treat a bump as a baseline re-check.
   the repo's own around `check_document`. After a deploy, a signed-out axe run
   on the live site is worth the operator's time. It's a manual check: no
   skill run or guard scans production.
+- **The interaction tier reads the page, not speech.** It holds that a live
+  region was given one sentence while it could be heard. What a screen reader
+  then says is [manual-checks.md](manual-checks.md)'s. It has no Node sibling,
+  so a Blade repo writes its own. A `panel` has to be hidden when closed: one
+  slid off screen still counts as shown, so name something inside it that
+  isn't. A page wider than 320 px fails even for a map or a data table, which
+  1.4.10 excepts: put it in a box that scrolls by itself. One whose `body` hides
+  its overflow passes, and may be clipped.
 - **`--help` is a narrow probe of a CLI.** It proves the colour switch, not
   every message. [stack-cli.md](stack-cli.md)'s rules still apply in review.
 - **A button that script fills in reads as unnamed** to the template lint
   (power-map: all 8 of its findings). Give it a starting `aria-label`, or
   allow it in `a11y_static_allow` with that reason.
-- **`axe_check.py` drives Playwright's sync API.** A repo whose fixtures are
+- **Both Python browser tiers drive Playwright's sync API.** A repo whose fixtures are
   async keeps its own helper, as power-map does, and takes from here the
   pinned axe, the tags, the themes and the hold-still rules.
 - **`a11y-gate.sh` reads only `trigger:` rows.** A repo whose wrapper already
