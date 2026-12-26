@@ -559,6 +559,11 @@ def _doc_over(doc: dict, doc_budget: int) -> bool:
 # The band itself is unchanged and still correct; only the evidence quoted for
 # it is dated, and it is quoted in four places (this block, and the module
 # docstring's -13.4% / 2.32 bytes-per-token / 2,284-unbudgeted-tokens figures).
+#
+# RE-MEASURED, 2026-12-26 (#892), all 25 SKILL.md files at the 2.67 ratio: median
+# -0.2%, from -11.1% (`init-project-fastapi`, still the low extreme) to +8.1%
+# (`orchestrating-issue-backlog`). Both edges hold, with 3.9 and 6.9 points.
+# docs/BUDGETS.md and `estimate_caveat` quote these figures.
 POLICY_ESTIMATE_BAND = (-0.15, 0.15)
 
 # DOCS — the sixty-nine reference docs, and the population #159 found uncovered
@@ -595,11 +600,16 @@ POLICY_ESTIMATE_BAND = (-0.15, 0.15)
 # costs fewer tokens a byte than the mix the ratio describes. High is the safe
 # direction: such a doc is under its budget by more than the estimate says.
 #
-# The LOWER edge did not move, and has less room than the rule asks for: the low
-# extreme is -27.3% (`init-project-fastapi/references/completion-report.md`,
-# 1,179 tokens), 2.7 points inside. It is the edge `_stale_doc_exceptions` reads
-# and the permissive direction, so moving it wants its own argument.
-DOC_ESTIMATE_BAND = (-0.30, 0.28)
+# RE-SIZED AT THE LOWER EDGE, 2026-12-26 (#892), from -30% to -34%. The same 301
+# docs, counted again: median still +0.3%, low extreme -27.3%
+# (`init-project-fastapi/references/completion-report.md`, 1,179 tokens, a table
+# of short code spans; the next lowest is -20.7%). At -30% it had 2.7 points, so
+# a small edit to that one doc could have failed the weekly run, as #885's doc
+# did at the other edge. Low is the permissive direction, but this edge permits
+# nothing: every doc's exact count is still held to the budget. It is the edge
+# `_stale_doc_exceptions` reads, so an exception is now called stale at 6,600
+# estimated tokens rather than 7,000, and DOC_BUDGET_EXCEPTIONS is empty.
+DOC_ESTIMATE_BAND = (-0.34, 0.28)
 
 
 def median_doc_drift(surfaces: dict) -> float:
@@ -648,12 +658,13 @@ def _stale_doc_exceptions(measured: dict[str, int], doc_budget: int) -> list[str
     """Numeric doc exceptions whose file is now unambiguously under the budget.
 
     Discounted by DOC_ESTIMATE_BAND, not the policy band (#159). These are doc
-    rows and a doc row's estimate runs as much as 24% low here, so the policy
+    rows and a doc row's estimate runs as much as 27% low here, so the policy
     band's -15% would call an exception stale at 8,500 estimated tokens — a file
     that can be over 11,000 exactly and still needs the exception it is about to
     lose. `None` entries are exempt by construction and cannot go stale.
     """
-    unambiguous = doc_budget * (1 + DOC_ESTIMATE_BAND[0])
+    # Rounded: 10_000 * (1 - 0.34) is 6599.999..., one token short of the edge.
+    unambiguous = round(doc_budget * (1 + DOC_ESTIMATE_BAND[0]))
     return [
         path
         for path, ceiling in DOC_BUDGET_EXCEPTIONS.items()
@@ -892,9 +903,9 @@ def estimate_caveat(skill: str, estimate: int | None = None, *, anchored: bool) 
     caveat = (
         "This is the calibrated OFFLINE ESTIMATE at "
         f"{RATIO_KNOB.name} bytes/token, not an exact count — pre-commit has "
-        "no ANTHROPIC_API_KEY. Across this library it runs 13% low to 7% high "
-        "on SKILL.md files and 24% low to 13% high on reference docs, and the "
-        "budget binds BOTH readings — so clearing this one is necessary, not "
+        "no ANTHROPIC_API_KEY. Across this library it runs 11% low to 8% high "
+        "on SKILL.md files and 27% low to 21% high on reference docs (measured "
+        "2026-12-26), and the budget binds BOTH readings — so clearing this one is necessary, not "
         "sufficient. The other:\n  " + exact_cmd(skill)
     )
     if anchored and estimate is None:
@@ -1473,7 +1484,7 @@ class TestTheExemptionMechanism:
         A doc reading 8,500 tokens offline clears a 10,000 ceiling discounted by
         the SKILL.md band's -15%, so today's guard reports its exception stale
         and tells a maintainer to delete it. But a reference doc's estimate runs
-        as much as 24% low on this library, so 8,500 estimated can be over
+        as much as 27% low on this library, so 8,500 estimated can be over
         11,000 exactly — the exception is doing its job and deleting it would
         put the doc over budget in silence.
         """
@@ -1506,8 +1517,8 @@ class TestTheExemptionMechanism:
         lower, upper = DOC_ESTIMATE_BAND
         for edge in (upper, 0.20, 0.90):
             monkeypatch.setitem(globals(), "DOC_ESTIMATE_BAND", (lower, edge))
-            assert _stale_doc_exceptions({"x/y.md": 7_000}, 10_000) == ["x/y.md"]
-            assert _stale_doc_exceptions({"x/y.md": 7_001}, 10_000) == []
+            assert _stale_doc_exceptions({"x/y.md": 6_600}, 10_000) == ["x/y.md"]
+            assert _stale_doc_exceptions({"x/y.md": 6_601}, 10_000) == []
 
     def test_the_exemption_is_scoped_to_the_named_path(self):
         """The exemption must not leak to a sibling in the same directory."""
