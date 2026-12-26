@@ -43,6 +43,7 @@ from .test_socraticode_node_gate import _env, _stub_toolchain
 SKILL = Path(__file__).resolve().parents[2] / "skills" / "init-socraticode"
 PREFLIGHT = SKILL / "scripts" / "preflight.sh"
 HOST_MEMORY = SKILL / "references" / "host-memory.md"
+PRODUCTION = SKILL / "references" / "production-memory.md"
 TROUBLESHOOTING = SKILL / "references" / "troubleshooting.md"
 
 requires_bash = pytest.mark.skipif(
@@ -497,7 +498,7 @@ class TestPreflightReadsTheWholeChain:
     def test_recursiveprot_leaves_a_granted_chain_reserved(
         self, tmp_path: Path, slice_low: int, claim: int
     ) -> None:
-        """address-validator's fixed chain, 1G / 384M / 384M, is host-memory.md's
+        """address-validator's fixed chain, 1G / 384M / 384M, is production-memory.md's
         own remedy. With the option it read as unprotected, and the hint sent
         the operator to grant slices that were granted."""
         lines, _ = _read(
@@ -593,14 +594,14 @@ class TestPreflightRunsTheReading:
     """The lifted block is only evidence if the script runs it."""
 
     def test_the_doc_states_the_walks_real_depth(self) -> None:
-        """host-memory.md once said preflight "runs the same walk" at two levels."""
+        """The doc once said preflight "runs the same walk" at two levels."""
         found = re.search(r"^PROTECTION_DEPTH=(\d+)$", PREFLIGHT.read_text(), re.M)
         assert found, "preflight.sh no longer sets PROTECTION_DEPTH"
         words = {4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight"}
         depth = words.get(int(found.group(1)), found.group(1))
-        text = " ".join(HOST_MEMORY.read_text().split())
+        text = " ".join(PRODUCTION.read_text().split())
         assert f"through nested slices {depth} levels deep" in text, (
-            "host-memory.md must state how deep preflight's walk goes — "
+            "production-memory.md must state how deep preflight's walk goes — "
             f"PROTECTION_DEPTH is {found.group(1)}"
         )
 
@@ -699,7 +700,7 @@ class TestTheDocsSnippetsWorkAsWritten:
     def _earlyoom_value() -> str:
         line = next(
             ln
-            for block in _fenced(HOST_MEMORY.read_text(), "sh")
+            for block in _fenced(PRODUCTION.read_text(), "sh")
             for ln in block.splitlines()
             if ln.startswith("EARLYOOM_ARGS=")
         )
@@ -722,13 +723,15 @@ class TestTheDocsSnippetsWorkAsWritten:
 
     def test_the_earlyoom_traps_name_the_backslash(self) -> None:
         """The doc's list of silent misconfigurations says what the split does."""
-        text = HOST_MEMORY.read_text()
+        text = PRODUCTION.read_text()
         found = re.search(
             r"(\w+) ways it silently runs something other than what you wrote:"
             r"\n\n((?:- .*\n(?:  .*\n)*)+)",
             text,
         )
-        assert found, "host-memory.md's list of earlyoom traps moved or was reworded"
+        assert found, (
+            "production-memory.md's list of earlyoom traps moved or was reworded"
+        )
         traps = re.findall(r"^- \*\*(.+?)\*\*", found.group(2), re.M)
         count = {"three": 3, "four": 4, "five": 5, "six": 6}[found.group(1).lower()]
         assert count == len(traps), (found.group(1), traps)
@@ -774,7 +777,9 @@ class TestTheDocsSnippetsWorkAsWritten:
         `MemoryLow=512M   # >= the sum…`, as #307 wrote it, sets the value to
         the whole remainder of the line.
         """
-        for block in _fenced(HOST_MEMORY.read_text(), "ini"):
+        blocks = _fenced(PRODUCTION.read_text(), "ini")
+        assert blocks, "production-memory.md no longer shows a unit setting"
+        for block in blocks + _fenced(HOST_MEMORY.read_text(), "ini"):
             for ln in block.splitlines():
                 if "=" in ln and not ln.lstrip().startswith(("#", ";")):
                     assert "#" not in ln, f"inline comment in a unit setting: {ln!r}"
@@ -782,7 +787,7 @@ class TestTheDocsSnippetsWorkAsWritten:
     @staticmethod
     def _walk(tmp_path: Path, control_group: str, tree: dict[str, str]) -> str:
         snippet = next(
-            b for b in _fenced(HOST_MEMORY.read_text(), "bash") if "ControlGroup" in b
+            b for b in _fenced(PRODUCTION.read_text(), "bash") if "ControlGroup" in b
         )
         fs = tmp_path / "fs"
         for rel, low in tree.items():
@@ -863,7 +868,7 @@ class TestTheOomPremiseIsConditional:
         )
 
     def test_the_actions_stand_either_way(self) -> None:
-        text = " ".join(HOST_MEMORY.read_text().split())
+        text = " ".join(PRODUCTION.read_text().split())
         assert "The service-side actions below are the same either way." in text, (
             "a reader who measures 0 must be told not to skip the reservation "
             "and OOMScoreAdjust= (#303)"
@@ -877,9 +882,9 @@ class TestTheOomPremiseIsConditional:
         -1000 reading with no `exe-init`, until exe.dev replaced that build on
         2026-12-08 (#752): §1's table carries the host now, below.
         """
-        text = " ".join(HOST_MEMORY.read_text().split())
-        start = text.index("## A production service on the same host")
-        intro = text[start : text.index("### 1.", start)]
+        text = " ".join(PRODUCTION.read_text().split())
+        start = text.index("# A production service on the same host")
+        intro = text[start : text.index("## 1.", start)]
         assert "corroborated on a fourth" not in intro, intro
         for host in ("broker", "notifier", "wslcb-licensing-tracker"):
             assert host in intro, f"{host} is not named: {intro}"
@@ -894,7 +899,7 @@ class TestTheOomPremiseIsConditional:
         rows = {
             marker: next(
                 ln
-                for ln in HOST_MEMORY.read_text().splitlines()
+                for ln in PRODUCTION.read_text().splitlines()
                 if ln.startswith(marker)
             )
             for marker in ("| **-1000**", "| **0**")
@@ -912,7 +917,7 @@ class TestTheOomPremiseIsConditional:
         — a promise nothing on the service's side can keep, on the hosts where
         the service is most exposed. What does work is the session's own score.
         """
-        for doc, marker in ((HOST_MEMORY, "| **-1000**"), (TROUBLESHOOTING, "| **U**")):
+        for doc, marker in ((PRODUCTION, "| **-1000**"), (TROUBLESHOOTING, "| **U**")):
             row = next(
                 ln for ln in doc.read_text().splitlines() if ln.startswith(marker)
             )
@@ -927,8 +932,8 @@ class TestTheOomPremiseIsConditional:
 
 
 def _section_four() -> str:
-    text = HOST_MEMORY.read_text()
-    start = text.index("### 4.")
+    text = PRODUCTION.read_text()
+    start = text.index("## 4.")
     return text[start:]
 
 
@@ -967,21 +972,21 @@ class TestTheEarlyKillerFollowsTheHostClass:
     def test_the_dry_run_cannot_kill(self) -> None:
         """The reproduction is offered as safe: every earlyoom it runs is --dryrun."""
         runs = []
-        for block in _fenced(HOST_MEMORY.read_text(), "bash"):
+        for block in _fenced(PRODUCTION.read_text() + HOST_MEMORY.read_text(), "bash"):
             for line in block.replace("\\\n", " ").splitlines():
                 words = shlex.split(line, comments=True)
                 if any(w.endswith("/earlyoom") for w in words):
                     runs.append(words)
-        assert runs, "host-memory.md no longer shows how to dry-run earlyoom"
+        assert runs, "production-memory.md no longer shows how to dry-run earlyoom"
         for words in runs:
             assert "--dryrun" in words, (
-                f"an earlyoom run in host-memory.md can send a signal: {words}"
+                f"a documented earlyoom run can send a signal: {words}"
             )
 
     def test_the_dry_run_prints_the_verdict_lines(self) -> None:
         """The badness column is pre-skip; only the verdict lines are evidence."""
         block = next(
-            b for b in _fenced(HOST_MEMORY.read_text(), "bash") if "--dryrun" in b
+            b for b in _fenced(PRODUCTION.read_text(), "bash") if "--dryrun" in b
         )
         assert "^sending" in block and "^pid" in block, (
             "the dry run must keep the `sending` line and the `pid` rows, where "

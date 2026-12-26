@@ -125,9 +125,10 @@ marketplace separately from the connection, and flags a redundant standalone
 **On a small or shared host, pin the server here** — the driver's pre-install
 *and* the session's `SOCRATICODE_SPEC`, set where Claude Code starts rather than
 only in the settings block; the plugin's command installs at every
-launch, 1.2 G against 75 MB pinned — and on a shared one
+launch, 1.2 G against 75 MB pinned
+([`host-memory.md`](references/host-memory.md)) — and on a shared one
 reserve the production service's memory:
-[`host-memory.md`](references/host-memory.md).
+[`production-memory.md`](references/production-memory.md).
 
 Usage telemetry is a cohort's opt-in, a user-scope block, never in repo
 settings: [`usage-telemetry.md`](references/usage-telemetry.md).
@@ -348,8 +349,9 @@ phase re-does, what a re-run repairs, and the rescue it must not skip.
 ## Key invariants
 
 The invariants Phases 4–6 enforce are in
-[`references/troubleshooting.md`](references/troubleshooting.md) beside the
-gotcha matrix (A–V) and the native-vs-fallback decision tree.
+[`references/invariants.md`](references/invariants.md); the gotcha matrix (A–V)
+and the native-vs-fallback decision tree are in
+[`references/troubleshooting.md`](references/troubleshooting.md).
 
 - **All file edits are idempotent.** The AGENTS.md policy block and the
   `docs/SOCRATICODE.md` template are both marker-delimited — a re-run replaces

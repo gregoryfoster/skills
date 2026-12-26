@@ -4,7 +4,7 @@
 # repo-wide figure in .skills/context-token-ratio, falling back to it for a
 # file never counted exactly or since drifted far from the size recorded here.
 15598 5991 AGENTS.md
-3182 1220 docs/BUDGETS.md
+3196 1227 docs/BUDGETS.md
 21138 7491 docs/CONVENTIONS.md
 4998 1863 docs/GATE.md
 20151 7722 docs/KNOBS.md
@@ -80,7 +80,7 @@
 28230 9889 skills/curating-context/references/validation-gate.md
 16661 6117 skills/curating-context/references/write-guard-hook.md
 11735 4673 skills/deploying-releases/SKILL.md
-15575 5983 skills/deploying-releases/references/drift.md
+17303 6570 skills/deploying-releases/references/drift.md
 6849 2919 skills/deploying-releases/references/fresh.md
 16657 6756 skills/deploying-releases/references/hook-contract.md
 7336 3041 skills/deploying-releases/references/hook-harness.md
@@ -114,7 +114,7 @@
 15755 6044 skills/init-project-fastapi/references/source-skeleton.md
 22364 8713 skills/init-project-fastapi/references/tests-scaffolding.md
 2696 1040 skills/init-project-fastapi/references/workspace-layout.md
-22738 8894 skills/init-socraticode/SKILL.md
+22854 8934 skills/init-socraticode/SKILL.md
 4585 1684 skills/init-socraticode/references/audit-rerun.md
 21717 8110 skills/init-socraticode/references/code-exploration-policy.md
 24080 9074 skills/init-socraticode/references/context-artifacts.md
@@ -122,11 +122,13 @@
 2765 1109 skills/init-socraticode/references/embedding-backends.md
 12041 4396 skills/init-socraticode/references/external-store.md
 9064 3157 skills/init-socraticode/references/graph-health.md
-25417 9975 skills/init-socraticode/references/host-memory.md
+11241 4329 skills/init-socraticode/references/host-memory.md
+2930 1089 skills/init-socraticode/references/invariants.md
 5790 2135 skills/init-socraticode/references/linked-projects.md
 9493 3835 skills/init-socraticode/references/loopback-containers.md
+14549 5801 skills/init-socraticode/references/production-memory.md
 11188 4182 skills/init-socraticode/references/socraticode-doc.md
-26773 9946 skills/init-socraticode/references/troubleshooting.md
+23971 8915 skills/init-socraticode/references/troubleshooting.md
 3308 1562 skills/init-socraticode/references/usage-telemetry.md
 14035 5394 skills/maintaining-host-disk/SKILL.md
 5740 2182 skills/maintaining-host-disk/references/editor-builds.md
@@ -145,13 +147,14 @@
 20946 7401 skills/managing-skills/references/local-overrides.md
 2763 987 skills/managing-skills/references/pinning-submodules.md
 15105 5371 skills/managing-skills/references/the-doctor.md
-26505 9180 skills/orchestrating-issue-backlog/SKILL.md
-12812 4346 skills/orchestrating-issue-backlog/references/batch-design.md
-13295 5091 skills/orchestrating-issue-backlog/references/cloud-workers.md
-2890 1046 skills/orchestrating-issue-backlog/references/design-doc-authoring.md
-28398 9998 skills/orchestrating-issue-backlog/references/execution.md
+26486 9186 skills/orchestrating-issue-backlog/SKILL.md
+12857 4369 skills/orchestrating-issue-backlog/references/batch-design.md
+11473 4103 skills/orchestrating-issue-backlog/references/branch-rules.md
+13349 5121 skills/orchestrating-issue-backlog/references/cloud-workers.md
+2896 1052 skills/orchestrating-issue-backlog/references/design-doc-authoring.md
+17328 6079 skills/orchestrating-issue-backlog/references/execution.md
 7717 2630 skills/orchestrating-issue-backlog/references/issue-audit.md
-13385 5324 skills/orchestrating-issue-backlog/references/process-log.md
+13439 5353 skills/orchestrating-issue-backlog/references/process-log.md
 4861 1726 skills/orchestrating-issue-backlog/references/process-log/2026/2026-03-23-skills.md
 5689 2075 skills/orchestrating-issue-backlog/references/process-log/2026/2026-05-09-power-map.md
 10475 3759 skills/orchestrating-issue-backlog/references/process-log/2026/2026-05-11-power-map.md
@@ -201,7 +204,7 @@
 7806 2729 skills/orchestrating-issue-backlog/references/process-log/2026/2026-08-28-power-map.md
 10959 3990 skills/orchestrating-issue-backlog/references/process-log/2026/2026-09-14-observo.md
 11447 4062 skills/orchestrating-issue-backlog/references/process-log/2026/2026-09-15-observo-564-execution.md
-10185 3739 skills/orchestrating-issue-backlog/references/process-log/2026/2026-09-16-observo.md
+10191 3745 skills/orchestrating-issue-backlog/references/process-log/2026/2026-09-16-observo.md
 11678 4285 skills/orchestrating-issue-backlog/references/process-log/2026/2026-09-16-wordpress.md
 8478 3109 skills/orchestrating-issue-backlog/references/process-log/2026/2026-09-17-cli.md
 9988 3483 skills/orchestrating-issue-backlog/references/process-log/2026/2026-09-21-wordpress-908-execution.md
@@ -218,13 +221,13 @@
 4334 1708 skills/orchestrating-issue-backlog/references/process-log/2026/2026-11-14-skills-wave8-set-g.md
 4337 1582 skills/orchestrating-issue-backlog/references/process-log/2026/2026-11-15-skills-wave8-set-o.md
 24805 9749 skills/orchestrating-issue-backlog/references/process-log/2026/index.md
-5010 1729 skills/orchestrating-issue-backlog/references/recovery.md
-5751 2169 skills/orchestrating-issue-backlog/references/shared-backing-services.md
+5016 1735 skills/orchestrating-issue-backlog/references/recovery.md
+5796 2192 skills/orchestrating-issue-backlog/references/shared-backing-services.md
 4771 1596 skills/orchestrating-issue-backlog/references/shared-files.md
 14328 5242 skills/patching-hosts/SKILL.md
 13528 5145 skills/patching-hosts/references/datastores.md
 4864 1677 skills/patching-hosts/references/downloads-and-space.md
-9682 3629 skills/patching-hosts/references/due.md
+12072 4537 skills/patching-hosts/references/due.md
 24439 9801 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
 4496 1769 skills/patching-hosts/references/environments/exe-dev-tailscale.md
 20236 7153 skills/patching-hosts/references/executor.md
@@ -290,7 +293,7 @@
 12985 4586 skills/patching-hosts/references/pruning.md
 25430 9487 skills/patching-hosts/references/readings.md
 12477 4626 skills/patching-hosts/references/reboot-and-record.md
-11313 4254 skills/patching-hosts/references/report.md
+12119 4552 skills/patching-hosts/references/report.md
 27057 9849 skills/patching-hosts/references/run.md
 9632 3742 skills/pruning-dead-code/SKILL.md
 4030 1573 skills/pruning-dead-code/references/false-positives.md
