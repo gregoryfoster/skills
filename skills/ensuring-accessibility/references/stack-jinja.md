@@ -125,7 +125,8 @@ Neither one enters a mounted sub-app: list its pages by hand.
 - **The announcement test.** Fire a list swap, then assert that live regions
   were given one sentence and nothing else. Fail the request two ways, an error
   status and a dropped connection: htmx raises `htmx:responseError` for one and
-  `htmx:sendError` for the other.
+  `htmx:sendError` for the other. On a host with no browser, `guard`'s `announce`
+  tier runs this test in jsdom, with htmx loaded.
 - **To find the pressed control after a swap,** read `detail.requestConfig.elt`.
   htmx overwrites `detail.elt` on every event, so a focus fix that reads it does
   nothing, silently (wslcb-licensing-tracker #330).

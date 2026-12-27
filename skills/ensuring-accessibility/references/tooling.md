@@ -27,6 +27,8 @@ Two things follow:
 | `@axe-core/playwright` | 4.14.1, MPL-2.0 | Node Playwright | as axe | as axe |
 | axe-playwright-python | 0.1.10, MIT, Python ≥ 3.11 | pytest with Playwright for Python; bundles axe 4.14.1 | as axe, with no Node | the bundled axe moves with the package version; one `page.evaluate`, so **no iframe** is scanned; a `context` holding `True` or `None` becomes invalid JS (Python `repr()`); one maintainer ([source](https://github.com/pamelafox/axe-playwright-python/blob/main/axe_playwright_python/base.py)) |
 | Vendored `axe.min.js` | the copy you pin | `page.add_script_tag`, from any Playwright | as axe; no package at all (power-map's shape, and `guard`'s: `fetch-axe.sh` plus `axe_check.py`, per frame) | updates are a re-fetch, checked against the registry's sha512 and the skill's sha256 |
+| jsdom | 31.3.0, MIT, Node `^22.22.2 \|\| ^24.15.0 \|\| >=26` | Node, no browser; `guard`'s `test_a11y_announce.py` starts it | the text a swap gives a live region, on failure too, and where focus is | layout, dialogs, page loads. Before 31 it skips `@layer` and `@media` |
+| `@guidepup/virtual-screen-reader` | 0.33.0, MIT | in jsdom, any runner | how a control is read: name, role, state | **declined for announcements** ([#888](https://github.com/gregoryfoster/skills/issues/888#issuecomment-8106762251)): it speaks a region that is hidden, and is silent about one that arrives with its text, so it passed a real fault and failed correct alerts. One maintainer |
 | Playwright aria snapshots | `toMatchAriaSnapshot` since 1.49; Python `to_match_aria_snapshot` | an assertion in a test | role, name, state and order of a subtree, held against regressions, which is good after an HTMX swap | only what you assert |
 | pa11y / pa11y-ci | 10.0.0 / 5.0.0, LGPL-3.0, Node ≥ 22.13 | CLI against URLs | HTML_CodeSniffer by default, or axe | its axe is pinned to `~4.13`; its README never mentions 2.2 |
 | html-validate | 11.30.0, MIT, Node `^22.22 \|\| >=24.8` | CLI on **rendered** HTML | the `html-validate:a11y` preset: missing labels, hidden focusable elements, WCAG H30/H32/H37/H63/H67/H71 | template source in its core. [`html-validate-blade`](https://github.com/Agnes-HQ/html-validate-templates) 0.1.1 (2026-11-18) transforms Blade, but it is weeks old with one maintainer, and lints only the first branch of a conditional |
@@ -74,6 +76,7 @@ covers what the one before it can't.
 | `render` | rendered HTML from the app's test client, no browser | `commit` or `ship` | `guard`'s `test_a11y_render.py` over every GET route: names resolve, `id` references resolve (power-map does it with lxml) |
 | `browser` | a real browser on every full page | `ship` | axe over each route in headless Chromium |
 | `interaction` | states no route renders | `ship` | `guard`'s `test_a11y_interaction.py`: focus, Escape, Back, what a swap announces, 320 px, and axe on what is open |
+| `announce` | swaps, in jsdom | `commit` or `ship` | `guard`'s `test_a11y_announce.py`, where no browser can run: one sentence per swap, on failure too, and focus kept |
 | `contrast` | colour tokens, or painted pixels | `commit` (tokens), `ship` (pages) | a unit test over the palette; a Playwright pass that composites backgrounds |
 | `other` | anything else | any | a CLI output test: `guard`'s `test_a11y_cli.py` (see [stack-cli.md](stack-cli.md)) |
 

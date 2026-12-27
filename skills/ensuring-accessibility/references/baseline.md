@@ -8,7 +8,7 @@ a real defect taught it. The repo's issue is named where there is one.
 
 Each rule names the criterion it serves and the cheapest guard that holds it.
 The tiers are [tooling.md](tooling.md)'s: lint, render, browser, interaction,
-contrast. It is the cheapest guard that *can* hold the rule, not a promise
+announce, contrast. It is the cheapest guard that *can* hold the rule, not a promise
 that one is installed: [guard.md](guard.md) says what `guard`'s copies check.
 A rule with no guard is a rule an unrelated commit can undo.
 
@@ -72,10 +72,10 @@ These apply to HTMX, fetch-and-replace, and any JS that rewrites the DOM.
 
 | Rule | Criterion | Cheapest guard |
 |---|---|---|
-| **A list region is not a live region.** A swapped table would be read whole. Keep one `role="status"` line outside the swapped region, and rewrite its text ("Showing 26–50 of 120.") on each swap (power-map #971) | 4.1.3 | interaction: a swap announces one sentence |
-| **A live region exists before its text changes.** Update the text of a stable node; don't insert a new region | 4.1.3 | interaction |
+| **A list region is not a live region.** A swapped table would be read whole. Keep one `role="status"` line outside the swapped region, and rewrite its text ("Showing 26–50 of 120.") on each swap (power-map #971) | 4.1.3 | announce, interaction: a swap announces one sentence |
+| **A live region exists before its text changes.** Update the text of a stable node; don't insert a new region | 4.1.3 | announce, interaction |
 | **The swap target is `aria-busy="true"` while a request is in flight**, set and cleared once, globally | 4.1.3 | lint on the base template |
-| **Never swap the element that has focus**, or put focus back deliberately after the swap | 2.4.3 | interaction |
+| **Never swap the element that has focus**, or put focus back deliberately after the swap | 2.4.3 | announce, interaction |
 
 ## Every surface: the guard discipline
 

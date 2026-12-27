@@ -103,6 +103,18 @@ skip and say so; `A11Y_BROWSER_REQUIRED=1` fails them instead. They use a stub
 of axe, so the suite makes no network call. To use the real one, point
 `A11Y_AXE_VENDOR` at a directory filled by the skill's `fetch-axe.sh --dest`.
 
+`test_ensuring_accessibility_guard_announce.py` runs the tier for hosts with no
+browser. It needs Node, and a pinned jsdom and htmx, installed once in the main
+checkout, which linked worktrees then use:
+
+```bash
+npm ci --ignore-scripts --prefix tests/fixtures/a11y-announce
+```
+
+Without it those tests skip and say so; `A11Y_JSDOM_REQUIRED=1` fails them. The
+pages in `a11y_announce_pages.py` run in Chromium too, where the interaction tier
+has to give the same verdict.
+
 ## Installing the hooks
 
 `pre-commit install` installs both stages, because `.pre-commit-config.yaml`

@@ -19,7 +19,7 @@ A guard settles a check only for what it lists: a dialog missing from
 | a modal | interaction `modals`: focus in, no Tab behind it, Escape, focus return, axe while open | screen reader on open and close |
 | a menu, a disclosure, an off-canvas panel | interaction `disclosures`: opens, Escape, focus return, never covers focus, axe while open | screen reader: expanded or collapsed is spoken; Tab skips a panel slid off screen |
 | a badge, a status, an icon carrying meaning | nothing | screen reader: the state word is spoken |
-| a live region, a swap, a toast | interaction `swaps`: the region is given one sentence, on failure too; focus kept | screen reader: it is spoken, once, and helps |
+| a live region, a swap, a toast | interaction `swaps`, or announce: the region is given one sentence, on failure too; focus kept | screen reader: it is spoken, once, and helps |
 | scripted navigation, a pushed address | interaction `back`: the page still works after Back | Back in a real browser, which may restore the page from memory |
 | sticky chrome (a header, a footer, a banner) | interaction `sticky`: focus is never wholly under it (2.4.11) | nothing |
 | an error page, a signed-out view, a state no page loads in | interaction `states`: axe | the message says what to do next |
@@ -140,6 +140,6 @@ operator's word, and never one row for a whole repo's checks.
 until** its issue. When the operator reports a result, it becomes a finding like
 any other, with the criterion and the element.
 
-Report a pass by the name of what ran: "interaction guard", "VoiceOver with
-Safari". A guard's pass is reported never as "screen reader tested": no guard
+Report a pass by the name of what ran: "interaction guard", "announcement guard
+(jsdom)", "VoiceOver with Safari". A guard's pass is reported never as "screen reader tested": no guard
 here listens to one.

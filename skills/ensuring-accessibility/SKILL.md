@@ -4,7 +4,7 @@ description: Keeps a repo's web pages and command-line output accessible, for an
 compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires bash, git, awk and python3; gh for design-review and GH findings; curl and tar once, for guard's axe download. Audit runs only the guards a repo carries; guard installs them as a diff.
 metadata:
   author: gregoryfoster
-  version: "2.3"
+  version: "2.4"
   triggers: a11y, accessibility, WCAG, a11y style, a11y audit, a11y guard, accessibility design review
 ---
 
