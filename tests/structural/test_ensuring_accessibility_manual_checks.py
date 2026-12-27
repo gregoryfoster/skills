@@ -41,3 +41,27 @@ def test_audit_reports_a_descoped_check_as_neither_passed_nor_not_done():
     audit = (SKILL / "SKILL.md").read_text().split("## Mode: `audit`", 1)[1]
     audit = " ".join(audit.split("## Mode: `guard`", 1)[0].split())
     assert "**descoped until" in audit and "closed" in audit
+
+
+def test_audit_offers_what_could_settle_an_owed_check():
+    """The Orca recipe sat at the end of a reference no step named, so an agent
+    listed the owed checks and never said that anything could run them."""
+    skill = (SKILL / "SKILL.md").read_text()
+    audit = skill.split("## Mode: `audit`", 1)[1].split("## Mode: `guard`", 1)[0]
+    owed = " ".join(
+        audit.split("**List the manual checks**", 1)[1].split("\n6. ", 1)[0].split()
+    )
+    offer = owed.split("offer", 1)[1]
+    assert "`guard`" in offer and "Orca with Firefox" in offer
+    assert "operator" in offer, "an offer is never started unasked"
+    named = re.search(r"(?<!\*)\*(Orca[^*]+)\*(?!\*)", offer)
+    assert named and f"### {named[1]}\n" in DOC, "the step names a heading that exists"
+
+
+def test_the_audit_report_has_a_place_for_the_owed_checks():
+    skill = (SKILL / "SKILL.md").read_text()
+    report = skill.split("## Findings report", 1)[1].split("Each finding:", 1)[0]
+    parts = re.findall(r"^- \*\*`### ([^`]+)`", report, re.M)
+    assert "Manual checks" in parts
+    said = re.search(r"It has (\w+) parts", report)
+    assert said and said[1] == {4: "four", 5: "five", 6: "six"}[len(parts)]

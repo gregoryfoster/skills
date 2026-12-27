@@ -159,7 +159,13 @@ operator's word, and never one row for a whole repo's checks.
 ## Reporting a manual check
 
 `audit` prints the owed checks as a list, each one **not done** or **descoped
-until** its issue. When the operator reports a result, it becomes a finding like
+until** its issue, then what could settle them:
+
+> **Not done:** screen reader on the delete dialog; keyboard on the row menu.
+> **On offer:** `guard` can install the `interaction` tier, which would hold
+> the menu. Orca with Firefox can speak the dialog in CI, on your word.
+
+With no offer to make, it says so. When the operator reports a result, it becomes a finding like
 any other, with the criterion and the element.
 
 Report a pass by the name of what ran: "interaction guard", "announcement guard
