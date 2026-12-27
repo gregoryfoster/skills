@@ -36,7 +36,7 @@ The cohort's rules:
 | **A list region is not a live region** (power-map #971). Keep one `role="status"` line outside the swapped region, and update its *text* out of band with `hx-swap-oob` on an inner node, not by replacing the region element. A region that is re-inserted may not be announced | 4.1.3 |
 | **Live regions whose whole content is the message stay live**: the flash region, an inline validation status | 4.1.3 |
 | **`aria-busy` on the swap target**: set on `htmx:beforeRequest`, cleared on `htmx:afterSettle`, once in the base template | 4.1.3 |
-| **Errors are announced.** By default htmx doesn't swap a 4xx or 5xx response, so a failed save is silent. Handle `htmx:responseError` (or configure response handling) to put the message in the flash live region | 3.3.1, 4.1.3 |
+| **Errors are announced.** By default htmx doesn't swap a 4xx or 5xx response, so a failed save is silent. Handle `htmx:responseError` (or configure response handling) to put the message in the page's `role="status"` line. One screen reader never spoke a `role="alert"` ([baseline.md](baseline.md)) | 3.3.1, 4.1.3 |
 | **An `hx-indicator` spinner has text**: visually hidden "Loading…", or rely on `aria-busy` and keep the spinner `aria-hidden` | 1.1.1 |
 | **Modals inserted by a swap manage their own focus**: capture `document.activeElement` before moving focus, trap Tab, close on Escape, restore on close ([baseline.md](baseline.md)). Prefer a native `<dialog>` with `showModal()`, which gives the trap and Escape for free | 2.1.2, 2.4.3 |
 | **Tabs, menus and comboboxes follow the APG pattern** ([APG](https://www.w3.org/WAI/ARIA/apg/patterns/)). Don't copy htmx's own examples; htmx#1431, which asked for them to be fixed, was closed on 6 Sep 2026 as "no longer relevant" | 4.1.2 |
@@ -156,6 +156,7 @@ pair's WCAG ratio ([baseline.md](baseline.md)). It needs no browser.
 - A swap target that holds focus.
 - `hx-swap-oob` replacing a live region element.
 - A response-error path with no announcement.
+- A handler that moves focus and writes the status line in the same moment.
 - `hx-boost` with no title or focus handling.
 - A browser tier with no `wcag22aa` tag, or an engine pin four or more minor
   versions behind.

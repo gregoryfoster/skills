@@ -92,10 +92,32 @@ on mobile, where VoiceOver leads at 72.2%
 | macOS | VoiceOver (⌘F5) | Safari first, then Chrome | free |
 | Windows | NVDA | Firefox or Chrome | free |
 | Windows | JAWS | Chrome or Edge | paid; the most used |
-| Linux | Orca | Firefox | free |
+| Linux | Orca | Firefox | free; can be scripted, below |
 | iOS | VoiceOver | Safari | free |
 
 NVDA and VoiceOver are the free pair. A flow that matters gets both.
+
+### Orca, scripted, on demand
+
+An agent can run Orca with Firefox in CI and read back what it said. It was
+trialled and declined as a guard ([#888](https://github.com/gregoryfoster/skills/issues/888#issuecomment-8125610240)), so
+never gate on it, and `audit` never starts it. Offer it when a check needs
+speech and nobody is free to listen, and get the operator's word first: it
+installs packages with `sudo` and downloads a prebuilt Orca.
+
+- **Start from the trial:**
+  [`trial/orca/`](https://github.com/gregoryfoster/skills/tree/b7762f18/trial/orca)
+  and [its workflow](https://github.com/gregoryfoster/skills/blob/b7762f18/.github/workflows/orca-trial.yml),
+  on a topic branch that is never merged. Give it no secrets, and keep the
+  pins and the checksum. Write each check in `scenarios.mjs`: address, keys,
+  words.
+- **Run it several times.** A job that can't start Orca heard nothing: that's
+  infrastructure, never a result. In 2 of 84 runs it also left out the name of
+  the region focus had moved to.
+- **Silence isn't always the page's fault.** This pair never speaks a
+  `role="alert"` ([baseline.md](baseline.md)).
+- **Report it as "Orca with Firefox",** with both versions. It says nothing
+  about NVDA, JAWS or VoiceOver, so a check that names one stays **not done**.
 
 ## Inspection aids
 
