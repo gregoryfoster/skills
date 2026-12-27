@@ -1,0 +1,189 @@
+name: orca-trial
+
+# The trial of a real screen reader for gregoryfoster/skills#888: Orca with
+# Firefox, over a fixture page and one real app. On a topic branch only, run by
+# its own push, and never merged. It reads no secret and writes nothing back.
+#
+# guidepup's own `setup` tool isn't used: on Linux it installs these apt
+# packages and downloads one bundle, and both are done here in the open.
+
+on:
+  push:
+    branches: [orchestrate/wave8-a11y-orca-trial]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: orca-trial
+  cancel-in-progress: true
+
+jobs:
+  # One run on its own. The twenty start only when Orca could be heard in it.
+  first:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: trial/orca
+    env:
+      CO_WSLCB_LICENSING_TRACKER_TEST_DATABASE_URL: postgresql+asyncpg://ci:ci@127.0.0.1:5432/wslcb_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: CannObserv/wslcb-licensing-tracker
+          ref: 1b0c795a0fab85f6b82764802669eafb62cf0f60
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: false
+
+      - name: Install Orca, and what it needs
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y dbus-x11 dconf-cli libglib2.0-bin orca pulseaudio \
+            python3-dasbus x11-utils xauth xdotool xvfb >/dev/null
+          dpkg-query -W orca speech-dispatcher at-spi2-core xvfb | tee packages.txt
+          bash fetch-orca.sh
+      - name: Install guidepup and Firefox
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/playwright/cli.js install firefox
+
+      - name: The fixture page
+        run: xvfb-run -a dbus-run-session -- node trial.mjs --out fixture.json
+      - name: The fixture page, with speech that takes time
+        if: ${{ !cancelled() }}
+        run: |
+          cp timed-voice.mjs ~/.cache/guidepup/orca/7/*/extracted/speechd/modules/guidepup
+          xvfb-run -a dbus-run-session -- node trial.mjs --timed --out fixture-timed.json
+
+      - name: Start the app, seeded
+        if: ${{ !cancelled() }}
+        working-directory: app
+        env:
+          HOLD_TO: ${{ runner.temp }}/held.json
+        run: |
+          docker run -d --name pg -p 127.0.0.1:5432:5432 -e POSTGRES_USER=ci \
+            -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=wslcb_test \
+            mirror.gcr.io/library/postgres@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+          for _ in $(seq 60); do docker exec pg pg_isready -h 127.0.0.1 -qU ci && break; sleep 1; done
+          uv sync -q --locked --dev
+          cp ../trial/orca/test_hold.py tests/a11y/
+          nohup uv run --no-sync pytest -q --no-cov -rs tests/a11y/test_hold.py >"$RUNNER_TEMP/app.log" 2>&1 &
+          for _ in $(seq 90); do [ -s "$HOLD_TO" ] && break; sleep 1; done
+          [ -s "$HOLD_TO" ] || { cat "$RUNNER_TEMP/app.log"; exit 1; }
+          echo "BASE=$(jq -r .url "$HOLD_TO")" >>"$GITHUB_ENV"
+      - name: The real pages, with speech that takes time
+        if: ${{ !cancelled() && env.BASE != '' }}
+        run: xvfb-run -a dbus-run-session -- node trial.mjs --base "$BASE" --timed --out app-timed.json
+      - name: The real pages
+        if: ${{ !cancelled() && env.BASE != '' }}
+        run: |
+          rm -rf ~/.cache/guidepup && bash fetch-orca.sh
+          xvfb-run -a dbus-run-session -- node trial.mjs --base "$BASE" --out app.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: run-${{ matrix.run || 0 }}
+          path: |
+            trial/orca/*.json
+            trial/orca/packages.txt
+            !trial/orca/package*.json
+
+  twenty:
+    needs: first
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        run: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    defaults:
+      run:
+        working-directory: trial/orca
+    env:
+      CO_WSLCB_LICENSING_TRACKER_TEST_DATABASE_URL: postgresql+asyncpg://ci:ci@127.0.0.1:5432/wslcb_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: CannObserv/wslcb-licensing-tracker
+          ref: 1b0c795a0fab85f6b82764802669eafb62cf0f60
+          path: app
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          enable-cache: false
+
+      - name: Install Orca, and what it needs
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y dbus-x11 dconf-cli libglib2.0-bin orca pulseaudio \
+            python3-dasbus x11-utils xauth xdotool xvfb >/dev/null
+          dpkg-query -W orca speech-dispatcher at-spi2-core xvfb | tee packages.txt
+          bash fetch-orca.sh
+      - name: Install guidepup and Firefox
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/playwright/cli.js install firefox
+
+      - name: The fixture page
+        run: xvfb-run -a dbus-run-session -- node trial.mjs --out fixture.json
+      - name: The fixture page, with speech that takes time
+        if: ${{ !cancelled() }}
+        run: |
+          cp timed-voice.mjs ~/.cache/guidepup/orca/7/*/extracted/speechd/modules/guidepup
+          xvfb-run -a dbus-run-session -- node trial.mjs --timed --out fixture-timed.json
+
+      - name: Start the app, seeded
+        if: ${{ !cancelled() }}
+        working-directory: app
+        env:
+          HOLD_TO: ${{ runner.temp }}/held.json
+        run: |
+          docker run -d --name pg -p 127.0.0.1:5432:5432 -e POSTGRES_USER=ci \
+            -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=wslcb_test \
+            mirror.gcr.io/library/postgres@sha256:8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084
+          for _ in $(seq 60); do docker exec pg pg_isready -h 127.0.0.1 -qU ci && break; sleep 1; done
+          uv sync -q --locked --dev
+          cp ../trial/orca/test_hold.py tests/a11y/
+          nohup uv run --no-sync pytest -q --no-cov -rs tests/a11y/test_hold.py >"$RUNNER_TEMP/app.log" 2>&1 &
+          for _ in $(seq 90); do [ -s "$HOLD_TO" ] && break; sleep 1; done
+          [ -s "$HOLD_TO" ] || { cat "$RUNNER_TEMP/app.log"; exit 1; }
+          echo "BASE=$(jq -r .url "$HOLD_TO")" >>"$GITHUB_ENV"
+      - name: The real pages, with speech that takes time
+        if: ${{ !cancelled() && env.BASE != '' }}
+        run: xvfb-run -a dbus-run-session -- node trial.mjs --base "$BASE" --timed --out app-timed.json
+      - name: The real pages
+        if: ${{ !cancelled() && env.BASE != '' }}
+        run: |
+          rm -rf ~/.cache/guidepup && bash fetch-orca.sh
+          xvfb-run -a dbus-run-session -- node trial.mjs --base "$BASE" --out app.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: run-${{ matrix.run || 0 }}
+          path: |
+            trial/orca/*.json
+            trial/orca/packages.txt
+            !trial/orca/package*.json

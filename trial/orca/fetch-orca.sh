@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Put guidepup's Orca bundle where guidepup looks for it, checked first.
+# This replaces `npx @guidepup/setup install`; version and sum are the ones in
+# @guidepup/guidepup 0.41.1's manifest.json, for kernel 7 (Ubuntu 26.04).
+set -euo pipefail
+version=0.3.0-51.2
+sum=4d90fe47d15bdfb0c1b8361d0abd15b8d93d43caa094863195d8ed6880589839
+file="guidepup-orca-$version.tar.gz"
+dir="${GUIDEPUP_SCREEN_READERS_PATH:-$HOME/.cache/guidepup}/orca/7/$version"
+mkdir -p "$dir/extracted"
+curl -sSfL --retry 3 -o "$dir/$file" \
+  "https://github.com/guidepup/orca/releases/download/$version/$file"
+echo "$sum  $dir/$file" | sha256sum -c -
+tar -xzf "$dir/$file" -C "$dir/extracted"

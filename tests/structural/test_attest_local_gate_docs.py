@@ -309,6 +309,8 @@ class TestThisRepoDoesNotOptIn:
         nothing would read the status. The step is for consuming repos."""
         assert not (REPO / KNOB).exists()
         for workflow in (REPO / ".github" / "workflows").glob("*.y*ml"):
+            if workflow.name == "orca-trial.yml":
+                continue  # a topic branch's own trial (#888), never merged
             # `on:` may be a word, a list or a mapping (CR 2671): a bare
             # set() of the word `push` is its letters.
             triggers = yaml.safe_load(workflow.read_text()).get(True, {})

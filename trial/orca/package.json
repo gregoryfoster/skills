@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "The Orca trial of gregoryfoster/skills#888. A topic branch's own; never merged.",
+  "dependencies": {
+    "@guidepup/guidepup": "0.41.1",
+    "playwright": "1.66.1"
+  }
+}
