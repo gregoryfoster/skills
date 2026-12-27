@@ -4,7 +4,7 @@ description: Keeps a repo's web pages and command-line output accessible, for an
 compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires bash, git, awk and python3; gh for design-review and GH findings; curl and tar once, for guard's axe download. Audit runs only the guards a repo carries; guard installs them as a diff.
 metadata:
   author: gregoryfoster
-  version: "2.5"
+  version: "2.6"
   triggers: a11y, accessibility, WCAG, a11y style, a11y audit, a11y guard, accessibility design review
 ---
 
@@ -177,6 +177,13 @@ configuration: there is no `.skills/` knob.
    (`gh issue view N -R owner/repo --json state`). While it's open, the check
    is **descoped until owner/repo#N**; once it's closed, the check is
    **not done** and the row is a 🟡 finding.
+
+   Then offer what could settle the rest, naming the checks. Start neither
+   without the operator's word:
+   - **a guard**, where that table names a tier the repo lacks, or one that
+     doesn't list this check: `guard` can add it;
+   - **Orca with Firefox**, for a screen-reader check on a web page (same
+     file, *Orca, scripted, on demand*).
 6. **Report, then wait for directives.**
 
 ## Mode: `guard`
@@ -238,7 +245,7 @@ Installs the tiers the contract lacks, as a diff, from
 
 ## Findings report
 
-`## Accessibility <mode> — [scope]`. It has four parts, in order:
+`## Accessibility <mode> — [scope]`. It has five parts, in order:
 
 - **`### Guards`** (audit only): a table of guard, tier, result and checks
   run.
@@ -249,6 +256,7 @@ Installs the tiers the contract lacks, as a diff, from
     screen reader, or a guard is vacuous;
   - 🟡 **fails a criterion**;
   - 💭 **best practice or observation**.
+- **`### Manual checks`** (audit only): step 5's list, then its offers.
 - **`### Summary`.**
 
 Each finding:
