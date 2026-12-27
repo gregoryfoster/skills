@@ -154,7 +154,9 @@ try {
       for (const e of step.said) console.log(`       ${String(e.ms).padStart(5)} ${e.kind === "speech" ? e.text : `<${e.kind}>`}`);
   }
 } catch (e) {
-  report.broke = String(e.cause?.stack ?? e.stack);
+  const chain = [];
+  for (let at = e; at; at = at.cause) chain.push(at.message);
+  report.broke = `${chain.join(" < ")}\n${e.stack}`;
   report.log = log.slice(-60);
   console.log(`BROKE ${report.broke}\n${report.log.join("\n")}`);
 } finally {

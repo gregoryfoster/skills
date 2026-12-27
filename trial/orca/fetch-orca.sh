@@ -12,3 +12,7 @@ curl -sSfL --retry 3 -o "$dir/$file" \
   "https://github.com/guidepup/orca/releases/download/$version/$file"
 echo "$sum  $dir/$file" | sha256sum -c -
 tar -xzf "$dir/$file" -C "$dir/extracted"
+# guidepup gives Orca five seconds to start, and a fresh machine's first start
+# took 2.6 to 5.3: 4 of 21 jobs failed on it. Compile it and load it once first.
+python3 -m compileall -q "$dir/extracted/lib"
+"$dir/extracted/bin/orca" --version

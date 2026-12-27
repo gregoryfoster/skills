@@ -58,6 +58,7 @@ export const FIXTURES = {
   // The second adopter's four questions.
   "banner, 200 ms": { html: banner(200), steps: [{ load: true, ask: 1 }] },
   "banner, 0 ms": { html: banner(0), steps: [{ load: true, ask: 1 }] },
+  "banner, 100 ms": { html: banner(100), steps: [{ load: true, ask: 1 }] },
   "banner, 1000 ms": { html: banner(1000), steps: [{ load: true, ask: 1 }] },
   "banner, served": { html: page('<p role="status">Alias saved.</p>'), steps: [{ load: true, ask: 1 }] },
   "alert arrives": {
