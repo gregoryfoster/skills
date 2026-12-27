@@ -176,6 +176,17 @@ def a11y_interactions():
     }
 
 
+# --- announce tier: test_a11y_announce.py, where no browser can run -----------
+# It reads `a11y_base_url` above, and the "swaps" of `a11y_interactions`: keep
+# only that group, with no "before" or "width".
+
+
+@pytest.fixture
+def a11y_announce_headers():
+    """Sent with every request: {"Cookie": "session=..."} to be signed in."""
+    return {}
+
+
 # --- CLI tier: test_a11y_cli.py ----------------------------------------------
 
 

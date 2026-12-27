@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# ensuring-accessibility guard asset read-contract.sh v2
+# ensuring-accessibility guard asset read-contract.sh v3
 # read-contract.sh: print the a11y contract in a repo's docs/ACCESSIBILITY.md
 # as TSV (#790). `style` writes the block, `audit` refuses to run without it,
 # and detect-surface.sh scopes its counts by it.
@@ -47,7 +47,7 @@ are repo-relative and literal: no spaces, no leading ./, no // and no . or ..
 segment, and no glob characters (* ? [).
 
 A guard line is `- guard: <tier> | <runs-at> | <command>`:
-  tier     lint|render|browser|interaction|contrast|other
+  tier     lint|render|browser|interaction|announce|contrast|other
   runs-at  commit|ship|ci|manual
   command  the rest of the line, run from the repo root
 
@@ -216,8 +216,8 @@ while IFS= read -r LINE <&3 || [[ -n $LINE ]]; do
       RUNS=$(trim "${REST%%|*}")
       CMD=$(trim "${REST#*|}")
       case $TIER in
-        lint|render|browser|interaction|contrast|other) ;;
-        *) fail "$N" "guard tier '$TIER' is not one of lint, render, browser, interaction, contrast, other" ;;
+        lint|render|browser|interaction|announce|contrast|other) ;;
+        *) fail "$N" "guard tier '$TIER' is not one of lint, render, browser, interaction, announce, contrast, other" ;;
       esac
       case $RUNS in
         commit|ship|ci|manual) ;;

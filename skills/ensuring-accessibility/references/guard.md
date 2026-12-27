@@ -22,6 +22,7 @@ Node Playwright repo's go in its config's `testDir`.
 | render | `a11y_html.py`, `test_a11y_render.py` | `a11y_urls`, `a11y_request`, `a11y_min_controls` | none; the repo's own test client | commit, or ship when pages need a database |
 | browser (Python) | `axe_check.py`, `test_a11y_axe.py`, `vendor/axe-core-4.14.1.min.js` via `fetch-axe.sh` | `a11y_base_url`, `a11y_axe_tags`, `a11y_prepare_page`, `a11y_min_pages`, `a11y_themes` | `playwright==1.66.1`, plus `playwright install chromium` | ship |
 | interaction (Python) | `test_a11y_interaction.py`, beside the browser tier's files | `a11y_interactions` | the browser tier's | ship, or ci |
+| announce (Python) | `test_a11y_announce.py`, `a11y-announce.mjs` | `a11y_base_url`, the `swaps` of `a11y_interactions`, `a11y_announce_headers` | `jsdom@31.3.0` in the repo's `package.json`, and Node ≥ 22.22.2 (24: ≥ 24.15) | commit, or ship |
 | browser (Blade, Node) | `a11y-axe.spec.js` | `a11y-screens.json` | `@axe-core/playwright@4.14.1`, `@playwright/test@1.66.1` (Node ≥ 22.12) | ship, or manual where no site is served |
 | other (CLI) | `test_a11y_cli.py` | `a11y_cli_commands`, `a11y_cli_skip` | none (stdlib, POSIX) | commit |
 | (the gate) | `a11y-gate.sh`, plus `read-contract.sh` from `scripts/` | `trigger:` rows | none | ship, from the repo's `scripts/pre-ship.sh` |
@@ -100,6 +101,18 @@ under `[tool.djlint] ignore`. Its a11y codes are in
     row of its own.
   - **Reach any other state through `states`,** with `before` and `shows`: an
     inline edit row, a filled typeahead, a merge mode.
+- **The `announce` tier, only where no browser can run** (#888): a small host, or
+  a repo with no Playwright. It holds the swap rules in jsdom: one sentence,
+  on failure too, and focus kept. A repo with the interaction tier already has
+  them, so don't install both.
+  - **Draft `a11y_interactions` with `swaps` alone,** each `press` as CSS or
+    `role=…[name=…]`, and none with `before` or `width`.
+  - **`a11y_base_url` needs a server.** When the tests patch the app's queries in
+    their own process, serve from that process too, inside the patches:
+    `threading.Thread(target=uvicorn.Server(config).run, daemon=True)`.
+  - **`a11y_announce_headers`** signs in, with a cookie or a proxy's header.
+  - **`jsdom` is the repo's own `devDependency`,** from its lockfile. Any JS runner
+    will do, or none.
 - **`a11y_cli_commands`:** the in-scope shell commands that answer `--help`,
   as `{name: [argv]}`. `[project.scripts]` entries are found without it.
 
@@ -119,6 +132,7 @@ that dimming gave power-map false `color-contrast` failures.
 - guard: render | commit | uv run pytest tests/a11y/test_a11y_render.py
 - guard: browser | ship | A11Y_TIERS=browser uv run pytest tests/a11y/test_a11y_axe.py
 - guard: interaction | ship | A11Y_TIERS=interaction uv run pytest tests/a11y/test_a11y_interaction.py
+- guard: announce | commit | A11Y_TIERS=announce uv run pytest tests/a11y/test_a11y_announce.py
 - guard: other | commit | uv run pytest tests/a11y/test_a11y_cli.py
 ```
 
@@ -138,8 +152,8 @@ the ship guards on every change.
 path, and reads each tier's verdict. A pytest guard is read from a JUnit
 report the gate adds through `PYTEST_ADDOPTS`, so a quiet `-qq` can't hide
 its counts; anything else from its exit and output:
-- nothing passed (all skipped, none collected) is **vacuous**. The browser and
-  interaction tiers error instead of skipping once `A11Y_TIERS` names them, so a
+- nothing passed (all skipped, none collected) is **vacuous**. The browser,
+  interaction and announce tiers error instead of skipping once `A11Y_TIERS` names them, so a
   CI job that runs `pytest` without this gate goes red too (#888). One gap: a
   skip raised in the repo's own autouse fixture comes first, and still skips;
 - errors with no failure, or a Playwright `webServer` that never started, is
@@ -183,8 +197,9 @@ At v1:
 A repo that copied `test_a11y_axe.py` before
 [#888](https://github.com/gregoryfoster/skills/issues/888) reads `stale`, at `v3`
 now. Before v3, asking for the tier with no Playwright, or with a conftest that
-skips for want of a database, skipped to green. `read-contract.sh` is at `v2`:
-v1 prints a descoped row as plain text, unchecked, and nothing else differs.
+skips for want of a database, skipped to green. `read-contract.sh` is at `v3`:
+v1 prints a descoped row as plain text, unchecked, and v1 and v2 refuse an
+`announce` row (exit 2). Re-copy it before you add one.
 
 A repo that copied `a11y_html.py` before
 [#887](https://github.com/gregoryfoster/skills/issues/887) reads `stale`, `v1`
@@ -228,6 +243,14 @@ treat a bump as a baseline re-check.
   isn't. A page wider than 320 px fails even for a map or a data table, which
   1.4.10 excepts: put it in a box that scrolls by itself. One whose `body` hides
   its overflow passes, and may be clipped.
+- **The announce tier sees less than a browser.** jsdom lays nothing out: its
+  window is 1024 by 768, `@container` rules aren't applied, and 320 px, sticky
+  chrome and covered focus go unseen. It fails, with the reason, a press that
+  loads another page, an API jsdom lacks (`showModal()`, `showPopover()`), and a
+  key whose own effect it doesn't do. The copied test's docstring has the list.
+  The page's own scripts run, modules too, and one from a CDN is fetched from
+  there. Before jsdom 31, `@layer` and `@media` are skipped and hidden text looks
+  shown, so an older one is refused. Report it as "announcement guard (jsdom)".
 - **`--help` is a narrow probe of a CLI.** It proves the colour switch, not
   every message. [stack-cli.md](stack-cli.md)'s rules still apply in review.
 - **A button that script fills in reads as unnamed** to the template lint

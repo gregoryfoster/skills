@@ -97,6 +97,19 @@ class TestValid:
             "manual\tdocs/ACCESSIBILITY.md#screen-reader-testing",
         ]
 
+    @pytest.mark.parametrize(
+        "tier",
+        ["lint", "render", "browser", "interaction", "announce", "contrast", "other"],
+    )
+    def test_each_tier_the_docs_name_is_accepted(self, repo, tier):
+        row = f"- guard: {tier} | ship | make {tier}"
+        _doc(repo, _contract("- target: WCAG 2.2 AA", "- surface: jinja", row))
+        r = _run(repo)
+        assert r.returncode == 0, r.stderr
+        assert f"guard\t{tier}\tship\tmake {tier}" in r.stdout
+        tooling = SCRIPT.parents[1] / "references" / "tooling.md"
+        assert f"| `{tier}` |" in tooling.read_text()
+
     def test_a_pipe_inside_the_command_is_kept(self, repo):
         _doc(
             repo,

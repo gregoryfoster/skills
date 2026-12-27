@@ -24,8 +24,8 @@ lines.
 - **exclude / include**: paths out of scope, and paths put back. An entry
   ending in `/` is a directory prefix; any other is an exact path.
 - **guard**: `<tier> | <runs-at> | <command>`, one per check that holds the
-  rules below. tier: lint, render, browser, interaction, contrast, other.
-  runs-at: commit, ship, ci, manual.
+  rules below. tier: lint, render, browser, interaction, announce, contrast,
+  other. runs-at: commit, ship, ci, manual.
 - **manual**: where the manual checks are written down. A check the operator puts
   off gets a row of its own:
   `<check> | descoped until <owner/repo#N> | <what it covers>`.

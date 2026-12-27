@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "description": "jsdom and htmx for test_ensuring_accessibility_guard_announce.py; see docs/GATE.md",
+  "devDependencies": {
+    "htmx.org": "2.0.11",
+    "jsdom": "31.3.0"
+  }
+}

@@ -96,7 +96,7 @@ still leaves cases the rule can't see. The rule IDs are axe-core 4.14's.
 | 3.3.7 Redundant Entry | A | no |
 | 3.3.8 Accessible Authentication (Minimum) | AA | no |
 | 4.1.2 Name, Role, Value | A | yes, mostly: `button-name`, the `aria-*` rules, `nested-interactive` |
-| 4.1.3 Status Messages | AA | no rule; the interaction guard holds the text a live region is given. How it's spoken is manual |
+| 4.1.3 Status Messages | AA | no rule; the interaction guard, or the announce guard where no browser can run, holds the text a live region is given. How it's spoken is manual |
 
 Some axe rules are **best practices, not WCAG**: `region`,
 `landmark-one-main`, `heading-order`, `empty-heading`, `aria-allowed-role`. A

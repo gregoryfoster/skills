@@ -348,6 +348,11 @@ class TestInABrowser:
                 "test_swaps",
                 r"(?s)on a 500: nothing was.*on a dropped connection: nothing was",
             ),
+            (
+                "drop_silent",
+                "test_swaps",
+                r"paging: on a dropped connection: nothing was",
+            ),
             ("no_retry", "test_swaps", "tried again: nothing was announced"),
             ("back", "test_back", "filter: after Back, #toggle does not open"),
             ("error_page", "test_states", "/nope: 1 axe violations"),

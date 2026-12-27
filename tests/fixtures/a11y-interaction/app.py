@@ -17,6 +17,7 @@ one an adopter really had, or one the asset says it catches:
     hidden_line  the status line is display:none
     behind       the save inside the dialog is announced behind it
     fail_silent  a failed request says nothing
+    drop_silent  a 500 is announced, and a dropped connection isn't
     no_retry     the button is dead after a failure
     late_banner  the banner is served with its text, which never changes
     back         a link swaps <body>, and Back restores it without listeners
@@ -37,6 +38,24 @@ that is unhidden or written in steps). Its own faults:
     slow_dead_menu  the same, a second later
     late_table      a second region reads out a table after the first is done
     no_tab_stop     the tips button can't be reached by Tab
+
+`/jsdom` is for the tier with no browser (`announce`): each control a person
+swaps with, under a stylesheet of its own. Its own faults:
+
+    layer_hidden  the status line is hidden by a rule inside `@layer`
+    media_hidden  the same, inside `@media (min-width: 1000px)`
+    no_css        the stylesheet isn't there
+    bad_css       a stylesheet that can't be parsed
+    throws        the button's script throws
+    whole_page    the form loads another page
+    rejects       the button's script rejects, and nothing catches it
+    spins         the button's script never ends
+    no_module     its module scripts aren't there
+
+`/page?b=<html>` is a page with that body and an empty status line, `#s`: a test
+writes one pattern in a few lines. `/ok` answers it at once; `/hop` redirects
+there, by its whole address; `/csrf` says what a server that checks a POST's
+origin would. `/htmx` is a page with the real htmx, read from $HTMX.
 
 Run as a script it serves on $PORT.
 """
@@ -205,9 +224,10 @@ function wire() {
   };
   $('next').onclick = async () => {
     let r;
-    try { r = await fetch('/data?p=2'); if (!r.ok) throw new Error(); } catch {
+    try { r = await fetch('/data?p=2'); if (!r.ok) throw new Error('answered'); } catch (e) {
       if (F.has('no_retry')) $('next').onclick = null;
       if (F.has('fail_silent')) return;
+      if (F.has('drop_silent') && e.message !== 'answered') return;
       const a = document.createElement('p');
       a.setAttribute('role', 'alert');
       a.innerHTML = '<span aria-hidden="true">!</span> Failed: <b>try again</b>';
@@ -240,6 +260,86 @@ if (F.has('back')) {
 </script></body></html>"""
 
 
+JSDOM = """<!doctype html><html lang="en"><head><title>jsdom</title>
+<link rel="stylesheet" href="/style.css">{bad_css}</head><body><main><h1>jsdom</h1>
+<p>{user}</p><p role="status" id="line" class="line"></p>
+<label for="pick">Kind</label>
+<select id="pick"><option>One</option><option>Two</option></select>
+<form id="form" action="/other"><label for="word">Word</label> <input id="word" name="word">
+<button aria-label="Find people">Go</button></form>
+<label><input type="checkbox" id="agree"> Agree</label>
+<details><summary>More</summary><p>Some more</p></details>
+<ul><li><button class="act">Act</button></li><li><button class="act">Act</button></li></ul>
+<a href="/other" role="button">Other</a> <button hidden>Act</button>
+<button id="mod">Module</button> <button id="lazy">Lazy</button>
+<button id="post">Post</button> <button id="stop">Stop</button>
+<button id="off" disabled>Off</button> <a href="/other" id="away">Away</a>
+<div id="box"></div></main><script>
+const F = new Set(%s), $ = id => document.getElementById(id);
+const say = text => { $('line').textContent = text; };
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {});
+new IntersectionObserver(() => {}).observe($('box'));
+new ResizeObserver(() => {}).observe($('box'));
+$('pick').onchange = ev => { $('pick').scrollIntoView(); say('Kind ' + ev.target.value); };
+$('form').onsubmit = ev => {
+  if (F.has('whole_page')) return;
+  ev.preventDefault();
+  say('Found ' + new FormData(ev.target).get('word') + ' by ' + (ev.submitter ? 'button' : 'key'));
+};
+$('agree').onchange = ev => say(ev.target.checked ? 'Agreed' : 'Not agreed');
+document.querySelector('details').ontoggle = () => say('More shown');
+document.querySelectorAll('.act').forEach((b, i) => { b.onclick = () => say('Act ' + i); });
+$('stop').onclick = () => {
+  if (F.has('throws')) throw new Error('no such row');
+  if (F.has('rejects')) Promise.reject(new Error('never caught'));
+  while (F.has('spins')) ;
+  if (!F.has('rejects')) say('Stopped');
+};
+$('post').onclick = async () => {
+  const body = new FormData($('form'));
+  body.set('word', 'x');
+  const signal = new AbortController().signal;
+  const r = await fetch('/echo', {method: 'POST', body, signal, headers: {'X-Kind': 'k'}});
+  say(await r.text());
+};
+</script>
+<script type="importmap">{"imports": {"words": "/mod/words.js", "lib/": "/mod/"}}</script>
+<script type="module" src="/mod/main.js"></script>
+<script type="module">
+import { said } from "/mod/words.js";
+document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("mod").onclick = () => said("Module");
+});
+</script></body></html>"""
+
+MODULES = {
+    "/mod/words.js": "export const said = text => "
+    "{ document.getElementById('line').textContent = text; };",
+    "/mod/main.js": """import { said } from "words";
+import { word } from "lib/other.js";
+document.getElementById("lazy").onclick = async () => {
+  const { more } = await import("./more.js");
+  said(`${word} ${more} ${new URL(import.meta.url).pathname}`);
+};""",
+    "/mod/other.js": "import { said } from './words.js';\n"
+    "export const word = typeof said === 'function' ? 'Lazy' : 'no';",
+    "/mod/more.js": "export const more = 'more';",
+}
+
+STYLE = """@layer base, utilities;
+@layer utilities { .none { display: none } .line { color: #111; &.none { color: red } } }
+"""
+
+
+HTMX = """<script src="/htmx.js"></script><p role="status" id="s"></p>
+<button id="b" hx-get="/ok" hx-target="#s">Load</button>
+<button id="slow" hx-get="/ok" hx-target="#s" hx-disabled-elt="this">Load</button>
+<button id="oob" hx-get="/oob" hx-swap="none">Load</button><script>
+document.body.addEventListener('htmx:responseError', () => { s.textContent = 'Refused'; });
+document.body.addEventListener('htmx:sendError', () => { s.textContent = 'No answer'; });
+</script>"""
+
+
 def _head(title: str, pad: str = "0") -> str:
     aside = "@media (min-width: 600px) { #panel { left: 500px; } }"
     aside = aside if "covers_320" in FAULTS else ""
@@ -265,12 +365,37 @@ def _list_page(query: str, signed_in: bool) -> str:
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
+    extra = ()
+
     def log_message(self, *_args):
         pass
 
+    def _origin_check(self) -> str:
+        sent = self.headers.get("Origin"), self.headers.get("Sec-Fetch-Site")
+        same = sent == (f"http://{self.headers.get('Host')}", "same-origin")
+        return "Same origin" if same else f"Refused {sent}"
+
+    def do_POST(self):
+        """What the script's own request really sent."""
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        parts = [
+            "word=x" if 'name="word"' in body and "\r\nx\r\n" in body else "no word",
+            self.headers.get("X-Kind") or "no header",
+            self.headers.get("Cookie") or "no cookie",
+        ]
+        if self.path == "/csrf":
+            parts = [self._origin_check()]
+        data = ", ".join(parts).encode()
+        self.send_response(200)
+        self.send_header("Set-Cookie", "posted=1")
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
-        status, where = 200, None
+        status, where, kind = 200, None, "text/html"
         if url.path == "/":
             signed_in = "user=1" in (self.headers.get("Cookie") or "")
             body = _list_page(url.query, signed_in)
@@ -286,9 +411,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 )
             )
             body += WIDGET_SCRIPT % FAULTS
+        elif url.path == "/jsdom":
+            signed_in = "user=1" in (self.headers.get("Cookie") or "")
+            body = JSDOM.replace("{user}", "Ann" if signed_in else "nobody").replace(
+                "{bad_css}",
+                "<style>@layer {{{ .a { }</style>" if "bad_css" in FAULTS else "",
+            )
+            body = body % FAULTS
+            self.extra = [("Set-Cookie", "seen=1; HttpOnly")]
+        elif url.path == "/style.css" and "no_css" not in FAULTS:
+            kind, body = "text/css", STYLE
+            if "layer_hidden" in FAULTS:
+                body += "@layer utilities { .line { display: none } }"
+            if "media_hidden" in FAULTS:
+                body += "@media (min-width: 1000px) { .line { display: none } }"
+        elif url.path in MODULES and "no_module" not in FAULTS:
+            kind, body = "text/javascript", MODULES[url.path]
         elif url.path == "/drawer":
             body = _head("Drawer").replace("body {", "body { overflow-x: hidden;", 1)
             body += '<main><h1>Drawer</h1></main><div style="width: 600px">x</div>'
+        elif url.path == "/page":
+            given = urllib.parse.parse_qs(url.query)["b"][0]
+            body = _head("Page") + '<main><h1>Page</h1><p role="status" id="s"></p>'
+            body += given + "</main></body></html>"
+        elif url.path == "/ok":
+            body = "Saved"
+        elif url.path == "/oob":
+            body = '<p id="s" hx-swap-oob="innerHTML">Saved</p>'
+        elif url.path == "/hop":
+            port = self.server.server_address[1]
+            status, where, body = 302, f"http://127.0.0.1:{port}/ok", ""
+        elif url.path == "/htmx":
+            body = _head("htmx") + f"<main><h1>htmx</h1>{HTMX}</main></body></html>"
+        elif url.path == "/htmx.js":
+            with open(os.environ["HTMX"], encoding="utf-8") as f:
+                kind, body = "text/javascript", f.read()
         elif url.path == "/slow":
             time.sleep(1)
             body = "slow"
@@ -309,7 +466,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         if where:
             self.send_header("Location", where)
-        self.send_header("Content-Type", "text/html")
+        for name, value in self.extra:
+            self.send_header(name, value)
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

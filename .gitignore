@@ -19,3 +19,5 @@ tests/benchmarks/results/*.jsonl
 # Per-machine Claude Code settings, e.g. the cloud environment `claude --cloud`
 # uses here (#479): an account-personal ID, meaningless in anyone else's clone.
 .claude/settings.local.json
+# The jsdom one test file installs (docs/GATE.md, The browser tests).
+node_modules/
