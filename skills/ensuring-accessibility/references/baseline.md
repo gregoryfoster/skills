@@ -73,7 +73,9 @@ These apply to HTMX, fetch-and-replace, and any JS that rewrites the DOM.
 | Rule | Criterion | Cheapest guard |
 |---|---|---|
 | **A list region is not a live region.** A swapped table would be read whole. Keep one `role="status"` line outside the swapped region, and rewrite its text ("Showing 26–50 of 120.") on each swap (power-map #971) | 4.1.3 | announce, interaction: a swap announces one sentence |
-| **A live region exists before its text changes.** Update the text of a stable node; don't insert a new region | 4.1.3 | announce, interaction |
+| **A live region exists before its text changes.** Update the text of a stable node; don't insert a new region. A message served with the page is no change either: empty it on load and put it back 200 ms later. Orca with Firefox read it after 100 ms or more, and never at 0 ([#888](https://github.com/gregoryfoster/skills/issues/888#issuecomment-8125610240)) | 4.1.3 | announce, interaction; manual for a served message |
+| **Prefer the `role="status"` line already on the page for a failure too.** A `role="alert"` conforms, so report one as "baseline", not 4.1.3. But Orca 51.2 with Firefox 162 never spoke a `role="alert"`, filled later or inserted. Adding `aria-live="assertive"` got a filled one read, but VoiceOver on iOS then says it twice ([MDN](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Guides/Live_regions)) | 4.1.3 | manual: the guards accept an alert |
+| **When a change also moves focus, move focus first and write the line a moment later.** Orca read both at 300 ms, the one gap tried. In the same moment, or with the line first, the line was lost | 4.1.3 | manual: the guards see the text, not the timing |
 | **The swap target is `aria-busy="true"` while a request is in flight**, set and cleared once, globally | 4.1.3 | lint on the base template |
 | **Never swap the element that has focus**, or put focus back deliberately after the swap | 2.4.3 | announce, interaction |
 
