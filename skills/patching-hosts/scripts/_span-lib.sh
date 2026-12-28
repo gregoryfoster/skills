@@ -466,8 +466,9 @@ reboot_due() {
 }
 
 # The windows open at NOW or ahead of it, in order, those that overlap or
-# touch joined: SW_FROM, SW_TO. Fourteen weeks ahead reaches the next fifth
-# weekday of a month. OC_S and OC_E are each window's own.
+# touch joined: SW_FROM, SW_TO. Seventeen weeks ahead reaches the next fifth
+# weekday of a month, the longest gap between two (#918). OC_S and OC_E are
+# each window's own.
 SW_FROM=() SW_TO=() OC_S=() OC_E=()
 windows_ahead() {  # <now>
   local r w wk s e n seen
@@ -485,7 +486,7 @@ windows_ahead() {  # <now>
   done < <(
     for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
       seen=""
-      for ((w = -1; w <= 14; w++)); do
+      for ((w = -1; w <= 17; w++)); do
         window_opens "$r" "$((wk + w * 7 * 86400))" || continue
         # A dated window opens once, whatever the week.
         [ "$WO_S" != "$seen" ] || break

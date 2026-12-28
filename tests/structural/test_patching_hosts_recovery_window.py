@@ -17,10 +17,13 @@ What this file pins:
   expire against, doesn't move it;
 - windows that touch or overlap are given as one range. The gate still wants
   a step's whole span inside one of them, which apply.sh's latest start says;
+- a fifth weekday's window is found however far ahead: up to 17 weeks;
 - the windows are those of the knob the script loaded, a `--config` copy's;
 - a refusal and a failure carry `window` too, since the owner who's asked to
   approve reads a refused run's JSON, and neither carries the line.
 """
+
+import calendar
 
 import pytest
 
@@ -189,6 +192,15 @@ def test_today_doesnt_move_the_clock(host, today):
 def test_windows_that_touch_or_overlap_are_one(host, second):
     out = _windows(host, "Tue 15:00-21:00", second).recover()
     assert out["window"] == {**OPEN, "to": "2026-09-29T23:00:00Z"}
+
+
+def test_a_fifth_weekday_seventeen_weeks_ahead_is_ahead(host):
+    # The longest gap there is, over the calendar's 400 years. The knob does
+    # have a window, so "none is ahead" would send the owner to add one.
+    host.clock = calendar.timegm((2026, 12, 31, 13, 0, 0))
+    out = _windows(host, "Thu#5 10:00-12:00").recover()
+    assert out["window"]["from"] == "2027-04-29T10:00:00Z"
+    assert "the next opens at 2027-04-29T10:00:00Z" in _said(out)[0]
 
 
 def test_a_window_past_midnight_is_open_until_it_closes(host):
