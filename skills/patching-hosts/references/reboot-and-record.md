@@ -49,6 +49,8 @@ Before launching:
 
 **Once the fire time has passed, read the outcome**, rather than wait for the session to drop: the launch returns once the timer is set. Its NEXT gives the time and the command, `sudo tail -n 5 <run>/reboot-chain.log` (`launched.outcome`). co-status's chain fired into a 60 s sweep, aborted, and nobody knew for 70 minutes (#646).
 
+**Work that starts inside the delay aborts the chain**, since the launch's gate and the chain's are `--delay` apart. On co-index a client began indexing 78 s into the default 120 s (#900). So where the knob has an `inflight` line, NEXT names `--delay`, before 3(b) too, which covers the delay: a shorter one suits a host whose clients start work at any time.
+
 If the reboot slips out of the window, say so, and redo the gate and the quiet-hour check.
 
 ## 6. After the boot

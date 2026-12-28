@@ -33,6 +33,9 @@ Beyond that list:
   already ran, a span outside a window or into a quiet range, a package
   manager that's running, and work in flight;
 - a chain that aborted at its own start stopped nothing, so it goes again;
+- where the knob has an `inflight` line, NEXT names `--delay`, before the
+  approval and at the launch (#900): work that starts inside it aborts the
+  chain;
 - the chain's gate reads a busy host again each second, for up to 60 s,
   logging each busy read, before it aborts, and that minute is in the span
   the launch gates; the launch names when the chain fires and the command
@@ -429,6 +432,31 @@ def test_the_launch_names_when_the_chain_fires_and_how_to_read_its_outcome(host)
     assert out["launched"] is None
     [n] = [n for n in out["next"] if tail in n]
     assert "fires at" not in n
+
+
+def _delay_lines(out: dict) -> list[str]:
+    return [n for n in out["next"] if "--delay" in n]
+
+
+def test_a_knob_with_inflight_lines_names_the_delay(host):
+    # #900: on co-index a client's batch began 78 s into the 120 s delay, and
+    # the chain aborted. NEXT never named --delay, and the owner had approved
+    # the chain with 120 s.
+    out = host.reboot(approve=False, rc=3)
+    [n] = _delay_lines(out)
+    assert "in the 120 s before the chain fires" in n
+    assert "a shorter --delay" in n
+    # At the launch too, for the one after an abort; the default is kept.
+    out = host.reboot()
+    assert len(_delay_lines(out)) == 1
+    [launch] = [a for _, a, _ in host.calls("systemd-run")]
+    assert " --on-active=120 " in launch
+
+
+def test_a_knob_with_no_inflight_line_says_nothing_of_the_delay(host):
+    host.knob(KNOB_CHAIN.replace("inflight echo 0\n", ""))
+    assert _delay_lines(host.reboot(approve=False, rc=3)) == []
+    assert _delay_lines(host.reboot()) == []
 
 
 def test_the_chain_fires_at_the_time_its_span_was_gated_from(host):

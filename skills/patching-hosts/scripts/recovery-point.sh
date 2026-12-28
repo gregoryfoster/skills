@@ -34,7 +34,10 @@ directory. Until every check passes it changes nothing, and prints why.
   last 20 entries by the run's invocation ID, is shown and kept under
   backup[].journal, so the owner can read the object's name there: what the
   unit said it wrote, not proof that it left the node (#682). Its secrets are
-  redacted by name only, as the probe's live_args are. Where its backup line
+  redacted by name only, as the probe's live_args are, and a bucket's name
+  isn't one: keep the log, a failed run's too, out of a public record, which
+  takes only the counts and backup[].object, where that name holds no bucket
+  (#900). Where its backup line
   carries object=<ERE>, the one name the ERE's group captures from those
   lines, the last 200 read, is backup[].object, and the record's object line,
   which a plan's offnode backup-log lets the bulk take (#785); none, or two,
@@ -106,7 +109,10 @@ Options:
 a usage error.
 
 It refuses (exit 3) for each reason under refused, among them: without
---approve; on a report-only host; without root; when a tool it needs isn't
+--approve; on a report-only host; without root; when an inflight command
+prints anything but 0, or exits non-zero (#900); as root with no invoking
+user while the knob has inflight commands, which never run as root (run it
+through sudo from your own account); when a tool it needs isn't
 on PATH (sha256sum and systemctl, and pg_lsclusters, pg_dump, pg_dumpall,
 pg_restore and runuser for Postgres, redis-cli (valkey-cli for a Valkey) and
 ss for Redis, curl, docker and tar for Qdrant); when the knob declares no
@@ -770,6 +776,12 @@ standing_gate_record "$approve" "$standing" "" 0 "$lane"
 gate_run
 gate_backup
 gate_datastores
+# Last, so its reading is the freshest that can still refuse with nothing
+# written (#900). Never again after it: a host's inflight line may count its
+# own backup unit, which this starts, and a second reading between a Qdrant's
+# counts and its snapshot would only turn a refusal into a failed attempt,
+# since work can as well begin during the dump itself.
+gate_inflight inflight
 
 if [ "${#REFUSED[@]}" -gt 0 ]; then
   for _r in "${REFUSED[@]}"; do echo "recovery-point: refused: $_r" >&2; done
@@ -1157,7 +1169,7 @@ backup_journal() {  # <var> <service> <invocation ID> [<why there's no run to re
     fi
   fi
   if [ "${#_bj_ls[@]}" -gt 0 ]; then
-    echo "recovery-point: $2's log from this run, its last $BJ_MAX entries at most, secrets redacted by name only:" >&2
+    echo "recovery-point: $2's log from this run, its last $BJ_MAX entries at most, secrets redacted by name only (it can name a bucket: keep it out of a public record):" >&2
     for _bj_l in "${_bj_ls[@]}"; do
       _bj_l=${_bj_l//[![:print:]]/?}
       _bj_l=${_bj_l:0:500}
@@ -1728,14 +1740,21 @@ for _r in ${FAILED[@]+"${FAILED[@]}"}; do jpushs _a "$_r"; done
 if [ "${#FAILED[@]}" -eq 0 ]; then jaddb _o ok 1; else jaddb _o ok 0; fi
 jadd _o why "[$_a]"
 J_VERDICT="{$_o}"
+# An upload's error can hold the bucket's name with no gs:// in front, and
+# redaction goes by a secret's name (#900).
+_w=""
+for _r in ${BACKUP_SAID[@]+"${BACKUP_SAID[@]}"}; do
+  [ -n "$_r" ] || _w=" Keep backup[].journal out of a public record: a failed run's log can name the bucket too."
+done
 if [ "${#FAILED[@]}" -gt 0 ]; then
-  NEXT+=("Nothing was recorded, so apply.sh's bulk refuses: fix what failed, then take the recovery point again. The files written so far are under dumps, local and backup[].counted_first: delete them, or keep them to $retain.")
+  NEXT+=("Nothing was recorded, so apply.sh's bulk refuses: fix what failed, then take the recovery point again. The files written so far are under dumps, local and backup[].counted_first: delete them, or keep them to $retain.$_w")
 else
   for _i in ${BACKUP_SVCS[@]+"${!BACKUP_SVCS[@]}"}; do
     # The log is what the unit said it wrote: the attestation stays the
     # owner's (#682).
+    _pub="In a public record, put only the counts and backup[$_i].object, where its name holds no bucket, and never the log."
     if [ -n "${BACKUP_OBJ[$_i]:-}" ]; then
-      NEXT+=("Its log from this run names the object ${BACKUP_OBJ[$_i]}, by its backup line's object= pattern, and the record keeps that name: under a plan whose section says offnode backup-log, the bulk takes it (references/executor.md). In a session, confirm the object exists, then name it to the bulk: --offnode-object ${BACKUP_OBJ[$_i]}. A name read from the log is what the unit said it wrote, not proof that the object is off the node.")
+      NEXT+=("Its log from this run names the object ${BACKUP_OBJ[$_i]}, by its backup line's object= pattern, and the record keeps that name: under a plan whose section says offnode backup-log, the bulk takes it (references/executor.md). In a session, confirm the object exists, then name it to the bulk: --offnode-object ${BACKUP_OBJ[$_i]}. A name read from the log is what the unit said it wrote, not proof that the object is off the node. $_pub")
       continue
     fi
     if [ -z "${BACKUP_SAID[$_i]:-}" ]; then
@@ -1743,7 +1762,7 @@ else
     else
       _w="Its log from this run isn't shown: ${BACKUP_SAID[$_i]}. Find the name in the unit's own log or the destination's listing."
     fi
-    NEXT+=("Confirm the object ${BACKUP_SVCS[$_i]} wrote off the node, then name it to the bulk: --offnode-object <its name>. $_w")
+    NEXT+=("Confirm the object ${BACKUP_SVCS[$_i]} wrote off the node, then name it to the bulk: --offnode-object <its name>. $_w $_pub")
   done
   if [ "${#DS[@]}" -gt 0 ]; then
     # Each dump and its directory are root's, so the owner's own scp can't

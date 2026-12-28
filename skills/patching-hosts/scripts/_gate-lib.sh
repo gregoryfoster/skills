@@ -44,9 +44,12 @@ The gate_* functions add their readings to the caller's J_GATE.
                             by _span-lib.sh's span_at;
                             sets SPAN_S and SPAN_E. Not a number: unknown,
                             and SPAN_S and SPAN_E are left as they were
-  gate_inflight             refuses unless every inflight command prints 0
+  gate_inflight [inflight]  refuses unless every inflight command prints 0
                             and exits 0, and when there's no invoking user
-                            to run the knob's inflight, health or recovery commands as
+                            to run the knob's inflight, health or recovery
+                            commands as. With the word inflight, only its
+                            inflight lines count, for a caller that runs no
+                            health or recovery command
   chain_active UNIT         whether a run's reboot chain is scheduled or
                             running; CHAIN_STATE says which unit, and how
   package_manager VAR       which package manager runs now, or empty
@@ -277,12 +280,18 @@ gate_span() {  # <expected seconds, or empty when unknown>
 }
 
 # Knob commands never run as root (knob.md). Every inflight one must print 0,
-# read right before the step, not at the window's start.
-gate_inflight() {
-  local r c l out rc e="" a="" why
+# read right before the step, not at the window's start. A caller that runs
+# no health or recovery command isn't refused for one it can't run (#900).
+gate_inflight() {  # [inflight]
+  local r c l out rc e="" a="" why kinds="inflight, health and recovery" n=${#KNOB_INFLIGHT[@]}
   local -a f=()
-  if [ -z "$P_KNOB_USER" ] && [ $((${#KNOB_INFLIGHT[@]} + ${#KNOB_HEALTH[@]} + ${#KNOB_RECOVERY[@]})) -gt 0 ]; then
-    refuse "the knob's inflight, health and recovery commands never run as root, and there's no invoking user to run them as: run $ME.sh through sudo from your own account"
+  if [ "${1:-}" = inflight ]; then
+    kinds=inflight
+  else
+    n=$((n + ${#KNOB_HEALTH[@]} + ${#KNOB_RECOVERY[@]}))
+  fi
+  if [ -z "$P_KNOB_USER" ] && [ "$n" -gt 0 ]; then
+    refuse "the knob's $kinds commands never run as root, and there's no invoking user to run them as: run $ME.sh through sudo from your own account"
     jadd J_GATE inflight null
     return 0
   fi
