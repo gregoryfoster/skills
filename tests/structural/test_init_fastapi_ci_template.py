@@ -456,17 +456,26 @@ def test_the_template_starts_postgres_with_a_second_registry(deploy, mode):
 
 
 @pytest.mark.parametrize("deploy,mode", ALL)
-def test_a_failed_job_prints_the_database_log(deploy, mode):
+def test_a_job_that_fails_or_times_out_prints_the_database_log(deploy, mode):
     """CR 5969: `services:` printed it when the job ended. Only once the start
     passed: ci_service.sh prints it when the start itself fails, and after a
-    lint failure there is no container."""
+    lint failure there is no container. #903: GitHub cancels a job that reaches
+    timeout-minutes, and failure() is false in a cancelled job (measured)."""
     steps = render(deploy, mode)["jobs"]["test"]["steps"]
     (start,) = [s for s in steps if "ci_service.sh" in str(s.get("run", ""))]
     log = steps[-1]
     assert f"--name {log['run'].removeprefix('docker logs ')} " in start["run"]
     assert log["if"] == (
-        f"${{{{ failure() && steps.{start['id']}.outcome == 'success' }}}}"
+        f"${{{{ !success() && steps.{start['id']}.outcome == 'success' }}}}"
     )
+
+
+def test_the_docs_tell_a_repo_that_copied_the_old_log_step_to_edit_it():
+    """#903: the step is in each repo's own ci.yml, so no re-copy brings it."""
+    text = DOC.read_text(encoding="utf-8")
+    (note,) = [ln for ln in text.splitlines() if "skills/issues/903" in ln]
+    for word in ("`failure()`", "`!success()`", "`ci.yml`", "ci_service.sh"):
+        assert word in note, word
 
 
 def test_the_started_postgres_is_the_one_the_tests_connect_to():
