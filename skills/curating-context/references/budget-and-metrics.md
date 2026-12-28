@@ -32,6 +32,32 @@ class B demotion). Read them together; gate on tokens.
 | Reference doc | **10,000 tokens** | The point of demotion is that loading the doc costs less than carrying it inline everywhere. Past ~10k that stops being true; split on top-level headings. |
 | Live surface | reported, watched, never gated | `totals.tokens_live` is the ceiling on what one session can pull in. Gating it would penalise a repo for having thorough, well-routed docs — which is the goal. It *rises* on a successful demotion (this repo: 8,462 → 9,862 while the always-paid cost halved), so it is not the trend metric either — `policy.tokens` is. Watch `tokens_live` for a doc tree growing without being read. |
 
+### Which docs are priced
+
+Every live doc under the docs dir, and every doc the **policy file links from
+anywhere else** in the repo, such as `deploy/README.md` or the root `README.md`.
+An agent sent to a runbook pays for it wherever it sits. Until v1.34 only the
+docs dir was read, and broker's `deploy/README.md` reached 28,977 tokens with
+nothing reporting it ([#895](https://github.com/gregoryfoster/skills/issues/895)).
+
+Three kinds of linked file are left out:
+
+- **A changelog**, by name. It grows by design and is read from the top.
+- **A file in a submodule**, linked directly or through a `skills/<name>`
+  symlink. A repo can't split a doc it only vendors.
+- **An archival file**, as under the docs dir.
+
+The link has to be in the policy file itself. A doc priced this way isn't walked
+for its own links, so `links.dead` doesn't cover them. A run scoped by `--file`
+or `--docs-dir` prices only its own corner.
+
+**A repo that links such a doc sees one step in its ledger.** `tokens_live` and
+`docs_total` rise at its first v1.34 row, because more is counted and not because
+anything grew. `tokens`, `delta_tokens` and the validation gate read the policy
+file only, so they don't move. A before-and-after pair measured on one version
+compares like with like; if the skill was updated between the two rows, don't
+read a rise in `tokens_live` as regrowth.
+
 ### `tokens_live` is watched, not optimised
 
 `totals.tokens_live` is the ceiling on what one session can pull in from this
@@ -108,8 +134,8 @@ three surfaces to one answer for one knob file.
 
 `scripts/` also holds **`_context-lib.sh`**, which is sourced rather than run.
 `measure-context.sh`, `context-budget-guard.sh`, and `context-delta.sh` all read
-the bytes-per-token ratio, the archival matcher, the docs-dir knob, **the two
-budgets**, and the symlink/git comparison from it, so the weekly run and both
+the bytes-per-token ratio, the archival matcher, the docs-dir knob, which linked
+docs outside it are priced, **the two budgets**, and the symlink/git comparison from it, so the weekly run and both
 continuous surfaces cannot disagree about a number. The budgets were the
 exception until [#126](https://github.com/gregoryfoster/skills/issues/126):
 `measure-context.sh` hardcoded 6,000 and read only its flag, so a repo that set

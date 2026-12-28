@@ -2,9 +2,10 @@
 # _context-lib.sh — measurement primitives shared by curating-context's scripts.
 #
 # Sourced, not run. It exists because measure-context.sh, context-budget-guard.sh
-# and context-delta.sh must agree, to the token, on four things: the
+# and context-delta.sh must agree, to the token, on five things: the
 # bytes-per-token ratio, which subtrees are archival, where reference docs live,
-# and how a symlinked policy file is compared against git. When those lived as
+# which docs outside that tree the policy file's links bring in, and how a
+# symlinked policy file is compared against git. When those lived as
 # copies they drifted — the bytes/4 correction had to land in three places and a
 # fourth copy was missed, which made a section census contradict its own file
 # total by 38%. The skill's rubric calls verbatim duplication warrant #1 for
@@ -93,6 +94,23 @@ Provides:
   ctx_resolve_rel <root> <repo-relative-path>
       Follow a symlink chain to its real repo-relative path. Empty when the
       chain leaves the repo.
+
+  ctx_extract_links <file>
+      Relative markdown link targets, one per line, #fragment kept. A link
+      inside code is not one. Returns awk's exit code.
+
+  ctx_linked_docs <root> <policy> <docs-dir>
+      The docs outside <docs-dir> that the root policy file links and the
+      per-doc budget covers, as real paths, one per line. Leaves out a
+      changelog, an archival file, and a file inside a submodule however it is
+      reached. measure-context.sh, the write guard and context-delta.sh all ask
+      this, so they price the same files (gregoryfoster/skills#895).
+
+  ctx_link_targets <file> <docs-dir>
+      The same links judged by name alone, so a deleted target is listed too.
+
+  ctx_root_policy <root>
+      AGENTS.md, else CLAUDE.md; empty when the root has neither.
 
   ctx_skill_version <libdir>
       Print "<version>\t<short-commit>" for the skill owning <libdir>, read from
@@ -609,6 +627,270 @@ ctx_resolve_rel() {
   case "$abs" in
     "$root"/*) printf '%s' "${abs#"$root"/}" ;;
   esac
+}
+
+# --- links -----------------------------------------------------------------
+# The link grammar moved here from measure-context.sh with #895: which docs the
+# policy file links decides what the write guard and the review delta price, so
+# all three have to read a link the same way.
+
+ctx_norm_link() {
+  # ctx_norm_link <dir> <target> -> repo-relative path with . and .. resolved.
+  local dir="$1" tgt="$2" combined out part oldifs
+  case "$tgt" in
+    /*) combined="${tgt#/}" ;;
+    *) combined="${dir:+$dir/}$tgt" ;;
+  esac
+  out=""
+  oldifs="$IFS"
+  IFS='/'
+  for part in $combined; do
+    case "$part" in
+      ""|.) ;;
+      ..) case "$out" in */*) out="${out%/*}" ;; *) out="" ;; esac ;;
+      *) out="${out:+$out/}$part" ;;
+    esac
+  done
+  IFS="$oldifs"
+  printf '%s' "$out"
+}
+
+ctx_is_prose() {
+  # True for a target — or a fragment — containing <>, *, or a comma-space: prose
+  # that happens to sit in bracket-paren form, `[label](references/<name>.md)`
+  # documenting a naming convention, or a parenthesised list. Reporting these
+  # trains the reader to ignore the list, so a prose PATH drops the whole link
+  # (as it always has) and a prose FRAGMENT drops only itself, leaving the path
+  # around it resolved as before.
+  case "$1" in
+    *'<'*|*'>'*|*'*'*|*', '*) return 0 ;;
+  esac
+  return 1
+}
+
+ctx_extract_links() {
+  # Relative markdown link targets, absolute URLs dropped and the #fragment KEPT.
+  # The fragment used to be stripped here, which made `[l](docs/FOO.md#heading)`
+  # a check that docs/FOO.md exists and nothing more — blind to exactly the edit
+  # this skill encourages, since splitting an over-budget doc moves headings out
+  # of a file while leaving the file in place (#120, #124). Callers split the
+  # target on the first `#` and apply the prose guard to each half: ctx_is_prose.
+  #
+  # A link is `[label](target)` — or `![alt](target)` — sitting OUTSIDE code.
+  # Both halves of that sentence are load-bearing, and this used to match a bare
+  # `](…)` anywhere in the file (#147):
+  #
+  # - Without the label, a `](…)` fragment quoted in prose is extracted as a
+  #   link. A skill about curating documents is full of prose about links, and
+  #   this skill's own SKILL.md reported four dead links from the two lines that
+  #   explain how a demotion re-aims one — so it could never satisfy the Phase 6
+  #   assertion it itself makes.
+  # - Without the masking, a link inside a fence or a code span is extracted. It
+  #   never renders as a link, so no reader can click it and it cannot be dead in
+  #   any sense they experience. That is the same rule, and the same reasoning,
+  #   as this repo's own tests/structural/test_relative_links.py (#143); the two
+  #   cannot share code, because that gate reads this repo and this function
+  #   reads a consuming one.
+  #
+  # Deliberately not modelled, matching that gate: indented (four-space) code
+  # blocks, which are not reliably distinguishable from a paragraph continuing
+  # inside a list — and a list continuation is where most of these links live;
+  # reference-style definitions (`[ref]: target`); angle-bracket destinations
+  # (`[l](<a b.md>)`), which the prose guard drops anyway; and targets holding a
+  # parenthesis (`[l](a_(b).md)`), which are skipped entirely rather than
+  # truncated at the first `)` the way the grep this replaced truncated them —
+  # both are wrong, and reporting no link beats reporting a wrong one. A target
+  # containing whitespace is not matched at all, which is what keeps a
+  # CommonMark title (`[l](t "Title")`) from being glued onto the path.
+  #
+  # DOES nest one level: `[![alt](img.png)](target.md)`, an image inside a link
+  # label — the only nesting CommonMark permits, and the standard badge idiom in
+  # a README. Both targets are emitted. The first cut of #147 matched the inner
+  # image and skipped past the outer link entirely, which the grep it replaced
+  # had caught; that made the gate blind to a dead badge target (CR finding 21).
+  # Returns awk's exit code; the caller says what an unread file means.
+  LC_ALL=C awk '
+    # Blank the CONTENTS of a code span, keeping its backticks and its length.
+    # The contents, not the span: dropping a span outright takes the brackets of
+    # a label like [ `name` ](path) with it, and loses a link that renders
+    # perfectly well, in the most common link shape this cohort writes.
+    function mask(s,   out, i, n, from, run, k, m, stop, body) {
+      out = ""; i = 1; n = length(s)
+      while (i <= n) {
+        if (substr(s, i, 1) != "`") { out = out substr(s, i, 1); i++; continue }
+        from = i
+        while (i <= n && substr(s, i, 1) == "`") i++
+        run = i - from
+        # The closing run must be the SAME length, per CommonMark: that is what
+        # lets a lone backtick be written as a literal inside a longer span.
+        stop = 0; k = i
+        while (k <= n) {
+          if (substr(s, k, 1) != "`") { k++; continue }
+          m = k
+          while (m <= n && substr(s, m, 1) == "`") m++
+          if (m - k == run) { stop = k; break }
+          k = m
+        }
+        if (stop == 0) {
+          # Unpaired: literal backticks, and the scan continues past them. The
+          # paragraph boundary below is what keeps this from mattering much.
+          out = out substr(s, from, run)
+          continue
+        }
+        body = substr(s, from + run, stop - from - run)
+        gsub(/[^\n]/, "x", body)
+        out = out substr(s, from, run) body substr(s, stop, run)
+        i = stop + run
+      }
+      return out
+    }
+
+    function emit(line,   m, i, c, n, depth, start, lbl, t) {
+      while (match(line, /!?\[([^][]|!?\[[^]]*\]\([^()]*\))*\]\([ \t]*[^()\t ]+([ \t]+"[^"]*")?[ \t]*\)/)) {
+        m = substr(line, RSTART, RLENGTH)
+        line = substr(line, RSTART + RLENGTH)
+        # Find the closing `]` that belongs to THIS label, by bracket depth.
+        # index(m, "](") was right only while a label could not contain one;
+        # with an image nested inside, the first `](` belongs to the image, so
+        # using it yields that image target twice and drops the outer one.
+        start = (substr(m, 1, 1) == "!") ? 2 : 1
+        n = length(m); depth = 0
+        for (i = start; i <= n; i++) {
+          c = substr(m, i, 1)
+          if (c == "[") depth++
+          else if (c == "]") { depth--; if (depth == 0) break }
+        }
+        lbl = substr(m, start + 1, i - start - 1)
+        if (lbl ~ /\]\(/) emit(lbl)   # the nested image, before its container
+        t = substr(m, i + 2)
+        sub(/^[ \t]+/, "", t)     # padding: [l](  target )
+        sub(/[ \t].*$/, "", t)    # a CommonMark title: [l](target "Title")
+        sub(/\)$/, "", t)         # and the closing paren, if nothing else took it
+        if (t == "" || t ~ /^https?:/ || t ~ /^mailto:/ || t ~ /^\/\//) continue
+        print t
+      }
+    }
+
+    function hold(l) { if (para == "") para = l; else para = para "\n" l }
+    function flush(   i, n, parts) {
+      if (para == "") return
+      n = split(mask(para), parts, "\n")
+      for (i = 1; i <= n; i++) emit(parts[i])
+      para = ""
+    }
+
+    # Buffered a paragraph at a time, because a code span may wrap onto the next
+    # line but never across a blank one. Without that boundary a single stray
+    # backtick pairs with the next one hundreds of lines away and masks every
+    # link in between — turning the check off in exactly the files most likely
+    # to have drifted. A link itself is still matched within one line, as it has
+    # been since this function existed.
+    {
+      line = $0
+      sub(/\r$/, "", line)        # CRLF: a lone \r otherwise closes no fence
+      stripped = line
+      sub(/^ +/, "", stripped)
+      indent = length(line) - length(stripped)
+      fchar = substr(stripped, 1, 1)
+      run = 0
+      if (indent < 4 && (fchar == "`" || fchar == "~")) {
+        while (substr(stripped, run + 1, 1) == fchar) run++
+        if (run < 3) run = 0
+      }
+      if (run > 0) {
+        info = substr(stripped, run + 1)
+        if (!fence) {
+          # The info string of an OPENING backtick fence may not contain a
+          # backtick. That is what separates a fence carrying a language tag
+          # from a line holding nothing but a long code span.
+          if (fchar == "`" && index(info, "`") > 0) { hold(line); next }
+          flush(); fence = 1; ffchar = fchar; frun = run; next
+        }
+        # A ``` example inside a ~~~ block does not close it, nor does a shorter
+        # run, nor one carrying an info string.
+        if (fchar == ffchar && run >= frun && info ~ /^[ \t]*$/) fence = 0
+        next
+      }
+      if (fence) next
+      if (stripped == "") { flush(); next }
+      hold(line)
+    }
+
+    END { flush() }
+  ' "$1" 2>/dev/null
+}
+
+ctx_link_targets() {
+  # The markdown files <file> links that the per-doc budget could apply to, one
+  # normalized path per line, by NAME alone: a target need not exist. <file> is
+  # the root policy file or a copy of it, so targets resolve from the root.
+  local docs="$2" raw tgt
+  # A docs dir of `.` already inventories the whole repo.
+  if [ "$docs" = . ]; then return 0; fi
+  ctx_extract_links "$1" | while IFS= read -r raw; do
+    raw="${raw%%'#'*}"
+    # `..` from the root leaves the repo, and ctx_norm_link would fold it back in.
+    case "$raw" in ../*) continue ;; *.md) ;; *) continue ;; esac
+    if ctx_is_prose "$raw"; then continue; fi
+    tgt="$(ctx_norm_link "" "$raw")"
+    if ctx_budget_exempt "$tgt" "$docs"; then continue; fi
+    printf '%s\n' "$tgt"
+  done
+}
+
+ctx_budget_exempt() {
+  # True for a path a policy-file link does not bring under the per-doc budget:
+  # one under the docs dir, which the inventory prices already; an archival
+  # snapshot; or a changelog, which grows by design and is read from the top. And
+  # a root policy file: the guard and the delta hold that to the policy budget.
+  case "$1" in AGENTS.md|CLAUDE.md|"$2"/*) return 0 ;; esac
+  case "${1##*/}" in
+    [Cc][Hh][Aa][Nn][Gg][Ee][Ll][Oo][Gg]*) return 0 ;;
+  esac
+  ctx_is_archival "$1"
+}
+
+ctx_linked_docs() {
+  # The live docs outside the docs dir that the root policy file links, as real
+  # repo-relative paths, sorted and unique: the ones priced like any reference
+  # doc (#895). Direct links only, and none of these is walked for its own.
+  #
+  # Resolved before it is judged, because a consuming repo reaches its vendored
+  # skills through a symlink: `skills/x/references/y.md` is a file in a
+  # submodule, and a repo can't split a doc it only vendors. A submodule is
+  # recognised by the `.git` at its root, below this one.
+  local root docs="$3" policy="$2" tgt rel dir
+  root="$(cd "$1" && pwd -P)" || return 1
+  ctx_link_targets "$root/$policy" "$docs" | while IFS= read -r tgt; do
+    if [ ! -f "$root/$tgt" ] || [ "$root/$tgt" -ef "$root/$policy" ]; then continue; fi
+    rel="$(ctx_resolve_rel "$root" "$root/$tgt")"
+    if [ -z "$rel" ] || ctx_budget_exempt "$rel" "$docs"; then continue; fi
+    dir="$rel"
+    while :; do
+      case "$dir" in */*) dir="${dir%/*}" ;; *) dir=""; break ;; esac
+      if [ -e "$root/$dir/.git" ]; then break; fi
+    done
+    if [ -n "$dir" ]; then continue; fi
+    printf '%s\n' "$rel"
+  done | LC_ALL=C sort -u
+}
+
+ctx_root_policy() {
+  # The policy file a run with no --file measures: AGENTS.md, else CLAUDE.md.
+  local cand
+  for cand in AGENTS.md CLAUDE.md; do
+    if [ -f "$1/$cand" ]; then printf '%s' "$cand"; return 0; fi
+  done
+}
+
+ctx_has_line() {
+  # True when stdin holds <text> as one whole line. A loop rather than
+  # `grep -Fx`, which reads a newline in the text as two patterns.
+  local line
+  while IFS= read -r line; do
+    if [ "$line" = "$1" ]; then return 0; fi
+  done
+  return 1
 }
 
 ctx_skill_version() {

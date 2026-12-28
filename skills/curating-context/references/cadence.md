@@ -180,7 +180,10 @@ predecessor: [seam-accounting.md](seam-accounting.md).
 Three things, in this order: every **breach**, every **approach**, then the seam
 and count sweeps.
 
-Both tiers cover **the policy file and every live reference doc**. The step read
+Both tiers cover **the policy file and every live reference doc**, a linked one
+outside the docs dir included ([which](budget-and-metrics.md#which-docs-are-priced)).
+The step prints whatever rows the measurement gives it, so that wider set needed
+no re-render ([#895](https://github.com/gregoryfoster/skills/issues/895)). The step read
 `["policy"]` alone until
 [#273](https://github.com/gregoryfoster/skills/issues/273), while
 `measure-context.sh` had already computed `over_budget` for every `docs[]` row

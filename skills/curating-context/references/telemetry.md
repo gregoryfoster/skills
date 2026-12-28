@@ -27,7 +27,7 @@ and only a pair records a change.
 | `tokens_exact` | `true` when counted via `count_tokens`; gates delta comparability |
 | `delta_unavailable` | present only when `delta_tokens` was suppressed; says why |
 | `budget`, `over_budget` | the budget in force this run, and whether it was met |
-| `tokens_live` | policy + reachable live reference docs |
+| `tokens_live` | policy + reachable live reference docs; [wider from v1.34](budget-and-metrics.md#which-docs-are-priced) |
 | `docs_total`, `docs_orphaned` | live doc count, and how many nothing links |
 | `docs_unindexed` | live docs reached only through another doc — linked, so not orphans, but named nowhere in the policy file, which is what an agent routes by. `null` on a row predating the field. Reported and **not** gated: an unindexed doc is a routing loss rather than a content loss, and an annex — or a repo whose complete index cannot fit its budget — carries some on purpose ([#274](https://github.com/gregoryfoster/skills/issues/274), [the measurements](cohort-patterns.md#reachable-is-not-routable)). Nothing acknowledges those, so such a repo never reads `0`: watch the **delta**, as with `seams_acked` — a rise is a doc that lost its line or never got one, to be judged |
 | `links_dead` | broken relative links in the curated surface — the link's **file** does not exist |

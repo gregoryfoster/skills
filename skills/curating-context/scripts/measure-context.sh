@@ -149,7 +149,11 @@ Output (stdout, JSON):
                 linked, budget, over_budget, near_budget } ]
               live only, and never the policy file: one under --docs-dir, or
               reached there through a symlink, is measured once, as `policy`
-              (gregoryfoster/skills#277).
+              (gregoryfoster/skills#277). Every doc under --docs-dir, plus every
+              one the policy file links from anywhere else in the repo, such as
+              deploy/README.md (gregoryfoster/skills#895) — not a changelog, an
+              archival file or a file in a submodule, and not on a run scoped by
+              --file or --docs-dir.
               `tokens_exact` is PER ROW: one transient count_tokens
               failure no longer disowns the rows that were counted exactly.
               policy.tokens_exact stays run-wide — true only when every count in
@@ -944,9 +948,7 @@ fi
 CTX_ARCHIVAL="$ARCHIVAL"
 
 if [ -z "$POLICY" ]; then
-  for cand in AGENTS.md CLAUDE.md; do
-    [ -f "$cand" ] && { POLICY="$cand"; break; }
-  done
+  POLICY="$(ctx_root_policy "$ROOT")"
 fi
 # The trim the docs dir already gets in ctx_read_str_knob, so the policy is one
 # path wherever this run compares or records it: the walk matches it against
@@ -1243,177 +1245,10 @@ awk -F"$TAB" -v OFS="$TAB" '$1 == 3 { print $2, $3, $4, $5 }' "$TMP/census.tsv" 
 # Reachability from the policy file over relative markdown links, computed
 # transitively: the cohort convention is AGENTS.md -> docs/SKILLS.md -> deeper
 # docs, so a direct-links-only check reports every second-hop doc as an orphan.
-norm() {
-  # norm <dir> <target> -> repo-relative path with . and .. resolved.
-  local dir="$1" tgt="$2" combined out part oldifs
-  case "$tgt" in
-    /*) combined="${tgt#/}" ;;
-    *) combined="${dir:+$dir/}$tgt" ;;
-  esac
-  out=""
-  oldifs="$IFS"
-  IFS='/'
-  for part in $combined; do
-    case "$part" in
-      ""|.) ;;
-      ..) case "$out" in */*) out="${out%/*}" ;; *) out="" ;; esac ;;
-      *) out="${out:+$out/}$part" ;;
-    esac
-  done
-  IFS="$oldifs"
-  printf '%s' "$out"
-}
-
 extract_links() {
-  # Relative markdown link targets, absolute URLs dropped and the #fragment KEPT.
-  # The fragment used to be stripped here, which made `[l](docs/FOO.md#heading)`
-  # a check that docs/FOO.md exists and nothing more — blind to exactly the edit
-  # this skill encourages, since splitting an over-budget doc moves headings out
-  # of a file while leaving the file in place (#120, #124). Callers split the
-  # target on the first `#` and apply the prose guard to each half; see is_prose.
-  #
-  # A link is `[label](target)` — or `![alt](target)` — sitting OUTSIDE code.
-  # Both halves of that sentence are load-bearing, and this used to match a bare
-  # `](…)` anywhere in the file (#147):
-  #
-  # - Without the label, a `](…)` fragment quoted in prose is extracted as a
-  #   link. A skill about curating documents is full of prose about links, and
-  #   this skill's own SKILL.md reported four dead links from the two lines that
-  #   explain how a demotion re-aims one — so it could never satisfy the Phase 6
-  #   assertion it itself makes.
-  # - Without the masking, a link inside a fence or a code span is extracted. It
-  #   never renders as a link, so no reader can click it and it cannot be dead in
-  #   any sense they experience. That is the same rule, and the same reasoning,
-  #   as this repo's own tests/structural/test_relative_links.py (#143); the two
-  #   cannot share code, because that gate reads this repo and this function
-  #   reads a consuming one.
-  #
-  # Deliberately not modelled, matching that gate: indented (four-space) code
-  # blocks, which are not reliably distinguishable from a paragraph continuing
-  # inside a list — and a list continuation is where most of these links live;
-  # reference-style definitions (`[ref]: target`); angle-bracket destinations
-  # (`[l](<a b.md>)`), which the prose guard drops anyway; and targets holding a
-  # parenthesis (`[l](a_(b).md)`), which are skipped entirely rather than
-  # truncated at the first `)` the way the grep this replaced truncated them —
-  # both are wrong, and reporting no link beats reporting a wrong one. A target
-  # containing whitespace is not matched at all, which is what keeps a
-  # CommonMark title (`[l](t "Title")`) from being glued onto the path.
-  #
-  # DOES nest one level: `[![alt](img.png)](target.md)`, an image inside a link
-  # label — the only nesting CommonMark permits, and the standard badge idiom in
-  # a README. Both targets are emitted. The first cut of #147 matched the inner
-  # image and skipped past the outer link entirely, which the grep it replaced
-  # had caught; that made the gate blind to a dead badge target (CR finding 21).
+  # The library's extractor, and this run's record of a file it could not read.
   local rc=0
-  LC_ALL=C awk '
-    # Blank the CONTENTS of a code span, keeping its backticks and its length.
-    # The contents, not the span: dropping a span outright takes the brackets of
-    # a label like [ `name` ](path) with it, and loses a link that renders
-    # perfectly well, in the most common link shape this cohort writes.
-    function mask(s,   out, i, n, from, run, k, m, stop, body) {
-      out = ""; i = 1; n = length(s)
-      while (i <= n) {
-        if (substr(s, i, 1) != "`") { out = out substr(s, i, 1); i++; continue }
-        from = i
-        while (i <= n && substr(s, i, 1) == "`") i++
-        run = i - from
-        # The closing run must be the SAME length, per CommonMark: that is what
-        # lets a lone backtick be written as a literal inside a longer span.
-        stop = 0; k = i
-        while (k <= n) {
-          if (substr(s, k, 1) != "`") { k++; continue }
-          m = k
-          while (m <= n && substr(s, m, 1) == "`") m++
-          if (m - k == run) { stop = k; break }
-          k = m
-        }
-        if (stop == 0) {
-          # Unpaired: literal backticks, and the scan continues past them. The
-          # paragraph boundary below is what keeps this from mattering much.
-          out = out substr(s, from, run)
-          continue
-        }
-        body = substr(s, from + run, stop - from - run)
-        gsub(/[^\n]/, "x", body)
-        out = out substr(s, from, run) body substr(s, stop, run)
-        i = stop + run
-      }
-      return out
-    }
-
-    function emit(line,   m, i, c, n, depth, start, lbl, t) {
-      while (match(line, /!?\[([^][]|!?\[[^]]*\]\([^()]*\))*\]\([ \t]*[^()\t ]+([ \t]+"[^"]*")?[ \t]*\)/)) {
-        m = substr(line, RSTART, RLENGTH)
-        line = substr(line, RSTART + RLENGTH)
-        # Find the closing `]` that belongs to THIS label, by bracket depth.
-        # index(m, "](") was right only while a label could not contain one;
-        # with an image nested inside, the first `](` belongs to the image, so
-        # using it yields that image target twice and drops the outer one.
-        start = (substr(m, 1, 1) == "!") ? 2 : 1
-        n = length(m); depth = 0
-        for (i = start; i <= n; i++) {
-          c = substr(m, i, 1)
-          if (c == "[") depth++
-          else if (c == "]") { depth--; if (depth == 0) break }
-        }
-        lbl = substr(m, start + 1, i - start - 1)
-        if (lbl ~ /\]\(/) emit(lbl)   # the nested image, before its container
-        t = substr(m, i + 2)
-        sub(/^[ \t]+/, "", t)     # padding: [l](  target )
-        sub(/[ \t].*$/, "", t)    # a CommonMark title: [l](target "Title")
-        sub(/\)$/, "", t)         # and the closing paren, if nothing else took it
-        if (t == "" || t ~ /^https?:/ || t ~ /^mailto:/ || t ~ /^\/\//) continue
-        print t
-      }
-    }
-
-    function hold(l) { if (para == "") para = l; else para = para "\n" l }
-    function flush(   i, n, parts) {
-      if (para == "") return
-      n = split(mask(para), parts, "\n")
-      for (i = 1; i <= n; i++) emit(parts[i])
-      para = ""
-    }
-
-    # Buffered a paragraph at a time, because a code span may wrap onto the next
-    # line but never across a blank one. Without that boundary a single stray
-    # backtick pairs with the next one hundreds of lines away and masks every
-    # link in between — turning the check off in exactly the files most likely
-    # to have drifted. A link itself is still matched within one line, as it has
-    # been since this function existed.
-    {
-      line = $0
-      sub(/\r$/, "", line)        # CRLF: a lone \r otherwise closes no fence
-      stripped = line
-      sub(/^ +/, "", stripped)
-      indent = length(line) - length(stripped)
-      fchar = substr(stripped, 1, 1)
-      run = 0
-      if (indent < 4 && (fchar == "`" || fchar == "~")) {
-        while (substr(stripped, run + 1, 1) == fchar) run++
-        if (run < 3) run = 0
-      }
-      if (run > 0) {
-        info = substr(stripped, run + 1)
-        if (!fence) {
-          # The info string of an OPENING backtick fence may not contain a
-          # backtick. That is what separates a fence carrying a language tag
-          # from a line holding nothing but a long code span.
-          if (fchar == "`" && index(info, "`") > 0) { hold(line); next }
-          flush(); fence = 1; ffchar = fchar; frun = run; next
-        }
-        # A ``` example inside a ~~~ block does not close it, nor does a shorter
-        # run, nor one carrying an info string.
-        if (fchar == ffchar && run >= frun && info ~ /^[ \t]*$/) fence = 0
-        next
-      }
-      if (fence) next
-      if (stripped == "") { flush(); next }
-      hold(line)
-    }
-
-    END { flush() }
-  ' "$1" 2>/dev/null || rc=$?
+  ctx_extract_links "$1" || rc=$?
   # Not fatal — one unreadable file should not sink a whole measurement — but not
   # silent either. The grep this replaced failed silently, and a link extractor
   # that quietly returns nothing is indistinguishable from a clean run.
@@ -1437,19 +1272,6 @@ extract_links() {
     echo "WARN could not extract links from $1 (awk exit $rc); its links are unchecked" >&2
     printf '%s\n' "$1" >>"$TMP/unchecked"
   fi
-}
-
-is_prose() {
-  # True for a target — or a fragment — containing <>, *, or a comma-space: prose
-  # that happens to sit in bracket-paren form, `[label](references/<name>.md)`
-  # documenting a naming convention, or a parenthesised list. Reporting these
-  # trains the reader to ignore the list, so a prose PATH drops the whole link
-  # (as it always has) and a prose FRAGMENT drops only itself, leaving the path
-  # around it resolved as before.
-  case "$1" in
-    *'<'*|*'>'*|*'*'*|*', '*) return 0 ;;
-  esac
-  return 1
 }
 
 slugs_of() {
@@ -1709,11 +1531,11 @@ scan_anchors_only() {
     case "$raw" in *'#'*) rawfrag="${raw#*'#'}" ;; *) continue ;; esac
     rawpath="${raw%%'#'*}"
     [ -n "$rawfrag" ] || continue
-    if is_prose "$rawpath" || is_prose "$rawfrag"; then continue; fi
+    if ctx_is_prose "$rawpath" || ctx_is_prose "$rawfrag"; then continue; fi
     if [ -z "$rawpath" ]; then
       tgt="$src"
     else
-      tgt="$(norm "$srcdir" "$rawpath")"
+      tgt="$(ctx_norm_link "$srcdir" "$rawpath")"
     fi
     [ -n "$tgt" ] || continue
     record_anchor "$src" "$tgt" "$rawfrag"
@@ -1754,8 +1576,8 @@ while [ "$qi" -lt "${#QUEUE[@]}" ]; do
     rawpath="${raw%%'#'*}"
     rawfrag=""
     case "$raw" in *'#'*) rawfrag="${raw#*'#'}" ;; esac
-    if is_prose "$rawpath"; then continue; fi
-    if is_prose "$rawfrag"; then rawfrag=""; fi
+    if ctx_is_prose "$rawpath"; then continue; fi
+    if ctx_is_prose "$rawfrag"; then rawfrag=""; fi
     if [ -z "$rawpath" ]; then
       # A same-file anchor, [jump](#setup). It adds no file to the graph, so it
       # is neither a ref nor traversed — but a heading rename inside one long
@@ -1763,7 +1585,7 @@ while [ "$qi" -lt "${#QUEUE[@]}" ]; do
       if [ -n "$rawfrag" ]; then record_anchor "$cur" "$cur" "$rawfrag"; fi
       continue
     fi
-    tgt="$(norm "$curdir" "$rawpath")"
+    tgt="$(ctx_norm_link "$curdir" "$rawpath")"
     [ -n "$tgt" ] || continue
     if [ "$cur" = "$POLICY" ]; then printf '%s\n' "$tgt" >>"$TMP/refs"; fi
     if [ ! -e "$tgt" ]; then
@@ -1785,6 +1607,8 @@ done
 
 # --- reference docs -------------------------------------------------------
 : >"$TMP/docs.tsv"
+: >"$TMP/docfiles"
+ARCHIVAL_SKIPPED=0
 if [ -d "$DOCS_DIR" ]; then
   FIND_RC=0
   find "$DOCS_DIR" -type f -name '*.md' >"$TMP/docfiles" 2>"$TMP/find.err" || FIND_RC=$?
@@ -1793,63 +1617,78 @@ if [ -d "$DOCS_DIR" ]; then
     exit 2
   fi
   [ -s "$TMP/find.err" ] && echo "WARN find over $DOCS_DIR: $(cat "$TMP/find.err")" >&2
-  ARCHIVAL_SKIPPED=0
-  while IFS= read -r d; do
-    [ -n "$d" ] || continue
-    # The policy file is measured once, as `policy`, but the find lists it too
-    # when it sits under DOCS_DIR — by path, or as the target of a symlinked
-    # root AGENTS.md, which a flagless run reaches. Inventoried, it was a
-    # reference doc of itself: counted twice, or reported an orphan of itself
-    # (#277). `-ef` compares identity, so no spelling or symlink slips past.
-    # Ahead of the archival test, so a policy file under an archival subtree is
-    # neither tallied as skipped archive nor rescanned for anchors: the walk
-    # above started from it.
-    [ "$d" -ef "$POLICY" ] && continue
-    if ctx_is_archival "$d"; then
-      ARCHIVAL_SKIPPED=$(( ARCHIVAL_SKIPPED + 1 ))
-      # Out of the inventory, still a source of anchors — see scan_anchors_only.
-      scan_anchors_only "$d"
-      continue
-    fi
-    # A file the inventory FOUND but cannot READ — permissions, a symlink that
-    # broke, a file deleted between the find and this line. Fatal, and not a
-    # skip-and-WARN: this output drives budget decisions and telemetry appends,
-    # so it sits in the non-reporting bucket of docs/GATE.md's gate-discipline
-    # rule, and a measurement that cannot see part of the tree must not report a
-    # number as if it could (#157).
-    #
-    # The bare redirects this replaces failed in bash's own words — `<script>:
-    # line NNN: docs/D.md: Permission denied` — and exited 1, a code a caller
-    # reads as a usage error, naming neither the stage nor the fact that a doc
-    # was lost. That text is still the truest description of the cause, so it is
-    # captured and quoted rather than discarded, the way find.err and ct.err
-    # already are.
-    #
-    # Two subtleties. `2>` comes BEFORE `<"$d"`, because bash applies
-    # redirections left to right and the input redirect is the one that fails:
-    # set up later, its diagnosis would land on the terminal rather than in the
-    # file this reads back. And the two counts are one `wc -l -c` rather than two
-    # calls, so an unreadable file is one failure to diagnose rather than two.
-    DOC_RC=0
-    DOC_WC=$(LC_ALL=C wc -l -c 2>"$TMP/docread.err" <"$d") || DOC_RC=$?
-    if [ "$DOC_RC" -ne 0 ]; then
-      echo "ERROR could not read $d during the doc inventory (wc exit $DOC_RC):" \
-        "$(tr -d '\n' <"$TMP/docread.err")" >&2
-      exit 2
-    fi
-    read -r dl db <<<"$DOC_WC"
-    dt=$(count_tokens "$d")
-    dexact="$(last_count_exact)"
-    dsource="$(last_token_source)"
-    linked=false
-    grep -Fxq "$d" "$TMP/reachable" && linked=true
-    printf '%s%s%s%s%s%s%s%s%s%s%s%s%s\n' "$dl" "$TAB" "$db" "$TAB" "$dt" "$TAB" \
-      "$dexact" "$TAB" "$linked" "$TAB" "$d" "$TAB" "$dsource" >>"$TMP/docs.tsv"
-  done <"$TMP/docfiles"
 else
-  ARCHIVAL_SKIPPED=0
-  echo "WARN no $DOCS_DIR directory — reference-doc metrics will be empty" >&2
+  echo "WARN no $DOCS_DIR directory — only a doc the policy file links elsewhere is priced" >&2
 fi
+
+# A doc the policy file links from outside that tree costs a session the same to
+# load, so it is priced the same (#895); which ones is the library's rule. Not on
+# a scoped run: --file and --docs-dir name one corner, and a SKILL.md's links
+# into its neighbours are not part of it. in_scope is unchanged, so none of these
+# is walked and its own dead links stay unreported.
+: >"$TMP/linked"
+if [ "$SCOPED" -eq 0 ]; then
+  ctx_linked_docs "$ROOT" "$POLICY" "$DOCS_DIR" >"$TMP/linked" || {
+    echo "ERROR could not list the docs $POLICY links outside $DOCS_DIR" >&2
+    exit 2
+  }
+  cat "$TMP/linked" >>"$TMP/docfiles"
+fi
+
+while IFS= read -r d; do
+  [ -n "$d" ] || continue
+  # The policy file is measured once, as `policy`, but the find lists it too
+  # when it sits under DOCS_DIR — by path, or as the target of a symlinked
+  # root AGENTS.md, which a flagless run reaches. Inventoried, it was a
+  # reference doc of itself: counted twice, or reported an orphan of itself
+  # (#277). `-ef` compares identity, so no spelling or symlink slips past.
+  # Ahead of the archival test, so a policy file under an archival subtree is
+  # neither tallied as skipped archive nor rescanned for anchors: the walk
+  # above started from it.
+  [ "$d" -ef "$POLICY" ] && continue
+  if ctx_is_archival "$d"; then
+    ARCHIVAL_SKIPPED=$(( ARCHIVAL_SKIPPED + 1 ))
+    # Out of the inventory, still a source of anchors — see scan_anchors_only.
+    scan_anchors_only "$d"
+    continue
+  fi
+  # A file the inventory FOUND but cannot READ — permissions, a symlink that
+  # broke, a file deleted between the find and this line. Fatal, and not a
+  # skip-and-WARN: this output drives budget decisions and telemetry appends,
+  # so it sits in the non-reporting bucket of docs/GATE.md's gate-discipline
+  # rule, and a measurement that cannot see part of the tree must not report a
+  # number as if it could (#157).
+  #
+  # The bare redirects this replaces failed in bash's own words — `<script>:
+  # line NNN: docs/D.md: Permission denied` — and exited 1, a code a caller
+  # reads as a usage error, naming neither the stage nor the fact that a doc
+  # was lost. That text is still the truest description of the cause, so it is
+  # captured and quoted rather than discarded, the way find.err and ct.err
+  # already are.
+  #
+  # Two subtleties. `2>` comes BEFORE `<"$d"`, because bash applies
+  # redirections left to right and the input redirect is the one that fails:
+  # set up later, its diagnosis would land on the terminal rather than in the
+  # file this reads back. And the two counts are one `wc -l -c` rather than two
+  # calls, so an unreadable file is one failure to diagnose rather than two.
+  DOC_RC=0
+  DOC_WC=$(LC_ALL=C wc -l -c 2>"$TMP/docread.err" <"$d") || DOC_RC=$?
+  if [ "$DOC_RC" -ne 0 ]; then
+    echo "ERROR could not read $d during the doc inventory (wc exit $DOC_RC):" \
+      "$(tr -d '\n' <"$TMP/docread.err")" >&2
+    exit 2
+  fi
+  read -r dl db <<<"$DOC_WC"
+  dt=$(count_tokens "$d")
+  dexact="$(last_count_exact)"
+  dsource="$(last_token_source)"
+  linked=false
+  # Either way in: the walk recorded a link's own spelling, and the list holds
+  # the real path behind it.
+  if grep -Fxq -- "$d" "$TMP/reachable" "$TMP/linked"; then linked=true; fi
+  printf '%s%s%s%s%s%s%s%s%s%s%s%s%s\n' "$dl" "$TAB" "$db" "$TAB" "$dt" "$TAB" \
+    "$dexact" "$TAB" "$linked" "$TAB" "$d" "$TAB" "$dsource" >>"$TMP/docs.tsv"
+done <"$TMP/docfiles"
 if [ "$ARCHIVAL_SKIPPED" -gt 0 ]; then
   echo "INFO skipped $ARCHIVAL_SKIPPED archival doc(s) under: $ARCHIVAL" >&2
 fi
@@ -1896,6 +1735,7 @@ sort -t"$TAB" -k2,2nr "$TMP/subsections.tsv" >"$TMP/subsections.sorted"
 sort -t"$TAB" -k3,3nr "$TMP/docs.tsv" >"$TMP/docs.sorted"
 awk -F"$TAB" '$5 == "false" { print $6 }' "$TMP/docs.tsv" | sort >"$TMP/orphans"
 sort -u "$TMP/refs" >"$TMP/refs.sorted"
+sort -u "$TMP/refs" "$TMP/linked" >"$TMP/refs.real"
 # Reached, but only through another doc: the policy file never names it. Not an
 # orphan — `orphans` is reachability, and that is what the docs_orphaned gate
 # needs — but an agent routes by the policy file's words, not the link graph,
@@ -1906,7 +1746,7 @@ sort -u "$TMP/refs" >"$TMP/refs.sorted"
 # needs no term here because the inventory never holds it (#277).
 awk -F"$TAB" 'FILENAME == ARGV[1] { ref[$0] = 1; next }
   $5 == "true" && !($6 in ref) { print $6 }' \
-  "$TMP/refs.sorted" "$TMP/docs.tsv" | sort >"$TMP/unindexed"
+  "$TMP/refs.real" "$TMP/docs.tsv" | sort >"$TMP/unindexed"
 sort -u "$TMP/dead" >"$TMP/dead.sorted"
 sort -u "$TMP/dead_anchors" >"$TMP/dead_anchors.sorted"
 

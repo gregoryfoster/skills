@@ -126,6 +126,11 @@ buys is that the decision was seen rather than accreted.
 |---|---:|---|
 | `AGENTS.md` / `CLAUDE.md` at the repo root | 6,000 | `CONTEXT_BUDGET`, then `.skills/context-budget` |
 | `<docs-dir>/**/*.md`, excluding archival subtrees | 10,000 | `CONTEXT_DOC_BUDGET`, then `.skills/context-doc-budget` |
+| any other doc the policy file links, such as `deploy/README.md` ([which](budget-and-metrics.md#which-docs-are-priced)) | 10,000 | the same |
+
+A doc that is already over budget when the guard starts watching it can still be
+edited: the guard never blocks, and it says nothing when an edit leaves the file
+smaller than it is at `HEAD`.
 
 Archival subtrees (`plans`, `specs`, `research`, `audits`, `archive`) are ignored
 at any depth, matching `measure-context.sh` — including the nested

@@ -39,6 +39,8 @@ Scope — the agent-context surface:
   - <docs-dir>/**/*.md, excluding archival subtrees (plans, specs, research,
     audits, archive) at any depth. The root is CONTEXT_DOCS_DIR, then
     .skills/context-docs-dir, then docs.
+  - Any other doc the policy file links, such as deploy/README.md, unless it is
+    a changelog, archival, or inside a submodule.
 
 Why this differs from the write-guard hook: the hook sees one edit at a time and
 cannot tell a 400-token addition that replaced 600 tokens elsewhere from a
@@ -188,6 +190,19 @@ if [ -n "$LIST_FAILED" ]; then
 fi
 sort -z -u "$TMP/changed.raw" >"$TMP/changed"
 
+# The docs the policy file links from outside the docs dir (#895). A deleted one
+# is looked up in the base's policy file, since the branch that deletes a doc
+# usually drops its link as well.
+LINKED=""
+LINKED_BASE=""
+POLICY="$(ctx_root_policy "$ROOT")"
+if [ -n "$POLICY" ]; then
+  LINKED="$(ctx_linked_docs "$ROOT" "$POLICY" "$DOCS_DIR")" || LINKED=""
+  if git show "$BASE:$POLICY" >"$TMP/policy.base" 2>/dev/null; then
+    LINKED_BASE="$(ctx_link_targets "$TMP/policy.base" "$DOCS_DIR")" || LINKED_BASE=""
+  fi
+fi
+
 # Classify and follow symlinks first, then dedupe: a branch touching both
 # AGENTS.md and a CLAUDE.md that points at it must produce one row, not two.
 : >"$TMP/surface"
@@ -197,6 +212,12 @@ while IFS= read -r -d '' f; do
   case "$f" in
     AGENTS.md|CLAUDE.md) kind="policy" ;;
     "$DOCS_DIR"/*.md) ctx_is_archival "$f" || kind="doc" ;;
+    *.md)
+      if [ ! -e "$f" ]; then
+        if ctx_has_line "$f" <<<"$LINKED_BASE"; then kind="doc"; fi
+      elif ctx_has_line "$(ctx_resolve_rel "$ROOT" "$f")" <<<"$LINKED"; then
+        kind="doc"
+      fi ;;
   esac
   [ -n "$kind" ] || continue
   if [ -L "$f" ]; then
