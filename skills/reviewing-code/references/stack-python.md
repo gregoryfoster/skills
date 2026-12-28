@@ -2,7 +2,7 @@
 
 Loaded for a Python repo: when `gather-context.sh`'s Stack section lists
 `toolchain uv`, a Python framework (`framework fastapi`, `framework click` or
-`undetermined framework`), or `tracks alembic`.
+`undetermined framework`), a `nested` project, or `tracks alembic`.
 These lines add to SKILL.md's, phase by phase. A dimension here that shares a
 name with one in SKILL.md's Phase 2 replaces it; the rest add to the list.
 
@@ -11,6 +11,9 @@ name with one in SKILL.md's Phase 2 replaces it; the rest add to the list.
 With `toolchain uv` only: uv runs where uv manages the project, so a pip or
 Poetry repo gets neither check, and its own lint and import commands stand in
 for them below.
+
+A `nested <name> <dir>` line means the root has no `pyproject.toml` and `<dir>`
+has one. The script ran neither check for it: run them in `<dir>` yourself.
 
 The script runs `uv run ruff check .` informationally (output captured; lint failures become Phase 3 findings, not gather-context errors) alongside the standard git diff/status output.
 
