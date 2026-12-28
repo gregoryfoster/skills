@@ -50,7 +50,7 @@ def repo(tmp_path) -> Path:
 # Version 2 accepts a merge commit merge-check skipped, on the tested tree (#776).
 # Version 3 asks GitHub with a token under CI_AUTH=token (#845), and corrects what
 # it tells an operator to enable (#844), skips (#841) and restarts (#840).
-VERSION = 3
+VERSION = 4
 
 
 class TestTheCoresOwnMarker:
