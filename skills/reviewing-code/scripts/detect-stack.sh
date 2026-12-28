@@ -50,14 +50,22 @@
 # No `members` key is a root-only workspace. A `workspace` key under
 # [tool.uv] (inline `{…}` or dotted) is not parsed and is undetermined too.
 #
+# --nested (#914) also reads Python projects one directory down, when the root
+# has no pyproject.toml: a repo whose service sits at service/ was reviewed
+# without its FastAPI reference, and nothing said so. Each finding is a
+# `nested<TAB>name<TAB>dir` line, by the root's rules read from that directory.
+# Only reviewing-code's gather-context.sh asks. The ship gate runs its checks
+# at the root, and its `Detected:` line prints every line this script does, so
+# a nested framework there would send the agent to a reference for it.
+#
 # Output: one `kind<TAB>name` line per finding. Nothing found is exit 0 with
 # no output.
 #
-# Usage: bash "<detect-stack.sh>" [--help]
+# Usage: bash "<detect-stack.sh>" [--nested] [--help]
 set -euo pipefail
 
 usage() {
-  echo "Usage: bash \"$0\" [--help]"
+  echo "Usage: bash \"$0\" [--nested] [--help]"
   echo ""
   echo "Prints what this repo has, one tab-separated line per finding:"
   echo "  toolchain uv|composer|npm      which checks the ship gate runs"
@@ -65,14 +73,22 @@ usage() {
   echo "  undetermined framework         a uv workspace whose members could"
   echo "                                 not all be read; the reason is on stderr"
   echo ""
+  echo "  --nested   when the root has no pyproject.toml, also read each one git"
+  echo "             tracks one directory down (not a submodule's, a"
+  echo "             dot-directory's or a vendor directory's), and print"
+  echo "             nested uv|fastapi|click|undetermined <dir> per finding."
+  echo "             For a review; the ship gate's checks run at the root"
+  echo ""
   echo "Exit codes:"
   echo "  0  done (no output means nothing was detected)"
   echo "  2  not inside a git repository, an unreadable pyproject.toml, a"
   echo "     failing grep, or a bad argument"
 }
 
+WANT_NESTED=0
 for arg in "$@"; do
   case "$arg" in
+    --nested) WANT_NESTED=1 ;;
     --help) usage; exit 0 ;;
     *) echo "ERROR: unknown argument '$arg'" >&2; usage >&2; exit 2 ;;
   esac
@@ -179,13 +195,29 @@ read_workspace_table() {
   if [[ -n $key ]]; then store "$key" "$value"; fi
 }
 
-if [[ -f pyproject.toml ]]; then
+# One finding about a Python project: the root's `toolchain` and `framework`
+# lines, or a `nested` line when the project is in the directory IN.
+IN=""
+found() {
+  if [[ -n $IN ]]; then
+    printf 'nested\t%s\t%s\n' "$1" "$IN"
+    return
+  fi
+  case $1 in
+    uv) printf 'toolchain\tuv\n' ;;
+    undetermined) printf 'undetermined\tframework\n' ;;
+    *) printf 'framework\t%s\n' "$1" ;;
+  esac
+}
+
+# What the pyproject.toml in the current directory says.
+python_project() {
   if [[ ! -r pyproject.toml ]]; then
-    echo "ERROR: pyproject.toml is not readable, so neither the toolchain nor the framework can be read." >&2
+    echo "ERROR: ${IN:+$IN/}pyproject.toml is not readable, so neither the toolchain nor the framework can be read." >&2
     exit 2
   fi
   if [[ -f uv.lock ]] || grep -qE '^[[:space:]]*\[tool\.uv[].]' pyproject.toml; then
-    printf 'toolchain\tuv\n'
+    found uv
   fi
 
   FILES=(pyproject.toml)
@@ -236,20 +268,19 @@ if [[ -f pyproject.toml ]]; then
 
   # fastapi anywhere decides it, whatever went unread; click needs them all.
   if declares fastapi "${FILES[@]}"; then
-    printf 'framework\tfastapi\n'
+    found fastapi
   elif [[ -n $UNDETERMINED ]]; then
-    echo "NOTE: the Python framework is undetermined: $UNDETERMINED." >&2
-    printf 'undetermined\tframework\n'
+    echo "NOTE: the Python framework${IN:+ of $IN/} is undetermined: $UNDETERMINED." >&2
+    found undetermined
   elif declares click "${FILES[@]}" || declares typer "${FILES[@]}"; then
-    printf 'framework\tclick\n'
+    found click
   fi
-fi
+}
 
-# nested MANIFEST: the MANIFEST files (composer.json or package.json) one
-# level under themes/ or plugins/ that git tracks and the tree has, into
-# NESTED, themes first. Composer's and npm's nested reach are this one
-# lister, and pre-ship.sh lists them the same way, so the two scripts agree.
-# A root manifest is not listed here: it stays a filesystem check, for both.
+if [[ -f pyproject.toml ]]; then python_project; fi
+
+# tracked GLOB: the files matching GLOB, which has a `/` in it, that git tracks
+# and the tree has, into TRACKED.
 #
 # Read from git, not the filesystem (CR 1844, #588): a plugin composer
 # installs is gitignored, and neither its scripts nor its composer.json are
@@ -268,37 +299,51 @@ fi
 # GIT_ICASE_PATHSPECS=0 (CR 2005): `--icase-pathspecs` exports it as 1, and
 # glob magic doesn't override it, so Plugins/X/composer.json matched.
 #
-# A dot-directory is skipped (CR 1866): git's `:(glob)` `*` matches a leading
-# dot, and `themes/.old/` is not a theme, as bash's `themes/*` never matched it.
-#
 # No temp file, so nothing to leak on a signal or a set -e exit (CR 1868):
 # git writes straight into the loop, its stderr straight to ours, and its
 # exit status follows as one last NUL-terminated `status N` record, since
 # bash 3.2 can neither hold NULs in a variable nor wait on a process
-# substitution. No listed path can read as that record: each one ends in
-# /MANIFEST. A missing record (the lister died first) is a failure too.
+# substitution. No listed path can read as that record: each one has a `/`. A
+# missing record (the lister died first) is a failure too.
+TRACKED=()
+tracked() {
+  local glob=$1 f status=""
+  TRACKED=()
+  # unhardened: only in form; the lister's exit status arrives as the last record and is checked below
+  while IFS= read -r -d '' f; do
+    case $f in
+      */*) if [[ -f $f ]]; then TRACKED+=("$f"); fi ;;
+      "status "*) status=${f#status } ;;
+    esac
+  done < <(
+    rc=0
+    GIT_LITERAL_PATHSPECS=0 GIT_ICASE_PATHSPECS=0 git ls-files -z -- ":(glob)$glob" || rc=$?
+    printf 'status %s\0' "$rc"
+  )
+  if [[ $status != 0 ]]; then
+    echo "ERROR: git ls-files failed (exit ${status:-unknown}) listing $glob." >&2
+    exit 2
+  fi
+}
+
+# nested MANIFEST: the MANIFEST files (composer.json or package.json) one
+# level under themes/ or plugins/, into NESTED, themes first. Composer's and
+# npm's nested reach are this one lister, and pre-ship.sh lists them the same
+# way, so the two scripts agree. A root manifest is not listed here: it stays
+# a filesystem check, for both.
+#
+# A dot-directory is skipped (CR 1866): git's `:(glob)` `*` matches a leading
+# dot, and `themes/.old/` is not a theme, as bash's `themes/*` never matched it.
 NESTED=()
 nested() {
-  local manifest=$1 parent f status
+  local manifest=$1 parent f
   NESTED=()
   for parent in themes plugins; do
-    status=""
-    # unhardened: only in form; the lister's exit status arrives as the last record and is checked below
-    while IFS= read -r -d '' f; do
-      case $f in
-        "status "*) status=${f#status } ;;
-        "$parent"/.*) ;; # a dot-directory, never a theme (CR 1866)
-        *) if [[ -f $f ]]; then NESTED+=("$f"); fi ;;
-      esac
-    done < <(
-      rc=0
-      GIT_LITERAL_PATHSPECS=0 GIT_ICASE_PATHSPECS=0 git ls-files -z -- ":(glob)$parent/*/$manifest" || rc=$?
-      printf 'status %s\0' "$rc"
-    )
-    if [[ $status != 0 ]]; then
-      echo "ERROR: git ls-files failed (exit ${status:-unknown}) listing $parent/*/$manifest." >&2
-      exit 2
-    fi
+    tracked "$parent/*/$manifest"
+    for f in ${TRACKED[@]+"${TRACKED[@]}"}; do
+      case $f in "$parent"/.*) continue ;; esac
+      NESTED+=("$f")
+    done
   done
 }
 
@@ -311,4 +356,25 @@ fi
 nested package.json
 if [[ -f package.json || ${#NESTED[@]} -gt 0 ]]; then
   printf 'toolchain\tnpm\n'
+fi
+
+# --nested: the projects one directory down, each read in a subshell of its
+# own, so one's workspace says nothing about the next and its exit 2 is this
+# script's. A dot-directory is no project (CR 1866), nor is one named for code
+# from elsewhere. A name with a control character is quoted, so it can't
+# start a line of its own.
+if [[ $WANT_NESTED -eq 1 && ! -f pyproject.toml ]]; then
+  tracked '*/pyproject.toml'
+  for f in ${TRACKED[@]+"${TRACKED[@]}"}; do
+    dir=${f%/pyproject.toml}
+    case $dir in
+      .* | vendor | vendored | third_party | third-party | node_modules | skills-vendor) continue ;;
+    esac
+    (
+      cd "./$dir" || exit 2
+      IN=$dir
+      if [[ $IN == *[[:cntrl:]]* ]]; then printf -v IN '%q' "$dir"; fi
+      python_project
+    )
+  done
 fi
