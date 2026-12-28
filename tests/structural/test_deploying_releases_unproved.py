@@ -289,6 +289,52 @@ class TestNoRestart:
         assert world.target("live.unproved") == f"releases/{first}"
 
 
+class TestRunningButNotEnabled:
+    """A service someone started and never enabled. Once it died it was neither
+    enabled nor active, so nothing verified it, and the deploy exited 0."""
+
+    @pytest.fixture
+    def started(self, world) -> tuple[str, str]:
+        world.hooks(HOOKS + "verify() { return 2; }\n")
+        first = world.build(world.go_live())
+        assert_ok(world.run())
+        enabled = world.enabled()
+        enabled.remove(API)
+        (world.state / "enabled").write_text("".join(f"{x}\n" for x in enabled))
+        second = world.build(world.push())
+        world.reset_log()
+        return first, second
+
+    def state(self, world) -> str:
+        return (world.state / f"{API}.active").read_text().strip()
+
+    def test_one_that_dies_on_the_new_build_switches_back(self, world, started):
+        first, second = started
+        result = world.run(FAKE_DIES_ON=second)
+        assert result.returncode == 1, result.stderr
+        assert world.target() == f"releases/{first}"
+        assert runs(world) == first and self.state(world) == "active"
+
+    def test_the_next_deploy_still_starts_one_an_interrupt_left_dead(
+        self, world, started
+    ):
+        first, second = started
+        result = world.run(FAKE_DIES_ON=second, FAKE_TERM_AT=RESTART, FAKE_TERM_NTH="2")
+        assert result.returncode == 4, result.stderr
+        assert self.state(world) == "failed"
+        assert_ok(world.run(first))
+        assert runs(world) == first and self.state(world) == "active"
+
+    def test_one_stopped_by_hand_stays_stopped(self, world, started):
+        """Marked or not: inactive is an operator's stop, never a crash."""
+        assert world.run(FAKE_TERM_AT=RESTART).returncode == 4
+        world.disable(API)
+        result = world.run()
+        assert_ok(result)
+        assert restarts(world.calls()) == [] and self.state(world) == "inactive"
+        assert f"{API} is installed but not enabled" in result.stderr
+
+
 class TestTheMarker:
     def test_no_marker_no_switch(self, world, two):
         first, _ = two

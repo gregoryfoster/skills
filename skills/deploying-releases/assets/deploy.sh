@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # deploying-releases-core: version 4
-# deploying-releases-core-sha256: 72d4f97d332071d29089692977b874ae2ce3ec19ba98ee43c5fb82d2efc39416
+# deploying-releases-core-sha256: d78f51e9846c31fdca8e4c586ba91bf35ec4d6f67b72a341b686c6565dcd1036
 #
 # The cohort's one release-deploy core (gregoryfoster/skills#372), installed by
 # deploying-releases' install.sh. Do not edit it here: configure it in
@@ -1267,12 +1267,20 @@ changed_services() { # <target> <moved>
 # Whether a changed service is meant to run now: a long-running one enabled or
 # active; a oneshot whose timer is active, or that has no timer. One that is
 # not is installed, named, and neither restarted nor verified (provisioner).
+# A service active and never enabled is neither once it dies on the new build: so
+# also one this run restarted and, on a target marked unproved, one that is not
+# plainly inactive (failed, or between restarts).
 meant_to_run() { # <service>
-  local timer="${1%.service}.timer"
+  local timer="${1%.service}.timer" state
   if [[ "$(unit_type "$1")" == oneshot ]]; then
     [[ ! -f "$UNIT_DIR/$timer" ]] || systemctl is-active --quiet "$timer"
+  elif systemctl is-enabled --quiet "$1" 2>/dev/null || systemctl is-active --quiet "$1" ||
+    [[ -f "$work/pid.$1" ]]; then
+    return 0
   else
-    systemctl is-enabled --quiet "$1" 2>/dev/null || systemctl is-active --quiet "$1"
+    [[ -n "${unproved[$current]}" ]] || return 1
+    state="$(systemctl show -p ActiveState --value "$1" 2>/dev/null)" || state=""
+    [[ -n "$state" && "$state" != inactive ]]
   fi
 }
 

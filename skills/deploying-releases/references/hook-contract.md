@@ -17,7 +17,7 @@ Per target, dev before live. A unit's target is its `WorkingDirectory=`: `<root>
 | 6 | Mark the target [unproved](#a-target-not-yet-proved), then switch: `ln` to `<link>.new`, `mv -T` over the link | exit 1 |
 | 7 | Install the target's units that differ, each replaced copy kept aside; one `daemon-reload`; each installed service checked as loaded (`NeedDaemonReload=no`, its `WorkingDirectory=`); changed timers `try-restart`ed | switch back |
 | 8 | Restart each long-running service of the target (not `Type=oneshot`) that is enabled or active and runs the moved link or changed: `reset-failed`, `restart`. The drain is the unit's own `TimeoutStopSec=`. Timers are never forced. `--no-restart` stops here, and drops the replaced copies; `--verify` treats every target's link as moved, so a build already live is restarted and proved. | switch back |
-| 9 | Verify each changed service that is meant to run: **`verify <unit> <want>`**; for a restarted unit the hook has no check for, `verify_started_on`. A long-running unit not enabled, or a oneshot whose timer is not active, is not verified; the unit to enable is named (the timer, for a oneshot). | switch back |
+| 9 | Verify each changed service that is meant to run: **`verify <unit> <want>`**; for a restarted unit the hook has no check for, `verify_started_on`. A long-running unit neither enabled nor active, or a oneshot whose timer is not active, is not verified; the unit to enable is named (the timer, for a oneshot). One step 8 restarted is always verified, enabled or not. | switch back |
 | 10 | Switch back: the link and the units exactly as they were, restart, verify the old build, and unmark the target if it answers | exit 1 when it answers, 4 when not |
 | 11 | Verified: unmark the target; enable each `ENABLE_NEW` unit this deploy added; **`post_verify <target>`**; name installed units the release lacks; compare `HOST_CONFIGS` (and `DERIVED_CONFIGS` against the previous release); prune to `KEEP` plus every link and marker plus what each target replaced, `REVISION` first | notes only |
 
@@ -30,7 +30,7 @@ While it exists, the next deploy restarts and verifies the target, whatever `liv
 - **After `--no-restart` that means a restart.** A plain deploy of the same build restarts every service of the target that is enabled or active. To put a restart off, don't deploy.
 - **If the re-run fails,** it switches back to the last proved build, when that build's units are the same as this one's. Across a changed unit it exits 4 and names the way back, `scripts/deploy.sh <sha12>`, which installs that build's units too.
 - **Prune** keeps the build it names, and a deploy never rebuilds that release in place.
-- **It covers what a verify covers.** A unit that isn't enabled is named and not verified, and doesn't keep the marker. An `ENABLE_NEW` unit an interrupted run installed isn't enabled by the next one, which names the command.
+- **It covers what a verify covers.** A unit neither enabled nor running is named and not verified, and doesn't keep the marker. One that is failed or between restarts counts as running here: a stopped one doesn't. An `ENABLE_NEW` unit an interrupted run installed isn't enabled by the next one, which names the command.
 
 Don't remove it by hand: `scripts/deploy.sh --verify <sha12>` is how it goes.
 
@@ -73,6 +73,7 @@ To use a token, set `CI_AUTH=token` in the hooks once version 3 is in: version 2
 
 - **A plain deploy can restart services on a build that is already live,** when the last run left it unproved ([above](#a-target-not-yet-proved)). Version 3 exited 0 there, saying `live is on <sha12>` with nothing restarted or checked. No marker exists until version 4 has run.
 - **An interrupt after the switch names the command that proves the build,** `--verify <sha12>`, in place of "Deploy again".
+- **A service that is running but not enabled is verified after its restart.** When one died on the new build, version 3 called it not enabled, skipped it and exited 0 with it down. Version 4 switches back.
 - **Every hook's stdin is empty** ([#910](https://github.com/gregoryfoster/skills/issues/910)). A `verify` that read stdin took the core's list of services, and the rest went unverified. A hook that asks a question gets no answer: pass the command's own `--yes`.
 
 A `</dev/null` a hook has for this can stay. From version 2, take version 3's notes too.
