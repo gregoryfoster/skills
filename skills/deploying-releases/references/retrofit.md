@@ -62,7 +62,7 @@ When a long-running unit is new or renamed. A plain run would exit 0 having prov
 1. Write the way back first, because **a failed `--verify` puts nothing back** (exit 4, [#837](https://github.com/gregoryfoster/skills/issues/837)). The core never touches the renamed unit's old file, so for that unit it is `sudo systemctl disable --now <new>`, then `enable --now <old>`. A unit that kept its name is replaced by the next step, so copy its installed file aside now; its way back is to reinstall that copy, `daemon-reload` and restart.
 2. `scripts/deploy.sh --no-restart` switches `live` and installs the units, and restarts nothing.
 3. Swap each unit: `sudo systemctl disable --now <old>`, then `sudo systemctl enable --now <new>`.
-4. `scripts/deploy.sh --verify <sha12>` restarts and proves every unit of the target. A plain re-run verifies nothing, because the link doesn't move.
+4. `scripts/deploy.sh --verify <sha12>` restarts and proves every unit of the target. From core version 4 a plain re-run does too, since step 2 left the target [unproved](hook-contract.md#a-target-not-yet-proved): don't deploy between steps 2 and 3, or it proves only what is enabled by then.
 
 ## 6. Cleanup
 

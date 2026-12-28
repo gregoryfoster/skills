@@ -128,6 +128,15 @@ exit 0
 
 STUB_SUDO = r"""#!/usr/bin/env bash
 if [[ "$1" == -n ]]; then shift; else echo "sudo-without-n $*" >> "$FAKE_LOG"; fi
+# FAKE_TERM_AT: the deploy's shell is sent a SIGTERM in place of the first
+# command that starts so (of the FAKE_TERM_NTH), as a tool's timeout would.
+if [[ -n "${FAKE_TERM_AT:-}" && "$*" == "$FAKE_TERM_AT"* ]]; then
+  echo x >> "$(dirname "$FAKE_LOG")/term-count"
+  if [[ "$(wc -l < "$(dirname "$FAKE_LOG")/term-count")" -eq "${FAKE_TERM_NTH:-1}" ]]; then
+    kill -TERM "$PPID"
+    exit 1
+  fi
+fi
 echo "sudo $*" >> "$FAKE_LOG"
 [[ "$1" == chown && -n "${FAKE_CHOWN_FAIL:-}" ]] && exit 1
 as_root() {
@@ -613,6 +622,7 @@ class World:
         (self.tmp / "probe-tick").write_text("none none\n")
         (self.ci / "polls").write_text("0")
         (self.tmp / "mv-count").write_text("0")
+        (self.tmp / "term-count").write_text("")
         argv = [str(self.checkout / "scripts" / "deploy.sh"), *args]
         return subprocess.run(
             argv, cwd=self.tmp, env=env, capture_output=True, text=True, timeout=120

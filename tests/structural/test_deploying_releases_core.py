@@ -110,7 +110,7 @@ class TestADeploy:
     def test_help_touches_nothing_and_names_the_version(self, world):
         result = world.run("--help")
         assert_ok(result)
-        assert "--target" in result.stdout and "version 3" in result.stdout
+        assert "--target" in result.stdout and "version 4" in result.stdout
         assert world.calls() == []
 
 
@@ -537,9 +537,10 @@ class TestUnits:
 
 
 class TestVerify:
-    def test_a_plain_rerun_after_no_restart_verifies_nothing(self, world):
+    def test_a_plain_rerun_of_a_proved_build_verifies_nothing(self, world):
+        # Of one never proved: test_deploying_releases_unproved.py (#909).
         world.go_live()
-        assert_ok(world.run("--no-restart"))
+        assert_ok(world.run())
         world.reset_log()
         result = world.run()
         assert_ok(result)
