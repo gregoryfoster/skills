@@ -91,10 +91,13 @@ Options:
                            for the same lane, against lists fetched within
                            24 hours (--refresh-into). Its wall time is a
                            held step's expected duration; the bulk's is
-                           three times it, or the knob's bulk-factor times
-                           it, rounded up, and its span is the rest of the
-                           run (below). Its dry-run.log names what the bulk
-                           selects
+                           three times it, or 90 s and 7 s for each package
+                           the bulk takes where that's longer (#906). A
+                           knob's bulk-factor line replaces both: that many
+                           times the dry run, rounded up. Its span is the
+                           rest of the run (below). Its dry-run.log names
+                           what the bulk selects, and its findings go to the
+                           run, for the after reading
   --offnode-sha256 HEX     the bulk only: a dump's sha256, typed after the
                            owner checks their own copy off the node. One per
                            dump the recovery point recorded
@@ -149,8 +152,8 @@ isn't wholly inside one window or overlaps a quiet range (a held step's
 span is the dry run's wall time, plus --health-within where the knob has
 health lines, --health-within more where a datastore line names a Qdrant or
 a Redis, and 60 s for each recovery line; the bulk's span is the rest of
-the run: itself, at three times the dry run (or the knob's bulk-factor
-times it) plus --health-within where the
+the run: itself, at the budget --dry-run gives above, plus
+--health-within where the
 knob has health lines, each held step its selection reaches, and the
 reboot chain's 780 s wherever a kernel, or a package owning a file mapped
 by PID 1, dbus, logind, a user@ or a datastore unit's processes, makes a
@@ -182,6 +185,9 @@ The run's directory is root-only: 0700, and each file 0600.
   dry-run          the dry run's summary, for the held steps' gate
   knob-<sha12>     each --config knob a step ran under, by its sha256 (#681)
   before-versions, before-showhold, before-showauto
+  before-findings  "<kind> <id>", tab-separated: each finding of the dry
+                   run's reading, where it kept them. An after reading with
+                   --run names those it couldn't judge (#906)
   holds            "<step> <package>": each hold the run placed
   hold-versions    "<package> <version> <class>": each held package's candidate
                    after the bulk's list refresh
@@ -841,7 +847,7 @@ DRY_SEL=""
 # its selection reaches, and the reboot: 0 certain or due, 1 not, 2 unknown.
 SPAN_READ=0 SPAN_GROUPS="" SPAN_RC=2
 gate_step_span() {
-  local x="" line sel="" o="" w
+  local x="" line sel="" o="" w by
   if ! is_int "$EXPECT"; then
     gate_span ""
     return 0
@@ -862,13 +868,14 @@ gate_step_span() {
   DRY_SEL=$sel
   run_span "$sel" "$EXPECT" "$health_within"
   jadd o bulk_factor "$KNOB_BULK_FACTOR"
+  jaddn o bulk_packages "$RS_N"
+  jadds o bulk_budget_by "$RS_BY"
   jaddn o bulk_seconds "$RS_BULK"
   json_words w "$RS_GROUPS"
   jadd o held_steps "$w"
-  # What the bulk takes itself, less what its held steps take: where that's
-  # nothing, the owner approves it knowing it's bookkeeping (#607). It isn't
+  # What the bulk takes itself, less what its held steps take, as run_span
+  # split it: where that's nothing, the owner approves it knowing it's bookkeeping (#607). It isn't
   # refused: a held step needs a green bulk.
-  bulk_split "$sel"
   json_words w "$BS_TAKE"
   jadd o bulk_takes "$w"
   takes_nothing_note w "$BS_TAKE" "$BS_STEPS"
@@ -889,7 +896,9 @@ gate_step_span() {
   SPAN_GROUPS=$RS_GROUPS SPAN_RC=$RS_RC SPAN_READ=1
   jaddn o run_seconds "$RS_RUN"
   jadd J_GATE run_span "{$o}"
-  SPAN_WHAT="the run's span (the bulk at $KNOB_BULK_FACTOR times its dry run${RS_GROUPS:+, held steps $RS_GROUPS}$w)"
+  by="$KNOB_BULK_FACTOR times its dry run"
+  if [ "$RS_BY" = packages ]; then by="$BULK_FIXED s and $BULK_EACH s for each of its $RS_N packages"; fi
+  SPAN_WHAT="the run's span (the bulk at $by${RS_GROUPS:+, held steps $RS_GROUPS}$w)"
   gate_span "$RS_RUN"
 }
 
@@ -2538,6 +2547,12 @@ do_bulk() {
     return 0
   fi
   printf '%s\n' "$DRY_SUMMARY" | root_write "$run/dry-run" || { fail "$run/dry-run couldn't be written"; return 0; }
+  # What its reading found, for the after reading (#906). A dry run by an
+  # older probe.sh kept none, and the after reading says so.
+  if [ -f "$dryrun/findings" ] && [ -r "$dryrun/findings" ] && ! root_write "$run/before-findings" <"$dryrun/findings"; then
+    fail "$run/before-findings couldn't be written: nothing was held or upgraded"
+    return 0
+  fi
   # The lane's selection, which the bulk and each held step read.
   if [ "$LANE" = maintenance ] && ! printf '%s\n' "$LANE_CONF" | root_write "$run/lane.conf"; then
     fail "$run/lane.conf couldn't be written: nothing was held or upgraded"

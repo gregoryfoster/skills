@@ -3460,8 +3460,9 @@ def test_a_run_that_cant_be_read_is_said_not_read_as_no_run(host):
     out = host.run(*refresh, "--no-language", "--run", gone)
     assert out["probe"]["run"] == gone
     [n] = [n for n in out["not_read"] if gone in n]
-    assert "#719" in n and "#720" in n and "#721" in n
+    assert "#719" in n and "#720" in n and "#721" in n and "#906" in n
     host.write(f"{RUN}/steps", "bulk\tok\t1791000000\t\t\n")
+    host.write(f"{RUN}/before-findings", "")
     out = host.run(*refresh, "--no-language", "--run", "/" + RUN)
     assert not [n for n in out["not_read"] if RUN in n]
 

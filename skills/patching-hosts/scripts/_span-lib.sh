@@ -23,13 +23,17 @@ Usage: . _span-lib.sh    (sourced by apply.sh, reboot-chain.sh and probe.sh;
                             can next start unattended-upgrade, where it's
                             active; none where it isn't
   apt_meets I START END     whether that range meets the span
-  bulk_budget VAR SECONDS   SECONDS times KNOB_BULK_FACTOR, rounded up
+  bulk_budget VAR SECONDS PACKAGES
+                            the bulk's own budget, from its dry run's SECONDS
+                            and how many PACKAGES it takes; BB_BY := factor
+                            or packages, which of the two set it
   held_seconds VAR WALL WITHIN
                             a held step's expected span: the dry run's wall
                             time, and its checks at WITHIN (--health-within)
   run_span SELECTION WALL WITHIN
                             the bulk's span, the rest of the run (#362):
-                            RS_BULK, RS_GROUPS, RS_RC (the reboot: 0 certain
+                            RS_BULK, RS_N (its packages), RS_BY (BB_BY),
+                            RS_GROUPS, RS_RC (the reboot: 0 certain
                             or due, 1 not, 2 unknown), RS_DUE and RS_RUN
   reboot_due                whether a reboot is due now: 0, 1, or 2 unknown
   predict_reboot SELECTION  whether installing it makes a reboot certain:
@@ -181,20 +185,29 @@ apt_meets() {  # <index> <start> <end>
   [ "${APT_FROM[$1]}" -le "$3" ] && [ "$2" -le "${APT_TO[$1]}" ]
 }
 
-# The bulk is budgeted at KNOB_BULK_FACTOR times its dry run: the knob's
-# bulk-factor line (#556), or 3. Three is the typical figure, not a ceiling,
-# from the measured spread run.md's gate section records (2.0 to 4.0 across
-# the cohort's runs), so an owner whose bulks run past it sets their host's
-# own. The library takes a number from 1 to 99.99, at most two decimals. A
-# held step takes a group's few packages, and keeps the whole dry run's wall
-# time as its own.
+# With no bulk-factor line, the bulk is budgeted at the larger of 3 times its
+# dry run and BULK_FIXED seconds plus BULK_EACH for each package it takes
+# (#906). Three times alone was run past by 14 of the 44 bulks the process
+# log times: the ratio moves with the dry run's own time, and the three that
+# took nothing still ran 47 to 90 s. All 44 fit the larger of the two, the
+# tightest with 5% to spare (test_patching_hosts_bulk_budget.py has each).
+# An owner's bulk-factor line (#556) is the whole budget, the size never
+# raising it: it's a decision made for that host, as where a quiet range
+# leaves the run little room. The library takes a number from 1 to 99.99, at
+# most two decimals. A held step takes a group's few packages, and keeps the
+# whole dry run's wall time as its own.
 # SECONDS times the factor, rounded up to the second: bash's arithmetic is
 # integer, so the factor is read in hundredths.
-bulk_budget() {  # <var> <seconds>
-  local i=${KNOB_BULK_FACTOR%%.*} d=""
-  case $KNOB_BULK_FACTOR in *.*) d=${KNOB_BULK_FACTOR#*.} ;; esac
-  d=${d}00
-  printf -v "$1" '%s' $((($2 * (10#$i * 100 + 10#${d:0:2}) + 99) / 100))
+BULK_FIXED=90 BULK_EACH=7 BB_BY=""
+bulk_budget() {  # <var> <seconds> <packages>
+  local _bb_i=${KNOB_BULK_FACTOR%%.*} _bb_d="" _bb_s _bb_p
+  case $KNOB_BULK_FACTOR in *.*) _bb_d=${KNOB_BULK_FACTOR#*.} ;; esac
+  _bb_d=${_bb_d}00
+  _bb_s=$((($2 * (10#$_bb_i * 100 + 10#${_bb_d:0:2}) + 99) / 100))
+  _bb_p=$((BULK_FIXED + BULK_EACH * $3))
+  BB_BY=factor
+  if [ -z "$KNOB_BULK_FACTOR_LINE" ] && [ "$_bb_p" -gt "$_bb_s" ]; then _bb_s=$_bb_p BB_BY=packages; fi
+  printf -v "$1" '%s' "$_bb_s"
 }
 
 # reboot-chain.sh's default span: its 120 s delay, its gate's 60 s of
@@ -397,28 +410,23 @@ held_seconds() {  # <var> <the dry run's wall time> <--health-within>
   printf -v "$1" '%s' "$(($2 + _hs_x + ${#KNOB_RECOVERY[@]} * KNOB_CMD_TIMEOUT))"
 }
 
-# The bulk's span is the rest of the run (#362): itself at the bulk's factor
-# times its dry run, each held step its selection reaches, and, where the
+# The bulk's span is the rest of the run (#362): itself at bulk_budget's
+# figure, for the packages no held step takes, each held step its selection reaches, and, where the
 # selection makes a reboot certain or that can't be read, or one is already
 # due (#655), the reboot chain. Otherwise a late bulk leaves the reboot no
 # room, and the host runs on deleted libraries until the next window.
-RS_BULK="" RS_GROUPS="" RS_RC=2 RS_DUE=0 RS_RUN=""
+RS_BULK="" RS_N="" RS_BY="" RS_GROUPS="" RS_RC=2 RS_DUE=0 RS_RUN=""
 run_span() {  # <the selection> <the dry run's wall time> <--health-within>
-  local p r g x hs
-  local -a f=()
-  RS_GROUPS="" RS_RC=0 RS_DUE=0
-  bulk_budget RS_BULK "$2"
+  local g x hs
+  local -a take=()
+  RS_RC=0 RS_DUE=0
+  bulk_split "$1"
+  RS_GROUPS=$BS_STEPS
+  read -r -a take <<<"$BS_TAKE" || true
+  RS_N=${#take[@]}
+  bulk_budget RS_BULK "$2" "$RS_N"
+  RS_BY=$BB_BY
   if [ "${#KNOB_HEALTH[@]}" -gt 0 ]; then RS_BULK=$((RS_BULK + $3)); fi
-  for p in $1; do
-    for r in ${KNOB_HOLD[@]+"${KNOB_HOLD[@]}"}; do
-      IFS=$KNOB_US read -r -a f <<<"$r"
-      if glob_match "$p" "${f[1]}"; then
-        in_words "${f[0]}" "$RS_GROUPS" || RS_GROUPS="$RS_GROUPS ${f[0]}"
-        break
-      fi
-    done
-  done
-  RS_GROUPS=${RS_GROUPS# }
   x=$RS_BULK
   held_seconds hs "$2" "$3"
   for g in $RS_GROUPS; do x=$((x + hs)); done
