@@ -234,7 +234,7 @@
 9289 3330 skills/patching-hosts/references/impact.md
 26545 9541 skills/patching-hosts/references/knob.md
 24760 8915 skills/patching-hosts/references/policy.md
-12269 4833 skills/patching-hosts/references/process-log.md
+12547 4933 skills/patching-hosts/references/process-log.md
 1415 482 skills/patching-hosts/references/process-log/2026/2026-09-21-broker.md
 1191 415 skills/patching-hosts/references/process-log/2026/2026-09-22-archiver.md
 1816 660 skills/patching-hosts/references/process-log/2026/2026-09-26-archiver.md
@@ -296,7 +296,7 @@
 25903 9644 skills/patching-hosts/references/readings.md
 12942 4787 skills/patching-hosts/references/reboot-and-record.md
 12119 4552 skills/patching-hosts/references/report.md
-27029 9788 skills/patching-hosts/references/run.md
+27044 9797 skills/patching-hosts/references/run.md
 9632 3742 skills/pruning-dead-code/SKILL.md
 4030 1573 skills/pruning-dead-code/references/false-positives.md
 3333 1304 skills/pruning-dead-code/references/triage.md

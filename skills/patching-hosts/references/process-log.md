@@ -71,5 +71,6 @@ Call it "host N" and describe the mechanism instead ("the app fails every job in
 
 1. Write `process-log/<year>/<date>-<host>.md`, opening with a `## Session <date> — <host>` heading. Date it by when the run closed, in UTC: the day its record was final, as its issue closed. watcher's run was on 2026-09-28 UTC, and its entry is 2026-09-29. Date a reading taken without a run by the day it was taken. Create the directory for a new year.
 2. Add one row to `process-log/<year>/index.md`. Link the date cell to the entry as a bare filename, since the index sits beside its entries. For a new year, create its index from the previous year's, and add it to the Years list above.
+3. Add a bulk timed against a dry run to `LOGGED` in `tests/structural/test_patching_hosts_bulk_budget.py`: its packages, its seconds and the dry run's. The default budget is tested against each one (#906), so a bulk past it fails there, and says the figures need another look.
 
 **Keep the row to a headline of about 400 bytes,** and put the detail in the entry. A year's index is bound by the 10,000-token per-doc budget, and every run that year appends to it.
