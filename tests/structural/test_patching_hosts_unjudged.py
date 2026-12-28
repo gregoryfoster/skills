@@ -209,6 +209,33 @@ def test_each_kind_that_can_go_unread_is_listed_with_why(host, fid, knob, unread
     assert why in _unjudged(out)[fid]
 
 
+LIBC6 = (
+    "Inst libc6 [2.39-0ubuntu8.6]"
+    " (2.39-0ubuntu8.7 Ubuntu:24.04/noble-security [amd64])\n"
+)
+TAILSCALE = "Inst tailscale [1.90.1] (1.90.2 Tailscale:stable [amd64])\n"
+
+
+@pytest.mark.parametrize("kind", ["exposure", "exposure-blocked"])
+@pytest.mark.parametrize(
+    "pending, judged",
+    [(LIBC6, True), (LIBC6 + TAILSCALE, False)],
+    ids=["none-left", "one-pending"],
+)
+def test_an_exposure_is_unjudged_only_with_a_third_party_package(
+    host, kind, pending, judged
+):
+    # No process's maps can be read. An exposure is a third-party package's:
+    # with none pending or kept back, there's none to judge (CR 6717).
+    host.on("apt-get", "-s *", pending)
+    host.on("dpkg-query", "*-L *", "/usr/lib/x86_64-linux-gnu/libc.so.6\n")
+    _before(host, f"risk {kind}:Tailscale")
+    listed = _unjudged(_after(host))
+    assert (listed == {}) is judged
+    if not judged:
+        assert "map a library" in listed[f"{kind}:Tailscale"]
+
+
 def _nr(h: Host) -> None:
     # The drop-in is there, and needrestart answers nothing.
     h.installed("needrestart")

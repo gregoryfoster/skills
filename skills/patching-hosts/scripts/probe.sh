@@ -5545,11 +5545,18 @@ read_qdrant_containers() {
 }
 
 read_impact() {
-  local o="" w
+  local o="" w=""
   read_maps
-  if [ "$MAPS_READ" -ne 1 ]; then
-    w="which processes map a library in the pending set wasn't read"
-    [ "$SIM_OK" -eq 1 ] || w="the pending set couldn't be simulated"
+  # An exposure is a third-party package's, pending or kept back: with none
+  # left, there's none to judge, whatever the maps say (CR 6717).
+  if [ "$SIM_OK" -ne 1 ]; then
+    w="the pending set couldn't be simulated"
+  elif [ "$MAPS_READ" -ne 1 ]; then
+    case " ${PK_CLASS[*]-} ${BK_CLASS[*]-}" in
+      *" third-party:"*) w="which processes map a library in the pending set wasn't read" ;;
+    esac
+  fi
+  if [ -n "$w" ]; then
     unjudged_all exposure: "$w"
     unjudged_all exposure-blocked: "$w"
   fi
