@@ -1,0 +1,19 @@
+rewritten_in	undated	present	text
+f2100c2b	0	0	Over-budget alone would fire on every edit to a file that is already over — which, measured exactly, is the state **ten of the twelve** cohort repos are in today, and a hook that fires on every edit is one everybody turns off.
+f2100c2b	1	1	
+f2100c2b	1	1	
+f2100c2b	1	1	
+f2100c2b	1	1	`DRIFT_GUARD=ci` — every cohort repo runs the hermetic CI gate; only archiver adds the live tier (its producer is localhost-only).
+fdc67f5f	1	1	**`PRIVATE_WHEELHOUSE=no`**: 3 of the 4 shared-library services (archiver, watcher, replicator) resolve `co-core`/`co-core-aio` from a private GCS index mirrored into `./.wheelhouse` via `[tool.uv] find-links`.
+5f3a3dd0	1	1	| power-map | `check_disk_headroom.py` | `check_disk_headroom.py` | maps to `alert_at_percent = 85` with the default clear line |
+5f3a3dd0	1	1	**power-map's sensor:** its state file (`$STATE_DIRECTORY/state`, `alert`/`ok`) doesn't carry over.
+30a0b1ba	1	1	`ssh.service` is disabled and `ssh.socket` masked, so an openssh-server upgrade touches nothing live (power-map, address-validator, wslcb).
+f7027202	1	1	On a host with swap, `-m 12,6` alone acts only after swap is ~90% used: on replicator (8 GiB, 4 G swap, `vm.swappiness=10`) ~3.7 GB paged out before the first SIGTERM, and a dry run's startup line says so (`swap <= 10.00%`).
+4da28655	1	0	
+f2100c2b	1	1	| `agent-guidelines` | `./AGENTS.md` | always (every cohort repo registers it) |
+5f3a3dd0	1	1	If power-map is held in its band when it switches, the canonical sensor starts out not held.
+09702c4c	1	1	
+09702c4c	1	0	
+89ec5440	0	0	**v1.3 is the first proposal the gate judges**: wave B adopts it, wave A holds at v1.2, and `score-cohort.sh --treatment b --control a` produces the verdict.
+f2100c2b	0	0	sdk-package is both majority and mechanically stronger.
+353406a4	1	1	Enables cross-repo `codebase_search` over sibling service checkouts — archiver links watcher + notifier this way.

@@ -1,0 +1,83 @@
+issue	kind	shown	cause	text
+address-validator#281	line	yes		A request with `country=PR` goes through `run_non_us_pipeline` (`routers/v2/validate.py:143`), even though USPS delivers there and treats each territory code as a state.
+archiver#400	line	yes		`.sidebar` (`:308`) is `position: fixed`, `width: var(--sidebar-width)`, where `--sidebar-width` is `14rem` (`:88`).
+archiver#400	line	yes		The content column reserves the same space unconditionally: `margin-left: var(--sidebar-width)` (`:366`).
+archiver#400	line	yes		The stylesheet has **one** width breakpoint, `@media (max-width: 640px)` (`:617`), and it only repositions `#flash-region`.
+archiver#401	line	yes		`is_exact_stream_id` bounds each half of `<ms>-<seq>` at uint64 (`:224-237`), which is what Redis accepts.
+archiver#401	line	yes		`discard_dead_letters` logs `_entry_time(entry_id).isoformat()` (`:371`) *before* the `XDEL`, so the entry cannot be discarded through archiver either.
+archiver#401	line	yes		`reprocess_dead_letters` does the same at `:488`.
+archiver#404	fact	maybe	routes	**The scope:** 31 `POST`/`PUT`/`PATCH`/`DELETE` routes under `src/dashboard/` `[measured: git grep count]`.
+archiver#448	line	yes		`scripts/dev_server.sh:269`, on the migrate step: `echo "dev_server: alembic upgrade head → $ARCHIVER_DATABASE_URL"`
+archiver#448	line	yes		`scripts/dev_server.sh:273`, on launch: `echo "dev_server: port $PORT → $ARCHIVER_DATABASE_URL"`
+archiver#448	line	yes		the dry-run report (`ARCHIVER_DEV_SERVER_DRY_RUN=1`, lines 255-263): the `ARCHIVER_DATABASE_URL=` line, and `MIGRATE=` through `MIGRATE_REPORT` (line 252).
+archiver#448	line	yes		`REDIS=` prints `ARCHIVER_REDIS_URL` whole (line 205).
+archiver#248	fact	yes	#238	| `tests/test_version.py::test_version_matches_package_metadata` | `assert '5.0.0' == '5.4.0'` |
+archiver#248	fact	no	#238	`__version__` — a real drift, four releases wide.**
+archiver#248	fact	no	#238	A consumer reading `archiver_client.__version__` gets a number that has been wrong for four SDK releases, and `test_version_matches_package_metadata` exists precisely to catch it.
+archiver#286	fact	yes	#289	Agent sessions sit at `oom_score_adj` -1000, so no killer can take one; under real exhaustion the production service is what goes.
+archiver#286	fact	yes	#289	the session's `oom_score_adj`: notifier moved from 0 to -1000 across one reboot (CannObserv/notifier#88), and `test_sessions_here_sit_at_minus_1000` pins this host's reading
+archiver#50	fact	yes	control-plane	How the Watcher stub section on the InfoItem detail page (§3 in #49 design) evolves to reflect configured-but-not-yet-active vs. actively-watching states
+power-map#595	fact	yes	#651	Does fixing an `addresses` row need to emit `entity_changes` or outbox rows for downstream consumers (#181's touch trigger is on `entity_addresses`, not `addresses`)?
+power-map#595	fact	yes	fallback	| Input rejected by the validator (4xx other than 429) | `FallbackAddressNormalizer` (the same `except Exception`) | no, it would fail the same way |
+power-map#705	fact	no	submodule	The skill pins **VERSION 2** of the GC's one layer in the public `ghcr.io/cannobserv/co-image-base` image, and pulls it anonymously, without docker.
+power-map#755	fact	yes	submodule	This repo's `skills-vendor/gregoryfoster-skills` is at `011ca0a5`.
+power-map#755	fact	no	submodule	The refresh that first brings `4ab387cb` in is run by the **previous** hook, which doesn't read the knob.
+power-map#755	fact	no	submodule	So the gate has to stay until the pin is past `4ab387cb`.
+power-map#952	fact	no	#947	If a month was also given, the user instead sees a confusing "A year is required" error.
+processor#93	line	yes		`live -> <build> (was …)` (`:542`);
+processor#93	line	yes		each rollback or failure (`:559`, `:573`, `:576`).
+processor#93	line	yes		The verified success, `live is on <build>` (`:547`), is a `note`, so it goes to stderr only.
+processor#87	line	yes		`scripts/deploy.sh:258` copies `.wheelhouse` into the release with `cp -rL`, unchecked.
+processor#208	fact	yes	#214	Vendor submodule at `cbf5e2fe`.
+wslcb-licensing-tracker#199	line	yes		`checkin.py` handles every 4xx in one branch (`src/wslcb_licensing_tracker/checkin.py:196–198` @ 4a1a53e):
+wslcb-licensing-tracker#199	fact	yes	#207	Applies to both monitors (`BACKUP`, `SCRAPE`); the module is shared.
+wslcb-licensing-tracker#300	fact	yes	deploy_hooks	The upstream `CI_JOBS` check skips without `scripts/deploy_hooks.sh`, which this repo doesn't have.
+usa-wa#196	fact	yes	#189	| `committee_succession.py:240` | ASYNC230 | `open(args.file)` |
+usa-wa#196	fact	yes	#189	| `operator_events.py:246` | ASYNC230 | `open(args.file)` |
+usa-wa#196	fact	yes	#189	| `harvest_committee_meetings.py:162` | ASYNC240 | `seed_path.write_bytes(content)` |
+usa-wa#196	fact	yes	#189	| `ingest_committee_seed.py:91` | ASYNC240 | `seed_path.resolve()` / `read_bytes()` |
+usa-wa#196	fact	no	#189	And all four files are inside the packages that #189 (composition layer) and #183 (adapter shape) are about to restructure, so fixing them now means rewriting code that is scheduled to move.
+usa-wa#179	fact	no	#189	All 47 entry-point modules re-implement the same run scaffold.
+usa-wa#179	fact	no	#189	| `ArgumentParser(...)` constructions | 40 |
+usa-wa#179	fact	no	#189	Repeated ~47 times with small variations.
+usa-wa#179	fact	no	#189	Each script owns its own connection pool, exit-code convention, dry-run semantics, and logging init, so any cross-cutting change is a 47-file edit — including the run ledger, a timeout policy, a `degraded` exit convention, or a correlation ID.
+usa-wa#221	fact	yes	submodule	wave A, and its pinned `skills-vendor/gregoryfoster-skills` is already current (`c472d60`, v1.9), so `install-cadence.sh` is present — unlike seven of the twelve cohort repos
+usa-wa#135	fact	yes	#412	**#402**: the first role born after the seed (a new committee-member role in January) trips `parity-spans` `role_entity_mismatches`.
+usa-wa#135	fact	yes	#412	**#403**: the first new legislator no matching rule pairs is never registered, which trips `parity-registry` `person_missing` and `parity-spans` `unregistered_spans`.
+watcher#250	fact	yes	6f69ea7	`AGENTS.md` § *Redis and the bus* states the rule.
+watcher#3	fact	yes	#241	The fetcher protocol (`src/core/fetchers/base.py`) and `fetcher_used` tracking on snapshots are already in place.
+watcher#3	fact	no	#241	Register in `_FETCHER_MAP` or fetcher selection logic in `check_watch`
+watcher#358	fact	yes	#379	`notifier-client`: a git `tag = "v0.3.1"` source (#284).
+watcher#358	fact	yes	#379	Dependabot's uv updater does not bump a `tool.uv.sources` git ref, so that pin stays manual.
+watcher#358	fact	yes	#408	`co-core==0.19.7` and `co-core-aio[bus]==0.19.7`: exact, because Watcher and Processor must run the same media-type function.
+watcher#358	fact	no	caps	**15 of 18 runtime specifiers are capped**, and so are all 11 dev ones.
+watcher#416	fact	yes	#379	**The epic verify recipe** (#394, *Verify recipe*) reads `ci.yml` by job on the merge SHA (`lint`, `test`, `integration`, `migrations`, `css`), and so do the coordinator's check-ins.
+watcher#197	fact	maybe	#196	The per-domain rate limiter keys throttling state off the **URL hostname extracted at fetch time**, not off the WatchedItem's `domain_name` FK.
+watcher#197	fact	yes	#196	So throttling is applied against `hostname(effective_url)`, independent of `WatchedItem.domain_name`.
+watcher#197	fact	yes	#196	Consequence observed in the sibling `domain_name`-derivation bug: even with `domain_name=NULL`, rate limiting still worked, because the limiter never reads `domain_name`.
+notifier#154	fact	yes	#153	`skills/shipping-work-python-fastapi/scripts/pre-ship.sh:16`, `:19`: the local override sources both files under `set -a`, and `SKILL.md:184` describes it.
+notifier#16	fact	no	AGENTS.md	`AGENTS.md` is **5,901 tokens** — **under** the 6,000 budget, and one of only two wave-A repos that is.
+notifier#16	fact	no	AGENTS.md	| `AGENTS.md` | **5,901 tokens** / 229 lines |
+notifier#16	fact	no	AGENTS.md	| Budget | 6,000 — **under, by 99** |
+notifier#16	fact	no	1e5f006	What there is: all three reference docs are orphaned, and the vendored skills pointer is **199 commits behind**.
+notifier#16	fact	no	1e5f006	The vendored pointer is at `d5d2b30`, **199 commits behind** `main`.
+notifier#12	fact	no	submodule	**Evidence (this repo):** **78** vendored skill files on disk (of 275, **~28%**), across `gregoryfoster-skills` + `obra-superpowers`.
+status#86	fact	yes	#83	No `.skills/merge_mode` is needed: `main` has no PR-only ruleset, so the hook commits and pushes directly.
+status#76	fact	yes	#86	| `.claude/settings.json` | absent |
+status#76	fact	yes	submodule	| `init-socraticode` | linked ✓ (`skills-vendor/gregoryfoster-skills` at `a579b033`) |
+skills#191	line	no		Being short/one-word they land in `generic` (:304), swept on any line carrying a pointer (`§`, `](`, `.md`) — and matched as an **unanchored, case-insensitive substring** (:369):
+skills#191	line	no		**Anchor the match** — `\b` around `pat` at :369, or require a word boundary for `generic` titles specifically.
+skills#187	fact	yes	3d7267b	1. The lock write is unchecked, so an unwritable git dir makes the hook re-report all day
+skills#187	fact	no	3d7267b	[`socraticode-health.sh:161`](https://github.com/gregoryfoster/skills/blob/main/skills/init-socraticode/scripts/socraticode-health.sh#L161):
+skills#187	fact	yes	3d7267b	If it fails — read-only or root-owned `.git`, full disk — the `|| true` swallows it, the lock is never stamped, and the guard at `:143-144` reads a stale or absent lock on the **next** session and runs the check again.
+skills#187	fact	maybe	3d7267b	This is `> "$LOCK" || true` with no message at all — the failure is the **absence** of a state change, not a false claim about one.
+skills#195	line	yes		[`score-cohort.sh:814`](https://github.com/gregoryfoster/skills/blob/main/skills/curating-context/scripts/score-cohort.sh) sets `entry["winner"] = "tie"` when the two arms score equal, and the adoption rule counts a tie as a **loss**: *adopt only if the treatment wins every informative pair.*
+skills#412	line	yes		`scan.sh` attributes commits to children by asking each PR what it closes: `gh pr view N -R <repo> --json closingIssuesReferences` (`_scan.py:262`).
+skills#148	fact	yes	#141	(`grep -rn '### .* in full\|as SKILL.md carried' skills/*/references/*.md` — and no test in `tests/structural/` references them; the one apparent hit is a coincidental use of the phrase "in full" in an unrelated assertion at `test_context_surface.py:1628`.)
+skills#189	fact	yes	#161	`skills/orchestrating-issue-backlog/SKILL.md` is under a **23,110-token non-growth ratchet** with ~13 tokens of headroom, and #161 is already the net-neutral promotion vehicle for that file in Batch B of this backlog.
+skills#95	fact	no	v1.3	| **`SKILL.md`** (loaded on every activation) | **7,618** |
+skills#95	fact	no	v1.3	| `budget-and-metrics.md` | 5,540 |
+skills#95	fact	no	v1.3	| `cohort-patterns.md` | 4,578 |
+skills#95	fact	no	v1.3	| `rejected-changes.md` | ~1,600 |
+skills#95	fact	no	v1.3	| **full surface** | **~28,300** |
+skills#95	fact	no	v1.3	The always-loaded body is **27% over the limit it exists to enforce**, and this repo's curated `AGENTS.md` is 4,273 — the skill's own body is 1.8× the file it just curated.
