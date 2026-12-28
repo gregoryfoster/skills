@@ -25,7 +25,7 @@ Which runs each rule came from, wherever it now lives. The 2026 entries are the 
 
 - **An absent setting is not a reading:** a default reported as a state is a finding, and the honest output is `unknown` ([readings.md](readings.md)). From 2026-09-21 broker and 2026-09-22 archiver.
 - **The needrestart drop-in goes in before the apply, with `NEEDRESTART_MODE=l` kept too.** It's proven with `needrestart -m u -b -r l`, and never without `-r l` ([run.md](run.md) §1). From 2026-09-26 broker, 2026-09-26 archiver, and 2026-09-29 address-validator, which read it in the source.
-- **The reboot is decided from needrestart's list taken after the whole run, and `reboot-required`; on exe.dev, never from a kernel** ([reboot-and-record.md](reboot-and-record.md) §4). From 2026-09-26 broker, 2026-09-26 archiver and 2026-09-27 power-map, and since on 2026-11-24 co-processor, where PID 1 had re-executed and mapped nothing.
+- **The reboot is decided from needrestart's list taken after the whole run, and `reboot-required`; on exe.dev, never from a kernel** ([reboot-and-record.md](reboot-and-record.md) §4). From 2026-09-26 broker, 2026-09-26 archiver and 2026-09-27 power-map, and since on 2026-11-24 co-processor, where PID 1 had re-executed and mapped nothing, and 2026-12-27 co-index, where it mapped nothing after glibc was replaced.
 - **A data store restarts when its processes map a patched library,** even when its own package isn't in the set ([impact.md](impact.md), the "which processes map a library in the set" row, and the profile). From 2026-09-29 watcher, every Postgres host since, and 2026-12-01 broker, whose Valkey mapped `libssl3t64` from `-updates`.
 - **The apply's verdict comes from the exit code, `All upgrades installed` and `dpkg --audit`,** never from counting `Failed` lines ([run.md](run.md) §3, `apply.sh`). From 2026-09-28 host 6 and 2026-09-28 replicator.
 - **The security count comes from the dry run's own selection,** not from `apt list --upgradable | grep -security` (`probe.sh --dry-run-into`). From 2026-09-26 usa-wa.
@@ -34,7 +34,8 @@ Which runs each rule came from, wherever it now lives. The 2026 entries are the 
 - **The reboot is in-guest, and run as a detached root script;** its timer has `AccuracySec=1s` (`reboot-chain.sh`, [reboot-and-record.md](reboot-and-record.md) §5). From 2026-09-26 broker and 2026-09-29 wslcb-licensing-tracker.
 - **Read where the journal actually is, not its `Storage=` setting.** Shutdown evidence on a volatile journal is a copy taken last in the chain ([readings.md](readings.md), the profile). From 2026-09-27 power-map, 2026-09-29 address-validator and 2026-09-29 wslcb-licensing-tracker.
 - **Every in-host automatic restarter is stopped for a data-store restart, and proven running again** (the knob's `restarter`). From 2026-09-29 wslcb-licensing-tracker.
-- **Nothing in flight, read right before each stop and inside the reboot chain** (the knob's `inflight`). From 2026-09-28 host 6 and 2026-09-29 watcher.
+- **Nothing in flight, read right before each stop and inside the reboot chain** (the knob's `inflight`). From 2026-09-28 host 6 and 2026-09-29 watcher. **Since read before the recovery point too** (#900), from 2026-12-27 co-index.
+- **A launched chain can abort at its own gate, on work that began inside its delay:** read its outcome once it has fired, and weigh a shorter `--delay` where the knob has an `inflight` line ([reboot-and-record.md](reboot-and-record.md) §5). From 2026-11-13 co-status and 2026-12-27 co-index.
 - **The recovery point:**
   - it prefers the host's own backup regime (2026-09-29 watcher);
   - each dump is attested off the node;

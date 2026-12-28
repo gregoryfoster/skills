@@ -63,7 +63,9 @@ Options:
                      which the chain stops
   --delay SECONDS    the seconds from reboot-chain.sh's start to the chain's
                      (default 120). The gate's own time comes out of it, so
-                     the chain starts where its span was gated from
+                     the chain starts where its span was gated from. Where
+                     the knob has an inflight line, work that starts inside
+                     it can abort the chain, and next says so (#900)
   --expect SECONDS   how long the boot and the post-boot checks take
                      (default 600). The span is the delay, the gate's 60 s
                      of re-reads at the chain's start, and this
@@ -708,6 +710,11 @@ next_lines() {  # <the chain's fire time, or empty when nothing is scheduled>
     NEXT+=("The chain fires at $1. Read its outcome once that has passed, and do not wait for the session to drop: $outcome. Busy lines are its gate reading again, for up to $CHAIN_WAIT s. $ab.")
   else
     NEXT+=("Once a launched chain's fire time has passed, read its outcome: $outcome. $ab.")
+  fi
+  # On co-index a client began indexing 78 s into the delay, and the chain
+  # aborted (#900). Before the approval too, which covers the delay.
+  if [ "${#KNOB_INFLIGHT[@]}" -gt 0 ]; then
+    NEXT+=("The knob has an inflight line, so work that starts in the $delay s before the chain fires aborts it, if it's still going $CHAIN_WAIT s after. Where clients start work at any time, a shorter --delay leaves less room for that. It must be longer than this script's own gate takes, which comes out of it, or nothing is scheduled.")
   fi
   # The run's copy of a --config knob, which the boot can't empty (#681).
   NEXT+=("After the boot: bash \"$_libdir/probe.sh\" --post-boot --run \"$run\" --config \"${KNOB_COPY:-$config_abs}\" --host $host (reboot-and-record.md section 6).")
