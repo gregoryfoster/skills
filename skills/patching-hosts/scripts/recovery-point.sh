@@ -167,8 +167,9 @@ Output: one JSON object on stdout. Keys: recovery_point, refused, gate, then
 what it did: backup (one entry per unit run; counted_first is each Qdrant
 it covers, counted before it started, and saved_first each Redis saved),
 dumps, local, verdict, window and next. window {at, open, from, to} is the
-window open at that time, or else the next one ahead, those that touch joined;
-from and to are null where none is.
+window open at that time, or else the next one ahead, those that touch or
+overlap joined, though a step must still fit inside one of them; from and to
+are null where none is.
 
 A record an earlier attempt left in the run is removed first, so an attempt
 that fails leaves none; if that removal fails, it says so, and the earlier
