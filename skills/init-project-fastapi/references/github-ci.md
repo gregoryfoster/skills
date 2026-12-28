@@ -121,9 +121,10 @@ jobs:
       # thinly-covered modules), add `--no-cov` here until the first feature
       # tests land — and note the shortfall in the bootstrap issue.
       - run: uv run pytest
-      # The database's side of a failure, which `services:` printed itself.
+      # The database's side of a failure, which `services:` printed itself. Not
+      # failure(): it's false once the job reaches timeout-minutes (skills#903).
       - name: Postgres's log
-        if: ${{ failure() && steps.postgres.outcome == 'success' }}
+        if: ${{ !success() && steps.postgres.outcome == 'success' }}
         run: docker logs postgres
 ```
 
@@ -189,6 +190,7 @@ Path filters are not part of this template. Add them only through [`auditing-ci-
 - **One tag, two registries.** Both served one digest for every image the cohort uses on 2026-12-24. After a release they can differ for a while, by a patch release at most under a major tag. A job that needs one build passes `postgres@sha256:<digest>`.
 - **`pg_isready -h 127.0.0.1`, never bare.** While the image initialises, as MariaDB's and MySQL's do, it runs a temporary server on the socket only, then stops it. A bare `pg_isready` passes there, and the first connection is refused (4 of 4 starts measured). `services:` mostly missed this by checking every 5 s. The script refuses a `pg_isready` with no `-h`, and a `mysqladmin` or `mariadb-admin` without `-h 127.0.0.1`.
 - **Port 5432 is free.** GitHub's Ubuntu images install PostgreSQL but stop and disable its service.
+- **Its log after a timeout.** GitHub cancels a job that reaches `timeout-minutes`, and `failure()` is false in a cancelled job. So the log step under `failure()`, as this template had it, was skipped after a timeout, where `!success()` printed the lock the test was stuck on. Both print after a failed test, and neither after a pass. `!success()` also prints when someone cancels the run ([measured](https://github.com/gregoryfoster/skills/issues/903)). A repo that copied the step with `failure()` makes the edit in its own `ci.yml`, for each service it starts, and in any test that pins the condition: re-copying `ci_service.sh` doesn't bring it.
 - **Skipping it.** The step can carry the `if:` of the tests that need it, so an attested PR starts no database. The `tested tree` step never carries one.
 
 ## `GITHUB_CI=pre-commit`: the hooks run in `test`
