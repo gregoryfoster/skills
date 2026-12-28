@@ -874,8 +874,8 @@ gate_step_span() {
   json_words w "$RS_GROUPS"
   jadd o held_steps "$w"
   # What the bulk takes itself, less what its held steps take, as run_span
-  # split it: where that's nothing, the owner approves it knowing it's bookkeeping (#607). It isn't
-  # refused: a held step needs a green bulk.
+  # split it: where that's nothing, the owner approves it knowing it's
+  # bookkeeping (#607). It isn't refused: a held step needs a green bulk.
   json_words w "$BS_TAKE"
   jadd o bulk_takes "$w"
   takes_nothing_note w "$BS_TAKE" "$BS_STEPS"
@@ -897,7 +897,13 @@ gate_step_span() {
   jaddn o run_seconds "$RS_RUN"
   jadd J_GATE run_span "{$o}"
   by="$KNOB_BULK_FACTOR times its dry run"
-  if [ "$RS_BY" = packages ]; then by="$BULK_FIXED s and $BULK_EACH s for each of its $RS_N packages"; fi
+  if [ "$RS_BY" = packages ]; then
+    case $RS_N in
+      0) by="$BULK_FIXED s, taking no package itself" ;;
+      1) by="$BULK_FIXED s and $BULK_EACH s for its one package" ;;
+      *) by="$BULK_FIXED s and $BULK_EACH s for each of its $RS_N packages" ;;
+    esac
+  fi
   SPAN_WHAT="the run's span (the bulk at $by${RS_GROUPS:+, held steps $RS_GROUPS}$w)"
   gate_span "$RS_RUN"
 }

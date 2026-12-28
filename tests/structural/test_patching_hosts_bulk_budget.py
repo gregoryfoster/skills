@@ -114,6 +114,20 @@ def test_the_refusal_and_the_starts_say_the_same_figure(tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    "packages, said",
+    [
+        (0, "at 90 s, taking no package itself, held steps postgres"),
+        (1, "at 90 s and 7 s for its one package, held steps postgres"),
+        (2, "at 90 s and 7 s for each of its 2 packages, held steps postgres"),
+    ],
+)
+def test_the_refusal_counts_none_one_and_more(tmp_path, packages, said):
+    h = _host(tmp_path, packages, 20, held="postgresql-16 libpq5")
+    h.clock = TUE_1530 + 6 * 60 * MIN
+    assert any(f"(the bulk {said}" in r for r in h.run(rc=3)["refused"])
+
+
 def test_the_probe_counts_the_same(tmp_path):
     names = " ".join(f"pkg{i}" for i in range(100))
     d = _probed(tmp_path, *(f"window {w} 00:00-23:59" for w in WD), uu=names)

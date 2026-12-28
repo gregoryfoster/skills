@@ -411,10 +411,11 @@ held_seconds() {  # <var> <the dry run's wall time> <--health-within>
 }
 
 # The bulk's span is the rest of the run (#362): itself at bulk_budget's
-# figure, for the packages no held step takes, each held step its selection reaches, and, where the
-# selection makes a reboot certain or that can't be read, or one is already
-# due (#655), the reboot chain. Otherwise a late bulk leaves the reboot no
-# room, and the host runs on deleted libraries until the next window.
+# figure, for the packages no held step takes, each held step its selection
+# reaches, and, where the selection makes a reboot certain or that can't be
+# read, or one is already due (#655), the reboot chain. Otherwise a late bulk
+# leaves the reboot no room, and the host runs on deleted libraries until the
+# next window.
 RS_BULK="" RS_N="" RS_BY="" RS_GROUPS="" RS_RC=2 RS_DUE=0 RS_RUN=""
 run_span() {  # <the selection> <the dry run's wall time> <--health-within>
   local g x hs
