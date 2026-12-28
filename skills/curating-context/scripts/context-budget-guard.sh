@@ -50,6 +50,8 @@ Watched files:
     CLAUDE.md is followed to its target, which is the cohort norm.
   - live reference docs: <docs-dir>/**/*.md, excluding archival subtrees
     (plans, specs, research, audits, archive) at any depth
+  - any other doc the policy file links, such as deploy/README.md, unless it is
+    a changelog, archival, or inside a submodule
 
 The reference-doc root is CONTEXT_DOCS_DIR, then .skills/context-docs-dir, then
 docs — the same knob measure-context.sh takes as its --docs-dir default.
@@ -224,6 +226,10 @@ case "$REL" in
   # `*` in a case pattern matches `/`, unlike filename globbing — so this one
   # pattern already covers <docs>/a/b/deep.md at any depth.
   "$DOCS_DIR"/*.md) ctx_is_archival "$REL" || KIND="doc" ;;
+  # Anywhere else, a doc is watched when the policy file links it (#895).
+  *.md)
+    LINKED="$(ctx_linked_docs "$ROOT" "$(ctx_root_policy "$ROOT")" "$DOCS_DIR")" || LINKED=""
+    if ctx_has_line "$REL" <<<"$LINKED"; then KIND="doc"; fi ;;
 esac
 [ -n "$KIND" ] || exit 0
 
