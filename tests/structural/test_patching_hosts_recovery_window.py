@@ -12,6 +12,8 @@ What this file pins:
 - NEXT has one line for each case: a window open, with when it closes; none
   open, with when the next opens and closes; none open or ahead. `window`
   gives the same as JSON;
+- where the next opens more than 24 hours after this began, the line says to
+  take another: the bulk refuses one that old (CR 6817);
 - the clock is read as the script ends, not as it starts: a dump can take
   minutes, and a window can close under it. `--today`, which exceptions
   expire against, doesn't move it;
@@ -124,6 +126,32 @@ def test_none_open_says_when_the_next_opens_and_closes(host):
         "2026-09-29T15:00:00Z and closes at 2026-09-29T21:00:00Z, and the bulk "
         "refuses until it opens."
     ]
+
+
+STALE = "this recovery point is more than 24 hours old"
+
+
+def test_a_window_a_week_on_is_too_late_for_this_recovery_point(host):
+    # CR 6817: a weekly host that just missed its window. The bulk that waits
+    # for the next one refuses this recovery point by its age.
+    host.clock = TUE_1530 + 6 * HOUR
+    out = host.recover()
+    assert out["window"]["from"] == "2026-10-06T15:00:00Z"
+    [line] = _said(out)
+    assert STALE in line and "take another" in line
+    sha = out["dumps"][0]["sha256"]
+    host.clock = TUE_1530 + 7 * 24 * HOUR
+    refused = host.run("--offnode-sha256", sha, rc=3)["refused"]
+    assert any("more than 24 hours ago" in r for r in refused)
+
+
+@pytest.mark.parametrize("late, stale", [(0, False), (1, True)])
+def test_its_age_counts_from_when_it_began(host, late, stale):
+    # As the bulk counts it: from the start, however long the dump took.
+    host.clock = TUE_1530 - 30 * MIN - 24 * HOUR - late
+    host.dump_takes = 10 * MIN
+    [line] = _said(host.recover())
+    assert (STALE in line) is stale
 
 
 @pytest.mark.parametrize(

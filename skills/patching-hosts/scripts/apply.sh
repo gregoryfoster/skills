@@ -1441,8 +1441,8 @@ gate_apt() {
 # started after the recovery point began and succeeded, plus the object's
 # name. A recovery point from another day isn't one for this run. Under a
 # plan's offnode backup-log, the name is the one the record kept from the
-# run's own log, and no owner types it (#785).
-RP_MAX_AGE=86400
+# run's own log, and no owner types it (#785). Its age limit is
+# _gate-lib.sh's RP_MAX_AGE.
 # Each backup unit's object, from the name the recovery point recorded from
 # its run's log: a unit with none is refused, and so is a typed name that
 # isn't one of them. Reads and appends gate_recovery's locals (bash's

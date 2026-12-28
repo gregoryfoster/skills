@@ -248,6 +248,11 @@ sq() {  # <var> <text>: VAR := TEXT in single quotes, each ' as '\''
   printf -v "$1" "'%s'" "$_sq"
 }
 
+# How old a recovery point may be when the bulk starts, counted from its began
+# line: apply.sh refuses an older one, and recovery-point.sh says when the next
+# window opens too late for it (CR 6817).
+RP_MAX_AGE=86400
+
 # The span, from now to now plus its expected duration, inside one window
 # and clear of every quiet range. Checking only the start lets a 9-minute
 # apply begun 5 minutes before a quiet range run into it.

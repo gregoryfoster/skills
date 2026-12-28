@@ -70,7 +70,9 @@ off, in the background, and read its JSON when it ends.
 It never refuses for the window: one may be taken ahead of it. It says where
 the knob's windows stand as it ends, in NEXT once the record is written, and
 as window in every JSON, a refusal's too (#918). Whether the bulk's span still
-fits is for apply.sh, which reads the dry run.
+fits is for apply.sh, which reads the dry run. The bulk refuses a recovery
+point that began more than 24 hours before it, so where the next window opens
+later than that, NEXT says to take another.
 
 Options:
   --retain-until DATE      when the owner deletes these files, --today or
@@ -770,6 +772,9 @@ read_window() {
     WINDOW_SAY="A window is open now ($at), and closes at $to. apply.sh without --approve gives the bulk's latest start."
   elif [ -n "$from" ]; then
     WINDOW_SAY="No window is open now ($at): the next opens at $from and closes at $to, and the bulk refuses until it opens."
+    if [ $((SW_FROM[0] - P_NOW)) -gt "$RP_MAX_AGE" ]; then
+      WINDOW_SAY="$WINDOW_SAY By then this recovery point is more than 24 hours old, and the bulk refuses it too: take another for that window, or set an earlier one (run.md, the gate)."
+    fi
   else
     WINDOW_SAY="No window is open now ($at), and none is ahead: the bulk refuses until the knob has one (run.md, the gate)."
   fi
