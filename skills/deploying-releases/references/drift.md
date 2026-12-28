@@ -80,6 +80,7 @@ Each run also compares the host with the live release. It reads files only: no G
    - the module unedited;
    - the table loading;
    - every path, script and module a unit runs counting, a script run through python or a shell (`sh`, `bash`, `dash`) too. A module is looked up at the root, under `src/`, in each `[tool.uv.workspace]` member, and where hatch's `packages` say; one found nowhere fails;
+   - every file that a counted shell script sources counting, through the chain, whatever `not_run` says of it ([#894](https://github.com/gregoryfoster/skills/issues/894));
    - every directory in the release counted or declared, and every `not_run` entry giving a reason and excusing something;
    - every unit the deploy installs counting;
    - the drift unit's shape;
@@ -89,7 +90,11 @@ Each run also compares the host with the live release. It reads files only: no G
 
    A new directory that neither table names fails here, not silently on the host.
 
-   **Two things the test can't see,** so name them in `runtime_paths` by hand: a file at the release's root that production reads (`alembic.ini`), and a script the *service's own process* runs from a directory `not_run` names (replicator's `browser_exec.sh`, which Playwright launches).
+   **What the test can't see,** so name it in `runtime_paths` by hand:
+   - a file at the release's root that production reads (`alembic.ini`), unless a script sources it;
+   - a script the *service's own process* runs from a directory `not_run` names (replicator's `browser_exec.sh`, which Playwright launches);
+   - a script that another script runs (`bash x.sh`), or one that a Python script imports;
+   - a file sourced by a path the test can't work out. It reads a literal path, and one after a single expansion (`${HERE}/x.sh`, `$(dirname "$0")/x.sh`), looked up beside the script, then in each directory above it. A path all in a variable (`. "$HOOKS"`) or with an expansion further in (`${HERE}/${name}.sh`) passes in silence. It isn't a warning, because some repos' pytest makes a warning an error.
 6. **With the core, in the hooks:**
    - `verify` returns 2 for `<p>-drift.service`: its exit code is GitHub's state, not the build's.
    - `ENABLE_NEW` names `<p>-drift.timer` only once the monitor exists. It enables only a unit that deploy adds, read from the checkout's hooks. When the units went in before the monitor, or from a checkout not yet pulled, enable the timer by hand: `sudo systemctl enable --now <p>-drift.timer`.
@@ -106,7 +111,7 @@ Each run also compares the host with the live release. It reads files only: no G
 - An unstamped alert sends `live: unknown`, as an unstamped release always should. Before, it sent what `REVISION` read as: `dev` when the file is absent, or a value that names no commit.
 - The silent run's record keeps GitHub's `clock`, which it had dropped, and GitHub's body, such as why GitHub didn't answer. Before, the body was the host failure alone.
 
-**A test copied before #886** asked only about what the units name, so it passes with `templates/` or `alembic/` in neither table. `install.sh --drift --check` names a copy that lags. An unedited one: delete it and run `install.sh --drift`. An edited one: merge by hand, or delete it if #886 covers the edit (a module under `src/`, a test holding paths no unit names). Then run it, and put each directory it lists in one of the tables. The module stays at version 4.
+**A test copied before #886** asked only about what the units name, so it passes with `templates/` or `alembic/` in neither table. **One copied before #894** passes when `not_run` covers a script that a counted one sources. `install.sh --drift --check` still reads `current 4 4`, and names a copy that lags on stderr. An unedited one: delete it and run `install.sh --drift`. An edited one: merge by hand, or delete it if the new test covers the edit (a module under `src/`, a test holding paths no unit names). Then run it, and put each directory it lists in one of the tables, and each sourced script in `runtime_paths`. The module stays at version 4.
 
 **The timer's comment,** in a repo that rendered `deploy/<p>-drift.timer` before core version 3 ([#844](https://github.com/gregoryfoster/skills/issues/844)): it says `systemctl disable --now` silences a lag. It doesn't ([below](#silencing-a-lag-kept-on-purpose)). The template reaches no existing repo, so replace the comment with the one in `assets/units/drift.timer.tmpl`. The next deploy reinstalls the timer.
 
