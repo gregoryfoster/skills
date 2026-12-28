@@ -1,7 +1,7 @@
 # Stack: Click
 
-Loaded when `gather-context.sh`'s Stack section lists `framework click`
-(click or typer is a dependency, and fastapi is not), after
+Loaded when `gather-context.sh`'s Stack section lists `framework click` or
+`nested click <dir>` (click or typer is a dependency, and fastapi is not), after
 [stack-python.md](stack-python.md).
 These lines add to SKILL.md's, phase by phase. A dimension here that shares a
 name with one in SKILL.md's Phase 2 replaces it; the rest add to the list.

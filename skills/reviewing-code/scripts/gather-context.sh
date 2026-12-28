@@ -56,7 +56,8 @@ if [[ "${1:-}" == "--help" ]]; then
   echo "Prints git status, staged/unstaged diffs, recent commits, and changed files."
   echo "Automatically resolves the git project root regardless of invocation directory."
   echo ""
-  echo "Then a Stack section: what detect-stack.sh found, any tracked systemd"
+  echo "Then a Stack section: what detect-stack.sh found (with no pyproject.toml"
+  echo "at the root, also one directory down, as 'nested'), any tracked systemd"
   echo "unit or alembic.ini, .skills/deploy_command if set, and one 'load' line"
   echo "per references/stack-*.md the review reads. Then each stack's checks,"
   echo "informationally: ruff and an import check with uv; composer validate"
@@ -163,7 +164,7 @@ if [[ ! -f "$DETECT" ]]; then
   exit 2
 fi
 DETECT_RC=0
-bash "$DETECT" >"$TMP/stack" || DETECT_RC=$?
+bash "$DETECT" --nested >"$TMP/stack" || DETECT_RC=$?
 if [[ $DETECT_RC -ne 0 ]]; then
   echo "ERROR: detect-stack.sh failed (exit $DETECT_RC); its error is above." >&2
   exit 2
@@ -176,6 +177,16 @@ has() {
   local line
   for line in ${STACK[@]+"${STACK[@]}"}; do
     [[ "$line" == "$1" ]] && return 0
+  done
+  return 1
+}
+# Whether a project one directory down was found (#914): any, or one named $1.
+# Its lines are `nested<TAB>name<TAB>dir`, and only a repo with no root
+# pyproject.toml has them.
+has_nested() {
+  local line
+  for line in ${STACK[@]+"${STACK[@]}"}; do
+    [[ "$line" == "nested	${1:+$1	}"* ]] && return 0
   done
   return 1
 }
@@ -285,14 +296,19 @@ done
 [[ $KNOB -eq 1 ]] && echo "knob	deploy_command"
 # The Python clauses key on a Python repo, not on uv (CR 4716): a pip or
 # Poetry project still has Pydantic models, datetimes and Alembic revisions.
-# The uv checks below run only with uv.
+# The uv checks below run only with uv at the root: a nested project (#914)
+# loads its references, and the reviewer runs its checks in its directory.
 if has "toolchain	uv" || has "framework	fastapi" || has "framework	click" ||
-  has "undetermined	framework" || [[ $ALEMBIC -eq 1 ]]; then
+  has "undetermined	framework" || has_nested || [[ $ALEMBIC -eq 1 ]]; then
   LOAD+=("references/stack-python.md")
 fi
 [[ $UNITS -eq 1 ]] && LOAD+=("references/stack-service.md")
-has "framework	fastapi" && LOAD+=("references/stack-fastapi.md")
-has "framework	click" && LOAD+=("references/stack-click.md")
+if has "framework	fastapi" || has_nested fastapi; then
+  LOAD+=("references/stack-fastapi.md")
+fi
+if has "framework	click" || has_nested click; then
+  LOAD+=("references/stack-click.md")
+fi
 has "framework	php" && LOAD+=("references/stack-php.md")
 if [[ ${#STACK[@]} -eq 0 && $UNITS -eq 0 && $ALEMBIC -eq 0 ]]; then
   echo "(nothing detected: the review uses SKILL.md alone)"
