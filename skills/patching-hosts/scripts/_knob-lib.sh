@@ -126,7 +126,9 @@ knob_reset() {
   # #529: how often the scheduled run comes round. probe.sh's read_cadence
   # checks the last run against it (#592).
   KNOB_CADENCE="weekly" KNOB_CADENCE_LINE=""
-  # #556: the bulk's span is this many times its dry run (apply.sh).
+  # #556: the bulk's own budget is this many times its dry run. An empty
+  # line number means no bulk-factor line: a bulk's size can then raise it
+  # (#906, _span-lib.sh's bulk_budget).
   KNOB_BULK_FACTOR="3" KNOB_BULK_FACTOR_LINE=""
   # #686: whether the maintenance lane leaves the phased updates apt would
   # defer on this machine (respect), or takes them, as unattended-upgrade

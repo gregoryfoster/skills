@@ -384,7 +384,8 @@ def test_the_dry_run_gives_the_same_starts(tmp_path):
     assert [s["step"] for s in d["starts"]] == ["bulk", "postgres", "reboot"]
     bulk, held, chain = d["starts"]
     wall = d["wall_seconds"]
-    assert bulk["expected_seconds"] == 3 * wall + wall + 780
+    # The bulk takes libc6: 90 s and 7 s outlast the stub's dry run (#906).
+    assert bulk["expected_seconds"] == max(3 * wall, 97) + wall + 780
     assert held["expected_seconds"] == wall and chain["expected_seconds"] == 780
     late = time.gmtime(_epoch(chain["latest_start"]) + 780)
     assert (late.tm_hour, late.tm_min) == (23, 59)

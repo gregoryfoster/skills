@@ -76,7 +76,9 @@ Options:
                       held steps that take the rest (pending.dry_run's
                       takes_nothing says when that's nothing; #607), and
                       whether its lists were refreshed and their age, which
-                      apply.sh --dry-run reads. pending.dry_run.starts
+                      apply.sh --dry-run reads. DIR/findings holds this
+                      reading's findings, which the bulk keeps for the
+                      after reading (#906). pending.dry_run.starts
                       gives the latest start of the bulk, each held
                       step and the reboot, by apply.sh's own gate with
                       its default --health-within (#856). Its
@@ -122,7 +124,11 @@ Options:
                       each class's pending count is split beside it:
                       by_class.left_by_run and published_since, and
                       pending.since_run says when the bulk began, why it
-                      wasn't split, and a notice for what came since (#721)
+                      wasn't split, and a notice for what came since (#721).
+                      unjudged then lists each finding of the reading before
+                      the run that's gone only because this one couldn't
+                      judge it, with why: it isn't resolved (#906). Null
+                      where the run kept no before-findings
   --session-pid PID   where the session's chain to PID 1 starts (default: the
                       probe itself)
   --no-sudo           never escalate. Without it, a non-root probe reads the
@@ -160,7 +166,8 @@ kind is one of: deviation, from the posture; leftover, from provisioning;
 risk, which a run must plan around; unknown, a reading the posture depends
 on that couldn't be taken or isn't set anywhere; dormant, a component
 nothing uses; post-boot, a failed check after a reboot; knob, a problem with
-the knob. A finding that names an exception_what, and that an unexpired
+the knob. unjudged comes before not_read, only with --run on a run with a
+bulk line. A finding that names an exception_what, and that an unexpired
 exception covers, is listed under excepted instead; one with none takes no
 exception. A dormant component the owner keeps (keep:, or a prune stage) is
 no finding at all: its dormant entry's verdict is kept. A reading the probe
@@ -538,6 +545,18 @@ not_read() {
   NOT_READ_N=$((NOT_READ_N + 1))
 }
 
+# Which findings a reading that wasn't taken leaves unjudged (#906): one
+# id, or every id with a prefix. read_unjudged asks them of the findings of
+# the reading before the run, so one that's gone unread isn't read as fixed.
+# A finding raised anyway, or raised by another reading, is never listed.
+UJ_ID=() UJ_ALL=() UJ_WHY=()
+unjudged() {  # <finding id> <why it couldn't be judged>
+  UJ_ID+=("$1") UJ_ALL+=(0) UJ_WHY+=("$2")
+}
+unjudged_all() {  # <prefix of finding ids> <why>
+  UJ_ID+=("$1") UJ_ALL+=(1) UJ_WHY+=("$2")
+}
+
 # A database:<what> may be a glob, * and ? as [host <glob>] takes them, so a
 # test suite's per-worker databases need one line (#455), and so may a
 # not-restarter:<what>, so a repo's family of timer services does (#656).
@@ -780,6 +799,7 @@ read_journal() {
   jaddsn o oldest_entry "$at"
   jaddn o reach_days "$reach"
   R_JOURNAL=$o
+  if [ "$verdict" = unknown ]; then unjudged journal:volatile "whether the journal is volatile couldn't be read"; fi
   if [ "$verdict" = volatile ]; then
     finding risk journal:volatile journal:volatile "The journal is volatile (Storage=${storage:-unset}, systemd-journal-flush ${flush_live:-$flush}, ${pc:-an unknown number of} files under /var/log/journal): a reboot erases everything before it. Copy it as the reboot chain's last step (reboot-and-record.md section 5)."
   fi
@@ -843,6 +863,7 @@ read_session() {
     finding risk session:adj session:adj "A process in this session's chain runs at oom_score_adj $min, so under memory pressure a production service is killed first. Run the apply and the dry run under choom -n 0 (run.md section 3)."
   fi
   if [ "$complete" -ne 1 ]; then
+    unjudged session:adj "the session's chain wasn't read as far as PID 1"
     if [ "$ppid" = 0 ]; then
       finding unknown session:chain "" "The session's chain from pid $SESSION_PID leaves this PID namespace at pid $last, as under docker exec: an adj beyond it can't be read."
     else
@@ -984,6 +1005,7 @@ read_setup() {
   jadd o boots "[$boots]"
   jadds o verdict "$verdict"
   R_SETUP=$o
+  if [ "$verdict" = unknown ]; then unjudged_all setup-script: "no retained boot says whether exe-setup.service ran"; fi
   case $verdict in
     present)
       msg="/exe.dev/setup is on disk (mode ${mode:-unknown}"
@@ -1762,6 +1784,7 @@ read_scope() {
         esac
       done <<<"$out"
     else
+      unjudged_all unpinned: "which installed packages a followed origin serves couldn't be read: $why"
       not_read "which installed packages a followed origin serves: $why"
     fi
   fi
@@ -1824,6 +1847,7 @@ owner_lines() {
     IFS=$KNOB_US read -r -a of <<<"$r"
     in_words "${of[2]}" "$OWNER_HIT" && continue
     if [ -n "$OWNER_UNREAD" ]; then
+      unjudged "owner:${of[0]}" "it matches nothing read, and $OWNER_UNREAD weren't read"
       not_read "the knob's owner line ${of[2]}: it matches nothing read, and ${OWNER_UNREAD} weren't read, so whether it names anything on this host is unknown"
     else
       finding knob "owner:${of[0]}" "" "knob line ${of[2]}: owner ${of[0]} matches nothing on this host, no binary under /usr/local/bin or ~/.local/bin, no container image and no unit's WorkingDirectory=, so it does nothing. What it named has moved or gone: correct the line, or remove it."
@@ -1900,6 +1924,7 @@ read_tailscale() {
   installed tailscale || return 0
   R_TAILSCALE=""
   if [ "$P_LIVE" -ne 1 ] || ! have tailscale; then
+    unjudged tailscale:auto-update "tailscale debug prefs needs a running system with the CLI"
     not_read "Tailscale's auto-update: tailscale debug prefs needs a running system with the CLI"
     jadd R_TAILSCALE auto_update null
     R_TAILSCALE="{$R_TAILSCALE}"
@@ -1924,6 +1949,7 @@ read_tailscale() {
     TS_APPLY=$v
     jadd R_TAILSCALE auto_update "$v"
   else
+    unjudged tailscale:auto-update "tailscale debug prefs couldn't be read (${CAP_ERR:-exit $CAP_RC})"
     not_read "Tailscale's auto-update: tailscale debug prefs couldn't be read (${CAP_ERR:-exit $CAP_RC}); is tailscaled running?"
     jadd R_TAILSCALE auto_update null
   fi
@@ -2401,6 +2427,9 @@ read_updates() {
   # go without its policy finding.
   if [ -n "$POLICY_WHY" ]; then
     jadd o origins null
+    unjudged_all origin: "$POLICY_WHY"
+    unjudged_all unscoped: "$POLICY_WHY"
+    unjudged_all unpinned: "$POLICY_WHY"
     not_read "apt's origins, and whether each third-party one has a policy: $POLICY_WHY"
   else
     jadd o origins "[$R_ORIGINS]"
@@ -2431,6 +2460,9 @@ evaluate_posture() {
   done
   if [ "$p" = automatic ]; then
     if [ "$APT_CONFIG_OK" -ne 1 ]; then
+      unjudged_all periodic: "apt-config couldn't be run"
+      unjudged_all uu: "apt-config couldn't be run"
+      unjudged package:unattended-upgrades "apt-config couldn't be run, and it's asked first"
       finding unknown periodic:unread periodic:unread "apt-config couldn't be run, so the effective APT::Periodic values are unknown."
     else
       for key in Enable Update-Package-Lists Unattended-Upgrade; do
@@ -2471,6 +2503,8 @@ evaluate_posture() {
       finding deviation needrestart:restart needrestart:restart "\$nrconf{restart} is '$NR_RESTART'; both postures need 'l', so the hook lists restarts rather than performing them (run.md section 1)."
     elif [ "$NR_PROOF" = ubuntu-mode ]; then
       finding deviation needrestart:restart needrestart:restart "A file sets \$nrconf{restart} to 'l', but needrestart ran without \"Disabling Ubuntu mode\": the file doesn't load (run.md section 1)."
+    elif [ "$NR_PROOF" = unknown ]; then
+      unjudged needrestart:restart "needrestart didn't answer, so whether it loads the drop-in is unknown"
     fi
   fi
   # Each third-party origin needs a policy for the maintenance lane.
@@ -3502,7 +3536,7 @@ read_dry_run() {
   fi
   # apply.sh counts with DIR/summary: an earlier one goes first, so a dry
   # run that doesn't run, or fails, never leaves another's behind.
-  rm -f -- "$dryrun/summary" 2>/dev/null || true
+  rm -f -- "$dryrun/summary" "$dryrun/findings" 2>/dev/null || true
   if [ -e "$dryrun/summary" ]; then
     finding unknown dry-run "" "the dry run didn't run: an earlier $dryrun/summary couldn't be removed, and apply.sh would count with it. Remove it, then count again."
     return 0
@@ -3940,9 +3974,15 @@ read_holds() {
   # reaches the set above: each hold's installed and candidate versions come
   # from apt-cache policy instead. One with an update waiting defers the fix
   # indefinitely unless an exception declares it (policy.md).
-  have apt-mark || return 0
+  if ! have apt-mark; then
+    unjudged_all held: "apt-mark isn't installed, so the owner's holds weren't read"
+    return 0
+  fi
   capture hl apt_env apt-mark showhold
-  [ "$CAP_RC" -eq 0 ] || return 0
+  if [ "$CAP_RC" -ne 0 ]; then
+    unjudged_all held: "apt-mark showhold couldn't be read (${CAP_ERR:-exit $CAP_RC})"
+    return 0
+  fi
   R_OWNERHOLDS=""
   while IFS= read -r name; do
     [ -n "$name" ] || continue
@@ -3953,6 +3993,8 @@ read_holds() {
       flag=0
       if [ "$HV_INSTALLED" != "(none)" ] && [ "$HV_CANDIDATE" != "$HV_INSTALLED" ] &&
         [ "$HV_CANDIDATE" != "(none)" ]; then flag=1; fi
+    else
+      unjudged "held:$name" "apt-cache policy didn't give its versions"
     fi
     if [ "$flag" = 1 ]; then
       if [ "$HV_SECURITY" -eq 1 ]; then e="a security update"; else e="an update"; fi
@@ -4161,6 +4203,7 @@ read_pending() {
   read_simulation
   read_esm
   read_language
+  if [ "$SIM_OK" -ne 1 ]; then unjudged pending:blocked "the pending set couldn't be simulated"; fi
   read_dry_run
   read_holds
   read_since_run
@@ -4208,11 +4251,13 @@ unit_of_pid() {  # <var> <pid>: the systemd unit its cgroup names, or empty
 # a restart when its backends map libc6 or libxml2, even with its own
 # package out of the set. MAPS_PAIRS keeps each "<unit>|<package>|<pid>".
 MAPS_PAIRS=""
+MAPS_READ=0    # whether they were read, or there was nothing to read them for
 MAPS_FACTS=""  # the report's: a map=<unit> <package>... line per unit (#486)
 read_maps() {
   local p f out line pid pkg u e w pairs="" ulist="" pk pids np lp
   local -a maps=()
   R_MAPS=null MAPS_FACTS=""
+  MAPS_READ=0
   # An unsimulated set isn't an empty one: what maps it is unknown.
   if [ "$SIM_OK" -ne 1 ]; then
     not_read "which processes map a library in the set: the pending set couldn't be simulated"
@@ -4220,7 +4265,10 @@ read_maps() {
   fi
   if [ -z "${PEND// /}" ]; then
     R_MAPS='{"units": [], "note": "nothing pending"}'
-    [ "${#BK_NAME[@]}" -gt 0 ] || return 0
+    if [ "${#BK_NAME[@]}" -eq 0 ]; then
+      MAPS_READ=1
+      return 0
+    fi
   fi
   if [ "$P_LIVE" -ne 1 ] || [ "$P_PRIV" = none ] || ! have dpkg-query; then
     not_read "which processes map a library in the set: needs root and a running system"
@@ -4242,6 +4290,7 @@ read_maps() {
   done
   if [ ! -s "$P_TMP/libs.pat" ]; then
     R_MAPS='{"units": [], "note": "no shared object in the pending set"}'
+    MAPS_READ=1
     return 0
   fi
   for f in "$P_ROOT"/proc/[0-9]*/maps; do
@@ -4254,6 +4303,7 @@ read_maps() {
     return 0
   fi
   # "<pid> <package>" once per pair; a /usr-less pattern matches either path.
+  MAPS_READ=1
   printf '%s\n' "$out" >"$P_TMP/maps.out"
   out=$(awk 'NR == FNR { split($0, a, "\t"); pkg[a[2]] = a[1]; next }
     { i = index($0, ":"); path = substr($0, 1, i - 1); lib = substr($0, i + 1)
@@ -4522,6 +4572,8 @@ read_datastores() {
     if [ "${df[0]}" = postgres ]; then declared="$declared ${df[2]}"; fi
   done
   if ! read_pg_clusters; then
+    # Without pg_lsclusters there's no cluster to hold one.
+    if have pg_lsclusters; then unjudged_all database: "pg_lsclusters couldn't be read"; fi
     jadd R_DS postgres null
     return 0
   fi
@@ -4553,6 +4605,7 @@ read_datastores() {
           case $db in template0 | template1) continue ;; esac
           what="$db,"
           if [ "$db" = postgres ]; then
+            is_int "$own" || unjudged database:postgres "whether it holds tables of its own wasn't read"
             if ! is_int "$own" || [ "$own" -eq 0 ]; then continue; fi
             what="its postgres database, with $own tables of its own,"
           fi
@@ -4562,9 +4615,12 @@ read_datastores() {
         done <<<"$out"
         jadd e databases "[$dbs]"
       else
+        unjudged_all database: "the $ver/$name cluster's databases couldn't be read: ${CAP_ERR:-psql as postgres failed}"
         jadd e databases null
         jadds e unread "${CAP_ERR:-psql as postgres failed}"
       fi
+    else
+      unjudged_all database: "the $ver/$name cluster is $status, so its databases weren't read"
     fi
     jpush cls "{$e}"
   done
@@ -4719,6 +4775,8 @@ exe_deleted() {  # <var> <unit>
     esac
   done
   if [ "$_ed_v" = false ] && [ "$_ed_unread" -eq 1 ]; then _ed_v=null; fi
+  # With no process, it runs no replaced binary: only an unread one counts.
+  if [ "$_ed_v" = null ] && [ "$_ed_unread" -eq 1 ]; then unjudged "stale-binary:$2" "the binary $2 runs couldn't be read"; fi
   if [ "$_ed_v" = true ]; then
     finding risk "stale-binary:$2" "" "$2 still runs${_ed_stale}, which an upgrade has since replaced (/proc/<pid>/exe reads deleted): the installed version hasn't taken effect for it. Restart it, or take the reboot, with the owner's approval (reboot-and-record.md section 4)."
   fi
@@ -4752,6 +4810,8 @@ read_services() {
         finding risk "ordering:$svc" "ordering:$svc" "$svc has no After= on${bad}: its first start after a boot succeeds only by luck, whatever its last start did (CannObserv/address-validator#239). Add After=, not Wants=."
       fi
     else
+      unjudged "stale-binary:$svc" "systemctl show $svc couldn't be read"
+      unjudged "ordering:$svc" "systemctl show $svc couldn't be read"
       jadd e active_state null
     fi
     jpush R_SVC "{$e}"
@@ -4785,6 +4845,7 @@ read_depends() {
         finding risk "depends:$ds:$u" "depends:$ds:$u" "$ds has no After= on $u, which it needs up first: its first start after a boot succeeds only by luck. Add After=$u to it (with Wants= where nothing else starts $u)."
       fi
     else
+      unjudged "depends:$ds:$u" "systemctl show $ds couldn't be read"
       jadd e after null
     fi
     jpush R_DEPENDS "{$e}"
@@ -5188,6 +5249,7 @@ read_restarters() {
         if ! { exception_for "not-restarter:$svc" && [ "$EX_EXPIRED" = 0 ]; }; then open=1; fi
         if ! in_words "$svc" "$opaque"; then
           opaque="$opaque $svc"
+          unjudged "restarter:$svc" "the restarter scan can't follow it: $UR_WHY"
           finding unknown "restarters:unread:$svc" "not-restarter:$svc" "$base runs $svc, and the restarter scan can't follow it: $UR_WHY. If it can start or restart a service, declare restarter $base; if it can't, declare exception not-restarter:$svc <review-by> <reason> (knob.md)."
         fi ;;
     esac
@@ -5257,6 +5319,8 @@ read_restarters() {
   fi
   if [ -n "$unread" ]; then
     R_RESTARTERS_READ=0
+    unjudged_all restarter: "the restarter scan couldn't read${unread}"
+    unjudged_all restarters:unread: "the restarter scan couldn't read${unread}"
     not_read "in-host restarters: ${unread# } couldn't be read, even as root, so a restarter among them is unknown"
     finding unknown restarters:unread "" "The restarter scan couldn't read${unread}, even as root: a restarter there would go unstopped through a data-store step. Read it as root, and declare any restarter it holds (knob.md)."
   fi
@@ -5307,10 +5371,12 @@ read_redis_logins() {
     unit_name u "${f[1]}"
     redis_conf "$u"
     if [ "$RC_READ" -eq 0 ]; then
+      unjudged "redis-login:$u" "$RC_CONF couldn't be read as root"
       not_read "whether $u's config sets its users, so that its datastore line needs a user: $RC_CONF couldn't be read as root"
       continue
     elif [ "$RC_ACL" -ne 1 ]; then
       if [ "$RC_INCLUDE" -eq 1 ]; then
+        unjudged "redis-login:$u" "a file $RC_INCLUDE_IN includes isn't read"
         not_read "whether $u's users are set in a file $RC_INCLUDE_IN includes, which isn't read: if they are, its requirepass logs nobody in, and its datastore line needs a user and key file"
       fi
       continue
@@ -5354,6 +5420,8 @@ read_health() {  # <pre-run|post-boot>
         health_says said "$rc"
         finding risk "health:${hf[1]}" "" "The health check on knob line ${hf[1]} $said before any change, so a run has no green baseline to compare against."
       fi
+    else
+      unjudged "health:${hf[1]}" "the knob's health checks weren't run"
     fi
     HEALTH_RC+=("$rc")
     HEALTH_LINE+=("${hf[1]}")
@@ -5381,6 +5449,7 @@ read_health() {  # <pre-run|post-boot>
       fi
     fi
   fi
+  if [ "$R_FAILED" = null ]; then unjudged failed-units "systemctl list-units --failed couldn't be read"; fi
 }
 
 REBOOT_REQ=0 REBOOT_DEL=""
@@ -5444,11 +5513,14 @@ read_qdrant_containers() {
     if [ "${f[0]}" = qdrant ]; then declared="$declared ${f[2]%% *}"; fi
   done
   if ! docker_running; then
+    # Without docker there's no container to hold one.
+    if have docker; then unjudged_all datastore: "docker.service isn't running, or couldn't be asked, so its containers weren't read"; fi
     jadd R_DS qdrant null
     return 0
   fi
   capture out docker_cmd ps --format '{{.Names}} {{.Image}}'
   if [ "$CAP_RC" -ne 0 ]; then
+    unjudged_all datastore: "docker ps couldn't be read (${CAP_ERR:-exit $CAP_RC})"
     jadd R_DS qdrant null
     return 0
   fi
@@ -5473,8 +5545,21 @@ read_qdrant_containers() {
 }
 
 read_impact() {
-  local o=""
+  local o="" w=""
   read_maps
+  # An exposure is a third-party package's, pending or kept back: with none
+  # left, there's none to judge, whatever the maps say (CR 6717).
+  if [ "$SIM_OK" -ne 1 ]; then
+    w="the pending set couldn't be simulated"
+  elif [ "$MAPS_READ" -ne 1 ]; then
+    case " ${PK_CLASS[*]-} ${BK_CLASS[*]-}" in
+      *" third-party:"*) w="which processes map a library in the pending set wasn't read" ;;
+    esac
+  fi
+  if [ -n "$w" ]; then
+    unjudged_all exposure: "$w"
+    unjudged_all exposure-blocked: "$w"
+  fi
   read_datastores
   read_qdrant_containers
   read_cmdlines
@@ -6160,6 +6245,11 @@ engine() {
   jpush DORMANT "{$e}"
   if [ "$verdict" = dormant ]; then
     finding dormant "dormant:$name" "keep:$name" "$name is installed and nothing uses it ($why). It's patch surface and attack surface for no benefit: propose a prune (policy.md), or declare exception keep:$name <review-by> <reason>."
+  elif [ "$verdict" = unknown ] || { [ "$verdict" = named ] && [ -z "$dorm" ]; }; then
+    # As a boot leaves one whose evidence it reset: idle, but not for the
+    # 30 days a verdict needs (policy.md).
+    unjudged "dormant:$name" "whether anything uses it can't be told: $why"
+    unjudged "named:$name" "whether anything uses it can't be told: $why"
   elif [ "$verdict" = named ] && [ -n "$dorm" ]; then
     finding dormant "named:$name" "keep:$name" "$name is installed, and $NAMED_TEXT names it only in a comment or prose, which isn't use ($dorm). Read what it says, and look before proposing a prune (pruning.md), or declare exception keep:$name <review-by> <reason>."
   fi
@@ -7111,14 +7201,64 @@ for _r in ${KNOB_DATASTORE[@]+"${KNOB_DATASTORE[@]}"}; do
 done
 
 # A run --run names whose steps can't be read is said (CR 2914): #719,
-# #720 and #721 each read it as no run, which would look like a reading
+# #720, #721 and #906 each read it as no run, which would look like a reading
 # taken with none. --post-boot's own checks say it for theirs.
 read_run_named() {
   local out
   [ -n "$run" ] || return 0
   capture out as_reader cat -- "$P_ROOT$run/steps"
   [ "$CAP_RC" -ne 0 ] || return 0
-  not_read "the run --run names, $run: its steps couldn't be read${CAP_ERR:+ ($CAP_ERR)}, so it's read as no run: the pending set isn't split by it (#721), no in-use is carried from it (#719), and its bulk's commit isn't compared (#720)"
+  not_read "the run --run names, $run: its steps couldn't be read${CAP_ERR:+ ($CAP_ERR)}, so it's read as no run: the pending set isn't split by it (#721), no in-use is carried from it (#719), its bulk's commit isn't compared (#720), and no finding is named as unjudged (#906)"
+}
+
+# An after reading that names its run lists each finding of the reading
+# before it that's gone without having been judged (#906): host 6's count
+# fell from 7 to 5 with one resolved, since the reboot left the images
+# unread, and an owner line that matches nothing said so only in not_read.
+# The bulk kept those findings, from its dry run's directory. A finding of
+# the dry run itself (dry-run and dry-run:*) was about that one, and an
+# after reading takes none, so it's left out. R_UNJUDGED stays empty with no
+# run, or one with no bulk line, and is null where the run kept no findings.
+R_UNJUDGED=""
+read_unjudged() {
+  local out s r a at="" kind id i why e list="" n=0 names="" w=findings
+  [ -n "$run" ] || return 0
+  capture out as_reader cat -- "$P_ROOT$run/steps"
+  [ "$CAP_RC" -eq 0 ] || return 0
+  while read -r s r a _; do
+    if [ "$s" = bulk ] && is_int "$a"; then at=$a; fi
+  done <<<"$out"
+  [ -n "$at" ] || return 0
+  capture out as_reader cat -- "$P_ROOT$run/before-findings"
+  if [ "$CAP_RC" -ne 0 ]; then
+    R_UNJUDGED=null
+    not_read "which findings of the reading before the run went unjudged in this one: $run/before-findings couldn't be read${CAP_ERR:+ ($CAP_ERR)}. A dry run by a probe.sh older than #906 kept none: compare the two readings' findings by hand"
+    return 0
+  fi
+  while IFS=$'\t' read -r kind id; do
+    case $id in '' | dry-run | dry-run:*) continue ;; esac
+    for i in ${F_ID[@]+"${!F_ID[@]}"}; do
+      if [ "${F_ID[$i]}" = "$id" ]; then continue 2; fi
+    done
+    why=""
+    for i in ${UJ_ID[@]+"${!UJ_ID[@]}"}; do
+      if [ "${UJ_ID[$i]}" = "$id" ] || { [ "${UJ_ALL[$i]}" -eq 1 ] && [ "${id#"${UJ_ID[$i]}"}" != "$id" ]; }; then
+        why=${UJ_WHY[$i]}
+        break
+      fi
+    done
+    [ -n "$why" ] || continue
+    e=""
+    jadds e id "$id"
+    jadds e kind "$kind"
+    jadds e why "$why"
+    jpush list "{$e}"
+    n=$((n + 1)) names="$names, $id"
+  done <<<"$out"
+  R_UNJUDGED="[$list]"
+  [ "$n" -gt 0 ] || return 0
+  [ "$n" -ne 1 ] || w=finding
+  not_read "$n $w of the reading before the run went unjudged in this one, so gone from findings without being resolved: ${names#, } (unjudged says why)"
 }
 
 if [ "$cadence_only" -eq 1 ]; then
@@ -7159,6 +7299,10 @@ if [ "$cadence_only" -ne 1 ]; then
     done
   done
 fi
+if [ "$cadence_only" -ne 1 ] && [ "$postboot" -ne 1 ]; then read_unjudged; fi
+# Each finding not excepted, as "<kind><tab><id>": the dry run's directory
+# keeps them for the bulk, and it for the after reading (#906).
+F_KEPT=""
 FINDINGS="" EXCEPTED=""
 # What --cadence-facts says of the cadence's findings (#625).
 CF_OVERDUE=0 CF_EXCEPTED=0 CF_REVIEW="" CF_REASON="" CF_NO_RUN=0 CF_OFF=0
@@ -7185,8 +7329,16 @@ for _i in ${F_ID[@]+"${!F_ID[@]}"}; do
   else
     FINDINGS="${FINDINGS:+$FINDINGS,
 }    {$_e}"
+    F_KEPT="$F_KEPT${F_KIND[$_i]}"$'\t'"${F_ID[$_i]}"$'\n'
   fi
 done
+# Only beside a summary, which a dry run that didn't run leaves none of.
+if [ -n "$dryrun" ] && [ -f "$dryrun/summary" ]; then
+  if ! printf '%s' "$F_KEPT" >"$dryrun/findings"; then
+    rm -f -- "$dryrun/findings" 2>/dev/null || true
+    not_read "$dryrun/findings couldn't be written, so the after reading won't say which of these it couldn't judge"
+  fi
+fi
 
 _p=""
 jaddn _p version 1
@@ -7392,5 +7544,6 @@ else
 fi
 if [ -n "$FINDINGS" ]; then printf '  "findings": [\n%s\n  ],\n' "$FINDINGS"; else printf '  "findings": [],\n'; fi
 if [ -n "$EXCEPTED" ]; then printf '  "excepted": [\n%s\n  ],\n' "$EXCEPTED"; else printf '  "excepted": [],\n'; fi
+if [ -n "$R_UNJUDGED" ]; then printf '  "unjudged": %s,\n' "$R_UNJUDGED"; fi
 printf '  "not_read": [%s]\n' "$NOT_READ"
 printf '}\n'
