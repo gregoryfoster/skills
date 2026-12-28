@@ -442,7 +442,7 @@ fi
 
 # Live docs: every .md under the docs root, minus archival subtrees. The gate
 # scripts use find | sort into a file rather than process substitution — the
-# gate-script discipline this repo's STYLE.md requires.
+# gate-script discipline this repo's GATE.md requires.
 : >"$TMP/docs"
 if [ -d "$DOCS_DIR" ]; then
   FIND_RC=0

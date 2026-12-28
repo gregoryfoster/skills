@@ -61,7 +61,7 @@ if [[ -f .skills/import-targets ]]; then
 elif [[ -f pyproject.toml ]] && command -v uv >/dev/null 2>&1; then
   # Scalar RC capture rather than `… || true`: this name drives a gate, and
   # `|| true` discards the one signal separating "this project has no [project]
-  # name" from "uv could not run at all" (docs/STYLE.md, "Gate-script
+  # name" from "uv could not run at all" (docs/GATE.md, "Gate-script
   # discipline"; the sibling spelling AGENTS.md gates as an unchecked write).
   # pre-ship.sh skips the import check entirely on an empty answer, so the
   # discarded failure shipped as a passed gate — and its own careful exit-code

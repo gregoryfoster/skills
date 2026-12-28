@@ -44,7 +44,7 @@ if [[ -d tests ]]; then
 elif [[ -f pyproject.toml ]] && command -v uv >/dev/null 2>&1; then
   # Tempfile + scalar RC capture, not `done < <(uv run …)`: this list drives a
   # gate, so the producer's exit code has to be visible in this shell
-  # (docs/STYLE.md, "Gate-script discipline"). pre-ship.sh runs pytest over
+  # (docs/GATE.md, "Gate-script discipline"). pre-ship.sh runs pytest over
   # exactly these directories and skips it outright when the list comes back
   # empty — so a `uv` that cannot run (no venv, a resolution failure, a network
   # wall) used to ship a commit having run no tests, announcing "No tests

@@ -1814,7 +1814,7 @@ if [ -d "$DOCS_DIR" ]; then
     # A file the inventory FOUND but cannot READ — permissions, a symlink that
     # broke, a file deleted between the find and this line. Fatal, and not a
     # skip-and-WARN: this output drives budget decisions and telemetry appends,
-    # so it sits in the non-reporting bucket of docs/STYLE.md's gate-discipline
+    # so it sits in the non-reporting bucket of docs/GATE.md's gate-discipline
     # rule, and a measurement that cannot see part of the tree must not report a
     # number as if it could (#157).
     #

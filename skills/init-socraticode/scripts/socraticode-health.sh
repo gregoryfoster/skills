@@ -732,7 +732,7 @@ _CAP_ADVICE="A launch that needs that much usually installed the server — pin 
 # and footer were unconditional, `grep` matched nothing, and the `|| true` —
 # correctly there, so a findings-free grep cannot kill this `set -e` hook —
 # swallowed the last chance to notice. Same shape the gate scripts use for the
-# same reason (docs/STYLE.md, "Gate-script discipline").
+# same reason (docs/GATE.md, "Gate-script discipline").
 #
 # The guard is RC alone, no longer `RC != 0 && -s findings`: a driver that dies
 # with an empty stderr (SIGKILL, an OOM) also measured nothing, and the
