@@ -155,6 +155,13 @@ class TestUnits:
     def test_a_host_that_matches_has_nothing_to_say(self, box):
         assert box.report() == drift.HostReport()
 
+    def test_the_cores_unproved_marker_is_no_finding(self, box):
+        """A link beside ``live`` (#909), which the check never lists."""
+        root = box.put("/srv/acme/releases/keep", "").parents[1]
+        (root / "live").symlink_to("releases/b")
+        (root / "live.unproved").symlink_to("releases/a")
+        assert box.report() == drift.HostReport()
+
     def test_a_live_unit_that_differs_is_a_unit_fault(self, box):
         box.put("/etc/systemd/system/acme-api.service", unit(extra="Nice=5\n"))
         text = only(box.faults(), "unit")
@@ -663,6 +670,7 @@ def _core_says(tmp: Path, release: Path, host: Path) -> list[str]:
             "can_enable",
             "run_by_timer",
             "unit_type",
+            "units_unlike",
             "install_units",
             "note_units_not_in_release",
             "compare_host_configs",

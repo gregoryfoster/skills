@@ -15,7 +15,7 @@ scripts/deploy.sh --verify <sha12> # restart and verify every unit on a build al
 journalctl -t <PROJECT>-deploy -n 20
 ```
 
-Exit 0: deployed and verified. 1: refused, or failed and switched back to a build that answers. 4: a target is left on a build that does not answer; the message says what to run.
+Exit 0: deployed and verified. 1: refused, or failed and switched back to a build that answers. 4: a target is left on a build that does not answer, or was interrupted; the message says what to run. The next deploy restarts and verifies such a target, even on the build it already names: `/srv/<PROJECT>/live.unproved` marks it, and names the last build proved.
 
 ## Once, before the first deploy (the operator)
 
@@ -27,7 +27,7 @@ Exit 0: deployed and verified. 1: refused, or failed and switched back to a buil
    `sudo install -d -o root -g root -m 755 /etc/<PROJECT>`, then `/etc/<PROJECT>/<PROJECT>.env` (settings only, `0644`) and `/etc/<PROJECT>/credentials/` (`0700`, read through `LoadCredential=`). A dev unit has its own: `/etc/<PROJECT>/dev.env`, and a dev credential for each secret it needs.
 4. Private dependencies (when `UV_WRAPPER` is set): the co-pypi reader key at `/etc/<PROJECT>/co-pypi-reader.json`, `root:<deploy user> 640`. The wrapper reads it there, named by `pyproject.toml`'s `[project].name`, unless `key` under its `[tool.co-pypi]` names another path; `CO_PYPI_KEY` in the environment overrides both.
 5. The first deploy, when no unit is enabled yet: units installed and nothing restarted. A failed `--verify` puts nothing back. (Units already running this service from a checkout are a retrofit: `scripts/deploy.sh` alone, which puts them back if it fails.)
-   `scripts/deploy.sh --no-restart`, then `sudo systemctl enable --now <unit>` for each unit, then `scripts/deploy.sh --verify <sha12>`, which restarts and verifies every unit on that build (a plain re-run verifies nothing: the link didn't move).
+   `scripts/deploy.sh --no-restart`, then `sudo systemctl enable --now <unit>` for each unit, then `scripts/deploy.sh --verify <sha12>`, which restarts and verifies every unit on that build.
 
 Under `CI_AUTH=token` in the hooks, the shell that deploys needs `DEPLOY_GITHUB_TOKEN` (Actions: read is enough) or `GH_TOKEN`; without one the deploy is refused before it builds.
 
@@ -38,4 +38,4 @@ The deploy user needs `sudo -n` (no password prompt) for `install`, `ln`, `mv`, 
 - Install a host config (`HOST_CONFIGS` in the hooks): it says when one differs, and the operator installs it in a window.
 - Enable a new unit, unless the hooks' `ENABLE_NEW` names it, and then only once the deploy verifies.
 - Remove a unit the release no longer has: it names it, and retiring it is the operator's.
-- Restart anything with `--no-restart`.
+- Restart anything with `--no-restart`. The next deploy does.
