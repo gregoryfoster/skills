@@ -167,7 +167,7 @@ if [ ! -e "$KNOB" ] && [ ! -L "$KNOB" ]; then
 fi
 { [ -f "$KNOB" ] && [ -r "$KNOB" ]; } || die "$KNOB is present but not a readable file: $REMEDY"
 
-# A checked open (docs/STYLE.md, `exec 3<`): `done <"$KNOB"` cannot branch on
+# A checked open (docs/GATE.md, `exec 3<`): `done <"$KNOB"` cannot branch on
 # a failed open, and set -e would report it at exit 1.
 if ! exec 3<"$KNOB"; then
   die "could not open $KNOB: $REMEDY"

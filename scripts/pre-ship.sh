@@ -164,7 +164,7 @@ if [[ -f "$AUDIT" ]]; then
   bash "$AUDIT" --quiet || RC=$?
   # The audit documents 0 none / 1 found / 2 tooling failure. Folding 2 into
   # "zombies detected" would report a confident diagnosis of the wrong problem
-  # — the shape docs/STYLE.md's gate-script discipline exists to prevent, and
+  # — the shape docs/GATE.md's gate-script discipline exists to prevent, and
   # this file is where that discipline is dogfooded.
   case "$RC" in
     0) ;;

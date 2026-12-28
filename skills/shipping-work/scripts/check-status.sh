@@ -47,7 +47,7 @@ git log --oneline -5
 # line whose answer is a ship/skip decision was the only one failing silently.
 #
 # git's stderr is deliberately NOT redirected: this is the `DIFF_RC` form
-# doc-check.sh uses (docs/STYLE.md, "Gate-script discipline"), and the operator
+# doc-check.sh uses (docs/GATE.md, "Gate-script discipline"), and the operator
 # needs to read what git said.
 STATUS_RC=0
 PORCELAIN=$(git status --porcelain) || STATUS_RC=$?

@@ -634,7 +634,7 @@ if [[ ${#HITS[@]} -eq 0 ]]; then
   # from the parent shell. A silently failed ls-files would leave every entry
   # unmatched and turn the verdict below into "the list is misconfigured for
   # this repo" — a confident diagnosis of the wrong problem, pointing the
-  # reader at a list that was fine. See docs/STYLE.md, gate-script discipline.
+  # reader at a list that was fine. See docs/GATE.md, gate-script discipline.
   LS_RC=0
   TRACKED=$(git -c core.quotePath=false ls-files) || LS_RC=$?
   if [[ $LS_RC -ne 0 ]]; then

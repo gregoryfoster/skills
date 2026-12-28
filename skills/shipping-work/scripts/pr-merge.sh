@@ -193,7 +193,7 @@ cmd_mode() {
     return 0
   fi
   { [ -f "$knob" ] && [ -r "$knob" ]; } || die "$knob is present but not a readable file: $remedy"
-  # A checked open (docs/STYLE.md, `exec 3<`), as merge-mode.sh reads its knob.
+  # A checked open (docs/GATE.md, `exec 3<`), as merge-mode.sh reads its knob.
   if ! exec 3<"$knob"; then
     die "could not open $knob: $remedy"
   fi

@@ -316,7 +316,7 @@ class TestDeadEntryReporting:
     def test_failed_ls_files_is_reported_as_tooling_not_misconfiguration(
         self, tmp_path: Path
     ):
-        """docs/STYLE.md's gate-script rule, in its concrete form here: if the
+        """docs/GATE.md's gate-script rule, in its concrete form here: if the
         probe's input silently fails, every entry looks unmatched and the script
         blames a path list that was fine. Both exits are 2, so only the message
         distinguishes a real tooling fault from a misconfigured list — and the

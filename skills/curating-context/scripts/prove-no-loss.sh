@@ -540,7 +540,7 @@ if [ -d "$DOCS_DIR" ]; then
   # Gate-like: this find populates the destination list, and a partial failure
   # silently shrinks it — lines that WERE relocated then report as LOST and the
   # run is blocked citing the wrong cause. Tempfile plus explicit exit-code
-  # capture, the FIND_RC pattern from measure-context.sh and docs/STYLE.md,
+  # capture, the FIND_RC pattern from measure-context.sh and docs/GATE.md,
   # because a process substitution's exit code is invisible to the parent shell.
   FIND_RC=0
   find "$DOCS_DIR" -type f -name '*.md' >"$TMP/docfiles" 2>"$TMP/find.err" || FIND_RC=$?

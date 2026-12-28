@@ -138,8 +138,8 @@ These carry a full template and a rationale in
 - **Per-script resolution.** Never write `bash scripts/X.sh` in a
   SKILL.md: the agent's cwd is the *project* root (#63), and resolve
   each script on its own (#301). `TestNoBareScriptPaths`.
-- **Gate-script discipline.** A script whose output drives a ship/skip decision
-  must never silently swallow the stderr of the tool producing that output.
+- **[Gate-script discipline](docs/GATE.md).** A script
+  whose output drives a ship/skip decision must never silently swallow the stderr of the tool producing that output.
   `TestGateScriptHardening` binds every `shipping-work*` / `reviewing-code*`
   / `coordinating-epics` script plus repo-root `scripts/` (#318, #398), each
   classified gate or reporting (#255); `test_pre_ship_env_override.py` holds
@@ -284,9 +284,9 @@ When an agent-specific or stack-specific divergence is needed (see "Variant stra
 
 ## Detail Docs
 
-- [docs/STYLE.md](docs/STYLE.md) — the per-script resolution template, the gate-script rules and the scripts they bind, the `GIT_*` scrub, and the refused `extensions.worktreeConfig`
+- [docs/STYLE.md](docs/STYLE.md) — the per-script resolution template, the `GIT_*` scrub, and the refused `extensions.worktreeConfig`
 - [docs/CONVENTIONS.md](docs/CONVENTIONS.md) — authoring a project override, the `references/` conditional-block delimiters, the env-var knobs' resolver helpers, and claims about another repo
 - [docs/BUDGETS.md](docs/BUDGETS.md) — a budget's two readings, anchoring, and the weekly exact gate
 - [docs/KNOBS.md](docs/KNOBS.md) — every `.skills/` file a project may commit: grammar, reader, replaces-or-extends, and what absence means
 - [docs/SKILLS.md](docs/SKILLS.md) — the submodule + symlink vendoring pattern, `.skills/doctor.sh`, and self-discovery
-- [docs/GATE.md](docs/GATE.md) — what the commit, ship and push gates run, and the test-selection map
+- [docs/GATE.md](docs/GATE.md) — what the commit, ship and push gates run, the test-selection map, and the gate-script rules

@@ -1285,7 +1285,7 @@ def _unhardened_process_substitution_sites(content: str) -> list[tuple[int, str]
 
 
 # Every `.sh` under these families is classified below, gate or not. They are
-# the ones docs/STYLE.md's discipline addresses; a script anywhere else is out
+# the ones docs/GATE.md's discipline addresses; a script anywhere else is out
 # of its stated scope.
 # Repo-root relative, not SKILLS_DIR relative, since
 # [#318](https://github.com/gregoryfoster/skills/issues/318): this repo's own
@@ -1542,7 +1542,7 @@ def _gate_family_scripts() -> list[Path]:
 
 
 class TestGateScriptHardening:
-    """Enforce the gate-script discipline codified in docs/STYLE.md.
+    """Enforce the gate-script discipline codified in docs/GATE.md.
 
     A gate script must not use `done < <(producer ...)` for control-flow
     inputs: process-substitution exit codes aren't visible in the parent shell,
@@ -1603,7 +1603,7 @@ class TestGateScriptHardening:
             + "\n\nAdd each basename to GATE_SCRIPTS (its output drives a "
             "control-flow decision) or to NON_GATE_SCRIPTS (reporting-only, "
             "or an action whose own exit code is the verdict), with a reason. "
-            'See the two-bucket rule in docs/STYLE.md, "Gate-script '
+            'See the two-bucket rule in docs/GATE.md, "Gate-script '
             'discipline".'
         )
 
@@ -1655,7 +1655,7 @@ class TestGateScriptHardening:
             "skills/shipping-work/scripts/pre-ship.sh, or the simpler "
             "`DIFF_RC` scalar capture in "
             "skills/shipping-work/scripts/doc-check.sh, and the "
-            '"Gate-script discipline" section of docs/STYLE.md). '
+            '"Gate-script discipline" section of docs/GATE.md). '
             "If process substitution is genuinely required, tag the loop "
             "with `# unhardened: <reason>` on the `done` line itself or "
             "anywhere within the prior 10 lines."
