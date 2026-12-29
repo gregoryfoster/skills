@@ -62,7 +62,7 @@ app-backup.service app/20261229T151725Z.dump
 3. once it holds the host's name, start the services;
 4. then the `rebuild-unit` units, open the gate, and start the backup's timer last.
 
-**If the move is undone,** the old VM's units start again, and its gate is opened again.
+**If the move is undone,** the old VM's units start again, and its gate is opened again. Where the new VM runs Ubuntu 26.04, what its stores wrote can't be restored on 24.04 as it is ([datastores.md](datastores.md#going-back-from-2604-to-2404)), so that's settled before it takes writes.
 
 The rehearsal, earlier, takes its own recovery point and runs the same restore and checks, while the host serves.
 

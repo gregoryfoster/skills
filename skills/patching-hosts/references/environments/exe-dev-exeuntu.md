@@ -1,6 +1,6 @@
 # Profile: exe.dev VMs on the exeuntu image
 
-This profile records how exe.dev's exeuntu image behaves where it differs from stock Ubuntu 24.04. Every fact carries its source and date, and names a package by its family, never its version ([process-log.md](../process-log.md#adding-an-entry), #610). Most come from the step 0 round: ten hosts patched by hand, 2026-09-21 to 09-29, synthesised in [#313 comment 5898628226](https://github.com/gregoryfoster/skills/issues/313#issuecomment-5898628226). A measurement is an event: it stays true of the run that made it, and a newer image may differ. Re-measure before relying on it.
+This profile records how exe.dev's exeuntu image behaves where it differs from stock Ubuntu 24.04. Every fact carries its source and date, and names a package by its family, never its version ([process-log.md](../process-log.md#adding-an-entry), #610). Most come from the step 0 round: ten hosts patched by hand, 2026-09-21 to 09-29, synthesised in [#313 comment 5898628226](https://github.com/gregoryfoster/skills/issues/313#issuecomment-5898628226). A measurement is an event: it stays true of the run that made it, and a newer image may differ. Re-measure before relying on it. The Ubuntu 26.04 image has a page of its own: [exe-dev-exeuntu26.md](exe-dev-exeuntu26.md).
 
 ## Detection
 

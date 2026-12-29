@@ -1,6 +1,6 @@
 # Data stores: Redis, Valkey and Qdrant
 
-What each engine a `datastore` line names takes, beyond [run.md](run.md)'s steps. Postgres's dump and its three gates are [recovery-point.md](recovery-point.md)'s own example.
+What each engine a `datastore` line names takes, beyond [run.md](run.md)'s steps, and [what can't go back](#going-back-from-2604-to-2404) from Ubuntu 26.04. Postgres's dump and its three gates are [recovery-point.md](recovery-point.md)'s own example.
 
 ## Redis
 
@@ -73,3 +73,11 @@ Each collection's exact point count, kept on the node, then a full-storage snaps
 ### After a restart
 
 Its collections are checked against the recovery point's counts after the boot, a dump's or a backup unit's alike. A record from before #848 holds none under a `backup` line: the check reads `null`, and `next` or the evidence says to list them by hand. A held step that restarted it gets the same check (Docker's restart does, through `Requires=`). The check asks once a second, for up to `--health-within` seconds, while it loads its collections; a held step's span budgets that time on top of its health checks (CR 218). Clients may still be writing, so a count may move either way: only a collection gone or emptied is a loss, and counts that can't be read fail. A real query stays a `health` line, since the embedding model is the host's own.
+
+## Going back from 26.04 to 24.04
+
+Ubuntu 26.04 ships a newer major version of Postgres, Redis and Valkey. **For the two tried, the old version can't read the new one's backup,** so once a host moved to 26.04 has taken writes, restoring that backup on 24.04 isn't a way back:
+- **Postgres 18 to 16:** 16's `pg_restore` refuses 18's archive (`unsupported version (1.16) in file header`). A plain SQL dump taken by 18 does load into 16, once its `SET transaction_timeout` line is removed, as long as the schema uses nothing 16 lacks.
+- **Valkey 9.0 to 7.2:** 7.2 refuses an RDB file 9.0 saved, and exits at start (`Wrong signature trying to load DB from file`).
+
+Read 2026-12-29 with seeded data on exe.dev VMs (#935), and again the same day in upstream's containers. Redis 8.0 to 7.0, and Qdrant, weren't tried. What a move does about it is the executor's: until the new VM takes writes, the old VM's own store is still whole ([rebuild.md](rebuild.md#a-rebuilds-cutover)).
