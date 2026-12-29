@@ -6,6 +6,8 @@ Every host records its before-versions, which the bulk writes to its run directo
 
 - **Prefer the host's own backup regime** when one exists and succeeded recently, for the datastores it covers: its `backup` line names them, and the rest are dumped. Start it by hand, then confirm the new object, its verification and its check-in (CannObserv/watcher#331).
   First, each Qdrant it covers is counted for the check after a restart, and each Redis saved, since the unit ships the RDB file as it stands ([datastores.md](datastores.md#the-recovery-point)).
+  - `recovery-point.sh` starts the unit, or the service a declared timer starts, and needs that run to succeed. **With no active timer, or none at all, systemd keeps no state of a finished run**, so it's read from PID 1's journal lines about the unit, which its `LogLevelMax=` must not drop (#862).
+  - **Where the `datastore` lines name more than one database for a unit, its `backup` line must say which,** or the recovery point, the bulk and the probe refuse the line, printing the one to write (#480): a backup run with `--database app` would otherwise cover `app_test` too, unseen.
 - **Otherwise, dump each data store as root**, mode 600 from creation. A `>` from the session shell can't write to `/var/backups` (CannObserv/address-validator#235):
 
   ```

@@ -1,6 +1,12 @@
 # Data stores: Redis, Valkey and Qdrant
 
-What each engine a `datastore` line names takes, beyond [run.md](run.md)'s steps, and [what can't go back](#going-back-from-2604-to-2404) from Ubuntu 26.04. Postgres's dump and its three gates are [recovery-point.md](recovery-point.md)'s own example.
+What each engine a `datastore` line names takes, beyond [run.md](run.md)'s steps, [what no line names](#what-no-line-names), and [what can't go back](#going-back-from-2604-to-2404) from Ubuntu 26.04. Postgres's dump and its three gates are [recovery-point.md](recovery-point.md)'s own example.
+
+## What no line names
+
+Each is a finding, because the recovery point wouldn't cover it:
+- **a database the cluster holds,** `database:<db>`. `template0` and `template1` are exempt, and so is `postgres` while it holds no table of its own: it's the default database, so an app may keep its tables there.
+- **a running `qdrant/qdrant` container,** `datastore:<container>`, which an owner who'd rebuild the store instead excepts.
 
 ## Redis
 
@@ -66,7 +72,7 @@ A `datastore redis <unit>` line covers Ubuntu's `valkey-server` too (7.2 in `nob
 
 ### The recovery point
 
-Each collection's exact point count, kept on the node, then a full-storage snapshot through its API (`POST /snapshots?wait=true`), as #367 decided. **Copy it out of the container:** its snapshots directory isn't on a volume, so under `docker run --rm` the next restart deletes it (co-index: 1.56 GB in 48 s). The copy counts when it reads back with `tar -tf`, at mode 600, with its sha256 read; then delete the copy inside.
+Each collection's exact point count, kept on the node, then a full-storage snapshot through its API (`POST /snapshots?wait=true`), as #367 decided. **Copy it out of the container:** its snapshots directory isn't on a volume, so under `docker run --rm` the next restart deletes it (co-index: 1.56 GB in 48 s). The copy counts when it reads back with `tar -tf`, at mode 600, with its sha256 read; then delete the copy inside. The API key never reaches a command line (#367).
 
 **A `backup` line that covers it changes the snapshot, not the counts** (#848). Its unit takes the snapshot and writes it off the node, so `recovery-point.sh` takes none and asks Docker nothing. It still counts each collection into the run first, and starts the unit only once every Qdrant the line covers is counted, then every Redis saved. A key file or an API that can't be read refuses the run before anything is written; a count that fails later fails the recovery point, with the unit not started. `backup[].counted_first` lists what was counted. So a Qdrant that's down stops the recovery point, whichever way its snapshot leaves the node.
 

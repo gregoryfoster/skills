@@ -45,6 +45,10 @@ app-backup.service app/20261229T151725Z.dump
 - **`rebuild-leaves <what>` or `rebuild-leaves none`:** if the backup runs right after every writer stops, what does it leave behind? A backup can succeed and still skip files, such as those changed in its last few minutes: `rebuild-leaves files under data/ changed in the last 10 minutes`. It's text for a person and for the plan, never a command or a pattern, and it names no secret. It's the owner's claim, as `rebuild-sync none` is: no script here checks it.
   - A host with a `backup` line and a rebuild section of its own needs one, or it's `rebuild-incomplete`.
   - Something left, beside `rebuild-sync none`, is `rebuild-leaves-unshipped`: nothing would carry it.
+- **`rebuild-secret <path>`:** a file carried over from the old VM, by absolute path (`rebuild-secret-path` otherwise). No script here opens one.
+- **`rebuild-step <host> <name> <command>` and `rebuild-undo <host> <name> <command>`:** in a dependent's own knob, each step it runs when `<host>` moves, with its undo. A step with none is `rebuild-no-undo`, since the move couldn't be rolled back.
+
+A section missing the image, install, restore, sync or a check is `rebuild-incomplete`. `read-knob.sh` prints the section as `rebuild`, or null.
 
 ## A rebuild's cutover
 

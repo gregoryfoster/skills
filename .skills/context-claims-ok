@@ -15,3 +15,8 @@ retarget :: readings.md#the-pending-set-by-class
 # @run base=02e704c70c4c file=skills/patching-hosts/references/reboot-and-record.md
 retarget :: readings.md#the-pending-set-by-class
 # @run end
+
+# --- #942: the bare `none` of knob.md's rebuild row is `rebuild-sync none` there now, and in rebuild.md ---
+# @run base=a29212efd44d file=skills/patching-hosts/references/knob.md
+duplicate :: none
+# @run end
