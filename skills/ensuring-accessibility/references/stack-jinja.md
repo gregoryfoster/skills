@@ -30,9 +30,9 @@ The cohort's rules:
 
 | Rule | Criterion |
 |---|---|
-| **Avoid `hx-boost` for navigation.** A boosted page swap doesn't move screen-reader position or announce the new page. htmx already updates `document.title` from the response's `<title>` (unless `htmx.config.ignoreTitle`). If a repo keeps it: on `htmx:afterSettle` of a boosted request, move focus to the new page's `h1` or main region | 2.4.3, 4.1.3 |
+| **Avoid `hx-boost` for navigation.** A boosted page swap doesn't move screen-reader position or announce the new page. htmx already updates `document.title` from the response's `<title>` (unless `htmx.config.ignoreTitle`). If a repo keeps it: on `htmx:afterSettle` of a boosted request, move focus to the new page's `h1` or main region, after the wait in *Never swap the element that holds focus*, since the pressed link went with the old page. The wait is inferred here: only a pager was measured | 2.4.3, 4.1.3 |
 | **Removing `hx-boost` isn't enough by itself.** Two more things replace the page without a load, and with it every listener bound to its elements: a form or link with its own `hx-target="body"`, and Back, which puts htmx's saved copy of `<body>` in place. Make the first a plain form or link. For the second, set `historyCacheSize: 0` and `refreshOnHistoryMiss: true` in the `htmx-config` meta tag, and Back loads the page (address-validator #500). That also stops htmx keeping page content in the browser's storage: `localStorage` up to 2.0.4, `sessionStorage` from 2.0.5 | 2.4.3, 4.1.3 |
-| **Never swap the element that holds focus.** Swap its container's contents instead, and keep the trigger outside the target; or put focus back on purpose after `htmx:afterSettle`. A heading button that re-renders keeps its `id`, so focus can be restored by id (power-map #936) | 2.4.3 |
+| **Never swap the element that holds focus.** Swap its container's contents instead, and keep the trigger outside the target; or put focus back on purpose. If the pressed control went with the swap (`detail.requestConfig.elt.isConnected` is false), move focus 300 ms after `htmx:afterSettle` and write the status line 300 ms after that. A `keydown` ends the first wait by moving focus at once, and a new request cancels both ([baseline.md](baseline.md); [a working version](https://github.com/CannObserv/wslcb-licensing-tracker/blob/6a4dda164214541fa3c9236e2b6b54ddf6dcbc78/static/js/htmx-status.js)). A heading button that re-renders keeps its `id`, so focus can be restored by id (power-map #936) | 2.4.3 |
 | **A list region is not a live region** (power-map #971). Keep one `role="status"` line outside the swapped region, and update its *text* out of band with `hx-swap-oob` on an inner node, not by replacing the region element. A region that is re-inserted may not be announced | 4.1.3 |
 | **Live regions whose whole content is the message stay live**: the flash region, an inline validation status | 4.1.3 |
 | **`aria-busy` on the swap target**: set on `htmx:beforeRequest`, cleared on `htmx:afterSettle`, once in the base template | 4.1.3 |
@@ -157,6 +157,8 @@ pair's WCAG ratio ([baseline.md](baseline.md)). It needs no browser.
 - `hx-swap-oob` replacing a live region element.
 - A response-error path with no announcement.
 - A handler that moves focus and writes the status line in the same moment.
+- Focus moved at the swap, on `htmx:afterSwap` or by a script in the response,
+  when the target held the pressed control ([baseline.md](baseline.md)).
 - `hx-boost` with no title or focus handling.
 - A browser tier with no `wcag22aa` tag, or an engine pin four or more minor
   versions behind.
