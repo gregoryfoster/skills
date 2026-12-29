@@ -30,7 +30,11 @@ def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
         url = get_database_url()
-        _engine = create_async_engine(url, echo=False)
+        # pool_pre_ping: a Postgres restart closes every pooled connection, and an
+        # unchecked pool hands a dead one to the next request, which fails. This
+        # checks a connection only as it's taken: a request still fails while
+        # Postgres is down, or if its connection drops midway.
+        _engine = create_async_engine(url, echo=False, pool_pre_ping=True)
         logger.info("database engine created", extra={"host": url.split("@")[-1]})
     return _engine
 
