@@ -478,6 +478,44 @@ def test_the_docs_tell_a_repo_that_copied_the_old_log_step_to_edit_it():
         assert word in note, word
 
 
+@pytest.mark.parametrize("deploy,mode", ALL)
+def test_the_database_logs_the_lock_a_stuck_test_waits_on(deploy, mode):
+    """#919: `log_lock_waits` is off by default, so the log the last step
+    prints said nothing about the lock (measured on 16.15). Turned on right
+    after the start, in the container that step started, as its own user:
+    POSTGRES_USER, a superuser. ON_ERROR_STOP, or psql goes on past a failed
+    -c and exits 0 (measured)."""
+    steps = render(deploy, mode)["jobs"]["test"]["steps"]
+    (at,) = [i for i, s in enumerate(steps) if "ci_service.sh" in str(s.get("run"))]
+    start, on = shlex.split(steps[at]["run"]), steps[at + 1]
+    name = start[start.index("--name") + 1]
+    (user,) = [w.split("=")[1] for w in start if w.startswith("POSTGRES_USER=")]
+    assert shlex.split(on["run"]) == [
+        *("docker", "exec", name, "psql", "-U", user, "-d", "postgres"),
+        *("-v", "ON_ERROR_STOP=1"),
+        *("-c", "ALTER SYSTEM SET log_lock_waits = on"),
+        *("-c", "SELECT pg_reload_conf()"),
+    ]
+    assert "if" not in on
+
+
+def test_the_docs_drop_skip_and_copy_the_lock_step_with_the_start():
+    """#919: without a database the step fails, so whatever leaves the start
+    out leaves it out too; and no re-copy brings it to a repo's own ci.yml."""
+    text = DOC.read_text(encoding="utf-8")
+    steps = render("none", "yes")["jobs"]["test"]["steps"]
+    (step,) = [s for s in steps if "log_lock_waits" in str(s.get("run"))]
+    name = f"*{step['name']}*"
+    for head in ("- `DB_BACKED=no`: drop", "- **Skipping it.**"):
+        (line,) = [ln for ln in text.splitlines() if ln.startswith(head)]
+        assert name in line, head
+    (note,) = [ln for ln in text.splitlines() if "skills/issues/919" in ln]
+    for word in (name, "`log_lock_waits`", "`ci.yml`", "`POSTGRES_USER`"):
+        assert word in note, word
+    # What `!success()` prints on its own is the log, not the lock.
+    assert "printed the lock the test was stuck on" not in text
+
+
 def test_the_started_postgres_is_the_one_the_tests_connect_to():
     test = render("none", "yes")["jobs"]["test"]
     (run,) = [r for r in _runs(test) if "ci_service.sh" in r]

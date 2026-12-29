@@ -7,7 +7,7 @@ Default is `GITHUB_CI=no` — the org's single-VM model gates locally (pre-commi
 ## `.github/workflows/ci.yml`
 
 Splice per the branch points:
-- `DB_BACKED=no`: drop the *start Postgres*, migration, `alembic check` and *Postgres's log* steps, and `TEST_DATABASE_URL`.
+- `DB_BACKED=no`: drop the *start Postgres*, *log lock waits*, migration, `alembic check` and *Postgres's log* steps, and `TEST_DATABASE_URL`.
 - `DB_BACKED=yes`: copy [`assets/ci_service.sh`](../assets/ci_service.sh) to `scripts/ci_service.sh`. It starts the database, from a second registry when the first refuses ([below](#a-registry-that-refuses-the-pull)).
 - Either `DEPLOY_TARGET`: copy [`assets/ci_tested.sh`](../assets/ci_tested.sh) to `scripts/ci_tested.sh`. Under `releases`, the deploy core reads the same evidence before it deploys a skipped merge commit (version 2, skills#776).
 - `GITHUB_CI=pre-commit`: see below.
@@ -108,6 +108,12 @@ jobs:
           --env POSTGRES_USER=ci --env POSTGRES_PASSWORD=ci
           --env POSTGRES_DB=<PROJECT_UNDERSCORE>_test
           --health-cmd "pg_isready -h 127.0.0.1 -U ci -d <PROJECT_UNDERSCORE>_test"
+      # Off by default, and then the log printed at the end has no line for a
+      # test stuck on a lock. On, a wait over 1 s names its holder (skills#919).
+      - name: log lock waits
+        run: >-
+          docker exec postgres psql -U ci -d postgres -v ON_ERROR_STOP=1
+          -c "ALTER SYSTEM SET log_lock_waits = on" -c "SELECT pg_reload_conf()"
       # Migration replay + autogenerate-drift tripwire (observo #202): upgrade
       # must apply cleanly from empty, and `alembic check` fails if models
       # changed without a generated migration.
@@ -190,8 +196,9 @@ Path filters are not part of this template. Add them only through [`auditing-ci-
 - **One tag, two registries.** Both served one digest for every image the cohort uses on 2026-12-24. After a release they can differ for a while, by a patch release at most under a major tag. A job that needs one build passes `postgres@sha256:<digest>`.
 - **`pg_isready -h 127.0.0.1`, never bare.** While the image initialises, as MariaDB's and MySQL's do, it runs a temporary server on the socket only, then stops it. A bare `pg_isready` passes there, and the first connection is refused (4 of 4 starts measured). `services:` mostly missed this by checking every 5 s. The script refuses a `pg_isready` with no `-h`, and a `mysqladmin` or `mariadb-admin` without `-h 127.0.0.1`.
 - **Port 5432 is free.** GitHub's Ubuntu images install PostgreSQL but stop and disable its service.
-- **Its log after a timeout.** GitHub cancels a job that reaches `timeout-minutes`, and `failure()` is false in a cancelled job. So the log step under `failure()`, as this template had it, was skipped after a timeout, where `!success()` printed the lock the test was stuck on. Both print after a failed test, and neither after a pass. `!success()` also prints when someone cancels the run ([measured](https://github.com/gregoryfoster/skills/issues/903)). A repo that copied the step with `failure()` makes the edit in its own `ci.yml`, for each service it starts, and in any test that pins the condition: re-copying `ci_service.sh` doesn't bring it.
-- **Skipping it.** The step can carry the `if:` of the tests that need it, so an attested PR starts no database. The `tested tree` step never carries one.
+- **Its log after a timeout.** GitHub cancels a job that reaches `timeout-minutes`, and `failure()` is false in a cancelled job. So the log step under `failure()`, as this template had it, was skipped after a timeout, where `!success()` printed the log. Both print after a failed test, and neither after a pass. `!success()` also prints when someone cancels the run ([measured](https://github.com/gregoryfoster/skills/issues/903)). A repo that copied the step with `failure()` makes the edit in its own `ci.yml`, for each service it starts, and in any test that pins the condition: re-copying `ci_service.sh` doesn't bring it.
+- **The lock in that log.** Postgres 16 leaves `log_lock_waits` off, and then the log says nothing of the lock a stuck test waits on. The *log lock waits* step turns it on: after 1 s (`deadlock_timeout`), the log has the waiting process and its statement, the lock, and the PID holding it ([measured](https://github.com/gregoryfoster/skills/issues/919)). It logs in as the container's `POSTGRES_USER`, a superuser. A repo with its own copy of these steps adds this one to its `ci.yml`, after each Postgres it starts.
+- **Skipping it.** The step can carry the `if:` of the tests that need it, so an attested PR starts no database. The *log lock waits* step then carries the same `if:`, since it fails with no container. The `tested tree` step never carries one.
 
 ## `GITHUB_CI=pre-commit`: the hooks run in `test`
 
