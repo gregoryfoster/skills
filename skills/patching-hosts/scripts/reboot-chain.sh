@@ -68,7 +68,9 @@ Options:
                      it can abort the chain, and next says so (#900)
   --expect SECONDS   how long the boot and the post-boot checks take
                      (default 600). The span is the delay, the gate's 60 s
-                     of re-reads at the chain's start, and this
+                     of re-reads at the chain's start, and this. The default
+                     holds probe.sh --post-boot's wait at its own default,
+                     --health-within 300: raise both by as much (#932)
   --config FILE      the knob (default: .skills/patching-hosts at the root of
                      the repo around the current directory, or in the
                      current directory outside a repo). One given is kept
@@ -717,7 +719,7 @@ next_lines() {  # <the chain's fire time, or empty when nothing is scheduled>
     NEXT+=("The knob has an inflight line, so work that starts in the $delay s before the chain fires aborts it, if it's still going $CHAIN_WAIT s after. Where clients start work at any time, a shorter --delay leaves less room for that. It must be longer than this script's own gate takes, which comes out of it, or nothing is scheduled.")
   fi
   # The run's copy of a --config knob, which the boot can't empty (#681).
-  NEXT+=("After the boot: bash \"$_libdir/probe.sh\" --post-boot --run \"$run\" --config \"${KNOB_COPY:-$config_abs}\" --host $host (reboot-and-record.md section 6).")
+  NEXT+=("After the boot: bash \"$_libdir/probe.sh\" --post-boot --run \"$run\" --config \"${KNOB_COPY:-$config_abs}\" --host $host (reboot-and-record.md section 6). Run it in the background: it waits for the services to come up, for up to 300 s by default (#932).")
   NEXT+=("The journal copy in $run/journal is a recovery-point file: delete it with the others, on their retention.")
 }
 

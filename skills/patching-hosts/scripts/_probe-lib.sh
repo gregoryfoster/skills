@@ -119,6 +119,14 @@ The primitives these scripts reach a host through:
   redis_restart_check UNIT  RL_OK (1, 0, or "" unread) and RL_WHY: a clean
                             shutdown before, and a load and a ready after,
                             from Redis's logfile or its unit's journal
+  redis_settle UNIT LIMIT   redis_restart_check once a second until it's
+                            ready or LIMIT seconds pass; RL_TRIES := reads
+  health_poll LIMIT PREFIX  every health line once a second, until all pass
+                            twice in a row (HP_OK 1) or LIMIT seconds pass
+                            (0); each result to stderr as PREFIX: health ...
+  qdrant_settle URL KEY COUNTS LIMIT
+                            qdrant_loss once a second until nothing is lost
+                            or LIMIT seconds pass; QL_TRIES, QL_SECONDS
   file_mode VAR PATH        permission bits as four octal digits, or empty
   file_mtime VAR PATH       modification time in epoch seconds, or empty
   file_owner VAR PATH       the owner's uid, or empty
@@ -2508,6 +2516,45 @@ qdrant_counts_path() {  # <var> <record text> <unit>
   printf -v "$1" '%s' "$_qp_p"
 }
 
+# Every health line, once a second, until all of them pass twice in a row or
+# LIMIT seconds run out: a held step's wait and --post-boot's (#932). The limit
+# is read between rounds, so the last round can pass it. Each result goes to
+# stderr with its time, as PREFIX: health ..., and into HP_LOG.
+# HP_OK 1 or 0, HP_POLLS rounds in HP_SECONDS. HP_RC, parallel to KNOB_HEALTH, is
+# each line's status in the last round, and HP_PREV in the one before it.
+# HP_ALL is 1 where the last round passed whole: with HP_OK 0, time ran out
+# before a second one could.
+HP_OK="" HP_POLLS=0 HP_SECONDS=0 HP_LOG="" HP_ALL=0
+HP_RC=() HP_PREV=()
+health_poll() {  # <limit> <prefix>
+  local _hp_r _hp_rc _hp_ts _hp_streak=0 _hp_t0=$SECONDS
+  local -a _hp_f=()
+  HP_OK=0 HP_POLLS=0 HP_LOG="" HP_RC=()
+  while :; do
+    HP_POLLS=$((HP_POLLS + 1)) HP_ALL=1
+    HP_PREV=(${HP_RC[@]+"${HP_RC[@]}"})
+    HP_RC=()
+    for _hp_r in "${KNOB_HEALTH[@]}"; do
+      IFS=$KNOB_US read -r -a _hp_f <<<"$_hp_r"
+      _hp_rc=0
+      knob_cmd "${_hp_f[0]}" >/dev/null 2>&1 </dev/null || _hp_rc=$?
+      iso_utc _hp_ts "$(date +%s)"
+      HP_LOG="$HP_LOG$_hp_ts line ${_hp_f[1]} exit $_hp_rc"$'\n'
+      echo "$2: health $_hp_ts line ${_hp_f[1]} exit $_hp_rc" >&2
+      HP_RC+=("$_hp_rc")
+      [ "$_hp_rc" -eq 0 ] || HP_ALL=0
+    done
+    if [ "$HP_ALL" -eq 1 ]; then _hp_streak=$((_hp_streak + 1)); else _hp_streak=0; fi
+    HP_SECONDS=$((SECONDS - _hp_t0))
+    if [ "$_hp_streak" -ge 2 ]; then
+      HP_OK=1
+      break
+    fi
+    [ "$HP_SECONDS" -lt "$1" ] || break
+    sleep 1
+  done
+}
+
 # A Qdrant after a restart, against the counts its recovery point took.
 # Clients may still be writing, so a count may move either way: only a
 # collection gone or emptied is a loss, and counts that can't be read fail.
@@ -2539,6 +2586,23 @@ qdrant_loss() {  # <url> <key-file> <the counts before>
   fi
   QL_OK=1
   QL_WHY="each of the $_ql_k collections the recovery point counted is there and not emptied; $_ql_moved counts moved, as client writes move them"
+}
+
+# A restarted Qdrant loads its collections before it answers, so it's asked
+# once a second (CR 218), for no longer than LIMIT seconds: one slow attempt
+# can take minutes (CR 226). At least once, with no limit left. QL_TRIES and
+# QL_SECONDS say how long it took.
+QL_TRIES=0 QL_SECONDS=0
+qdrant_settle() {  # <url> <key-file> <the counts before> <limit>
+  local _qs_t0=$SECONDS
+  QL_TRIES=0
+  while :; do
+    QL_TRIES=$((QL_TRIES + 1))
+    qdrant_loss "$1" "$2" "$3"
+    QL_SECONDS=$((SECONDS - _qs_t0))
+    if [ "$QL_OK" = 1 ] || [ "$QL_TRIES" -ge "$4" ] || [ "$QL_SECONDS" -ge "$4" ]; then break; fi
+    sleep 1
+  done
 }
 
 # Which server a Redis unit runs, and so which client and RDB checker it
@@ -3187,4 +3251,19 @@ redis_restart_check() {  # <unit>
       RL_WHY="the process before it logged a clean shutdown (ready to exit), and process $_rl_pid loaded its data (DB loaded from) and is ready, in $_rl_src"
     fi
   fi
+}
+
+# A restarted Redis is ready a moment after its unit is active, so its log is
+# read once a second, for no longer than LIMIT seconds, and at least once.
+# Once it's ready, what its log says is final. RL_TRIES says how many reads.
+RL_TRIES=0
+redis_settle() {  # <unit> <limit>
+  local _rs_t0=$SECONDS
+  RL_TRIES=0
+  while :; do
+    RL_TRIES=$((RL_TRIES + 1))
+    redis_restart_check "$1"
+    if [ "$RL_READY" = 1 ] || [ "$RL_TRIES" -ge "$2" ] || [ $((SECONDS - _rs_t0)) -ge "$2" ]; then break; fi
+    sleep 1
+  done
 }

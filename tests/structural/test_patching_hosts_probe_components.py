@@ -3515,7 +3515,7 @@ def test_post_boot_checks_fail_on_a_restarted_service_and_a_pending_reboot(host)
         "list-units --failed*",
         "app-old.service loaded failed failed Old app\n",
     )
-    out = host.run("--post-boot")
+    out = host.run("--post-boot", "--health-within", "1")
     checks = {c["check"]: c for c in out["post_boot"]}
     assert checks["service:app-web.service"]["ok"] is False
     assert checks["ordering:app-web.service"]["ok"] is True

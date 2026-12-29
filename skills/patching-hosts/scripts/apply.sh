@@ -2153,48 +2153,23 @@ run_uu() {
 
 # Every health command, every second, each result logged with its time,
 # until all of them pass twice in a row or the time runs out.
-HEALTH_OK=""
 poll_health() {
-  local r c l rc all streak=0 polls=0 t0=$SECONDS log=$run/$step-health.log lines="" ts o=""
-  local -a f=()
+  local log=$run/$step-health.log o=""
   if [ "${#KNOB_HEALTH[@]}" -eq 0 ]; then
     jaddn o declared 0
     jadd o passed null
     J_HEALTH="{$o}"
     return 0
   fi
-  while :; do
-    polls=$((polls + 1))
-    all=1
-    for r in "${KNOB_HEALTH[@]}"; do
-      IFS=$KNOB_US read -r -a f <<<"$r"
-      c=${f[0]} l=${f[1]}
-      rc=0
-      knob_cmd "$c" >/dev/null 2>&1 || rc=$?
-      iso_utc ts "$(date +%s)"
-      lines="$lines$ts line $l exit $rc"$'\n'
-      echo "apply: health $ts line $l exit $rc" >&2
-      [ "$rc" -eq 0 ] || all=0
-    done
-    if [ "$all" -eq 1 ]; then streak=$((streak + 1)); else streak=0; fi
-    if [ "$streak" -ge 2 ]; then
-      HEALTH_OK=1
-      break
-    fi
-    if [ $((SECONDS - t0)) -ge "$health_within" ]; then
-      HEALTH_OK=0
-      break
-    fi
-    sleep 1
-  done
-  printf '%s' "$lines" | root_write "$log" || fail "the health log $log couldn't be written"
+  health_poll "$health_within" apply
+  printf '%s' "$HP_LOG" | root_write "$log" || fail "the health log $log couldn't be written"
   jaddn o declared "${#KNOB_HEALTH[@]}"
-  jaddn o polls "$polls"
-  jaddb o passed "$HEALTH_OK"
+  jaddn o polls "$HP_POLLS"
+  jaddb o passed "$HP_OK"
   jaddn o within_seconds "$health_within"
   jadds o log "$log"
   J_HEALTH="{$o}"
-  [ "$HEALTH_OK" -eq 1 ] ||
+  [ "$HP_OK" -eq 1 ] ||
     fail "the health checks didn't pass twice in a row within $health_within s: read $log"
 }
 
@@ -3016,7 +2991,7 @@ qdrant_mark() {
 }
 
 qdrant_after() {
-  local i u rec="" cpath before qurl qkey a="" e n t
+  local i u rec="" cpath before qurl qkey a="" e t
   for i in ${QD_UNITS[@]+"${!QD_UNITS[@]}"}; do
     u=${QD_UNITS[$i]}
     e=""
@@ -3043,24 +3018,12 @@ qdrant_after() {
       jadd e ok null
       NEXT+=("$u restarted in this step, and the run's recovery point holds no counts of it to check against: list its collections and their counts by hand.")
     else
-      # A restarted Qdrant loads its collections before it answers, so it's
-      # asked once a second, as the health checks are (CR 218), for no
-      # longer than --health-within seconds, the time the step's span gave
-      # it: one slow attempt can take minutes (CR 226).
-      n=0 t=$SECONDS
-      while :; do
-        n=$((n + 1))
-        qdrant_loss "$qurl" "$qkey" "$before"
-        if [ "$QL_OK" = 1 ] || [ "$n" -ge "$health_within" ] ||
-          [ $((SECONDS - t)) -ge "$health_within" ]; then
-          break
-        fi
-        sleep 1
-      done
+      # --health-within is the time the step's span gave it.
+      qdrant_settle "$qurl" "$qkey" "$before" "$health_within"
       jaddb e ok "$QL_OK"
-      jaddn e attempts "$n"
+      jaddn e attempts "$QL_TRIES"
       jadds e evidence "$QL_WHY"
-      [ "$QL_OK" = 1 ] || fail "$u after the step, asked $n times in $((SECONDS - t)) s: $QL_WHY"
+      [ "$QL_OK" = 1 ] || fail "$u after the step, asked $QL_TRIES times in $QL_SECONDS s: $QL_WHY"
     fi
     jpush a "{$e}"
   done
@@ -3131,7 +3094,7 @@ redis_mark() {
 }
 
 redis_after() {
-  local i u a="" e n t b
+  local i u a="" e t b
   for i in ${RD_UNITS[@]+"${!RD_UNITS[@]}"}; do
     u=${RD_UNITS[$i]}
     e=""
@@ -3150,21 +3113,9 @@ redis_after() {
       continue
     fi
     jaddb e restarted 1
-    # Ready a moment after the unit is active: asked once a second, as the
-    # health checks are, for no longer than --health-within seconds.
-    n=0 t=$SECONDS
-    while :; do
-      n=$((n + 1))
-      redis_restart_check "$u"
-      # Once it's ready, what its log says is final.
-      if [ "$RL_READY" = 1 ] || [ "$n" -ge "$health_within" ] ||
-        [ $((SECONDS - t)) -ge "$health_within" ]; then
-        break
-      fi
-      sleep 1
-    done
+    redis_settle "$u" "$health_within"
     jaddb e ok "$RL_OK"
-    jaddn e attempts "$n"
+    jaddn e attempts "$RL_TRIES"
     jadds e evidence "$RL_WHY"
     # redis_restart_check read its file again: a base read before the step
     # is read again now.

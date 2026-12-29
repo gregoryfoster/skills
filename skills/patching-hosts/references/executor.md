@@ -147,6 +147,19 @@ Without `--approve` nothing is refused for it, and `gate.standing.inside` is the
 
 A host with a data store runs unattended under `standing security no-datastore defer-reboot offnode-log <review-by> <reason>`: the security bulk alone, nothing held, no reboot. There's no limit on a declared `service`'s packages: needrestart stays in list mode, so the bulk restarts no service itself, and what a maintainer script restarts is in the record.
 
+## The checks after a reboot
+
+`probe.sh --post-boot` is safe to start as soon as the host answers: it waits for the services itself ([reboot-and-record.md](reboot-and-record.md#6-after-the-boot), #932). **So the step can take minutes, and the executor's own timeout must allow for it:**
+- **up to `--health-within` seconds** (default 300) for the `health` lines and then each Qdrant and Redis, together. A host that's up spends about a second: two passes in a row;
+- **past that, one more round.** The limit is read between rounds. A round runs every `health` line, and each may take 60 s, or 70 s where it ignores its TERM. A Qdrant attempt may take 30 s, and 120 s more for each collection;
+- **then the other checks,** with 60 s for each `recovery` line.
+
+A Qdrant that did lose a collection, or a Redis whose log never says it's ready, uses up what's left of the limit before it's reported.
+
+Ten minutes covers the default for a host whose lines answer. A step cut off at a timeout prints no JSON, so nothing was read: run it again. That runs the `recovery` lines again too.
+
+Each poll is a line on stderr. In the JSON, `post_boot_wait` holds `declared`, `passed`, `polls`, `seconds`, `within_seconds` and `why`. `passed` is `false` where the time ran out, and each line that failed is then a `post-boot:health:<line>` finding. It's `null` where no `health` line ran, and `why` says so. A `recovery` check whose `ok` is `null` proved nothing: read it as not done, never as passed.
+
 ## A rebuild's cutover
 
 The knob's rebuild section ([knob.md](knob.md), #673) says how an executor moves a host onto a new VM: it rehearses there well before the cutover, running `rebuild-install`, then `rebuild-restore` and each `rebuild-check`. No script here runs any of them. At the cutover, **`rebuild-sync` (#716) runs on the old VM:**
