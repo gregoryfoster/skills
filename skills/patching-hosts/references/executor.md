@@ -31,12 +31,13 @@ The knob's grammar ([knob.md](knob.md)): one directive a line, `#` a comment at 
 | `plan <id>` | once, before any section | the plan's id: letters, digits, `.`, `_`, `:` and `-` |
 | `approved <YYYY-MM-DDTHH:MM:SSZ> <by...>` | once, before any section | when, and by whom, as the executor states it |
 | `not-after <YYYY-MM-DDTHH:MM:SSZ>` | once, before any section | a step whose span, as its gate reckons it, runs past this is refused: the bulk's is the rest of the run, the reboot chain's its delay and the boot. The executor's statement, taken as given; the knob's windows still gate every step |
-| `lane security\|maintenance\|origin:<origin>` | once a section, required | the bulk's lane, which its held steps run too |
-| `reboot yes\|no` | once a section, required | whether the plan approves the reboot, 3(b) |
+| `lane security\|maintenance\|origin:<origin>` | once a patch run's section, required | the bulk's lane, which its held steps run too |
+| `reboot yes\|no` | once a patch run's section, required | whether the plan approves the reboot, 3(b) |
 | `envelope strict\|policy` | at most once a section | the bulk's envelope, [below](#the-envelope-policy): `strict` when absent |
 | `offnode backup-log` | at most once a section | the bulk names each backup unit's object from its run's own log, [below](#an-objects-name-from-its-runs-log) |
 | `package <name> <version> <class>` | a section, repeated | each planned package, at its candidate, of the class `probe.sh` names: `security`, `updates`, `esm`, `ubuntu-other` or `third-party:<origin>` |
 | `held <step>` | a section, repeated | each held step the plan approves, 3(a) |
+| `rebuild` | a section, alone but for `offnode backup-log`, which it requires | a rebuild's recovery point, and no package, held step or reboot ([rebuild.md](rebuild.md#the-plans-section)) |
 
 ```
 plan cycle-2026-11-20
@@ -51,20 +52,20 @@ package libc6 2.39-0ubuntu8.7 security
 package postgresql-16 16.11-0ubuntu0.24.04.1 security
 ```
 
-**A line that doesn't parse makes the whole plan malformed,** and every step under it is refused, never guessed at: an unknown directive, a directive out of place, a value set twice, a section repeated, or a covered section with no `lane` or `reboot`.
+**A line that doesn't parse makes the whole plan malformed,** and every step under it is refused, never guessed at: an unknown directive, a directive out of place, a value set twice, a section repeated, a covered section with no `lane` or `reboot`, or one that says `rebuild` beside either.
 
 ## What each step checks
 
 | Script | Refused unless |
 |---|---|
-| `recovery-point.sh --approve --plan FILE` | the plan covers the host, and hasn't passed its `not-after` |
+| `recovery-point.sh --approve --plan FILE` | the plan covers the host, and hasn't passed its `not-after`. The only step a `rebuild` section approves: each one below refuses it |
 | `apply.sh --approve --plan FILE --step bulk` | that, the plan's `lane` is the bulk's, and the bulk's reading is inside the envelope. Then again against the lists the bulk refreshes, before it holds anything: each package it will install, its own or one held for a step the plan approves, at the plan's version or a newer one; an unplanned one held for an approved step, or any held for a step the plan doesn't name, stops it. Where a backup unit stands in for a dump, the section says `offnode backup-log`, [below](#an-objects-name-from-its-runs-log) |
 | `apply.sh --approve --plan FILE --step <held step>` | that, the plan's `lane` is the one its bulk ran in, a `held` line names the step, the run's bulk ran under this plan, and each package the step releases is one the plan lists, at its version or a newer one |
 | `reboot-chain.sh --approve --plan FILE` | that, the plan says `reboot yes`, and the run's bulk ran under it |
 
 The bulk records which approval it ran under in the run's `approval` file, the plan by its sha256, so a held step or a reboot under another plan is refused. **One gap stays:** a package the dry run didn't select and no group holds, published in the lane between the dry run and the bulk, looks like one outside the lane, so the bulk can't hold it to the plan. Count shortly before the run.
 
-Each reports `gate.plan`: the plan's file, id, `sha256`, `not_after`, `lane`, `reboot`, `envelope` and `offnode`, whether it `covers` the step and, if not, `why`, and for the bulk, `inside` and its `differences`, each saying whether the envelope's `policy` took it.
+Each reports `gate.plan`: the plan's file, id, `sha256`, `not_after`, `section` (`patch`, `rebuild`, or `null` where the plan doesn't parse or cover the host), `lane`, `reboot`, `envelope` and `offnode`, whether it `covers` the step and, if not, `why`, and for the bulk, `inside` and its `differences`, each saying whether the envelope's `policy` took it.
 
 ## An object's name from its run's log
 
@@ -162,17 +163,7 @@ Each poll is a line on stderr. In the JSON, `post_boot_wait` holds `declared`, `
 
 ## A rebuild's cutover
 
-The knob's rebuild section ([knob.md](knob.md), #673) says how an executor moves a host onto a new VM: it rehearses there well before the cutover, running `rebuild-install`, then `rebuild-restore` and each `rebuild-check`. No script here runs any of them. At the cutover, **`rebuild-sync` (#716) runs on the old VM:**
-- after the host's `restarter` and `service` units are stopped and every `inflight` line prints `0`, and before anything else in the cutover;
-- it must exit 0. What a failure does is the executor's own rollback, never this skill's: no script here runs it;
-- the cutover's `rebuild-restore` then takes what it wrote, so nothing written between the rehearsal and the cutover is lost.
-
-`rebuild-sync none` runs nothing: it's the owner's claim that the host keeps no state beyond its repo, its image and its `rebuild-secret` files, never inferred. A section of the host's own without the line is `rebuild-incomplete`. It changes nothing for a declared `datastore`, which keeps its recovery point through `recovery-point.sh`; the sync is the host's own command, and may well start the backup unit a `backup` line names.
-
-**The daily report moves with the host** (#486, [report.md](report.md)). A host whose knob has a `report` line reports once a day, and the cohort's service plans nothing for one with no reading in 36 hours. So the executor carries it, whatever the knob's rebuild section says:
-- **In the rehearsal,** on `<name>-next`: run `install-report.sh --host <name>` from the checkout `rebuild-install` made, and copy the key file `read-knob.sh` prints as `report.key_file` from the old VM, with its mode and owner, as a `rebuild-secret` is copied. The key is minted for `<name>`, which the new VM becomes, so the same key serves.
-- **The timer stays off until the cutover renames the VM.** Before then, `<name>-next` would push under `<name>`'s key, and the service would take it as `<name>`'s reading.
-- **After the cutover:** `systemctl enable --now patching-hosts-report.timer` (`--now` starts it: a plain `enable` waits for a boot the cutover may not do), then `systemctl start patching-hosts-report.service` as the move's last check. A non-zero exit stops the move, rather than the host going stale a day and a half later.
+An executor can also move a host onto a new VM, from the knob's rebuild section. A plan's section for that says `rebuild` in place of a patch run's lines (#935), and approves the recovery point alone. The rehearsal, the cutover's order and what each side is told: [rebuild.md](rebuild.md).
 
 ## The callers' notice
 

@@ -1,0 +1,96 @@
+# Moving a host onto a new VM
+
+The knob's rebuild section ([knob.md](knob.md), #673) says how an executor moves a host onto a new VM: it rehearses there well before the cutover, running `rebuild-install`, then `rebuild-restore` and each `rebuild-check`. No script here runs any of them. This page is the contract between that executor, the host's own commands, and `recovery-point.sh`, which takes what a host with a `datastore` is restored from (#935).
+
+## The plan's section
+
+A `[host <name>]` section of a plan ([executor.md](executor.md#the-plan-file)) approves a patch run or a rebuild, never both:
+
+```
+plan move-web-1-2026-12-30
+approved 2026-12-30T15:02:11Z owner, by passkey
+not-after 2026-12-30T23:00:00Z
+
+[host web-1]
+rebuild
+offnode backup-log
+```
+
+- **It approves the recovery point alone,** under the checks any plan gets: it covers the host, and `not-after` hasn't passed. `apply.sh` and `reboot-chain.sh` refuse it.
+- **A rebuild gets a plan file of its own.** A skill from before #935 reads `rebuild` as a malformed line, and that refuses the whole file, every other host's section included.
+- **The recovery point has to be whole when it's taken,** since no bulk follows to refuse a bad one. `recovery-point.sh` refuses, with nothing written, where it would dump a data store (one no usable `backup` line covers, or `--dump`), and where a `backup` line has no one `object=` pattern. It fails, with no record, where the run's own log names no object, or two: `backup[].object_not_found` says which. The host's `inflight` lines must print `0`, as before any recovery point.
+- **Take one for the rehearsal and one at the cutover, each in its own run directory:** `/var/backups/patching-hosts-rebuild-<UTC>` by default. The probe counts only `patching-hosts-<UTC>` as a patch run, so a rebuild moves neither the cadence nor `last_run`. A `--run` under a patch run's name is refused, and so is a directory that holds a recovery point already.
+- **A patch run never uses it:** its record says `rebuild <plan id>`, which the bulk refuses.
+
+## `REBUILD_OBJECTS`
+
+The executor sets it for each run of `rebuild-restore`: one line per backup unit that ran, `<unit> <object>`, as that recovery point's record has them on its `object` lines, and its JSON in `backup[]`:
+
+```
+app-backup.service app/20261229T151725Z.dump
+```
+
+- **On a host with a `datastore`, `rebuild-restore` refuses to run without it,** and never falls back to the latest object: the latest can be older than the cutover's, or not the one that was rehearsed. On a host with none, it's unset.
+- **It holds names, never a secret.** What `rebuild-secret` names travels as files, never in it.
+- **`sudo` drops it by default,** so a restore that uses `sudo` passes it on: `sudo --preserve-env=REBUILD_OBJECTS <command>`.
+
+**The restore runs on the new VM while the old one still holds the host's name,** so:
+- **reach the store by loopback or its local socket,** never by the host's own name or address. That's still the old VM, and the restore would overwrite production;
+- **create the roles and the database's own settings first.** `pg_dump -Fc` holds neither. Without the roles the restore fails. Without the settings (`ALTER DATABASE ... SET`) it passes, and they're gone. The roles `recovery-point.sh` writes under `local` hold password hashes and stay on the old VM.
+
+## What the knob names for a move
+
+- **`rebuild-unit <unit>`:** a timer, or another unit, that writes, consumes or checks in as this host, and is neither a `service` nor a `restarter`, such as a scraper's or a sweep's. Without it, the old VM goes on writing after its last backup. A unit that `service`, `restarter` or `backup` also names is `rebuild-unit-named`: each has its own place in the order. Whether an enabled timer no line names stops the move is the executor's to decide; no script here looks for one.
+- **`rebuild-gate-close <command>` and `rebuild-gate-open <command>`:** what keeps other hosts out of a Redis, Valkey or Qdrant this one serves, since stopping the host's own units doesn't. Closed, the store answers its own host and no other, so the backup, the restore and the checks still work. Each can be run twice, and must exit 0. **Closed survives a restart of the store,** since one that listens on the host's own address is restarted during the move. One line without the other is `rebuild-gate-half`. Whether a host may move with neither is the executor's to decide.
+
+## A rebuild's cutover
+
+**On the old VM, in this order:**
+1. close the gate;
+2. stop the `rebuild-unit` units and the skill's own two timers (below), then the `restarter` units, then the `service` units. A unit that is itself a declared data store stays up until step 6;
+3. wait for every `inflight` line to print `0`. A job a timer had already started finishes here, within the same wait;
+4. run `rebuild-sync`;
+5. run `recovery-point.sh`, with the backup's timer still active: with none, systemd keeps no state of the run (#862);
+6. stop the backup's timer, then the data stores.
+
+**On the new VM:**
+1. from the install until step 4, its gate is closed and its `rebuild-unit` units are stopped;
+2. run `rebuild-restore` with that recovery point's `REBUILD_OBJECTS`, then each `rebuild-check`;
+3. once it holds the host's name, start the services;
+4. then the `rebuild-unit` units, open the gate, and start the backup's timer last.
+
+**If the move is undone,** the old VM's units start again, and its gate is opened again.
+
+The rehearsal, earlier, takes its own recovery point and runs the same restore and checks, while the host serves.
+
+**`rebuild-sync` (#716) runs on the old VM:**
+- after the host's `restarter` and `service` units are stopped and every `inflight` line prints `0`, and before the cutover's recovery point;
+- it must exit 0. What a failure does is the executor's own rollback, never this skill's: no script here runs it;
+- the cutover's `rebuild-restore` then takes what it wrote, so nothing written between the rehearsal and the cutover is lost.
+- **it also ships what the backup leaves out.** A backup unit may succeed and still skip files, such as those changed in its last few minutes, and at a cutover those would stay on the old VM. With every writer stopped, the sync can ship them, and a `rebuild-check` prove they arrived.
+
+`rebuild-sync none` runs nothing: it's the owner's claim that the host keeps no state beyond its repo, its image and its `rebuild-secret` files, never inferred. A section of the host's own without the line is `rebuild-incomplete`. It changes nothing for a declared `datastore`, which keeps its recovery point through `recovery-point.sh`; the sync is the host's own command, and may well start the backup unit a `backup` line names.
+
+## The skill's own timers
+
+Neither needs a `rebuild-unit` line. Both check in as the host, so only one VM may run them at a time.
+
+**The daily report moves with the host** (#486, [report.md](report.md)). A host whose knob has a `report` line reports once a day, and the cohort's service plans nothing for one with no reading in 36 hours. So the executor carries it, whatever the knob's rebuild section says:
+- **In the rehearsal,** on `<name>-next`: run `install-report.sh --host <name>` from the checkout `rebuild-install` made, and copy the key file `read-knob.sh` prints as `report.key_file` from the old VM, with its mode and owner, as a `rebuild-secret` is copied. The key is minted for `<name>`, which the new VM becomes, so the same key serves.
+- **The timer stays off until the cutover renames the VM.** The old VM's stops with its `rebuild-unit` units, step 2 above. Before then, `<name>-next` would push under `<name>`'s key, and the service would take it as `<name>`'s reading.
+- **After the cutover:** `systemctl enable --now patching-hosts-report.timer` (`--now` starts it: a plain `enable` waits for a boot the cutover may not do), then `systemctl start patching-hosts-report.service` as the move's last check. A non-zero exit stops the move, rather than the host going stale a day and a half later.
+
+**So does the patch-due check** (#625, [due.md](due.md)), on a host whose knob has a `patch-due` line. Its timer checks in as the host every hour:
+- **In the rehearsal,** run `install-due.sh --host <name>` from the same checkout, and copy the key file `read-knob.sh` prints as `patch_due.key_file`, with its mode and owner. The monitor stays the same.
+- **The timer stays off until the cutover renames the VM,** and the old VM's stops at step 2 above. Two VMs checking in would hide each other's silence.
+- **Carry the run history first,** or the new VM has no run on record: the check reads `no-run`, and pages if anything is pending. From the old VM's `/var/backups`, that's each `patching-hosts-<UTC>` directory with only its `steps` and `reboot-chain.unit` files, and `patching-hosts-last-reading`; and `/var/lib/patching-hosts-report/quiet-reading`. Leave the rest behind: those are dumps and roles, under their own retention.
+- **After the cutover:** `systemctl start patching-hosts-due.service`, then `systemctl enable --now patching-hosts-due.timer`. A non-zero exit means co-status didn't take the check-in, and stops the move.
+
+## Which version reads which line
+
+**An older skill reads what #935 added as malformed,** so each line waits for every reader that meets it:
+
+| Line | Needs #935's version first in | An older one there |
+|---|---|---|
+| `rebuild-unit`, `rebuild-gate-close`, `rebuild-gate-open` in the knob | the host's own checkout and release, and the executor | `unknown directive`: the host is report-only, so nothing is applied |
+| `rebuild` in a plan | whichever copy of the skill the executor runs on the host | refuses every step under that plan file |

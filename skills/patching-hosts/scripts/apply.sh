@@ -1179,6 +1179,8 @@ gate_plan() {
   if ! plan_gate "$approve" "$planf" "$host"; then
     # plan_gate refused it already, under --approve.
     w=$PLAN_WHY refused=1
+  elif [ "$PLAN_REBUILD" -eq 1 ]; then
+    plan_rebuild_why w
   elif [ "$PLAN_LANE" != "$LANE" ]; then
     w="the plan $PLAN_ID approves the $PLAN_LANE lane, and this step runs the $LANE lane"
   elif [ "$step" != bulk ] && ! in_words "$step" "$PLAN_HELD"; then
@@ -1524,6 +1526,12 @@ gate_recovery() {
       else
         refuse "the recovery point's line $n isn't one apply.sh reads (recovery-point.md)"
       fi
+      continue
+    fi
+    # rebuild <plan id>: taken to move the host (#935). Its approval was a
+    # rebuild's, and its directory is one the probe never counts as a run.
+    if [ "$kind" = rebuild ]; then
+      refuse "$run's recovery point was taken for a rebuild, under the plan ${engine:-unnamed}: a patch run takes one of its own (references/rebuild.md)"
       continue
     fi
     raw=$unit

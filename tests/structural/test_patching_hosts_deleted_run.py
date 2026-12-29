@@ -148,7 +148,9 @@ def test_an_unreadable_log_is_said_and_is_no_unread_run_record(tmp_path):
 def test_no_doc_tells_the_owner_to_delete_the_run_directory():
     rp = (SKILL / "scripts" / "recovery-point.sh").read_text()
     assert "Delete every file in $run" not in rp
-    [line] = [x for x in rp.splitlines() if "the retention stated here" in x]
+    said = [x for x in rp.splitlines() if "the retention stated here" in x]
+    # A rebuild's is deleted whole: no probe dates a run by it (#935).
+    [line] = [x for x in said if "it's no patch run's record" not in x]
     assert "keep the directory" in line
     # read_cadence reads it to know a reboot is still owed (CR 5375).
     assert '! -path \\"$run/reboot-deferred\\"' in line

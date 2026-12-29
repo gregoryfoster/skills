@@ -29,8 +29,10 @@ A window carries weekday, week (of the month, or null), date (a dated
 line's, or null), start, end, wraps, reason, expired and line. rebuild is
 null where no rebuild-* line applies to the host, or image, install and
 restore (each a value and its line), check, secret (paths: the reader never
-opens one), sync (a value and its line, none as given: #716) and step (host,
-name, run, line, undo, undo_line). A standing approval carries lane,
+opens one), sync (a value and its line, none as given: #716), unit (each unit
+a move stops that has no other place in its order), gate (close and open,
+each a value and its line: #935) and step (host, name, run, line, undo,
+undo_line). A standing approval carries lane,
 no_reboot, no_datastore, no_held, defer_reboot, offnode_log, review_by,
 reason, expired and line.
 report is null where no report line applies to the host, or one in a glob
@@ -271,6 +273,10 @@ if [ "$KNOB_REBUILD" -eq 1 ]; then
   printf '    "check": %s,\n' "$(js_records o_check ${KNOB_REBUILD_CHECK[@]+"${KNOB_REBUILD_CHECK[@]}"})"
   printf '    "secret": %s,\n' "$(js_records o_secret ${KNOB_REBUILD_SECRET[@]+"${KNOB_REBUILD_SECRET[@]}"})"
   printf '    "sync": {"value": %s, "line": %s},\n' "$(js_or_null "$KNOB_REBUILD_SYNC")" "$(num_or_null "$KNOB_REBUILD_SYNC_LINE")"
+  printf '    "unit": %s,\n' "$(js_records o_unit ${KNOB_REBUILD_UNIT[@]+"${KNOB_REBUILD_UNIT[@]}"})"
+  printf '    "gate": {"close": {"value": %s, "line": %s}, "open": {"value": %s, "line": %s}},\n' \
+    "$(js_or_null "$KNOB_REBUILD_GATE_CLOSE")" "$(num_or_null "$KNOB_REBUILD_GATE_CLOSE_LINE")" \
+    "$(js_or_null "$KNOB_REBUILD_GATE_OPEN")" "$(num_or_null "$KNOB_REBUILD_GATE_OPEN_LINE")"
   printf '    "step": %s\n' "$(js_records o_step ${KNOB_REBUILD_STEP[@]+"${KNOB_REBUILD_STEP[@]}"})"
   printf '  },\n'
 else

@@ -37,6 +37,11 @@ name.
                                             ubuntu-other or
                                             third-party:<origin>
   held <step>                               each held step it approves
+  rebuild                                   in place of all of them but
+                                            offnode, which it requires: the
+                                            section approves a rebuild's
+                                            recovery point, and no package
+                                            or reboot (#935)
 
   plan_load FILE HOST       read FILE for HOST: 1 with PLAN_WHY when it
                             can't be read or doesn't parse
@@ -47,6 +52,8 @@ name.
   plan_approval VAR APPROVE FILE STANDING  the step's approval record
   approval_args VAR FILE STANDING  the --plan or --standing a next command
                             carries
+  plan_rebuild_why VAR      why a rebuild's section approves no step but its
+                            recovery point, or empty for a patch run's
   plan_span_why VAR         why the step's span runs past the not-after
   plan_span_gate APPROVE FILE  that, as a refusal, once the span is gated
   standing_for LANE         the knob's standing line for LANE into ST_*: 1
@@ -67,6 +74,7 @@ esac
 PLAN_ID="" PLAN_APPROVED_AT="" PLAN_APPROVED_BY="" PLAN_NOT_AFTER="" PLAN_NOT_AFTER_S=""
 PLAN_SHA="" PLAN_WHY="" PLAN_COVERS=0
 PLAN_LANE="" PLAN_REBOOT="" PLAN_HELD="" PLAN_ORIGINS="" PLAN_ENVELOPE="" PLAN_OFFNODE=""
+PLAN_REBUILD=0
 PLAN_PKG_NAME=() PLAN_PKG_VERSION=() PLAN_PKG_CLASS=()
 
 # <var> <YYYY-MM-DDTHH:MM:SSZ>: VAR := its seconds since 1970, or empty.
@@ -116,6 +124,7 @@ plan_load() {  # <file> <host>
   local f=$1 h=$2 text line s n=0 sec="" seen_secs=" " d nt mine=0 hre copy
   local mine_lane="" mine_reboot="" seen_lane="" seen_reboot="" seen_pkgs=" "
   local mine_envelope="" seen_envelope="" mine_offnode="" seen_offnode=""
+  local mine_rebuild=0 seen_rebuild="" seen_patch=""
   local id_re='^[A-Za-z0-9][A-Za-z0-9._:-]*$' step_re='^[a-z0-9][a-z0-9-]*$'
   local class_re='^(security|updates|esm|ubuntu-other|third-party:[^[:space:]]+)$'
   local -a tok=()
@@ -123,6 +132,7 @@ plan_load() {  # <file> <host>
   PLAN_ID="" PLAN_APPROVED_AT="" PLAN_APPROVED_BY="" PLAN_NOT_AFTER="" PLAN_NOT_AFTER_S=""
   PLAN_SHA="" PLAN_WHY="" PLAN_COVERS=0
   PLAN_LANE="" PLAN_REBOOT="" PLAN_HELD="" PLAN_ORIGINS="" PLAN_ENVELOPE="" PLAN_OFFNODE=""
+  PLAN_REBUILD=0
   PLAN_PKG_NAME=() PLAN_PKG_VERSION=() PLAN_PKG_CLASS=()
   # Read once (CR 2529): a regular file, copied whole into P_TMP, and that
   # copy is what's parsed and hashed. A pipe, /dev/stdin or a file rewritten
@@ -172,6 +182,7 @@ plan_load() {  # <file> <host>
       esac
       seen_secs="$seen_secs$sec "
       seen_lane="" seen_reboot="" seen_envelope="" seen_offnode="" seen_pkgs=" "
+      seen_rebuild="" seen_patch=""
       mine=0
       if [ "$sec" = "$h" ]; then mine=1 PLAN_COVERS=1; fi
       continue
@@ -185,15 +196,29 @@ plan_load() {  # <file> <host>
           PLAN_WHY="line $n: $d belongs before any section"
           return 1
         fi ;;
-      lane | reboot | envelope | offnode | package | held)
+      lane | reboot | envelope | offnode | package | held | rebuild)
         if [ -z "$sec" ]; then
           PLAN_WHY="line $n: $d belongs in a [host <name>] section"
           return 1
         fi ;;
       *)
-        PLAN_WHY="line $n: $d isn't a plan directive (plan, approved, not-after, lane, reboot, envelope, offnode, package, held)"
+        PLAN_WHY="line $n: $d isn't a plan directive (plan, approved, not-after, lane, reboot, envelope, offnode, package, held, rebuild)"
         return 1 ;;
     esac
+    # A section approves a patch run or a rebuild, never both (#935), in any
+    # host's section: it's the section's form.
+    case $d in
+      lane | reboot | envelope | package | held) [ -n "$seen_patch" ] || seen_patch=$d ;;
+      rebuild)
+        if [ "$nt" -ne 0 ]; then PLAN_WHY="line $n: rebuild stands alone, with nothing after it"; return 1; fi
+        if [ -n "$seen_rebuild" ]; then PLAN_WHY="line $n: [host $sec] says rebuild twice"; return 1; fi
+        seen_rebuild=1
+        if [ "$mine" -eq 1 ]; then mine_rebuild=1; fi ;;
+    esac
+    if [ -n "$seen_rebuild" ] && [ -n "$seen_patch" ]; then
+      PLAN_WHY="line $n: [host $sec] says rebuild and $seen_patch: a section approves a rebuild or a patch run, never both"
+      return 1
+    fi
     case $d in
       plan)
         if [ "$nt" -ne 1 ] || ! [[ ${tok[1]} =~ $id_re ]]; then
@@ -296,12 +321,20 @@ plan_load() {  # <file> <host>
     PLAN_WHY="a plan needs its plan, approved and not-after lines, before any section"
     return 1
   fi
-  if [ "$PLAN_COVERS" -eq 1 ] && { [ -z "$PLAN_LANE" ] || [ -z "$PLAN_REBOOT" ]; }; then
-    PLAN_WHY="[host $h] needs a lane line and a reboot line"
+  if [ "$mine_rebuild" -eq 1 ]; then
+    # No bulk follows to refuse a recovery point that left no named object,
+    # so the section says up front where each name comes from.
+    if [ -z "$mine_offnode" ]; then
+      PLAN_WHY="[host $h] says rebuild, which needs offnode backup-log beside it"
+      return 1
+    fi
+  elif [ "$PLAN_COVERS" -eq 1 ] && { [ -z "$PLAN_LANE" ] || [ -z "$PLAN_REBOOT" ]; }; then
+    PLAN_WHY="[host $h] needs a lane line and a reboot line, or rebuild alone"
     return 1
   fi
   PLAN_HELD=${PLAN_HELD# } PLAN_ORIGINS=${PLAN_ORIGINS# }
-  if [ "$PLAN_COVERS" -eq 1 ]; then PLAN_ENVELOPE=${mine_envelope:-strict} PLAN_OFFNODE=$mine_offnode; fi
+  if [ "$PLAN_COVERS" -eq 1 ]; then PLAN_OFFNODE=$mine_offnode PLAN_REBUILD=$mine_rebuild; fi
+  if [ "$PLAN_COVERS" -eq 1 ] && [ "$PLAN_REBUILD" -eq 0 ]; then PLAN_ENVELOPE=${mine_envelope:-strict}; fi
   return 0
 }
 
@@ -354,13 +387,24 @@ plan_gate() {  # <approve 0|1> <file> <host>
   return 1
 }
 
+# Why a rebuild's section approves none of a patch run's steps after the
+# recovery point (#935): apply.sh's and reboot-chain.sh's refusal.
+plan_rebuild_why() {  # <var>: VAR := why, or empty for a patch run's section
+  printf -v "$1" '%s' ""
+  [ "$PLAN_REBUILD" -eq 1 ] || return 0
+  printf -v "$1" '%s' "the plan $PLAN_ID's section for this host says rebuild: it approves the rebuild's recovery point, and no package, held step or reboot (references/rebuild.md)"
+}
+
 # gate.plan's opening keys, shared by the three scripts.
 plan_json_head() {  # <var> <file>
-  local _pj=""
+  local _pj="" _pj_s=""
   jadds _pj file "$2"
   jaddsn _pj id "$PLAN_ID"
   jaddsn _pj sha256 "$PLAN_SHA"
   jaddsn _pj not_after "$PLAN_NOT_AFTER"
+  # Which kind of section it read, null where it read none it could use.
+  if [ "$PLAN_REBUILD" -eq 1 ]; then _pj_s="rebuild"; elif [ -n "$PLAN_ENVELOPE" ]; then _pj_s="patch"; fi
+  jaddsn _pj section "$_pj_s"
   jaddsn _pj lane "$PLAN_LANE"
   jaddsn _pj reboot "$PLAN_REBOOT"
   jaddsn _pj envelope "$PLAN_ENVELOPE"
@@ -386,8 +430,8 @@ plan_run_approval() {  # <run dir>: 1 with PLAN_WHY when it doesn't
 
 # recovery-point.sh's and reboot-chain.sh's gate.plan: the plan covers the
 # host and hasn't passed its not-after, and for the reboot, 3(b), it says
-# reboot yes, and is the plan the run's bulk ran under. The envelope is the
-# bulk's: apply.sh reads it.
+# reboot yes, and is the plan the run's bulk ran under. A rebuild's section
+# never approves a reboot. The envelope is the bulk's: apply.sh reads it.
 plan_gate_record() {  # <approve 0|1> <file, or empty> <host> <reboot 0|1> [<run dir>]
   local _po="" _pw=""
   if [ -z "$2" ]; then
@@ -396,6 +440,9 @@ plan_gate_record() {  # <approve 0|1> <file, or empty> <host> <reboot 0|1> [<run
   fi
   if ! plan_gate "$1" "$2" "$3"; then
     _pw=$PLAN_WHY
+  elif [ "$4" -eq 1 ] && [ "$PLAN_REBUILD" -eq 1 ]; then
+    plan_rebuild_why _pw
+    if [ "$1" -eq 1 ]; then refuse "$_pw"; fi
   elif [ "$4" -eq 1 ] && [ "$PLAN_REBOOT" != yes ]; then
     _pw="the plan $PLAN_ID says reboot no for this host: the reboot needs the owner's own approval"
     if [ "$1" -eq 1 ]; then refuse "$_pw"; fi

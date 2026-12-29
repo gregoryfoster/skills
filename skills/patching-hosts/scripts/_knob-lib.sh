@@ -101,8 +101,12 @@ esac
 # a new VM; no script here runs or opens any of it. KNOB_REBUILD is 1 when
 # any rebuild-* line applies to the host. KNOB_REBUILD_IMAGE, _INSTALL,
 # _RESTORE and _SYNC are one value each, with a *_LINE. _SYNC (#716) is what
-# the cutover runs on the old VM once its writers stop, or none.
+# the cutover runs on the old VM once its writers stop, or none. _GATE_CLOSE
+# and _GATE_OPEN (#935), the same, are what keep other hosts out of a data
+# store this one serves, and let them back.
 #   KNOB_REBUILD_CHECK   command line
+#   KNOB_REBUILD_UNIT    unit line (#935: stopped for the move, and neither
+#                        a service nor a restarter)
 #   KNOB_REBUILD_SECRET  path line (a path only: never opened or statted)
 #   KNOB_REBUILD_STEP    host name run line undo undo-line; host is the one
 #                        whose rebuild it steps around, and undo and its
@@ -145,7 +149,9 @@ knob_reset() {
   KNOB_REBUILD_INSTALL="" KNOB_REBUILD_INSTALL_LINE=""
   KNOB_REBUILD_RESTORE="" KNOB_REBUILD_RESTORE_LINE=""
   KNOB_REBUILD_SYNC="" KNOB_REBUILD_SYNC_LINE=""
-  KNOB_REBUILD_CHECK=() KNOB_REBUILD_SECRET=() KNOB_REBUILD_STEP=()
+  KNOB_REBUILD_GATE_CLOSE="" KNOB_REBUILD_GATE_CLOSE_LINE=""
+  KNOB_REBUILD_GATE_OPEN="" KNOB_REBUILD_GATE_OPEN_LINE=""
+  KNOB_REBUILD_CHECK=() KNOB_REBUILD_UNIT=() KNOB_REBUILD_SECRET=() KNOB_REBUILD_STEP=()
   KNOB_REPORT_VM="" KNOB_REPORT_URL="" KNOB_REPORT_KEY="" KNOB_REPORT_AT="" KNOB_REPORT_LINE=""
   KNOB_DUE_MONITOR="" KNOB_DUE_KEY="" KNOB_DUE_URL="" KNOB_DUE_LINE=""
   KNOB_REPORT_ONLY=0 KNOB_REPORT_ONLY_WHY=()
@@ -171,6 +177,12 @@ _knob_malformed() {  # <line> <message>
 _knob_trim() {  # <text> -> _KR
   local re='^[[:space:]]*(.*[^[:space:]])[[:space:]]*$'
   if [[ $1 =~ $re ]]; then _KR=${BASH_REMATCH[1]}; else _KR=""; fi
+}
+
+# A unit as systemd reads its name: x is x.service, as _probe-lib.sh's
+# unit_name has it, which read-knob.sh doesn't source.
+_knob_unit_name() {  # <unit> -> _KR
+  case $1 in *.*) _KR=$1 ;; *) _KR=$1.service ;; esac
 }
 
 _knob_is_time_range() {  # <HH:MM-HH:MM> -> _KT_START _KT_END _KT_WRAPS; 1 if not one
@@ -514,11 +526,17 @@ _knob_directive() {  # <line> <sec> <text>
       else
         _knob_malformed "$n" "rebuild-image takes one image family"
       fi ;;
-    rebuild-install | rebuild-restore | rebuild-check | rebuild-sync)
+    rebuild-install | rebuild-restore | rebuild-check | rebuild-sync | rebuild-gate-close | rebuild-gate-open)
       if [ -n "$rest" ]; then
         _knob_record "$n" "$sec" "$dir" "" "$rest"
       else
         _knob_malformed "$n" "$dir takes a command"
+      fi ;;
+    rebuild-unit)
+      if [ "$nt" -eq 1 ]; then
+        _knob_record "$n" "$sec" rebuild-unit "" "${tok[0]}"
+      else
+        _knob_malformed "$n" "rebuild-unit takes one unit"
       fi ;;
     rebuild-secret)
       if [ "$nt" -eq 1 ]; then
@@ -990,7 +1008,7 @@ _knob_resolve_patch_due() {
 # The rebuild section (#673). Nothing here stops a patch run: a line that
 # parses but can't serve a rebuild is a finding, never report-only.
 _knob_resolve_rebuild() {
-  local i k u=$KNOB_US first="" missing="" sy=""
+  local i k u=$KNOB_US first="" missing="" sy="" ru other
   local -a f=() g=() undos=()
   _knob_select rebuild-image keyed
   for i in ${_KSEL[@]+"${_KSEL[@]}"}; do KNOB_REBUILD_IMAGE=${_KP_VAL[$i]} KNOB_REBUILD_IMAGE_LINE=${_KP_LINE[$i]}; done
@@ -1002,8 +1020,43 @@ _knob_resolve_rebuild() {
   # the image and the rebuild-secret files.
   _knob_select rebuild-sync keyed
   for i in ${_KSEL[@]+"${_KSEL[@]}"}; do KNOB_REBUILD_SYNC=${_KP_VAL[$i]} KNOB_REBUILD_SYNC_LINE=${_KP_LINE[$i]}; done
+  # #935: what keeps other hosts out of a data store this one serves.
+  _knob_select rebuild-gate-close keyed
+  for i in ${_KSEL[@]+"${_KSEL[@]}"}; do KNOB_REBUILD_GATE_CLOSE=${_KP_VAL[$i]} KNOB_REBUILD_GATE_CLOSE_LINE=${_KP_LINE[$i]}; done
+  _knob_select rebuild-gate-open keyed
+  for i in ${_KSEL[@]+"${_KSEL[@]}"}; do KNOB_REBUILD_GATE_OPEN=${_KP_VAL[$i]} KNOB_REBUILD_GATE_OPEN_LINE=${_KP_LINE[$i]}; done
+  if [ -n "$KNOB_REBUILD_GATE_CLOSE_LINE" ] && [ -z "$KNOB_REBUILD_GATE_OPEN_LINE" ]; then
+    _knob_finding "$KNOB_REBUILD_GATE_CLOSE_LINE" rebuild-gate-half \
+      "rebuild-gate-close has no rebuild-gate-open: a store the move shut would stay shut"
+  elif [ -n "$KNOB_REBUILD_GATE_OPEN_LINE" ] && [ -z "$KNOB_REBUILD_GATE_CLOSE_LINE" ]; then
+    _knob_finding "$KNOB_REBUILD_GATE_OPEN_LINE" rebuild-gate-half \
+      "rebuild-gate-open has no rebuild-gate-close: nothing shuts the store before its last backup"
+  fi
   _knob_select rebuild-check list
   for i in ${_KSEL[@]+"${_KSEL[@]}"}; do KNOB_REBUILD_CHECK+=("${_KP_VAL[$i]}$u${_KP_LINE[$i]}"); done
+  # A unit has one place in the cutover's order (#935), and these directives
+  # each give it another. Named as systemd reads it: x is x.service.
+  _knob_select rebuild-unit list
+  for i in ${_KSEL[@]+"${_KSEL[@]}"}; do
+    KNOB_REBUILD_UNIT+=("${_KP_VAL[$i]}$u${_KP_LINE[$i]}")
+    _knob_unit_name "${_KP_VAL[$i]}"
+    ru=$_KR other=""
+    for k in ${KNOB_SERVICE[@]+"${KNOB_SERVICE[@]}"}; do
+      _knob_unit_name "${k%%"$u"*}"
+      [ "$_KR" != "$ru" ] || other="$other, service (line ${k##*"$u"})"
+    done
+    for k in ${KNOB_RESTARTER[@]+"${KNOB_RESTARTER[@]}"}; do
+      _knob_unit_name "${k%%"$u"*}"
+      [ "$_KR" != "$ru" ] || other="$other, restarter (line ${k##*"$u"})"
+    done
+    for k in ${KNOB_BACKUP[@]+"${KNOB_BACKUP[@]}"}; do
+      IFS=$u read -r -a f <<<"$k"
+      _knob_unit_name "${f[0]}"
+      [ "$_KR" != "$ru" ] || other="$other, backup (line ${f[2]})"
+    done
+    [ -z "$other" ] || _knob_finding "${_KP_LINE[$i]}" rebuild-unit-named \
+      "rebuild-unit ${_KP_VAL[$i]} is also named by ${other#, }: each has its own place in a cutover's order, so remove this line, or that one"
+  done
   _knob_select rebuild-secret list
   for i in ${_KSEL[@]+"${_KSEL[@]}"}; do
     KNOB_REBUILD_SECRET+=("${_KP_VAL[$i]}$u${_KP_LINE[$i]}")
@@ -1014,10 +1067,12 @@ _knob_resolve_rebuild() {
     esac
   done
   # A rebuild section of the host's own: anything but a dependent's steps.
-  for k in "$KNOB_REBUILD_IMAGE_LINE" "$KNOB_REBUILD_INSTALL_LINE" "$KNOB_REBUILD_RESTORE_LINE" "$KNOB_REBUILD_SYNC_LINE"; do
+  for k in "$KNOB_REBUILD_IMAGE_LINE" "$KNOB_REBUILD_INSTALL_LINE" "$KNOB_REBUILD_RESTORE_LINE" "$KNOB_REBUILD_SYNC_LINE" \
+    "$KNOB_REBUILD_GATE_CLOSE_LINE" "$KNOB_REBUILD_GATE_OPEN_LINE"; do
     [ -n "$first" ] || first=$k
   done
   [ -n "$first" ] || [ "${#KNOB_REBUILD_CHECK[@]}" -eq 0 ] || first=${KNOB_REBUILD_CHECK[0]##*"$u"}
+  [ -n "$first" ] || [ "${#KNOB_REBUILD_UNIT[@]}" -eq 0 ] || first=${KNOB_REBUILD_UNIT[0]##*"$u"}
   [ -n "$first" ] || [ "${#KNOB_REBUILD_SECRET[@]}" -eq 0 ] || first=${KNOB_REBUILD_SECRET[0]##*"$u"}
   if [ -n "$first" ]; then
     KNOB_REBUILD=1

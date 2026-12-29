@@ -23,7 +23,9 @@ The gate_* functions add their readings to the caller's J_GATE.
   root_has PATH             whether PATH exists, asked as root
   root_read VAR PATH        VAR := PATH's contents, read as root
   root_mode VAR PATH        PATH's permission bits as root sees them
-  default_run VAR           /var/backups/patching-hosts-<UTC>, from P_NOW
+  default_run VAR [KIND-]   /var/backups/patching-hosts-[KIND-]<UTC>, from
+                            P_NOW: the probe counts only one with no KIND- as
+                            a patch run
   knob_keep GIVEN CONFIG RUN WRITE
                             a --config knob (GIVEN 1) kept in RUN, root's at
                             600, as knob-<its sha256's first 12>: KNOB_COPY
@@ -215,10 +217,10 @@ root_mode() {  # <var> <path>
   esac
 }
 
-default_run() {  # <var>
+default_run() {  # <var> [<kind>-]
   local _dr=""
   iso_utc _dr "$P_NOW"
-  printf -v "$1" '%s' "/var/backups/patching-hosts-${_dr//[-:]/}"
+  printf -v "$1" '%s' "/var/backups/patching-hosts-${2:-}${_dr//[-:]/}"
 }
 
 words_of() {  # <var> <text>: VAR := its words, one space apart
