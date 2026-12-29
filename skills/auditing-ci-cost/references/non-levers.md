@@ -48,9 +48,17 @@ status on the exact head SHA, and CI skips its heavy tier when one is there, or
 runs only the cheap tiers (lint, format, guards).
 
 It's live only when all three hold: the repo is **private**, the cost shape is
-**`duration`**, and the PRs come from **people** who ran the gate. Measure the
-saving with the census before and after; a saving quoted without that is an
-estimate.
+**`duration`**, and the PRs come from **people** who ran the gate.
+
+**Estimate it from the share of PR runs whose head will carry the status,**
+never from every PR run. In the one 30-day census so far
+([a private PHP repo, 30 days](https://github.com/gregoryfoster/skills/issues/688#issuecomment-8191050855)),
+that share was 19% (23 of 118 runs), probably because most heads were pushed
+with plain `git push` (not traced). It saved about 63 billed minutes, less 20
+for the scheduled run, against an estimate of about 820 a month. On a repo that
+small the net is under a dollar, so money isn't the reason to adopt. Then
+measure it per skipped run, never from the monthly bill:
+[step 6](../../shipping-work/references/attestation.md#adopting-it) says how.
 
 Its costs, which are why it is opt-in:
 
