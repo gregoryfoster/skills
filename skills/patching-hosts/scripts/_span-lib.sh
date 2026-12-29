@@ -190,9 +190,9 @@ apt_meets() {  # <index> <start> <end>
 
 # With no bulk-factor line, the bulk is budgeted at the larger of 3 times its
 # dry run and BULK_FIXED seconds plus BULK_EACH for each package it takes
-# (#906). Three times alone was run past by 14 of the 45 bulks the process
+# (#906). Three times alone was run past by 14 of the 46 bulks the process
 # log times: the ratio moves with the dry run's own time, and the three that
-# took nothing still ran 47 to 90 s. All 45 fit the larger of the two, the
+# took nothing still ran 47 to 90 s. All 46 fit the larger of the two, the
 # tightest with 5% to spare (test_patching_hosts_bulk_budget.py has each).
 # An owner's bulk-factor line (#556) is the whole budget, the size never
 # raising it: it's a decision made for that host, as where a quiet range

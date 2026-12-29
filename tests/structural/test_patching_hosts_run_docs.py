@@ -110,6 +110,23 @@ def test_the_probes_promise_names_its_exceptions():
     assert "It changes nothing" not in step
 
 
+def test_the_dry_runs_hooks_are_among_the_exceptions():
+    # #928: a host's packagekitd was started by the dry run, while step 1 said
+    # the probe changed nothing but Ubuntu Pro's log and lock. The hooks can't
+    # be stopped by a setting, so each doc says they run, and what they do.
+    step = _step(1)
+    assert "and what a dry run does" in step
+    assert "the host's dpkg hooks run (#928)" in step
+    [dry] = [
+        li
+        for li in READINGS.splitlines()
+        if li.startswith("- **The security count's dry run**")
+    ]
+    for hook in ("`docker-clean`", "packagekitd", "`dpkg-run-stamp`", "needrestart's"):
+        assert hook in dry, hook
+    assert "runs their `config` scripts, as root" in dry
+
+
 def test_a_health_line_is_safe_at_any_time_and_recovery_isnt_run_by_every_probe():
     [health] = [li for li in KNOB_MD.splitlines() if li.startswith("| `health ")]
     assert "safe and cheap at any time" in health

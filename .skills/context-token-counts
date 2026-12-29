@@ -224,11 +224,11 @@
 5016 1735 skills/orchestrating-issue-backlog/references/recovery.md
 5796 2192 skills/orchestrating-issue-backlog/references/shared-backing-services.md
 4771 1596 skills/orchestrating-issue-backlog/references/shared-files.md
-14328 5242 skills/patching-hosts/SKILL.md
+14468 5289 skills/patching-hosts/SKILL.md
 13528 5145 skills/patching-hosts/references/datastores.md
 4864 1677 skills/patching-hosts/references/downloads-and-space.md
 12072 4537 skills/patching-hosts/references/due.md
-24439 9801 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
+24607 9867 skills/patching-hosts/references/environments/exe-dev-exeuntu.md
 4496 1769 skills/patching-hosts/references/environments/exe-dev-tailscale.md
 20236 7153 skills/patching-hosts/references/executor.md
 9289 3330 skills/patching-hosts/references/impact.md
@@ -292,9 +292,10 @@
 5282 2016 skills/patching-hosts/references/process-log/2026/2026-12-27-co-index.md
 5047 1922 skills/patching-hosts/references/process-log/2026/2026-12-28-host-6.md
 5546 2096 skills/patching-hosts/references/process-log/2026/2026-12-28-notifier.md
-19041 7821 skills/patching-hosts/references/process-log/2026/index.md
+4348 1679 skills/patching-hosts/references/process-log/2026/2026-12-29-co-index.md
+19387 7951 skills/patching-hosts/references/process-log/2026/index.md
 12985 4586 skills/patching-hosts/references/pruning.md
-25903 9644 skills/patching-hosts/references/readings.md
+26165 9744 skills/patching-hosts/references/readings.md
 12942 4787 skills/patching-hosts/references/reboot-and-record.md
 12119 4552 skills/patching-hosts/references/report.md
 27107 9823 skills/patching-hosts/references/run.md

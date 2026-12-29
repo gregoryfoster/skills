@@ -1,7 +1,7 @@
 """patching-hosts: the bulk's budget, by its dry run and by its size (#906).
 
 #556 budgets the bulk at three times its dry run, or the knob's
-`bulk-factor`. Of the 45 bulks the process log times against a dry run, 14
+`bulk-factor`. Of the 46 bulks the process log times against a dry run, 14
 ran past three times it, host 6's 2026-12-28 run by 379 s: the ratio moves
 with the dry run's own time, which a mirror's day sets, and a small bulk has
 a fixed cost no ratio holds. Seconds per package are steadier.
@@ -134,7 +134,7 @@ def test_the_probe_counts_the_same(tmp_path):
     assert d["starts"][0]["expected_seconds"] == 790 + 780
 
 
-# Each bulk the process log times against its dry run, to 2026-12-28:
+# Each bulk the process log times against its dry run, to 2026-12-29:
 # packages, the bulk's seconds, the dry run's.
 LOGGED = {
     "2026-10-06 replicator": (34, 172, 80),
@@ -182,6 +182,7 @@ LOGGED = {
     "2026-12-27 co-index": (15, 57, 20),
     "2026-12-28 host 6": (227, 1423, 348),
     "2026-12-28 notifier": (217, 826, 376),
+    "2026-12-29 co-index": (4, 15, 9),
 }
 
 
@@ -203,7 +204,7 @@ def test_every_logged_bulk_fits_the_default():
     )
     assert r.returncode == 0, r.stderr
     budgets = [int(x) for x in r.stdout.split()]
-    assert len(budgets) == len(LOGGED) == 45
+    assert len(budgets) == len(LOGGED) == 46
     past = {
         k: (took, b)
         for (k, (_, took, _)), b in zip(LOGGED.items(), budgets)

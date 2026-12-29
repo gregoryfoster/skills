@@ -80,12 +80,12 @@ The needrestart drop-in (`$nrconf{restart} = 'l';`) governs needrestart's apt ho
 | `docker.io` | **does not** restart dockerd (debconf `docker.io/restart` is false when noninteractive); the old daemon runs until a restart or reboot | 4 of 4 |
 | `polkit` | restarts itself | 3 of 4 (not watcher) |
 | `libc6` / `systemd` | PID 1 re-executes itself, so `pid1_deleted_maps` reads 0 and needrestart's list decides | replicator, watcher, address-validator, wslcb, co-processor (2026-11-24). Not on `libc6` without `systemd` ([broker, 2026-12-24](../process-log/2026/2026-12-24-broker.md)) |
-| `systemd` | the user manager re-executes, and journald and timesyncd restart | wslcb. On address-validator, needrestart still listed journald and timesyncd after the apply, so they hadn't restarted there. |
+| `systemd` | the user manager re-executes, and journald and timesyncd restart | wslcb. Not on address-validator: needrestart still listed both after the apply. |
 | `redis-server` | restarts the server from its postinst on upgrade (read in noble's package, 2026-09-30); not measured in the round | — |
 | `tailscale` | restarts `tailscaled` from its postinst (`deb-systemd-invoke restart 'tailscaled.service'`), whatever needrestart's mode. needrestart in list mode then reported nothing to restart: the restart had happened already (#432) | co-provisioner, co-processor, co-status, co-index, usa-wa |
-| `packagekit` | D-Bus-activated, not restarted | — |
+| `packagekit` | D-Bus-activated, not restarted. apt's hooks start packagekitd, a dry run's too, and needrestart can list it after a bulk. It quits after 5 idle minutes (306 s in a container), so read needrestart again before deciding from it (#928) | co-index, one reading (2026-12-29) |
 
-A data store needs a restart when its processes map a library in the set (`libc6`, `libssl3t64`, `libxml2`, `libsystemd0`), **even if its own package isn't in the set**. That was true on watcher, address-validator and wslcb.
+A data store needs a restart when its processes map a library in the set (`libc6`, `libssl3t64`, `libxml2`, `libsystemd0`), **even if its own package isn't in the set** (watcher, address-validator, wslcb).
 
 `noble-security` shipped major bumps in the round: docker.io 28→29 and containerd 1.7→2.2. With no `/etc/containerd/config.toml` there was nothing to migrate (CannObserv/power-map#574).
 
