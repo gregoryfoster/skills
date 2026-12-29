@@ -41,7 +41,7 @@ CONSUMER_TEST = SKILL / "assets" / "drift" / "test_deploy_drift.py"
 UNITS = SKILL / "assets" / "units"
 MARK_SHA = "# deploying-releases-drift-sha256: "
 #: The module's version, as its marker line names it and install.sh reports it.
-VERSION = "4"
+VERSION = "5"
 
 
 def _load():

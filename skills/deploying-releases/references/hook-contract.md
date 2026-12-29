@@ -32,7 +32,7 @@ While it exists, the next deploy restarts and verifies the target, whatever `liv
 - **Prune** keeps the build it names, and a deploy never rebuilds that release in place.
 - **It covers what a verify covers.** A unit neither enabled nor running is named and not verified, and doesn't keep the marker. One that is failed or between restarts counts as running here: a stopped one doesn't. An `ENABLE_NEW` unit an interrupted run installed isn't enabled by the next one, which names the command.
 
-Don't remove it by hand: `scripts/deploy.sh --verify <sha12>` is how it goes.
+While live's stands, the drift check alerts from its version 5 ([drift.md](drift.md#the-host-half)). Don't remove it by hand: `scripts/deploy.sh --verify <sha12>` is how it goes.
 
 ### A merge commit merge-check skipped
 
