@@ -96,3 +96,30 @@ retarget :: - **A run directory's deletion is invisible.** `recovery-point.sh`'s
 # @run base=02e704c70c4c file=skills/patching-hosts/references/process-log/2026/2026-12-27-co-index.md
 retarget :: - **A backup unit's log can hold a name the owner keeps private.** On the `backup` path, `
 # @run end
+
+# --- #942: knob.md's four longest rows, their detail moved, 2026-12-29 ---
+# A row is one line, so each reads as lost whole. Where every sentence of the
+# four went is listed on #942; --claims checks their names, numbers and links.
+# @run base=a29212efd44d file=skills/patching-hosts/references/knob.md
+tighten :: | `cadence weekly\|monthly` | How often a `scheduled` run comes round: the host's cadence, which the docs speak of
+tighten :: What the recovery point captures, and what the reboot chain checkpoints and stops. A Postgres line names each database
+tighten :: | `backup <unit> <datastore unit>[:<database>,...]...` | The host's own backup regime, and each datastore unit it covers
+tighten :: How an executor rebuilds this host onto a new VM (#673): the image family, the install it runs from the repo's checkout
+# The off-window sentence merged into the new section below the table, with the cadence row's own.
+# @run base=a29212efd44d file=skills/patching-hosts/references/readings.md
+tighten :: | **When it was last run** | the newest of the `/var/backups/patching-hosts-<UTC>` run directories and the marker
+# The intro names the new section; Qdrant's paragraph gains the API key's sentence from knob.md.
+# @run base=a29212efd44d file=skills/patching-hosts/references/datastores.md
+tighten :: What each engine a `datastore` line names takes, beyond [run.md](run.md)'s steps, and [what can't go back]
+tighten :: Each collection's exact point count, kept on the node, then a full-storage snapshot through its API
+# Gains the bracket-class rule, with its reason, from knob.md's backup row.
+# @run base=a29212efd44d file=skills/patching-hosts/references/executor.md
+tighten :: - **the name:** the knob's `backup` line carries `object=<ERE>` ([knob.md](knob.md)). `recovery-point.sh` matches it
+# Pointers to knob.md for text that moved.
+# @run base=a29212efd44d file=skills/patching-hosts/references/impact.md
+retarget :: | **Undeclared databases** | the cluster's databases, less the templates and a `postgres` with no table of its own
+# @run base=a29212efd44d file=skills/patching-hosts/references/process-log.md
+retarget :: - **`cadence:overdue` counts periods, not windows:** a run the day after its weekday window
+# @run base=a29212efd44d file=skills/patching-hosts/references/process-log/2026/2026-11-20-address-validator.md
+retarget :: - **The missed Thursday wasn't a `cadence:overdue` finding again,** for the same reason as on 11-13
+# @run end
