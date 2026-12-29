@@ -6,14 +6,15 @@
 # change: a second copy of the rule could disagree with the gate.
 # Sourced after _knob-lib.sh and _probe-lib.sh, and before _gate-lib.sh's
 # gate_span is called.
-# The SA_*, RS_*, APT_*, RB_*, REBOOT_WHY and STARTS* variables are its output.
+# The SA_*, RS_*, APT_*, RB_*, SW_*, REBOOT_WHY and STARTS* variables are its
+# output.
 # shellcheck disable=SC2034
 set -euo pipefail
 
 span_lib_usage() {
   cat <<'USAGE'
-Usage: . _span-lib.sh    (sourced by apply.sh, reboot-chain.sh and probe.sh;
-                         running it does nothing)
+Usage: . _span-lib.sh    (sourced by apply.sh, reboot-chain.sh, probe.sh and
+                         recovery-point.sh; running it does nothing)
 
   span_at START SECONDS     whether that span is wholly inside one window and
                             meets no quiet range: SA_WINDOW := the window's
@@ -38,6 +39,8 @@ Usage: . _span-lib.sh    (sourced by apply.sh, reboot-chain.sh and probe.sh;
   reboot_due                whether a reboot is due now: 0, 1, or 2 unknown
   predict_reboot SELECTION  whether installing it makes a reboot certain:
                             0, 1, or 2 unknown, with REBOOT_WHY
+  windows_ahead NOW         the windows open at NOW or ahead of it, in order:
+                            SW_FROM, SW_TO
   span_starts NOW ESTIMATE STEP=SECONDS...
                             each step's start slots from NOW, in the order
                             the run takes them: STARTS := a JSON array,
@@ -187,9 +190,9 @@ apt_meets() {  # <index> <start> <end>
 
 # With no bulk-factor line, the bulk is budgeted at the larger of 3 times its
 # dry run and BULK_FIXED seconds plus BULK_EACH for each package it takes
-# (#906). Three times alone was run past by 14 of the 44 bulks the process
+# (#906). Three times alone was run past by 14 of the 45 bulks the process
 # log times: the ratio moves with the dry run's own time, and the three that
-# took nothing still ran 47 to 90 s. All 44 fit the larger of the two, the
+# took nothing still ran 47 to 90 s. All 45 fit the larger of the two, the
 # tightest with 5% to spare (test_patching_hosts_bulk_budget.py has each).
 # An owner's bulk-factor line (#556) is the whole budget, the size never
 # raising it: it's a decision made for that host, as where a quiet range
@@ -463,8 +466,9 @@ reboot_due() {
 }
 
 # The windows open at NOW or ahead of it, in order, those that overlap or
-# touch joined: SW_FROM, SW_TO. Fourteen weeks ahead reaches the next fifth
-# weekday of a month. OC_S and OC_E are each window's own.
+# touch joined: SW_FROM, SW_TO. Seventeen weeks ahead reaches the next fifth
+# weekday of a month, the longest gap between two (#918). OC_S and OC_E are
+# each window's own.
 SW_FROM=() SW_TO=() OC_S=() OC_E=()
 windows_ahead() {  # <now>
   local r w wk s e n seen
@@ -482,7 +486,7 @@ windows_ahead() {  # <now>
   done < <(
     for r in ${KNOB_WINDOW[@]+"${KNOB_WINDOW[@]}"}; do
       seen=""
-      for ((w = -1; w <= 14; w++)); do
+      for ((w = -1; w <= 17; w++)); do
         window_opens "$r" "$((wk + w * 7 * 86400))" || continue
         # A dated window opens once, whatever the week.
         [ "$WO_S" != "$seen" ] || break

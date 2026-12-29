@@ -67,6 +67,13 @@ and checks their copy against it before the apply. Nothing here restarts a
 data store. A recovery point takes minutes: start it where nothing cuts it
 off, in the background, and read its JSON when it ends.
 
+It never refuses for the window: one may be taken ahead of it. It says where
+the knob's windows stand as it ends, in NEXT once the record is written, and
+as window in every JSON, a refusal's too (#918). Whether the bulk's span still
+fits is for apply.sh, which reads the dry run. The bulk refuses a recovery
+point that began more than 24 hours before it, so where the next window opens
+later than that, NEXT says to take another.
+
 Options:
   --retain-until DATE      when the owner deletes these files, --today or
                            later (required: every recovery-point file has a
@@ -159,7 +166,10 @@ The record, one line each (run.md section 2):
 Output: one JSON object on stdout. Keys: recovery_point, refused, gate, then
 what it did: backup (one entry per unit run; counted_first is each Qdrant
 it covers, counted before it started, and saved_first each Redis saved),
-dumps, local, verdict and next.
+dumps, local, verdict, window and next. window {at, open, from, to} is the
+window open at that time, or else the next one ahead, those that touch or
+overlap joined, though a step must still fit inside one of them; from and to
+are null where none is.
 
 A record an earlier attempt left in the run is removed first, so an attempt
 that fails leaves none; if that removal fails, it says so, and the earlier
@@ -265,7 +275,7 @@ while [ -L "$_self" ] && [ "$_n" -lt 10 ]; do
   _n=$((_n + 1))
 done
 _libdir="$(cd "$(dirname "$_self")" 2>/dev/null && pwd -P)" || _libdir=""
-for _lib in _knob-lib.sh _probe-lib.sh _gate-lib.sh _plan-lib.sh; do
+for _lib in _knob-lib.sh _probe-lib.sh _span-lib.sh _gate-lib.sh _plan-lib.sh; do
   if [ -z "$_libdir" ] || [ ! -f "$_libdir/$_lib" ]; then
     echo "ERROR $_lib not found next to $_self" >&2
     exit 2
@@ -275,6 +285,8 @@ done
 . "$_libdir/_knob-lib.sh"
 # shellcheck source=_probe-lib.sh
 . "$_libdir/_probe-lib.sh"
+# shellcheck source=_span-lib.sh
+. "$_libdir/_span-lib.sh"
 ME=recovery-point
 # shellcheck source=_gate-lib.sh
 . "$_libdir/_gate-lib.sh"
@@ -744,6 +756,37 @@ gate_datastores() {
   fi
 }
 
+# Where the knob's windows stand (#918). By the clock as the script ends, not
+# P_NOW: a dump can take minutes, and a window can close under it.
+J_WINDOW=null WINDOW_SAY=""
+read_window() {
+  local now at from="" to="" open=0
+  now=$(date +%s)
+  iso_utc at "$now"
+  windows_ahead "$now"
+  if [ "${#SW_FROM[@]}" -gt 0 ]; then
+    iso_utc from "${SW_FROM[0]}"
+    iso_utc to "${SW_TO[0]}"
+    if [ "${SW_FROM[0]}" -le "$now" ]; then open=1; fi
+  fi
+  if [ "$open" -eq 1 ]; then
+    WINDOW_SAY="A window is open now ($at), and closes at $to. apply.sh without --approve gives the bulk's latest start."
+  elif [ -n "$from" ]; then
+    WINDOW_SAY="No window is open now ($at): the next opens at $from and closes at $to, and the bulk refuses until it opens."
+    if [ $((SW_FROM[0] - P_NOW)) -gt "$RP_MAX_AGE" ]; then
+      WINDOW_SAY="$WINDOW_SAY By then this recovery point is more than 24 hours old, and the bulk refuses it too: take another for that window, or set an earlier one (run.md, the gate)."
+    fi
+  else
+    WINDOW_SAY="No window is open now ($at), and none is ahead: the bulk refuses until the knob has one (run.md, the gate)."
+  fi
+  J_WINDOW=""
+  jadds J_WINDOW at "$at"
+  jaddb J_WINDOW open "$open"
+  jaddsn J_WINDOW from "$from"
+  jaddsn J_WINDOW to "$to"
+  J_WINDOW="{$J_WINDOW}"
+}
+
 emit() {
   local o="" a="" r
   jadds a run "$run"
@@ -764,6 +807,7 @@ emit() {
   jadd o dumps "$J_DUMPS"
   jadd o local "$J_LOCAL"
   jadd o verdict "$J_VERDICT"
+  jadd o window "$J_WINDOW"
   a=""
   for r in ${NEXT[@]+"${NEXT[@]}"}; do jpushs a "$r"; done
   jadd o next "[$a]"
@@ -785,6 +829,7 @@ gate_inflight inflight
 
 if [ "${#REFUSED[@]}" -gt 0 ]; then
   for _r in "${REFUSED[@]}"; do echo "recovery-point: refused: $_r" >&2; done
+  read_window
   emit
   exit 3
 fi
@@ -1777,6 +1822,7 @@ else
     NEXT+=("Then name each copy that checks out to the bulk: --offnode-sha256 <your copy's sha256>, once per dump.")
   fi
 fi
+read_window
 if [ "${#FAILED[@]}" -eq 0 ]; then
   for _r in ${REDIS_PERSIST[@]+"${REDIS_PERSIST[@]}"}; do
     read -r _u _p <<<"$_r"
@@ -1785,6 +1831,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
   done
   _aa=""
   approval_args _aa "$planf" "$standing" "$lane"
+  NEXT+=("$WINDOW_SAY")
   NEXT+=("bash \"$_libdir/apply.sh\" --approve$_aa --step bulk --run \"$run\" --dry-run <DIR>: approval 2")
   # The directory is what the probe dates the last run by, and steps dates
   # it by its bulk: deleted whole, the run reads as never taken (#829).
