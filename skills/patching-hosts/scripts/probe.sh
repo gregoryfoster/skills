@@ -22,7 +22,7 @@ unattended-upgrade's stamp and runs the host's DPkg hooks: the host state it
 changes (references/readings.md). It runs the
 knob's health lines, which must be safe at any time, and its recovery lines
 only under --post-boot. The readings, and the mistake each one prevents:
-references/readings.md and references/impact.md.
+references/readings.md, references/pending-set.md and references/impact.md.
 
 Options:
   --config FILE       the knob (default: .skills/patching-hosts at the root of
@@ -5348,7 +5348,7 @@ read_backups() {
     in_words "$stem" "$cands" && continue
     cands="$cands $stem"
     if ! in_words "$stem.service" "$KNOB_BACKUPS" && ! in_words "$stem.timer" "$KNOB_BACKUPS"; then
-      finding knob "backup:$stem" "" "$base looks like a backup regime, and no backup line names it: declare it with each datastore unit it copies, backup $stem <datastore unit>..., so the recovery point can prefer a fresh success of it for those (knob.md, run.md section 2)."
+      finding knob "backup:$stem" "" "$base looks like a backup regime, and no backup line names it: declare it with each datastore unit it copies, backup $stem <datastore unit>..., so the recovery point can prefer a fresh success of it for those (knob.md, recovery-point.md)."
     fi
   done
 }

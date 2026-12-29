@@ -1,0 +1,17 @@
+# Atoms a run of prove-no-loss.sh --claims found nowhere, each with why (docs/KNOBS.md).
+
+# --- #931: patching-hosts' three fullest docs, one section each, 2026-12-29 ---
+# The anchors of the three moved sections: every link now names the new doc.
+# @run base=02e704c70c4c file=skills/patching-hosts/references/run.md
+retarget :: environments/exe-dev-exeuntu.md#other-facts
+# @run base=02e704c70c4c file=skills/patching-hosts/references/policy.md
+retarget :: environments/exe-dev-exeuntu.md#other-facts
+retarget :: run.md#2-the-recovery-point
+# @run base=02e704c70c4c file=skills/patching-hosts/references/pruning.md
+retarget :: environments/exe-dev-exeuntu.md#other-facts
+retarget :: run.md#2-the-recovery-point
+# @run base=02e704c70c4c file=skills/patching-hosts/references/knob.md
+retarget :: readings.md#the-pending-set-by-class
+# @run base=02e704c70c4c file=skills/patching-hosts/references/reboot-and-record.md
+retarget :: readings.md#the-pending-set-by-class
+# @run end

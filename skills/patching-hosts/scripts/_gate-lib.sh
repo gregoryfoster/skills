@@ -98,7 +98,7 @@ fail() {
 
 # Root-only records. A `>` from this shell can't write under /var/backups,
 # and `sudo tee` would create the file at 644: each one is written by root's
-# own sh, mode 600 from creation (run.md §2).
+# own sh, mode 600 from creation (recovery-point.md).
 # The script runs as root, in sh: its expansion is its own.
 # shellcheck disable=SC2016
 root_write() { as_root sh -c 'umask 077; cat >"$1"' sh "$1"; }

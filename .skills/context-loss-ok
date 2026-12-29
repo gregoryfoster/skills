@@ -60,3 +60,39 @@ retarget :: launch, 1.2 G against 75 MB pinned — and on a shared one
 retarget :: [`references/troubleshooting.md`](references/troubleshooting.md) beside the
 retarget :: gotcha matrix (A–V) and the native-vs-fallback decision tree.
 # @run end
+
+# --- #931: patching-hosts' three fullest docs, one section each, 2026-12-29 ---
+# Each line names a moved section (run.md's recovery point, readings.md's pending
+# set, the exeuntu profile's other facts) and now names its new doc. Nothing else
+# in the line changed, but SKILL.md's: the recovery point has a line of its own.
+# @run base=02e704c70c4c file=skills/patching-hosts/SKILL.md
+retarget :: - [references/run.md](references/run.md) — approvals, the gate, the recovery point, held s
+# @run base=02e704c70c4c file=skills/patching-hosts/references/run.md
+retarget :: - A package rollback reinstalls the recorded version. Where the image carries `docker-clea
+# @run base=02e704c70c4c file=skills/patching-hosts/references/environments/exe-dev-exeuntu.md
+retarget :: So a copy isn't the recovery point: that's the data store's own ([run.md](../run.md)). Don
+# @run base=02e704c70c4c file=skills/patching-hosts/references/policy.md
+retarget :: 2. **Refresh the lists and confirm the origin is reachable**: `probe.sh --refresh-into DIR
+retarget :: 3. **Take the recovery point early** where the host declares a `datastore` ([run.md](run.m
+retarget :: 6. **language dependencies**: the tree a service runs from, such as a venv built from `uv.
+retarget :: The next upgrade replaces the unmodified file without asking. fwupd on the exeuntu image i
+# @run base=02e704c70c4c file=skills/patching-hosts/references/pruning.md
+retarget :: - **The savepoint holds no data.** Data differs by component, so its backup stays with the
+retarget :: A dormant apt package outside the seven is planned by its Debian name. One the seven own i
+# @run base=02e704c70c4c file=skills/patching-hosts/references/knob.md
+retarget :: | `phasing respect\|ignore` | Whether a lane wider than security takes the phased updates
+retarget :: | `backup <unit> <datastore unit>[:<database>,...]...` | The host's own backup regime, and
+# @run base=02e704c70c4c file=skills/patching-hosts/references/reboot-and-record.md
+retarget :: `cp -a` alone keeps the source's `systemd-journal` group and its 2755 mode, so the copy wo
+retarget :: **Take the after reading last, in every run, whether it rebooted or not:** `probe.sh --ref
+# @run base=02e704c70c4c file=skills/patching-hosts/references/datastores.md
+retarget :: What each engine a `datastore` line names takes, beyond [run.md](run.md)'s steps. Postgres
+# @run base=02e704c70c4c file=skills/patching-hosts/references/process-log.md
+retarget :: - it has a stated retention (2026-09-29 address-validator) (`recovery-point.sh`, [run.md](
+# @run base=02e704c70c4c file=skills/patching-hosts/references/process-log/2026/2026-12-01-broker.md
+retarget :: 4. **A carried-forward pending count reads as a plan.** The brief was written from a five-
+# @run base=02e704c70c4c file=skills/patching-hosts/references/process-log/2026/2026-12-22-co-index.md
+retarget :: - **A run directory's deletion is invisible.** `recovery-point.sh`'s NEXT says "Delete eve
+# @run base=02e704c70c4c file=skills/patching-hosts/references/process-log/2026/2026-12-27-co-index.md
+retarget :: - **A backup unit's log can hold a name the owner keeps private.** On the `backup` path, `
+# @run end

@@ -40,7 +40,7 @@ Which runs each rule came from, wherever it now lives. The 2026 entries are the 
   - it prefers the host's own backup regime (2026-09-29 watcher);
   - each dump is attested off the node;
   - a pipe into a file must not mask the dump's own failure (2026-09-28 notifier);
-  - it has a stated retention (2026-09-29 address-validator) (`recovery-point.sh`, [run.md](run.md) §2);
+  - it has a stated retention (2026-09-29 address-validator) (`recovery-point.sh`, [recovery-point.md](recovery-point.md));
   - it says whether a window is open, and never refuses for one (#918, 2026-12-28 notifier).
 - **A connection pooled before a Postgres restart can serve a 503 after Postgres is ready,** where the engine has no `pool_pre_ping` ([run.md](run.md) §3). From 2026-09-29 address-validator, 2026-12-16 address-validator, 2026-12-23 wslcb-licensing-tracker and 2026-12-28 notifier.
 - **What's left pending is reported by class,** Ubuntu Pro/ESM included, and the apply's auto-removals apart from its upgrades ([policy.md](policy.md), `apply.sh`). From 2026-09-29 address-validator and 2026-09-29 wslcb-licensing-tracker.

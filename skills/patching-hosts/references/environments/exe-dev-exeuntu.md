@@ -138,7 +138,7 @@ A copy of the whole VM looks like a rollback point. Measured on two throwaway VM
 - **It changes** the hostname and `/etc/hosts`, `/etc/machine-id` (so its journal starts fresh), exe.dev's host key and `authorized_keys`, and the MAC. The private IP is the same, behind each VM's own NAT. The stored setup script never ran on the copy, over 3 boots.
 - **The source isn't paused:** a 1-second ticker on it showed no gap, and `cp` returned in 0.7 s. The copy's first boot needed no ext4 recovery, in one sample.
 
-So a copy isn't the recovery point: that's the data store's own ([run.md](../run.md)). Don't copy a host whose units touch shared state, such as a bus, a bucket or a tailnet name, unless those units are guarded, for example with `ConditionHost=<vm-name>`. The copy's new hostname then keeps a guarded unit down.
+So a copy isn't the recovery point: that's the data store's own ([recovery-point.md](../recovery-point.md)). Don't copy a host whose units touch shared state, such as a bus, a bucket or a tailnet name, unless those units are guarded, for example with `ConditionHost=<vm-name>`. The copy's new hostname then keeps a guarded unit down.
 
 ## Sessions and OOM
 
@@ -150,25 +150,7 @@ So a copy isn't the recovery point: that's the data store's own ([run.md](../run
 
 ## Other facts
 
-- `docker-clean` empties apt's `.deb` cache after every dpkg run, so a bulk keeps its own ([downloads-and-space.md](../downloads-and-space.md)), and a rollback fetches the recorded version from snapshot.ubuntu.com.
-- The ingress is exe.dev's own `sshd` in `init.scope`. `ssh.service` is disabled and `ssh.socket` masked, so an openssh-server upgrade touches nothing live (power-map, address-validator, wslcb, #313). On the two hosts moved to guestd, sessions come in under `exe-init guestd` instead (CannObserv/address-validator#465, #833).
-- **Every exeuntu image read for it so far, Feb-2026 and `may-2026`, deletes `fwupd`'s conffile `/etc/update-motd.d/85-fwupd`,** and masks its three units, `fwupd.service`, `fwupd-refresh.service` and `fwupd-refresh.timer`, at the image's build. When a new `fwupd` changes that conffile, unattended-upgrade passes it over at a conffile prompt and exits 1, though dpkg itself would keep the deletion without asking. Read with the trap:
-  - the Feb-2026 image, on wslcb, 2026-10-07: the image's fwupd installed, a major-version upgrade pending in `-updates`, the masks dated 2026-02-06 (CannObserv/wslcb-licensing-tracker#192, CannObserv/wslcb-licensing-tracker#193);
-  - `may-2026`, on usa-wa, 2026-10-14: a later build of the same series installed, the same upgrade pending, the masks dated May 23 (CannObserv/usa-wa#497, #392);
-  - `may-2026`, on host 6, 2026-10-20: the same exit at the same conffile (#460);
-  - the Feb-2026 image, on address-validator, 2026-11-06: the Feb-2026 image's build installed, the same upgrade pending (#582).
-
-  The probe's `dry-run:conffile:fwupd` catches it on any image: it reads the dry run, not the generation. On host 6's newer-generation VM, 2026-10-26, fwupd wasn't pending, so the dry run couldn't show the trap either way (#489). Hosts held it, as `exception held:fwupd`, or purged it: it's a prune candidate on a VM with no firmware of its own (CannObserv/wslcb-licensing-tracker#193, CannObserv/usa-wa#497). Both purges ran by hand; `prune-plan.sh --component apt:fwupd --take-orphans` plans one now ([pruning.md](../pruning.md#any-other-apt-package)). **A hold doesn't move with the host:** on host 6's new VM, `apt-mark showhold` was empty while the knob still declared `held:fwupd`, and the probe raised nothing, since fwupd wasn't pending (#489).
-
-  **On every exeuntu image read so far, every `/etc/update-motd.d/*` conffile is absent:** 11 besides fwupd's, across `base-files` (3), `overlayroot`, `ubuntu-pro-client`, `ubuntu-release-upgrader-core`, `unattended-upgrades` and `update-notifier-common` (4), read with `dpkg-query -W -f='${Conffiles}'`:
-  - the Feb-2026 image, on address-validator, 2026-11-06 (#582);
-  - a 2026-09-23 build with `may-2026` markers, on co-status, 2026-11-17: 12 registered, fwupd's among them, and `/etc/update-motd.d` empty (CannObserv/status#111, #676). Only co-status was read for this generation.
-
-  Any of the seven packages whose new version changes its motd script hits the same prompt, `dry-run:conffile:<pkg>`, with #582's remedy below.
-
-  **A `--force-confmiss` reinstall must name the installed build, and the conffile restore needs no package operation** ([policy.md](../policy.md#exceptions)). On address-validator, `apt-cache policy fwupd` listed the installed build from `/var/lib/dpkg/status` alone, and an unnamed reinstall resolved to a three-package upgrade (#582). The restore worked: the build's `.deb` came from snapshot.ubuntu.com, at `/ubuntu/20260301T000000Z/pool/main/f/fwupd/fwupd_<the installed build>_amd64.deb`, the file `./etc/update-motd.d/85-fwupd`, with md5 `ded254e0…` (matching the snapshot `.deb`, 2026-11-07), installed `-o root -g root -m 0755`. The dry run then exited 0, and the bulk replaced the unmodified conffile without asking (CannObserv/address-validator#311).
-- nginx ships with the image, disabled, and was in the security set on six hosts: patched for nothing. A dormant-component candidate ([policy.md](../policy.md)).
-- **Docker is socket-activated:** the image disables `docker.service` and enables `docker.socket`, so the first `docker` call starts dockerd (read in the image built from `1b74aabd`, 2026-10-01). Don't ask an idle Docker anything you'd want to read as idle. And a restart policy does nothing at boot: a container with `unless-stopped` stayed down after a reboot until dockerd was started, which is why power-map's qdrant waited for first use. A host whose containers must come back by themselves needs `docker.service` enabled, the owner's change.
+What the image changes in the packages it ships (`docker-clean`, openssh, `fwupd`'s and the other motd conffiles, nginx, a socket-activated Docker): [exe-dev-packages.md](exe-dev-packages.md).
 
 ## What belongs to the image owner
 

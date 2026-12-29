@@ -1,10 +1,11 @@
 """patching-hosts' run docs: a host with no datastore, and the after reading.
 
 - #492: SKILL.md step 5 and run.md section 2 sent a host whose knob declares
-  no `datastore` to `recovery-point.sh`, which refuses it. They now say it
+  no `datastore` to `recovery-point.sh`, which refuses it. Section 2 is
+  recovery-point.md since #931. They now say it
   skips the script, that its bulk takes no `--run`, and that the bulk
   records the before-versions in the run directory it makes and prints. The
-  refusal run.md quotes is the script's own.
+  refusal recovery-point.md quotes is the script's own.
 - #508, part 2: no step took the language reading after a run. The record
   names `probe.sh --refresh-into` as its last step, in every run, and a
   class or tree it couldn't read is recorded as no read, never 0.
@@ -17,8 +18,8 @@
   holds for 24 hours, the poll reads the lists the probe fetched, and the
   count waits for the fix.
 - CR 1948: the conffile restore's general recipe lives in policy.md, which
-  the finding points at; the exeuntu profile keeps fwupd as its worked
-  example. A --force-confmiss reinstall names the installed build (CR 1955).
+  the finding points at; exe-dev-packages.md keeps fwupd as its
+  worked example. A --force-confmiss reinstall names the installed build (CR 1955).
 - CR 1949: section 7's rule for a public record covers the language
   advisories #594 lists: counts and whether a fix exists, and their ids and
   fixed-in versions only once the fix has shipped.
@@ -35,6 +36,7 @@ from tests.structural.patching_hosts_rig import SKILL
 
 SKILL_MD = (SKILL / "SKILL.md").read_text()
 RUN = (SKILL / "references" / "run.md").read_text()
+RECOVERY_MD = (SKILL / "references" / "recovery-point.md").read_text()
 AFTER = (SKILL / "references" / "reboot-and-record.md").read_text()
 RECOVERY = (SKILL / "scripts" / "recovery-point.sh").read_text()
 
@@ -58,20 +60,18 @@ def test_skill_step_5_sends_only_a_datastore_host_to_the_recovery_point():
     assert "records the before-versions in a run directory it makes and prints" in step
 
 
-def test_run_md_section_2_says_a_host_with_no_datastore_skips_the_script():
-    s2 = _section(RUN, "## 2. The recovery point")
-    assert "skips `recovery-point.sh`" in s2
-    assert "takes no `--run`" in s2
-    assert "`/var/backups/patching-hosts-<UTC>`" in s2
-    assert "prints it as its JSON's `run`" in s2
+def test_the_recovery_point_doc_says_a_host_with_no_datastore_skips_the_script():
+    assert "skips `recovery-point.sh`" in RECOVERY_MD
+    assert "takes no `--run`" in RECOVERY_MD
+    assert "`/var/backups/patching-hosts-<UTC>`" in RECOVERY_MD
+    assert "prints it as its JSON's `run`" in RECOVERY_MD
 
 
-def test_the_refusal_run_md_quotes_is_the_scripts_own():
+def test_the_refusal_the_doc_quotes_is_the_scripts_own():
     m = re.search(r'refuse "(the knob declares no datastore[^"]*)"', RECOVERY)
     assert m, "recovery-point.sh no longer refuses a host with no datastore"
-    s2 = _section(RUN, "## 2. The recovery point")
-    assert f"`recovery-point: refused: {m.group(1)}`" in s2
-    assert "exits 3" in s2
+    assert f"`recovery-point: refused: {m.group(1)}`" in RECOVERY_MD
+    assert "exits 3" in RECOVERY_MD
 
 
 def test_approval_2_names_the_recovery_point_only_where_there_is_one():
@@ -98,6 +98,7 @@ def test_an_unread_class_or_tree_is_recorded_as_no_read_never_0():
 # #423, #490, #501: the probe reads, with named exceptions, and says where
 # the contract is stated.
 READINGS = (SKILL / "references" / "readings.md").read_text()
+PENDING = (SKILL / "references" / "pending-set.md").read_text()
 KNOB_MD = (SKILL / "references" / "knob.md").read_text()
 
 
@@ -136,9 +137,7 @@ def test_a_health_line_is_safe_at_any_time_and_recovery_isnt_run_by_every_probe(
 
 def test_readings_name_the_dry_runs_own_download_readings():
     # CR 1290: #499's two readings, where the dry run's cost is read.
-    [row] = [
-        li for li in READINGS.splitlines() if li.startswith("| The dry run's cost")
-    ]
+    [row] = [li for li in PENDING.splitlines() if li.startswith("| The dry run's cost")]
     assert "download_bound_kib" in row and "free_kib_dry_run_dir" in row
 
 
@@ -159,7 +158,7 @@ def test_the_recovery_rule_reads_the_same_everywhere():
 
 def test_the_list_age_row_names_the_unpack_margin():
     # CR 1300: a ctime within an hour of os-release's is an unpack's.
-    [row] = [li for li in READINGS.splitlines() if li.startswith("| List age ")]
+    [row] = [li for li in PENDING.splitlines() if li.startswith("| List age ")]
     assert "an hour" in row
 
 
@@ -220,7 +219,7 @@ def test_an_empty_week_needs_a_refresh_that_fetched():
 
 
 def _refresh_row() -> str:
-    [row] = [li for li in READINGS.splitlines() if li.startswith("| A refresh ")]
+    [row] = [li for li in PENDING.splitlines() if li.startswith("| A refresh ")]
     return row
 
 
@@ -327,10 +326,12 @@ def test_the_conffile_restore_recipe_is_general_and_in_policy_md():
     assert "`install`" in bullet
     # CR 1955: a reinstall names the build, or apt takes the candidate.
     assert "'<pkg>=<version>'" in bullet
-    assert "environments/exe-dev-exeuntu.md" in bullet
-    profile = (SKILL / "references" / "environments" / "exe-dev-exeuntu.md").read_text()
-    assert "../policy.md#exceptions" in profile
-    assert "ded254e0" in profile
+    assert "environments/exe-dev-packages.md" in bullet
+    example = (
+        SKILL / "references" / "environments" / "exe-dev-packages.md"
+    ).read_text()
+    assert "../policy.md#exceptions" in example
+    assert "ded254e0" in example
 
 
 def test_a_public_record_gives_language_advisories_as_counts_and_fix_or_none():

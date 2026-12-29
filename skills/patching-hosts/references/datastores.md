@@ -1,6 +1,6 @@
 # Data stores: Redis, Valkey and Qdrant
 
-What each engine a `datastore` line names takes, beyond [run.md](run.md)'s steps. Postgres's dump and its three gates are run.md §2's own example.
+What each engine a `datastore` line names takes, beyond [run.md](run.md)'s steps. Postgres's dump and its three gates are [recovery-point.md](recovery-point.md)'s own example.
 
 ## Redis
 

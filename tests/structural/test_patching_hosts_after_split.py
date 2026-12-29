@@ -240,10 +240,10 @@ def test_the_docs_say_how_to_read_a_late_after_reading():
     s7 = (refs / "reboot-and-record.md").read_text().split("## 7. The record")[1]
     assert "**A late after reading is read by its split**" in s7
     assert "`by_class.left_by_run` as 0" in s7
-    readings = (refs / "readings.md").read_text()
+    pending = (refs / "pending-set.md").read_text()
     for key in (
         "`by_class.left_by_run`",
         "`by_class.published_since`",
         "`since_run.notice`",
     ):
-        assert key in readings
+        assert key in pending
