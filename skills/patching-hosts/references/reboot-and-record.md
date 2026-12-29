@@ -57,6 +57,14 @@ If the reboot slips out of the window, say so, and redo the gate and the quiet-h
 
 `probe.sh --post-boot` takes these checks, and each one that fails is a finding. The downtime, and any `Persistent=` catch-up, are left to you.
 
+**It waits for the host to finish starting first** (#932). A unit can be `active` seconds before it answers: a `Type=simple` one always can, and so can one that runs `docker run`. address-validator's API listened 6 s after systemd called it started, the probe came in between, and a healthy host read as failed. So, in this order:
+1. it asks every `health` line once a second until all pass twice in a row, for up to `--health-within` seconds (default 300), as `apply.sh` does after a held step;
+2. each Qdrant, then each Redis, is asked until it has loaded, within what's left of that limit, and at least once;
+3. every other check is taken once, so a unit that came up meanwhile passes, and one that died doesn't;
+4. the `recovery` lines run last, once each, and only where the `health` lines passed. Otherwise each reads `null`: it writes a real row, so it's never retried.
+
+`post_boot_wait` gives the wait's `seconds`, its `polls` and the limit. The seconds count from the probe's start, not from the stop, so they're part of the downtime, not all of it. **What no `health` line covers isn't waited for:** a `service`, `restarter` or container still starting then reads as failed. So give each service that callers use a line. A host with `recovery` lines and no `health` line has nothing to wait for, and they run at once.
+
 - **A clean shutdown:** the data store's own log, no EXT4 orphan recovery, and the journal's record. For Postgres: `database system was shut down at …` and no `redo starts`; for Redis, `ready to exit, bye bye`. A volatile journal's record is the chain's copy in `<run>/journal`: `--post-boot --run <dir>` names the run, and without it the newest `/var/backups/patching-hosts-<UTC>` is read. A persistent journal's is `Journal stopped` among the previous boot's last lines, and PID 1's own shutdown lines where they're present: their absence says nothing (#684). Where the machine ID changed since, `-b -1` finds no previous boot, so `--post-boot` reads the directory the chain logged, or else one that ends within an hour before this boot, and says which (#822).
 - **Each `service`:**
   - `NRestarts` and **the first start's result**, not just `is-active`. address-validator's first start failed on a dependency that wasn't ready yet (CannObserv/address-validator#239). A start by hand after a failure leaves `NRestarts` at 0, so read `InactiveEnterTimestamp`: unset, the unit never stopped or failed after it started. Set, only PID 1's lines in the journal tell a failure from a stop by hand;

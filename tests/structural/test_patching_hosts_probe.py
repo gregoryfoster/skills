@@ -190,6 +190,16 @@ class Host(RigHost):
         ):
             if not any(c[0] == glob for c in self.cases[cmd]):
                 self.on(cmd, glob, out)
+        # A Redis or a Qdrant that never settles is asked until the limit,
+        # which outlasts the rig's own timeout (#932). One that's fine is read
+        # once whatever the limit, so a short one can't make it flake. A test
+        # with a health line needs time for two rounds, so it sets its own.
+        if (
+            "--post-boot" in args
+            and "--health-within" not in args
+            and "\nhealth " not in self.knob_path.read_text()
+        ):
+            args = (*args, "--health-within", "1")
         cmd = ["bash", str(PROBE)]
         if root:
             cmd += ["--root", str(self.root)]
