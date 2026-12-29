@@ -3640,7 +3640,8 @@ read_dry_run() {
     # directory for (CR 2773). Run as root with archives alone, it wrote
     # each, and fake Upgrade: lines in history.log, which the dormant reading
     # reads (2.9.1, apt 2.8.3). Its DPkg hooks still run: python-apt's
-    # Cache(rootdir="/") re-reads /etc/apt/apt.conf.d after this file.
+    # Cache(rootdir="/") re-reads /etc/apt/apt.conf.d after this file, so a
+    # #clear here is undone, and Debug::RunScripts only logs each one (#928).
     printf '%s\n' 'Dir::Cache::pkgcache "";' 'Dir::Cache::srcpkgcache "";' 'Dir::Log::Planner "/dev/null";' 'Dir::Log::History "/dev/null";' 'Dir::Log::Terminal "/dev/null";'
     printf 'Unattended-Upgrade::LogDir "%s/unattended-upgrades/";\n' "$dryrun"
     if [ "$lane" != security ]; then lane_conf "${LANE_PATTERNS[@]}"; fi
