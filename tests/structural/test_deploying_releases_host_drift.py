@@ -17,9 +17,11 @@ of the core's rules (decision 1). This file holds:
   compared (4); a ``host_configs`` file
   missing, differing or unreadable is a ``host_config`` fault (5); a unit in no
   release is named, never a fault;
+- **the mark** (#925): the core's ``live.unproved`` is an ``unproved`` fault that
+  names live's build and the command that proves it; dev's is not read;
 - **the verdict**: one fault key by precedence, ``unstamped`` > ``off_main`` >
-  ``unit`` > ``lag`` > ``host_config``, and a host finding sent when GitHub is
-  silent (2).
+  ``unproved`` > ``unit`` > ``lag`` > ``host_config``, and a host finding sent
+  when GitHub is silent (2).
 
 Host paths are read under the module's ``HOST``, a tmp tree here. Portable
 apart from the differential test: no host tools beyond python.
@@ -155,13 +157,6 @@ class TestUnits:
     def test_a_host_that_matches_has_nothing_to_say(self, box):
         assert box.report() == drift.HostReport()
 
-    def test_the_cores_unproved_marker_is_no_finding(self, box):
-        """A link beside ``live`` (#909), which the check never lists."""
-        root = box.put("/srv/acme/releases/keep", "").parents[1]
-        (root / "live").symlink_to("releases/b")
-        (root / "live.unproved").symlink_to("releases/a")
-        assert box.report() == drift.HostReport()
-
     def test_a_live_unit_that_differs_is_a_unit_fault(self, box):
         box.put("/etc/systemd/system/acme-api.service", unit(extra="Nice=5\n"))
         text = only(box.faults(), "unit")
@@ -237,6 +232,76 @@ class TestUnits:
     def test_units_dir_is_read_under_the_release(self, box):
         shutil.move(box.units, box.release / "units")
         assert box.report(units_dir="units") == drift.HostReport()
+
+
+class TestUnproved:
+    """The core's mark on a live it hasn't proved (#909) is a fault (#925)."""
+
+    BUILD, OLD = "b" * 12, "a" * 12
+
+    @pytest.fixture
+    def root(self, box) -> Path:
+        """``/srv/acme`` with live on BUILD. No release is there: a link's
+        target may be pruned, so nothing may follow one."""
+        root = box.host / "srv" / "acme"
+        root.mkdir(parents=True)
+        (root / "live").symlink_to(f"releases/{self.BUILD}")
+        return root
+
+    def test_a_host_that_matches_with_the_mark_is_an_unproved_fault(self, box, root):
+        assert box.report() == drift.HostReport()
+        (root / "live.unproved").symlink_to(f"releases/{self.OLD}")
+        assert only(box.faults(), "unproved") == (
+            f"no deploy has proved live on {self.BUILD} (the last build proved there: "
+            f"{self.OLD}), so its services may be down or on an older build: "
+            f"scripts/deploy.sh --target live --verify {self.BUILD} restarts and proves them"
+        )
+
+    def test_a_mark_that_names_no_build_says_none_was(self, box, root):
+        """The core's ``none``: a first deploy, with nothing proved before it."""
+        (root / "live.unproved").symlink_to("none")
+        assert "(the last build proved there: none)" in only(box.faults(), "unproved")
+
+    def test_the_command_names_the_links_build_not_the_running_checks(self, box, root):
+        """A deploy that ends between the check's start and its host half leaves
+        LIVE, the check's own release, the old build: never one to switch to."""
+        (root / "live.unproved").symlink_to(f"releases/{LIVE}")
+        text = only(box.faults(), "unproved")
+        assert f"--verify {self.BUILD} " in text and f"--verify {LIVE}" not in text
+
+    @pytest.mark.parametrize(("live", "want"), [(LIVE, LIVE), ("dev", "<sha12>")])
+    def test_a_live_link_that_names_no_build_falls_back(self, box, root, live, want):
+        (root / "live").unlink()
+        (root / "live").symlink_to("elsewhere")
+        (root / "live.unproved").symlink_to("none")
+        (found,) = box.report(live=live).findings
+        assert f"--verify {want} " in found[1]
+
+    def test_dev_unproved_is_not_read(self, box, root):
+        (root / "dev.unproved").symlink_to("none")
+        assert box.report() == drift.HostReport()
+
+    def test_what_is_not_a_link_is_no_mark(self, box, root):
+        """As the core's ``-L``."""
+        (root / "live.unproved").write_text("")
+        assert box.report() == drift.HostReport()
+
+    def test_a_deploy_in_progress_is_not_one(self, box, root):
+        """The core marks live, switches, and removes the mark under its lock."""
+        (root / "live.unproved").symlink_to(f"releases/{self.OLD}")
+        fd = _hold(root)
+        try:
+            assert box.faults() == []
+        finally:
+            os.close(fd)
+
+    def test_it_is_read_with_no_unit_on_live(self, box, root):
+        """The mark needs the project's name only, so a wrong units_dir or a
+        release with no live unit doesn't hide it."""
+        (root / "live.unproved").symlink_to("none")
+        for path in box.units.iterdir():
+            path.write_text(path.read_text().replace(f"{ROOT}/live", f"{ROOT}/dev"))
+        assert [kind for kind, _ in box.faults()] == ["unproved", "unit"]
 
 
 class TestDropIns:
@@ -455,7 +520,7 @@ def github(kind: str) -> drift.Verdict:
     return drift.Verdict(kind, f"github says {kind}", LIVE, "c0ffee")
 
 
-U, H = ("unit", "u"), ("host_config", "h")
+P, U, H = ("unproved", "p"), ("unit", "u"), ("host_config", "h")
 
 
 class TestCombine:
@@ -472,6 +537,11 @@ class TestCombine:
             ("silent", [], "silent"),
             ("silent", [H], "host_config"),
             ("silent", [U, H], "unit"),
+            ("ok", [P], "unproved"),
+            ("lag", [P, U], "unproved"),
+            ("off_main", [P], "off_main"),
+            ("unstamped", [P], "unstamped"),
+            ("silent", [P], "unproved"),
         ],
     )
     def test_one_fault_key_by_precedence(self, kind, findings, want):
