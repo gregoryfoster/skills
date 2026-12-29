@@ -3,7 +3,8 @@
 `init-project-fastapi` scaffolded `create_async_engine(url, echo=False)`. A
 Postgres restart closes every connection the pool holds, and that engine hands
 one out untested, so the first request after the restart fails though the
-database is back. It cost 503s on three cohort hosts during patch runs.
+database is back. Engines without the setting served 503s this way on three
+cohort hosts during patch runs; notifier's was the scaffold's own call.
 
 What this file pins:
 
