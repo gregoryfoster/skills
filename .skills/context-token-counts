@@ -19,7 +19,7 @@
 4206 1582 skills/adopting-dependabot/references/security-updates.md
 13364 4969 skills/auditing-ci-cost/SKILL.md
 10745 4192 skills/auditing-ci-cost/references/measurement.md
-7429 2687 skills/auditing-ci-cost/references/non-levers.md
+8018 2909 skills/auditing-ci-cost/references/non-levers.md
 4171 1459 skills/auditing-ci-cost/references/path-filter-replay.md
 6439 2303 skills/auditing-ci-cost/references/traps.md
 13546 4969 skills/coordinating-epics/SKILL.md
@@ -317,7 +317,7 @@
 3086 1156 skills/reviewing-code/references/stack-python.md
 1364 513 skills/reviewing-code/references/stack-service.md
 15899 5992 skills/shipping-work/SKILL.md
-18282 6801 skills/shipping-work/references/attestation.md
+19649 7297 skills/shipping-work/references/attestation.md
 6082 2253 skills/shipping-work/references/deploy-command.md
 10821 4266 skills/shipping-work/references/gate-topology.md
 18382 7122 skills/shipping-work/references/pr-mode.md

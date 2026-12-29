@@ -8,8 +8,8 @@ may then skip its heavy tier for that commit.
 It pays only in a private, duration-shaped repo whose PRs come from people who
 ran the gate; `auditing-ci-cost` says
 [when](../../auditing-ci-cost/references/non-levers.md#local-gate-attestation-where-it-is-live),
-and its census measures the saving. Without the knob nothing changes: the same
-push, the same output, no `gh` call and no gate run.
+and [step 6](#adopting-it) how to size the saving. Without the knob nothing
+changes: the same push, the same output, no `gh` call and no gate run.
 
 ## The knob
 
@@ -196,6 +196,8 @@ runner shows can hide.
   --workflow <file> --event schedule --limit 1` in a regular check-in, or a
   failure step that files an issue, which needs `issues: write` and so
   widens the token.
+- **Wait out the day before calling one missed.** One adopter's first
+  scheduled run started about 13 hours late.
 
 To check the `if:`s over every trigger, attested and not, copy rather than
 reason: CannObserv/processor's `tests/test_ci.py` evaluates them with a small
@@ -311,5 +313,23 @@ In order. The first adopters' reports are on
    knob is read from `HEAD`, and a `pull_request` run uses the PR's own
    workflow, so the PR that adds the skip skips its own tests. Push it with
    plain `git push` to have it run in full, or expect it attested.
-6. **Measure it.** Run `auditing-ci-cost`'s census before and about 30 days
-   after. A saving quoted without that is an estimate.
+6. **Estimate it, then measure it.**
+   - **Before:** PR runs a month × the share whose head will carry
+     `gate/local` × the billed minutes one skip saves, minus what a scheduled
+     run you add will bill. Don't count every PR run: only a push through
+     `push.sh` attests.
+   - **About 30 days after:** skipped runs × the difference in average billed
+     minutes between a full run and a skipped one, minus the scheduled runs'
+     minutes. Never compare monthly bills: they move with the number of runs.
+     `auditing-ci-cost`'s census bills jobs and doesn't read steps, so count
+     the skips from the jobs API: successful runs whose heavy-tier step (or
+     job) concluded `skipped`.
+   - **One measured case,** [a private PHP repo's first 30 days](https://github.com/gregoryfoster/skills/issues/688#issuecomment-8191050855):
+     23 of 118 successful PR runs skipped (19%). That saved about 63 billed
+     minutes, and the weekly scheduled run added 20. The estimate, about 820
+     a month, had counted every PR run, at the earlier pace. The likely leak is plain `git push`
+     in place of `push.sh` (not traced). It's one repo and one month, not a
+     rate to expect.
+   - **On a small repo, money isn't the reason to adopt.** That net was worth
+     $0.26. The repo keeps the step for its scheduled run, the only CI its
+     default branch gets.
