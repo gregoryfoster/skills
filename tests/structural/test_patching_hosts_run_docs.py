@@ -226,6 +226,7 @@ def test_the_refresh_row_says_what_to_do_with_a_source_down_for_good():
 
 PRE = "### A pre-announced security release"
 APPLY_SH = (SKILL / "scripts" / "apply.sh").read_text()
+GATE_LIB = (SKILL / "scripts" / "_gate-lib.sh").read_text()
 PROBE_SH = (SKILL / "scripts" / "probe.sh").read_text()
 
 
@@ -268,7 +269,7 @@ def test_before_t_records_versions_refreshes_and_bounds_the_recovery_point():
     assert "`--lane` would be ignored, with a warning" in step
     assert "`lists:refresh`" in before
     # The bulk refuses a recovery point that began more than a day before it.
-    assert "\nRP_MAX_AGE=86400\n" in APPLY_SH
+    assert "\nRP_MAX_AGE=86400\n" in GATE_LIB
     assert "recovery point" in before and "24 hours" in before
 
 
