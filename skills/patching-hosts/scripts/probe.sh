@@ -7,7 +7,8 @@ usage() {
 Usage: bash probe.sh [--config FILE] [--host NAME] [--root DIR] [--repo DIR]
                      [--refresh-into DIR] [--no-language] [--dry-run-into DIR]
                      [--lane security|maintenance|origin:<origin>]
-                     [--post-boot] [--run DIR] [--session-pid PID]
+                     [--post-boot [--health-within SECONDS]] [--run DIR]
+                     [--session-pid PID]
                      [--no-sudo] [--today YYYY-MM-DD] [--report-facts FILE]
        bash probe.sh --cadence-only [--cadence-facts FILE] [--config FILE]
                      [--host NAME] [--root DIR] [--today YYYY-MM-DD]
@@ -109,7 +110,20 @@ Options:
                       with a warning, so the after reading takes none
   --post-boot         the checks after a reboot (reboot-and-record.md
                       section 6), not the readings before a run. Takes
-                      neither --refresh-into nor --dry-run-into
+                      neither --refresh-into nor --dry-run-into. It waits
+                      for the host to finish starting first (#932), and
+                      only then takes the checks: post_boot_wait says how
+                      long that took
+  --health-within SECONDS  with --post-boot only: how long the knob's health
+                      lines may take to pass twice in a row, asked once a
+                      second (default 300). Each Qdrant and Redis datastore
+                      then has what's left of it to load, and is read at
+                      least once. The recovery lines run after that, once
+                      each, and only where the health lines passed. The
+                      limit is read between rounds, and one health line can
+                      take 60 s, so the wait can pass it. No wait where no
+                      health line can run: a knob with none, --root, or
+                      root with no SUDO_USER
   --run DIR           the run this reading belongs to, with --post-boot or
                       --refresh-into, and named as probe.run. With
                       --post-boot: the run whose reboot chain copied a
@@ -161,7 +175,10 @@ Options:
 DIR/run/systemd/system, the probe exits 2 and reads nothing.
 
 Top-level keys: probe, knob, environment, then updates, pending, impact and
-dormant (or post_boot), then findings, excepted and not_read. A finding's
+dormant (or post_boot and post_boot_wait), then findings, excepted and
+not_read. post_boot_wait gives the health lines declared, whether they
+passed (null when none ran, and why says so), its polls and seconds, and
+within_seconds, the limit. A finding's
 kind is one of: deviation, from the posture; leftover, from provisioning;
 risk, which a run must plan around; unknown, a reading the posture depends
 on that couldn't be taken or isn't set anywhere; dormant, a component
@@ -206,12 +223,12 @@ USAGE
 }
 
 config="" host="" root=/ repo="" refresh="" dryrun="" postboot=0 session_pid="" today="" lane="" run="" facts=""
-cadence_only=0 cfacts=""
+cadence_only=0 cfacts="" health_within=300 hw_given=0
 P_NO_SUDO=0 no_language=0
 repo_set=0
 while [ "$#" -gt 0 ]; do
   case $1 in
-    --config | --host | --root | --repo | --refresh-into | --dry-run-into | --lane | --session-pid | --today | --run | --report-facts | --cadence-facts)
+    --config | --host | --root | --repo | --refresh-into | --dry-run-into | --lane | --session-pid | --today | --run | --report-facts | --cadence-facts | --health-within)
       [ "$#" -ge 2 ] || { echo "ERROR $1 needs a value" >&2; exit 2; }
       # A forgotten DIR would take the next option as a directory. Before,
       # mkdir -p failed on it with a usage error; now the refusal names the
@@ -237,6 +254,7 @@ while [ "$#" -gt 0 ]; do
         --run) run=$2 ;;
         --report-facts) facts=$2 ;;
         --cadence-facts) cfacts=$2 ;;
+        --health-within) health_within=$2 hw_given=1 ;;
       esac
       shift 2 ;;
     --post-boot) postboot=1; shift ;;
@@ -294,6 +312,19 @@ fi
 root=$(cd "$root" && pwd -P)
 if [ -n "$session_pid" ] && ! is_int "$session_pid"; then
   echo "ERROR --session-pid takes a process id" >&2
+  exit 2
+fi
+if [ "$hw_given" -eq 1 ] && [ "$postboot" -ne 1 ]; then
+  echo "ERROR --health-within is --post-boot's: a reading before a run takes each health line once" >&2
+  exit 2
+fi
+# Base 10, so 08 is 8, in the arithmetic and in the JSON.
+case $health_within in
+  '' | *[!0-9]*) health_within=0 ;;
+  *) health_within=$((10#$health_within)) ;;
+esac
+if [ "$health_within" -lt 1 ]; then
+  echo "ERROR --health-within takes a number of seconds, 1 or more" >&2
   exit 2
 fi
 # The cadence alone (#625): an option that reads more is refused, never
@@ -5406,7 +5437,7 @@ health_says() {  # <var> <exit status>: how a knob check ended, in words
 
 HEALTH_RC=() HEALTH_LINE=()  # parallel to KNOB_HEALTH: each check's exit status, or empty, and its knob line
 FAILED_UNITS=""
-read_health() {  # <pre-run|post-boot>
+read_health() {  # <pre-run|post-boot>: after a boot, the statuses post_wait's last round read
   local r e rc failed="" out line w kind=risk said
   local -a hf=()
   R_HEALTH="" HEALTH_RC=() HEALTH_LINE=()
@@ -5416,7 +5447,11 @@ read_health() {  # <pre-run|post-boot>
     rc=""
     if [ "$P_LIVE" -eq 1 ] && [ -n "$P_KNOB_USER" ]; then
       rc=0
-      knob_cmd "${hf[0]}" >/dev/null 2>&1 </dev/null || rc=$?
+      if [ "$kind" = post-boot ]; then
+        rc=${HP_RC[${#HEALTH_RC[@]}]}
+      else
+        knob_cmd "${hf[0]}" >/dev/null 2>&1 </dev/null || rc=$?
+      fi
       if [ "$rc" -ne 0 ] && [ "$kind" = risk ]; then
         health_says said "$rc"
         finding risk "health:${hf[1]}" "" "The health check on knob line ${hf[1]} $said before any change, so a run has no green baseline to compare against."
@@ -6754,7 +6789,7 @@ read_skill() {  # <the run's directory, or empty>
 
 # Each Qdrant against the counts the run's recovery point took (#367).
 check_qdrant() {
-  local r u qurl qkey rd="" rec cpath before
+  local r u qurl qkey rd="" rec cpath before left
   local -a f=()
   for r in ${KNOB_DATASTORE[@]+"${KNOB_DATASTORE[@]}"}; do
     IFS=$KNOB_US read -r -a f <<<"$r"
@@ -6785,7 +6820,8 @@ check_qdrant() {
       check "qdrant:$u" "" "$cpath couldn't be read as root"
       continue
     fi
-    qdrant_loss "$qurl" "$qkey" "$before"
+    post_left left
+    qdrant_settle "$qurl" "$qkey" "$before" "$left"
     check "qdrant:$u" "$QL_OK" "$QL_WHY"
   done
 }
@@ -6821,7 +6857,7 @@ check_depends() {
 # Each Redis from its own log (#380): a clean shutdown before the boot, and
 # a load and a ready after it.
 check_redis() {
-  local r u
+  local r u left
   local -a f=()
   for r in ${KNOB_DATASTORE[@]+"${KNOB_DATASTORE[@]}"}; do
     IFS=$KNOB_US read -r -a f <<<"$r"
@@ -6831,7 +6867,8 @@ check_redis() {
       check "redis:$u" "" "its log needs a running system, read as root"
       continue
     fi
-    redis_restart_check "$u"
+    post_left left
+    redis_settle "$u" "$left"
     check "redis:$u" "$RL_OK" "$RL_WHY"
   done
 }
@@ -7049,9 +7086,43 @@ first_start() {  # <unit>, after unit_show read its Inactive*Timestamps: FIRST_S
   esac
 }
 
+# A host that boots fast is probed before its services answer: a Type=simple
+# unit, or one that runs docker run, is active seconds before it listens, and
+# address-validator's healthy host read as failed (#932). So the health lines
+# are waited for first, as after a held step.
+R_WAIT="" WAIT_T0=0
+post_wait() {
+  local why=""
+  WAIT_T0=$SECONDS
+  if [ "${#KNOB_HEALTH[@]}" -eq 0 ]; then
+    why="the knob declares no health line, so there was nothing to wait for"
+  elif [ "$P_LIVE" -ne 1 ] || [ -z "$P_KNOB_USER" ]; then
+    why="the knob's health checks weren't run: a knob command needs a running system and a user who isn't root"
+  else
+    health_poll "$health_within" probe
+  fi
+  jaddn R_WAIT declared "${#KNOB_HEALTH[@]}"
+  jaddb R_WAIT passed "$HP_OK"
+  jaddn R_WAIT polls "$HP_POLLS"
+  jaddn R_WAIT seconds "$HP_SECONDS"
+  jaddn R_WAIT within_seconds "$health_within"
+  jaddsn R_WAIT why "$why"
+}
+
+post_left() {  # <var>: the seconds of --health-within left since the wait began, never below 0
+  local _pl=$((health_within - (SECONDS - WAIT_T0)))
+  [ "$_pl" -ge 0 ] || _pl=0
+  printf -v "$1" '%s' "$_pl"
+}
+
 read_post_boot() {
   local svc ds t out line down="" i said r rc
   local -a f=()
+  # Everything that waits comes first, so a unit that dies during it is seen
+  # by the checks after it.
+  post_wait
+  check_qdrant
+  check_redis
   check_shutdown
   for svc in $KNOB_SERVICES; do
     if unit_show "$svc" ActiveState Result NRestarts After InactiveExitTimestamp InactiveEnterTimestamp; then
@@ -7110,8 +7181,6 @@ read_post_boot() {
   else
     check needrestart "" "needrestart couldn't be run as root"
   fi
-  check_qdrant
-  check_redis
   check_redis_aof
   read_reboot post-boot
   check_tailscale_auto_update
@@ -7157,11 +7226,15 @@ read_post_boot() {
   for i in ${HEALTH_RC[@]+"${!HEALTH_RC[@]}"}; do
     if [ -z "${HEALTH_RC[$i]}" ]; then
       check "health:${HEALTH_LINE[$i]}" "" "not run"
-    elif [ "${HEALTH_RC[$i]}" -eq 0 ]; then
-      check "health:${HEALTH_LINE[$i]}" 1 "exit 0"
-    else
+    elif [ "${HEALTH_RC[$i]}" -ne 0 ]; then
       health_says said "${HEALTH_RC[$i]}"
-      check "health:${HEALTH_LINE[$i]}" 0 "the check on knob line ${HEALTH_LINE[$i]} $said"
+      check "health:${HEALTH_LINE[$i]}" 0 "the check on knob line ${HEALTH_LINE[$i]} $said, after a wait of $HP_SECONDS s and $HP_POLLS polls (--health-within $health_within)"
+    elif [ "$HP_OK" = 0 ] && [ "$HP_ALL" -eq 1 ] && [ "${HP_PREV[$i]:-}" != 0 ]; then
+      # Time ran out on the first round that passed whole. Without this, every
+      # line would read green under a wait that didn't pass.
+      check "health:${HEALTH_LINE[$i]}" 0 "the check on knob line ${HEALTH_LINE[$i]} passed at the last poll, but not twice in a row, in a wait of $HP_SECONDS s and $HP_POLLS polls (--health-within $health_within)"
+    else
+      check "health:${HEALTH_LINE[$i]}" 1 "exit 0"
     fi
   done
   # A recovery line proves the path through a data store with a real request
@@ -7171,6 +7244,12 @@ read_post_boot() {
     IFS=$KNOB_US read -r -a f <<<"$r"
     if [ "$P_LIVE" -ne 1 ] || [ -z "$P_KNOB_USER" ]; then
       check "recovery:${f[1]}" "" "not run: a knob command needs a running system and a user who isn't root"
+      continue
+    fi
+    # It writes a real row, so it's never retried, and never run at a host
+    # that isn't up, as after a held step.
+    if [ "$HP_OK" = 0 ]; then
+      check "recovery:${f[1]}" "" "not run: the health lines didn't pass twice in a row in $HP_SECONDS s, and a recovery line runs once, only after they do"
       continue
     fi
     rc=0
@@ -7537,6 +7616,7 @@ printf '  "knob": %s,\n' "$knob_json"
 printf '  "environment": {%s},\n' "$R_ENV"
 if [ "$postboot" -eq 1 ]; then
   printf '  "post_boot": [%s],\n' "$POST"
+  printf '  "post_boot_wait": {%s},\n' "$R_WAIT"
 else
   printf '  "updates": {%s},\n' "$R_UPD"
   printf '  "pending": {%s},\n' "$R_PEND"
