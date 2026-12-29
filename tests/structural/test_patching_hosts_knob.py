@@ -894,7 +894,11 @@ EVERY_DIRECTIVE = {
     "rebuild-secret /etc/app/secret.env\n"
     "rebuild-step app-db stop-ingest systemctl stop app-ingest.timer\n"
     "rebuild-undo app-db stop-ingest systemctl start app-ingest.timer\n"
-    "rebuild-sync bash scripts/backup.sh --final",
+    "rebuild-sync bash scripts/backup.sh --final\n"
+    "rebuild-unit app-scrape.timer\n"
+    "rebuild-gate-close bash scripts/gate.sh close\n"
+    "rebuild-gate-open bash scripts/gate.sh open\n"
+    "rebuild-leaves files changed in the last 10 minutes",
     "standing": "standing security no-reboot no-datastore 2026-12-31 security fixes between runs",
 }
 
@@ -1235,6 +1239,12 @@ def test_a_rebuild_section_reads_as_one_object_with_its_lines(tmp_path):
             {"path": "/etc/app/gcs-key.json", "line": 8},
         ],
         "sync": {"value": "bash scripts/backup.sh --final", "line": 9},
+        "unit": [],
+        "gate": {
+            "close": {"value": None, "line": None},
+            "open": {"value": None, "line": None},
+        },
+        "leaves": {"value": None, "line": None},
         "step": [],
     }
 

@@ -105,6 +105,7 @@ It never unmasks a timer, edits apt or needrestart config beyond the approved dr
 - [references/report.md](references/report.md) — the daily report: setting it up, what it sends, its answers and units
 - [references/due.md](references/due.md) — the hourly patch-due check: what it reads and sends, turning it on, its units
 - [references/executor.md](references/executor.md) — a fleet executor's plan, and a host's standing approval: what each step checks, the envelope and the limits, what's recorded
+- [references/rebuild.md](references/rebuild.md) — moving a host onto a new VM: the plan's section, the restore's objects, the cutover's order, the skill's timers
 - [references/environments/exe-dev-exeuntu.md](references/environments/exe-dev-exeuntu.md) — the exe.dev exeuntu profile
 - [references/process-log.md](references/process-log.md) — one entry per run, the rules promoted from them, and how to add an entry
 

@@ -74,6 +74,16 @@ fits is for apply.sh, which reads the dry run. The bulk refuses a recovery
 point that began more than 24 hours before it, so where the next window opens
 later than that, NEXT says to take another.
 
+Under a plan whose section for this host says rebuild (references/rebuild.md,
+#935), the recovery point is one an executor moves the host from, and no bulk
+follows it. So it takes none that would leave data on this node, or an object
+nobody can name: it refuses (exit 3), with nothing written, where it would
+dump a data store, --dump included, or where a backup unit's line has no one
+object= pattern, and it fails (exit 1) where the run's own log names no
+object, or two. It has a directory of its own, whose name the probe never
+counts as a patch run, and refuses a --run named as a patch run's, or one
+that holds a recovery point already. window is null, and next names no bulk.
+
 Options:
   --retain-until DATE      when the owner deletes these files, --today or
                            later (required: every recovery-point file has a
@@ -82,15 +92,17 @@ Options:
                            session, or, with --plan, by a plan approved off
                            the host (references/executor.md)
   --plan FILE              a fleet executor's plan: it must cover this host
-                           and not have passed its not-after
+                           and not have passed its not-after. Its section is
+                           a patch run's, or says rebuild (above)
   --standing               the approval is the knob's standing line for
                            --lane: unexpired, it approves the recovery point
   --lane LANE              with --standing, the run's lane, security (the
                            default), maintenance or origin:<origin>, whose
                            line approves it; the next bulk carries it
   --run DIR                the run's directory, an absolute path (default:
-                           /var/backups/patching-hosts-<UTC>). Pass the same
-                           one to apply.sh
+                           /var/backups/patching-hosts-<UTC>, or
+                           /var/backups/patching-hosts-rebuild-<UTC> for a
+                           rebuild). Pass a patch run's to apply.sh
   --personal-data NAME     a database, or a Redis unit, whose dump holds
                            personal data; the record flags it. Repeatable.
                            A datastore a backup unit covers isn't dumped, so
@@ -162,6 +174,7 @@ The record, one line each (recovery-point.md):
                            read as root from <dir>/<appenddirname>/
                            <appendfilename>.manifest, with no login (#733)
   local <path>             personal <path>
+  rebuild <plan id>        a rebuild's, which apply.sh's bulk refuses (#935)
 
 Output: one JSON object on stdout. Keys: recovery_point, refused, gate, then
 what it did: backup (one entry per unit run; counted_first is each Qdrant
@@ -169,7 +182,8 @@ it covers, counted before it started, and saved_first each Redis saved),
 dumps, local, verdict, window and next. window {at, open, from, to} is the
 window open at that time, or else the next one ahead, those that touch or
 overlap joined, though a step must still fit inside one of them; from and to
-are null where none is.
+are null where none is. window is null for a rebuild. gate.plan.section says
+which kind of section the plan has for this host: patch, rebuild or null.
 
 A record an earlier attempt left in the run is removed first, so an attempt
 that fails leaves none; if that removal fails, it says so, and the earlier
@@ -321,7 +335,8 @@ P_LIVE=1
 U_Result="" U_ExecMainStartTimestamp="" U_ExecMainExitTimestamp="" U_LoadState="" U_Triggers=""
 U_InvocationID=""
 
-[ -n "$run" ] || default_run run
+run_given=1
+[ -n "$run" ] || { run_given=0; default_run run; }
 stamp=""
 iso_utc stamp "$P_NOW"
 stamp=${stamp//[-:]/}
@@ -335,6 +350,8 @@ NEXT=()
 # The datastores, one entry each: "postgres <unit> <port> <database>" per
 # database, "redis <unit>" per Redis. Sizes in bytes, in the same order.
 DS=() DS_BYTES=() PG_UNITS="" PG_UNIT_PORT=()
+# What a backup unit that failed leaves the owner: never a rebuild's.
+OR_DUMP=". Run again with --dump to take dumps instead"
 # Each backup unit that stands in, the datastore units it covers, and its
 # line's object= ERE, or empty (#785).
 BACKUP_SVCS=() BACKUP_COVERS=() BACKUP_OBJRE=()
@@ -406,14 +423,41 @@ gate_host() {
   done
 }
 
+# The probe dates a host's runs, and picks --post-boot's, by the directories
+# named patching-hosts-2…, whatever they hold: a rebuild's point under one
+# would reset the cadence, and hide a missed window (#935). The name says so
+# to an older probe too, one with no root, and after an attempt that failed.
+# A patch run under a rebuild's name would never be counted.
+gate_run_name() {
+  case "$run/" in */patching-hosts-2*)
+    [ "$PLAN_REBUILD" -eq 0 ] ||
+      refuse "$run is named as a patch run's directory, so the probe would take the rebuild's recovery point for a patch run: leave --run out, or name another (references/rebuild.md)" ;;
+  esac
+  case "$run/" in */patching-hosts-rebuild-*)
+    [ "$PLAN_REBUILD" -eq 1 ] ||
+      refuse "$run is named as a rebuild's directory, which the probe never counts as a patch run: leave --run out, or name another (references/rebuild.md)" ;;
+  esac
+}
+
 gate_run() {
-  local mode
+  local mode rec=""
   [ "$P_PRIV" != none ] || return 0
   root_has "$run" || return 0
   file_mode mode "$run"
   [ "$mode" = 0700 ] || refuse "$run is mode ${mode:-unknown}, not 0700: a run's records are root-only"
   if root_has "$run/holds"; then
     refuse "$run's bulk already started: a recovery point comes before it. Take one for a new run"
+  fi
+  # A rehearsal's record is what its own restore ran from, and a cutover's
+  # goes beside it, never over it (#935).
+  if root_has "$run/recovery-point"; then
+    if [ "$PLAN_REBUILD" -eq 1 ]; then
+      refuse "$run holds a recovery point already: a rebuild's rehearsal and its cutover each take a directory of their own"
+    elif ! root_read rec "$run/recovery-point"; then
+      refuse "$run/recovery-point can't be read, so whether it's a rebuild's is unknown"
+    elif [[ $'\n'$rec == *$'\nrebuild '* ]]; then
+      refuse "$run holds a rebuild's recovery point: take a patch run's in a directory of its own"
+    fi
   fi
 }
 
@@ -493,6 +537,25 @@ gate_backup() {
   jadd o backups "[$a]"
   if [ "${#KNOB_BACKUP[@]}" -eq 0 ]; then jadds o not_used "the knob declares no backup unit"; fi
   jadd J_GATE backup_regime "{$o}"
+  [ "$PLAN_REBUILD" -eq 1 ] || return 0
+  # A rebuild's restore is told each object by name, so a unit whose line
+  # can name none is refused before it runs (#935).
+  for i in ${BACKUP_SVCS[@]+"${!BACKUP_SVCS[@]}"}; do
+    case ${BACKUP_OBJRE[$i]} in
+      "") refuse "${BACKUP_SVCS[$i]}'s backup line has no object= pattern, so nothing would name the object a rebuild restores: add one (knob.md)" ;;
+      "$OBJ_CLASH") refuse "two backup lines for ${BACKUP_SVCS[$i]} declare different object= patterns, so nothing would name the one object a rebuild restores (knob.md)" ;;
+    esac
+  done
+}
+
+# A rebuild moves the host to a new VM, so its recovery point must be off
+# this one: it takes no dump, which would sit here until someone copied it.
+# Asked before a dump's own gate, which may log in to a data store.
+no_dump() {  # <what would be dumped>: 0, refused, for a rebuild; 1 otherwise
+  [ "$PLAN_REBUILD" -eq 1 ] || return 1
+  local _nd="no usable backup unit covers it (gate.backup_regime)"
+  [ "$force_dump" -eq 0 ] || _nd="--dump asks for one"
+  refuse "datastore $1 would be dumped onto this node, since $_nd: a rebuild's recovery point dumps nothing"
 }
 
 # How each Redis persists, dumped or shipped, from its own file and
@@ -585,7 +648,7 @@ gate_datastores() {
       for db in "${dbs[@]}"; do
         # A backup unit that covers it stands in for its dump: for a unit
         # it covers whole, only the roles' port counts (#480).
-        if covered "$u" "$db"; then continue; fi
+        if covered "$u" "$db" || no_dump "postgres $u's database $db"; then continue; fi
         capture out pg_size "$port" "$db"
         sz=""
         if [ "$CAP_RC" -eq 0 ] && is_int "$out"; then sz=$out; fi
@@ -605,6 +668,8 @@ gate_datastores() {
         read -r _ qurl qkey <<<"${f[2]}"
         if gate_qdrant_key "$u" "$qkey"; then gate_qdrant_api "$u" "$qurl" "$qkey" || true; fi
       fi
+      continue
+    elif no_dump "${f[0]} $u"; then
       continue
     elif [ "${f[0]}" = qdrant ]; then
       # #367: "<container> <url> <key-file>".
@@ -817,6 +882,11 @@ emit() {
 gate_host
 plan_gate_record "$approve" "$planf" "$host" 0
 standing_gate_record "$approve" "$standing" "" 0 "$lane"
+if [ "$PLAN_REBUILD" -eq 1 ]; then
+  [ "$run_given" -eq 1 ] || default_run run rebuild-
+  OR_DUMP=""
+fi
+gate_run_name
 gate_run
 gate_backup
 gate_datastores
@@ -829,7 +899,8 @@ gate_inflight inflight
 
 if [ "${#REFUSED[@]}" -gt 0 ]; then
   for _r in "${REFUSED[@]}"; do echo "recovery-point: refused: $_r" >&2; done
-  read_window
+  # A rebuild needs no patch window (#935).
+  [ "$PLAN_REBUILD" -eq 1 ] || read_window
   emit
   exit 3
 fi
@@ -839,6 +910,7 @@ fi
 # written, so apply.sh's bulk refuses until a whole one is.
 
 REC_LINES="began $P_NOW"$'\n'"retain $retain"$'\n'
+[ "$PLAN_REBUILD" -eq 0 ] || REC_LINES="${REC_LINES}rebuild $PLAN_ID"$'\n'
 PERSONAL_PATHS=""
 
 is_personal() {  # <unit> <database, or empty for Redis>
@@ -1407,7 +1479,7 @@ take_backup() {  # <service> <datastore units it covers> <its object= ERE, or em
   fi
   echo "recovery-point: starting $BACKUP_SVC, the host's own backup regime" >&2
   if ! as_root systemctl start -- "$BACKUP_SVC"; then
-    fail "systemctl start $BACKUP_SVC failed: read its journal. Run again with --dump to take dumps instead"
+    fail "systemctl start $BACKUP_SVC failed: read its journal$OR_DUMP"
   fi
   s="" x="" id=""
   if unit_show "$BACKUP_SVC" Result ExecMainStartTimestamp ExecMainExitTimestamp InvocationID; then
@@ -1443,15 +1515,18 @@ take_backup() {  # <service> <datastore units it covers> <its object= ERE, or em
   if [ "${#FAILED[@]}" -gt 0 ]; then
     :
   elif [ -n "$why" ]; then
-    fail "no run of $BACKUP_SVC now can be shown: systemd kept no times of one, as it keeps none for a unit no active timer starts, and $why. Read its journal, start its timer first, or run again with --dump"
+    fail "no run of $BACKUP_SVC now can be shown: systemd kept no times of one, as it keeps none for a unit no active timer starts, and $why. Read its journal, or start its timer first$OR_DUMP"
   elif ! is_int "$s" || [ "$s" -lt "$P_NOW" ]; then
     w=""
     [ "$from" = systemd ] || w=", as the journal has it. systemd kept no times of its own, and a LogLevelMax= on the unit stricter than info hides a run from the journal"
     fail "$BACKUP_SVC didn't start a run now: its last run started ${iso:-never}$w"
   elif ! is_int "$x" || [ "$x" -lt "$s" ]; then
-    fail "$BACKUP_SVC hasn't finished the run it started: a backup unit whose start returns early isn't one apply.sh can wait on. Run again with --dump"
+    fail "$BACKUP_SVC hasn't finished the run it started: a backup unit whose start returns early isn't one this can wait on$OR_DUMP"
   elif [ "$U_Result" != success ]; then
-    fail "$BACKUP_SVC's run ended in ${U_Result:-an unknown result}: read its journal. Run again with --dump to take dumps instead"
+    fail "$BACKUP_SVC's run ended in ${U_Result:-an unknown result}: read its journal$OR_DUMP"
+  elif [ "$PLAN_REBUILD" -eq 1 ] && [ -z "$OBJ" ]; then
+    # No bulk follows to refuse it (#935).
+    fail "$BACKUP_SVC succeeded, but nothing names the object a rebuild restores: $OBJ_WHY"
   else
     ok=1
   fi
@@ -1791,13 +1866,19 @@ _w=""
 for _r in ${BACKUP_SAID[@]+"${BACKUP_SAID[@]}"}; do
   [ -n "$_r" ] || _w=" Keep backup[].journal out of a public record: a failed run's log can name the bucket too."
 done
-if [ "${#FAILED[@]}" -gt 0 ]; then
+if [ "${#FAILED[@]}" -gt 0 ] && [ "$PLAN_REBUILD" -eq 1 ]; then
+  NEXT+=("Nothing was recorded, so rebuild-restore has no object to take: fix what failed, then take the recovery point again. The files written so far, under local and backup[].counted_first, are in $run: delete it, or keep it to $retain.$_w")
+elif [ "${#FAILED[@]}" -gt 0 ]; then
   NEXT+=("Nothing was recorded, so apply.sh's bulk refuses: fix what failed, then take the recovery point again. The files written so far are under dumps, local and backup[].counted_first: delete them, or keep them to $retain.$_w")
 else
   for _i in ${BACKUP_SVCS[@]+"${!BACKUP_SVCS[@]}"}; do
     # The log is what the unit said it wrote: the attestation stays the
     # owner's (#682).
     _pub="In a public record, put only the counts and backup[$_i].object, where its name holds no bucket, and never the log."
+    if [ "$PLAN_REBUILD" -eq 1 ]; then
+      NEXT+=("Give this recovery point's rebuild-restore the line ${BACKUP_SVCS[$_i]} ${BACKUP_OBJ[$_i]} in REBUILD_OBJECTS (references/rebuild.md). The name is what the unit's log said it wrote, not proof that the object is off the node: the restore is that proof. $_pub")
+      continue
+    fi
     if [ -n "${BACKUP_OBJ[$_i]:-}" ]; then
       NEXT+=("Its log from this run names the object ${BACKUP_OBJ[$_i]}, by its backup line's object= pattern, and the record keeps that name: under a plan whose section says offnode backup-log, the bulk takes it (references/executor.md). In a session, confirm the object exists, then name it to the bulk: --offnode-object ${BACKUP_OBJ[$_i]}. A name read from the log is what the unit said it wrote, not proof that the object is off the node. $_pub")
       continue
@@ -1822,13 +1903,18 @@ else
     NEXT+=("Then name each copy that checks out to the bulk: --offnode-sha256 <your copy's sha256>, once per dump.")
   fi
 fi
-read_window
+[ "$PLAN_REBUILD" -eq 1 ] || read_window
 if [ "${#FAILED[@]}" -eq 0 ]; then
   for _r in ${REDIS_PERSIST[@]+"${REDIS_PERSIST[@]}"}; do
     read -r _u _p <<<"$_r"
     [ "$_p" = aof ] || continue
     NEXT+=("$_u runs appendonly yes: it loads its AOF at start and ignores dump.rdb, so a restore from this RDB file means staging it as the AOF's base, not copying it over dump.rdb (recovery-point.md), or the host's own restore procedure.")
   done
+fi
+if [ "${#FAILED[@]}" -eq 0 ] && [ "$PLAN_REBUILD" -eq 1 ]; then
+  # No probe dates anything by it, so nothing in it outlives its retention.
+  NEXT+=("On $retain, the retention stated here, delete $run whole: it's no patch run's record. sudo rm -r \"$run\"")
+elif [ "${#FAILED[@]}" -eq 0 ]; then
   _aa=""
   approval_args _aa "$planf" "$standing" "$lane"
   NEXT+=("$WINDOW_SAY")
