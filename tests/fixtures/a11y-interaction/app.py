@@ -36,7 +36,7 @@ that is unhidden or written in steps). Its own faults:
     dark_panel      a low-contrast line in the open tips, in the dark theme
     dead_menu       Back restores the phone menu open, with no listeners
     slow_dead_menu  the same, a second later
-    late_table      a second region reads out a table after the first is done
+    late_table      a second region reads out a table as the first is done
     no_tab_stop     the tips button can't be reached by Tab
 
 `/jsdom` is for the tier with no browser (`announce`): each control a person
@@ -56,6 +56,9 @@ swaps with, under a stylesheet of its own. Its own faults:
 writes one pattern in a few lines. `/ok` answers it at once; `/hop` redirects
 there, by its whole address; `/csrf` says what a server that checks a POST's
 origin would. `/htmx` is a page with the real htmx, read from $HTMX.
+
+No fault runs on a timer of its own: one that has to land inside the guard's
+wait is missed when the timer is late, and the broken page passes (#937).
 
 Run as a script it serves on $PORT.
 """
@@ -181,8 +184,10 @@ $('steps').onclick = () => {
 };
 $('load').onclick = () => {
   $('line').textContent = 'Loading';
-  setTimeout(() => { $('line').textContent = '5 rows'; $('list').focus(); }, 600);
-  if (F.has('late_table')) setTimeout(() => { $('later').textContent = 'A B C D'; }, 1200);
+  setTimeout(() => {
+    $('line').textContent = '5 rows'; $('list').focus();
+    if (F.has('late_table')) $('later').textContent = 'A B C D';
+  }, 600);
 };
 $('reveal').onclick = () => { $('gone').hidden = false; };
 $('show').onclick = () => { $('line2').querySelector('b').hidden = false; };
@@ -217,7 +222,7 @@ function wire() {
   };
   $('cancel').onclick = () => d.close();
   $('save').onclick = () => { $(F.has('behind') ? 'status' : 'dlg-status').textContent = 'Saved'; };
-  if (F.has('no_return')) d.addEventListener('close', () => setTimeout(() => document.activeElement.blur(), 120));
+  if (F.has('no_return')) d.addEventListener('close', () => document.activeElement.blur());
   $('q').oninput = ev => {
     clearTimeout(window.typing);
     window.typing = setTimeout(() => { $('status').textContent = 'Results for ' + ev.target.value; }, 150);

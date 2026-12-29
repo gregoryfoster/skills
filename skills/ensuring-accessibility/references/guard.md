@@ -242,7 +242,8 @@ treat a bump as a baseline re-check.
   slid off screen still counts as shown, so name something inside it that
   isn't. A page wider than 320 px fails even for a map or a data table, which
   1.4.10 excepts: put it in a box that scrolls by itself. One whose `body` hides
-  its overflow passes, and may be clipped.
+  its overflow passes, and may be clipped. Focus is accepted once it has stayed
+  put for 200 ms, so a page that drops it later than that passes (#937).
 - **The announce tier sees less than a browser.** jsdom lays nothing out: its
   window is 1024 by 768, `@container` rules aren't applied, and 320 px, sticky
   chrome and covered focus go unseen. It fails, with the reason, a press that

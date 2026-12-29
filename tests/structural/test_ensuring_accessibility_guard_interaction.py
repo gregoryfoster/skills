@@ -17,6 +17,7 @@ misspelt draft need no browser verdict but run the same way.
 """
 
 import functools
+import importlib.util
 import os
 import re
 import shutil
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -550,6 +552,61 @@ class TestAnEmptyRunFails:
         draft = DRAFT.replace('"sticky": [', '"back": "none", "sticky": [')
         r = tier("test_back", draft=draft)
         assert r.returncode == 1 and "has a 'leave'" in r.stdout, r.stdout
+
+
+class Clock:
+    """A page whose time passes only when the guard waits, so what it catches
+    doesn't depend on how busy the machine is (#937)."""
+
+    def __init__(self, answer):
+        self.now, self.answer = 0, answer
+
+    def wait_for_timeout(self, ms):
+        self.now += ms
+
+    def locator(self, _selector):
+        return SimpleNamespace(count=lambda: 0)
+
+    def evaluate(self, _script, _arg=None):
+        return self.answer(self)
+
+
+class TestHowLongTheGuardWaits:
+    """The site's faults happen at once, so these hold the waits themselves:
+    a fault that comes later, and the limit `guard.md` states."""
+
+    @pytest.fixture
+    def guard(self, monkeypatch):
+        monkeypatch.delenv("A11Y_WAIT_MS", raising=False)
+        spec = importlib.util.spec_from_file_location("_a11y_tier", GUARD / ASSET)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    @pytest.mark.parametrize(
+        ("leaves", "ends"),
+        [(50, "body"), (150, "body"), (200, "body"), (201, "control")],
+    )
+    def test_focus_that_moves_away_again(self, guard, leaves, ends):
+        page = Clock(lambda c: {"at": "control" if c.now < leaves else "body"})
+        found = guard._focus_on(SimpleNamespace(page=page), {}, "control")
+        assert found["at"] == ends
+
+    @pytest.mark.parametrize(("then", "caught"), [(100, 1), (1000, 1), (1001, 0)])
+    def test_something_else_said_after_the_sentence(self, guard, then, caught):
+        due = [(0, "5 rows"), (then, "A B C D")]
+
+        def take(clock):
+            said = [text for at, text in due if at <= clock.now]
+            due[:] = [x for x in due if x[0] > clock.now]
+            return [{"text": text, "arrived": False} for text in said]
+
+        problems = guard._heard(SimpleNamespace(page=Clock(take)), "5 rows")
+        assert len(problems) == caught, problems
+
+    def test_guard_md_states_the_limit(self, guard):
+        doc = " ".join((SKILL / "references" / "guard.md").read_text().split())
+        assert f"stayed put for {2 * guard.STILL_MS} ms" in doc
 
 
 class TestWithoutABrowser:
