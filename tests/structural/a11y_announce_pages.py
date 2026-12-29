@@ -5,12 +5,29 @@ differently from a browser (CR 6340-6354). `PAGES` maps a name to what the
 scenario adds to `press: "#b"` and `says: "Saved"`, and `b`, the page's body,
 where `#s` is an empty status line. The `announce` tests run them in jsdom, and
 the same list goes through the `interaction` tier in Chromium, so the two can't
-come to disagree without a test saying so.
+come to disagree without a test saying so. The two marked #927 were never judged
+differently: they hold that a page may wait before it moves focus.
 """
 
 SAY = "s.textContent='Saved'"
 B = f'<button id="b" onclick="{SAY}">Save</button>'
 POST = "fetch('/csrf', {method: 'POST'}).then(r => r.text()).then(t => { s.textContent = t; })"
+
+MOVE = "setTimeout(() => { r.focus(); setTimeout(() => { s.textContent = 'Saved'; }, 300); }, 300);"
+
+
+def _pager(after: str) -> dict:
+    """The link pressed is in the region swapped, which then takes focus."""
+    return {
+        "focus": "#r",
+        "request": "**/ok",
+        "fails": "Failed",
+        "b": '<div id="r" tabindex="-1" aria-label="Results"><a id="b" href="/other">'
+        "Next</a></div><script>b.onclick = (e) => { e.preventDefault(); "
+        "s.textContent = ''; fetch('/ok').then(got => { if (!got.ok) throw 0; "
+        f"r.innerHTML = '<p>Page 2</p>'; {after} }})"
+        ".catch(() => { s.textContent = 'Failed'; }); };</script>",
+    }
 
 
 def _named(selector: str, body: str) -> dict:
@@ -39,6 +56,8 @@ GOOD = {
         "addEventListener('DOMContentLoaded', () => setTimeout(() => "
         "{ s.textContent = 'Ready'; }));</script>"
     },
+    # #927: focus is on the page itself for 300 ms, and the line comes 300 ms later.
+    "focus waits too": _pager(MOVE),
     # 6349: the address holds what a browser encodes.
     "encoded": {"b": B + "<p>lodge hall, caf\u00e9, 'x'</p>"},
     "inner text": _button("s.innerText='Saved'"),
@@ -178,6 +197,11 @@ BAD = {
     "focus leaves late": (
         _button(f"{SAY}; setTimeout(() => this.blur(), 1150)"),
         FAILS,
+    ),
+    # #927: and it stays there.
+    "focus never follows": (
+        _pager(SAY),
+        "focus is on the page itself, not on #r",
     ),
     "focus lost on failure": (
         {

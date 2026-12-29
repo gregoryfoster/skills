@@ -111,9 +111,14 @@ installs packages with `sudo` and downloads a prebuilt Orca.
   on a topic branch that is never merged. Give it no secrets, and keep the
   pins and the checksum. Write each check in `scenarios.mjs`: address, keys,
   words.
-- **Run it several times.** A job that can't start Orca heard nothing: that's
-  infrastructure, never a result. In 2 of 84 runs it also left out the name of
-  the region focus had moved to.
+- **Run it many times.** A job that can't start Orca heard nothing: that's
+  infrastructure, never a result. A real fault can also come and go. Paging lost
+  words, nearly always the name of the region focus had moved to, in 2 of 84
+  runs of the trial. Later it was 12 of 30 presses in one job and none in others
+  ([#927](https://github.com/gregoryfoster/skills/issues/927)), so three clean
+  tries prove nothing.
+  - Press 25 times or more a job, over several jobs.
+  - To compare two versions of a page, let them take turns inside the same jobs.
 - **Silence isn't always the page's fault.** This pair never speaks a
   `role="alert"` ([baseline.md](baseline.md)).
 - **Report it as "Orca with Firefox",** with both versions. It says nothing
