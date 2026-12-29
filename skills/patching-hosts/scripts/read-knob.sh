@@ -31,8 +31,9 @@ null where no rebuild-* line applies to the host, or image, install and
 restore (each a value and its line), check, secret (paths: the reader never
 opens one), sync (a value and its line, none as given: #716), unit (each unit
 a move stops that has no other place in its order), gate (close and open,
-each a value and its line: #935) and step (host, name, run, line, undo,
-undo_line). A standing approval carries lane,
+each a value and its line: #935), leaves (what the last backup leaves out,
+a value and its line, none as given: #935) and step (host, name, run, line,
+undo, undo_line). A standing approval carries lane,
 no_reboot, no_datastore, no_held, defer_reboot, offnode_log, review_by,
 reason, expired and line.
 report is null where no report line applies to the host, or one in a glob
@@ -277,6 +278,7 @@ if [ "$KNOB_REBUILD" -eq 1 ]; then
   printf '    "gate": {"close": {"value": %s, "line": %s}, "open": {"value": %s, "line": %s}},\n' \
     "$(js_or_null "$KNOB_REBUILD_GATE_CLOSE")" "$(num_or_null "$KNOB_REBUILD_GATE_CLOSE_LINE")" \
     "$(js_or_null "$KNOB_REBUILD_GATE_OPEN")" "$(num_or_null "$KNOB_REBUILD_GATE_OPEN_LINE")"
+  printf '    "leaves": {"value": %s, "line": %s},\n' "$(js_or_null "$KNOB_REBUILD_LEAVES")" "$(num_or_null "$KNOB_REBUILD_LEAVES_LINE")"
   printf '    "step": %s\n' "$(js_records o_step ${KNOB_REBUILD_STEP[@]+"${KNOB_REBUILD_STEP[@]}"})"
   printf '  },\n'
 else

@@ -480,7 +480,12 @@ def test_the_units_combine_as_a_list_and_the_gate_as_one_value(tmp_path):
 
 @pytest.mark.parametrize(
     "line",
-    ["rebuild-unit", "rebuild-unit a.timer b.timer", "rebuild-gate-close"],
+    [
+        "rebuild-unit",
+        "rebuild-unit a.timer b.timer",
+        "rebuild-gate-close",
+        "rebuild-leaves",
+    ],
 )
 def test_a_new_line_that_doesnt_parse_is_malformed(tmp_path, line):
     out = _read(tmp_path, REBUILD + line + "\n")
@@ -500,9 +505,10 @@ def test_a_unit_with_another_place_in_the_order_is_a_finding(
     tmp_path, line, named, unit
 ):
     text = REBUILD + "datastore postgres postgresql@16-main app\n" + line + "\n"
+    text += "rebuild-leaves none\n"
     out = _read(tmp_path, text + f"rebuild-unit {unit}\n")
     [f] = out["findings"]
-    assert (f["kind"], f["line"]) == ("rebuild-unit-named", 12)
+    assert (f["kind"], f["line"]) == ("rebuild-unit-named", 13)
     assert f"also named by {named} (line 11)" in f["message"]
     assert out["report_only"] is False
     # A timer isn't the service it starts.
@@ -519,9 +525,74 @@ def test_one_gate_line_without_the_other_is_a_finding(tmp_path, half, other):
 
 
 @pytest.mark.parametrize(
-    "lines", [NEW, "rebuild-unit a.timer\n", "".join(NEW.splitlines(True)[2:])]
+    "lines",
+    [
+        NEW,
+        "rebuild-unit a.timer\n",
+        "".join(NEW.splitlines(True)[2:]),
+        "rebuild-leaves none\n",
+        "rebuild-leaves logs\n",
+    ],
 )
 def test_a_section_of_only_the_new_lines_is_incomplete(tmp_path, lines):
     out = _read(tmp_path, "posture scheduled\n" + lines)
     assert _kinds(out) == ["rebuild-incomplete"]
     assert "has no rebuild-image, rebuild-install" in out["findings"][0]["message"]
+
+
+# --- what the last backup leaves out ----------------------------------------------------------
+
+BACKED = (
+    REBUILD
+    + "datastore postgres postgresql@16-main app\n"
+    + "backup app-backup.service postgresql@16-main\n"
+)
+LEFT = (
+    "files under data/ changed in the last 10 minutes, and under old/ in the last day"
+)
+
+
+def test_what_the_backup_leaves_reads_as_text(tmp_path):
+    out = _read(tmp_path, BACKED + f"rebuild-leaves {LEFT} # the archive settles\n")
+    assert out["findings"] == [] and out["report_only"] is False
+    assert out["rebuild"]["leaves"] == {"value": LEFT, "line": 12}
+
+
+def test_the_most_specific_scope_says_what_is_left(tmp_path):
+    text = BACKED + f"rebuild-leaves {LEFT}\n[host web-1]\nrebuild-leaves none\n"
+    out = _read(tmp_path, text)
+    assert out["findings"] == []
+    assert out["rebuild"]["leaves"] == {"value": "none", "line": 14}
+
+
+def test_a_host_with_a_backup_has_to_say_what_it_leaves(tmp_path):
+    out = _read(tmp_path, BACKED)
+    [f] = out["findings"]
+    assert (f["kind"], f["line"]) == ("rebuild-incomplete", None)
+    assert "has no rebuild-leaves:" in f["message"]
+    assert "or none" in f["message"]
+    assert out["rebuild"]["leaves"] == {"value": None, "line": None}
+    assert out["report_only"] is False
+
+
+def test_a_host_with_no_backup_isnt_asked(tmp_path):
+    assert _read(tmp_path, REBUILD)["findings"] == []
+    # Nor is one that only steps around another host's move.
+    steps = "rebuild-step db stop bash a.sh\nrebuild-undo db stop bash b.sh\n"
+    backed = "".join(BACKED.splitlines(True)[9:])
+    out = _read(tmp_path, "posture scheduled\n" + backed + steps)
+    assert out["findings"] == [] and out["rebuild"]["leaves"]["line"] is None
+
+
+@pytest.mark.parametrize("backed", [True, False])
+def test_something_left_and_nothing_to_ship_it_is_a_finding(tmp_path, backed):
+    text = (BACKED if backed else REBUILD).replace(
+        "rebuild-sync bash scripts/backup.sh --final\n", "rebuild-sync none\n"
+    )
+    out = _read(tmp_path, text + f"rebuild-leaves {LEFT}\n")
+    [f] = out["findings"]
+    assert (f["kind"], f["line"]) == ("rebuild-leaves-unshipped", 12 if backed else 10)
+    assert "rebuild-sync none (line 9)" in f["message"]
+    assert out["report_only"] is False
+    # Nothing left is nothing to ship.
+    assert _read(tmp_path, text + "rebuild-leaves none\n")["findings"] == []

@@ -42,6 +42,9 @@ app-backup.service app/20261229T151725Z.dump
 
 - **`rebuild-unit <unit>`:** a timer, or another unit, that writes, consumes or checks in as this host, and is neither a `service` nor a `restarter`, such as a scraper's or a sweep's. Without it, the old VM goes on writing after its last backup. A unit that `service`, `restarter` or `backup` also names is `rebuild-unit-named`: each has its own place in the order. Whether an enabled timer no line names stops the move is the executor's to decide; no script here looks for one.
 - **`rebuild-gate-close <command>` and `rebuild-gate-open <command>`:** what keeps other hosts out of a Redis, Valkey or Qdrant this one serves, since stopping the host's own units doesn't. Closed, the store answers its own host and no other, so the backup, the restore and the checks still work. Each can be run twice, and must exit 0. **Closed survives a restart of the store,** since one that listens on the host's own address is restarted during the move. One line without the other is `rebuild-gate-half`. Whether a host may move with neither is the executor's to decide.
+- **`rebuild-leaves <what>` or `rebuild-leaves none`:** if the backup runs right after every writer stops, what does it leave behind? A backup can succeed and still skip files, such as those changed in its last few minutes: `rebuild-leaves files under data/ changed in the last 10 minutes`. It's text for a person and for the plan, never a command or a pattern, and it names no secret. It's the owner's claim, as `rebuild-sync none` is: no script here checks it.
+  - A host with a `backup` line and a rebuild section of its own needs one, or it's `rebuild-incomplete`.
+  - Something left, beside `rebuild-sync none`, is `rebuild-leaves-unshipped`: nothing would carry it.
 
 ## A rebuild's cutover
 
@@ -67,7 +70,7 @@ The rehearsal, earlier, takes its own recovery point and runs the same restore a
 - after the host's `restarter` and `service` units are stopped and every `inflight` line prints `0`, and before the cutover's recovery point;
 - it must exit 0. What a failure does is the executor's own rollback, never this skill's: no script here runs it;
 - the cutover's `rebuild-restore` then takes what it wrote, so nothing written between the rehearsal and the cutover is lost.
-- **it also ships what the backup leaves out.** A backup unit may succeed and still skip files, such as those changed in its last few minutes, and at a cutover those would stay on the old VM. With every writer stopped, the sync can ship them, and a `rebuild-check` prove they arrived.
+- **it also ships what `rebuild-leaves` names,** since every writer has stopped by then. **A `rebuild-check` proves those files arrived:** the line is a claim, and so is a sync that exits 0.
 
 `rebuild-sync none` runs nothing: it's the owner's claim that the host keeps no state beyond its repo, its image and its `rebuild-secret` files, never inferred. A section of the host's own without the line is `rebuild-incomplete`. It changes nothing for a declared `datastore`, which keeps its recovery point through `recovery-point.sh`; the sync is the host's own command, and may well start the backup unit a `backup` line names.
 
@@ -92,5 +95,5 @@ Neither needs a `rebuild-unit` line. Both check in as the host, so only one VM m
 
 | Line | Needs #935's version first in | An older one there |
 |---|---|---|
-| `rebuild-unit`, `rebuild-gate-close`, `rebuild-gate-open` in the knob | the host's own checkout and release, and the executor | `unknown directive`: the host is report-only, so nothing is applied |
+| `rebuild-unit`, `rebuild-gate-close`, `rebuild-gate-open`, `rebuild-leaves` in the knob | the host's own checkout and release, and the executor | `unknown directive`: the host is report-only, so nothing is applied |
 | `rebuild` in a plan | whichever copy of the skill the executor runs on the host | refuses every step under that plan file |

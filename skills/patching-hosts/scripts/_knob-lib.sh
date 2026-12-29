@@ -103,7 +103,8 @@ esac
 # _RESTORE and _SYNC are one value each, with a *_LINE. _SYNC (#716) is what
 # the cutover runs on the old VM once its writers stop, or none. _GATE_CLOSE
 # and _GATE_OPEN (#935), the same, are what keep other hosts out of a data
-# store this one serves, and let them back.
+# store this one serves, and let them back. _LEAVES (#935), the same, is the
+# owner's words for what the last backup leaves out, or none.
 #   KNOB_REBUILD_CHECK   command line
 #   KNOB_REBUILD_UNIT    unit line (#935: stopped for the move, and neither
 #                        a service nor a restarter)
@@ -151,6 +152,7 @@ knob_reset() {
   KNOB_REBUILD_SYNC="" KNOB_REBUILD_SYNC_LINE=""
   KNOB_REBUILD_GATE_CLOSE="" KNOB_REBUILD_GATE_CLOSE_LINE=""
   KNOB_REBUILD_GATE_OPEN="" KNOB_REBUILD_GATE_OPEN_LINE=""
+  KNOB_REBUILD_LEAVES="" KNOB_REBUILD_LEAVES_LINE=""
   KNOB_REBUILD_CHECK=() KNOB_REBUILD_UNIT=() KNOB_REBUILD_SECRET=() KNOB_REBUILD_STEP=()
   KNOB_REPORT_VM="" KNOB_REPORT_URL="" KNOB_REPORT_KEY="" KNOB_REPORT_AT="" KNOB_REPORT_LINE=""
   KNOB_DUE_MONITOR="" KNOB_DUE_KEY="" KNOB_DUE_URL="" KNOB_DUE_LINE=""
@@ -531,6 +533,12 @@ _knob_directive() {  # <line> <sec> <text>
         _knob_record "$n" "$sec" "$dir" "" "$rest"
       else
         _knob_malformed "$n" "$dir takes a command"
+      fi ;;
+    rebuild-leaves)
+      if [ -n "$rest" ]; then
+        _knob_record "$n" "$sec" rebuild-leaves "" "$rest"
+      else
+        _knob_malformed "$n" "rebuild-leaves takes what the last backup leaves out, or none"
       fi ;;
     rebuild-unit)
       if [ "$nt" -eq 1 ]; then
@@ -1008,7 +1016,7 @@ _knob_resolve_patch_due() {
 # The rebuild section (#673). Nothing here stops a patch run: a line that
 # parses but can't serve a rebuild is a finding, never report-only.
 _knob_resolve_rebuild() {
-  local i k u=$KNOB_US first="" missing="" sy="" ru other
+  local i k u=$KNOB_US first="" missing="" sy="" lv="" ru other
   local -a f=() g=() undos=()
   _knob_select rebuild-image keyed
   for i in ${_KSEL[@]+"${_KSEL[@]}"}; do KNOB_REBUILD_IMAGE=${_KP_VAL[$i]} KNOB_REBUILD_IMAGE_LINE=${_KP_LINE[$i]}; done
@@ -1031,6 +1039,14 @@ _knob_resolve_rebuild() {
   elif [ -n "$KNOB_REBUILD_GATE_OPEN_LINE" ] && [ -z "$KNOB_REBUILD_GATE_CLOSE_LINE" ]; then
     _knob_finding "$KNOB_REBUILD_GATE_OPEN_LINE" rebuild-gate-half \
       "rebuild-gate-open has no rebuild-gate-close: nothing shuts the store before its last backup"
+  fi
+  # #935: a backup can succeed and still skip files, and at a cutover those
+  # stay on the old VM unless the sync carries them.
+  _knob_select rebuild-leaves keyed
+  for i in ${_KSEL[@]+"${_KSEL[@]}"}; do KNOB_REBUILD_LEAVES=${_KP_VAL[$i]} KNOB_REBUILD_LEAVES_LINE=${_KP_LINE[$i]}; done
+  if [ -n "$KNOB_REBUILD_LEAVES_LINE" ] && [ "$KNOB_REBUILD_LEAVES" != none ] && [ "$KNOB_REBUILD_SYNC" = none ]; then
+    _knob_finding "$KNOB_REBUILD_LEAVES_LINE" rebuild-leaves-unshipped \
+      "rebuild-leaves names what the last backup leaves out, and rebuild-sync none (line $KNOB_REBUILD_SYNC_LINE) ships nothing: a cutover would leave it on the old VM"
   fi
   _knob_select rebuild-check list
   for i in ${_KSEL[@]+"${_KSEL[@]}"}; do KNOB_REBUILD_CHECK+=("${_KP_VAL[$i]}$u${_KP_LINE[$i]}"); done
@@ -1068,7 +1084,7 @@ _knob_resolve_rebuild() {
   done
   # A rebuild section of the host's own: anything but a dependent's steps.
   for k in "$KNOB_REBUILD_IMAGE_LINE" "$KNOB_REBUILD_INSTALL_LINE" "$KNOB_REBUILD_RESTORE_LINE" "$KNOB_REBUILD_SYNC_LINE" \
-    "$KNOB_REBUILD_GATE_CLOSE_LINE" "$KNOB_REBUILD_GATE_OPEN_LINE"; do
+    "$KNOB_REBUILD_GATE_CLOSE_LINE" "$KNOB_REBUILD_GATE_OPEN_LINE" "$KNOB_REBUILD_LEAVES_LINE"; do
     [ -n "$first" ] || first=$k
   done
   [ -n "$first" ] || [ "${#KNOB_REBUILD_CHECK[@]}" -eq 0 ] || first=${KNOB_REBUILD_CHECK[0]##*"$u"}
@@ -1087,8 +1103,13 @@ _knob_resolve_rebuild() {
       *rebuild-sync*) sy="; on a host that keeps no state beyond its repo, its image and its rebuild-secret files, that's rebuild-sync none" ;;
       *) sy="" ;;
     esac
+    # Asked only of a host with a backup to leave something out of (#935).
+    if [ "${#KNOB_BACKUP[@]}" -gt 0 ] && [ -z "$KNOB_REBUILD_LEAVES_LINE" ]; then
+      missing="$missing, rebuild-leaves"
+      lv="; rebuild-leaves is what the last backup leaves out, or none"
+    fi
     [ -z "$missing" ] || _knob_finding "" rebuild-incomplete \
-      "the rebuild section has no ${missing#, }: an executor can't rebuild this host until it has each$sy"
+      "the rebuild section has no ${missing#, }: an executor can't rebuild this host until it has each$sy$lv"
   fi
   # Steps pair with their undo by host and name.
   _knob_select rebuild-undo keyed

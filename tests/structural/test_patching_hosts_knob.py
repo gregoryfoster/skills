@@ -897,7 +897,8 @@ EVERY_DIRECTIVE = {
     "rebuild-sync bash scripts/backup.sh --final\n"
     "rebuild-unit app-scrape.timer\n"
     "rebuild-gate-close bash scripts/gate.sh close\n"
-    "rebuild-gate-open bash scripts/gate.sh open",
+    "rebuild-gate-open bash scripts/gate.sh open\n"
+    "rebuild-leaves files changed in the last 10 minutes",
     "standing": "standing security no-reboot no-datastore 2026-12-31 security fixes between runs",
 }
 
@@ -1243,6 +1244,7 @@ def test_a_rebuild_section_reads_as_one_object_with_its_lines(tmp_path):
             "close": {"value": None, "line": None},
             "open": {"value": None, "line": None},
         },
+        "leaves": {"value": None, "line": None},
         "step": [],
     }
 
