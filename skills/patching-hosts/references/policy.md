@@ -75,8 +75,8 @@ A project may announce a security release ahead of time: a fixed date and time, 
 **Before T:**
 
 1. **Record the before-versions**, the rollback path: `dpkg-query -W` of each package the origin serves on the host. An origin whose index lists only its newest version drops the old one at T, so where the rollback needs it, keep its `.deb` (`apt-get download <pkg>=<version>`). The bulk records the before-versions again in its run directory.
-2. **Refresh the lists and confirm the origin is reachable**: `probe.sh --refresh-into DIR`, with no lane: it reads every class, and without `--dry-run-into` a `--lane` would be ignored, with a warning (#593). A source that fails to fetch fails the whole refresh, `pending.lists.refreshed` false and a `lists:refresh` finding ([readings.md](readings.md)), and stops the lane until it fetches again.
-3. **Take the recovery point early** where the host declares a `datastore` ([run.md](run.md#2-the-recovery-point)). The bulk refuses one that began more than 24 hours before it, so take it within the day before the run, and again if the release slips past that.
+2. **Refresh the lists and confirm the origin is reachable**: `probe.sh --refresh-into DIR`, with no lane: it reads every class, and without `--dry-run-into` a `--lane` would be ignored, with a warning (#593). A source that fails to fetch fails the whole refresh, `pending.lists.refreshed` false and a `lists:refresh` finding ([pending-set.md](pending-set.md)), and stops the lane until it fetches again.
+3. **Take the recovery point early** where the host declares a `datastore` ([recovery-point.md](recovery-point.md)). The bulk refuses one that began more than 24 hours before it, so take it within the day before the run, and again if the release slips past that.
 
 **After T**, poll until the fixed version is in the origin's lists: refresh with `probe.sh --refresh-into DIR` again, then read `apt-cache -o Dir::State::Lists=DIR/lists/ policy <pkg>`. Plain `apt-cache policy` reads the host's own lists, which the probe never refreshes. A PPA can lag the upstream tag by hours: record the lag measured, from T to the version's first appearance, and never assume one.
 
@@ -97,7 +97,7 @@ Every run records what it didn't take, in six classes:
 3. **third-party**: by origin and its policy;
 4. **Ubuntu Pro / ESM**: `noble-security` doesn't patch `universe`. On wslcb, 546 of 1,617 installed packages came from universe, and 29 esm-apps security updates were pending on a host not attached to Pro (CannObserv/wslcb-licensing-tracker#184). Read it with `pro security-status` where `pro` exists. **"0 security pending" never covers this class.** Attaching Pro is the owner's decision; the skill only reports;
 5. **outside apt**: agent binaries, container images, pinned tools, each with its owner (below);
-6. **language dependencies**: the tree a service runs from, such as a venv built from `uv.lock`, with advisories from OSV and the repo whose tree it is as its owner (#366). **"0 security pending" never covers this class either.** A wheel bundles its own native libraries: `cryptography`'s OpenSSL, `psycopg[binary]`'s libpq, `lxml`'s libxml2, `grpcio`'s BoringSSL. Patching the system's copy patches none of these. On notifier, the apt lane left 0 pending while its venv held about 22 advisories, among them the OpenSSL its credential encryption runs on. The probe audits a `uv.lock` and reports any other lockfile as found but not audited ([readings.md](readings.md)). The skill updates no tree: the repo does, through its own deploy (below). A tree whose advisories were fixed on the repo's `main` but not deployed is still pending here. Dependabot security updates are the repo's early PR for such an advisory, transitive ones included, but only with the dependency graph, alerts and security updates all on (`adopting-dependabot`, #376).
+6. **language dependencies**: the tree a service runs from, such as a venv built from `uv.lock`, with advisories from OSV and the repo whose tree it is as its owner (#366). **"0 security pending" never covers this class either.** A wheel bundles its own native libraries: `cryptography`'s OpenSSL, `psycopg[binary]`'s libpq, `lxml`'s libxml2, `grpcio`'s BoringSSL. Patching the system's copy patches none of these. On notifier, the apt lane left 0 pending while its venv held about 22 advisories, among them the OpenSSL its credential encryption runs on. The probe audits a `uv.lock` and reports any other lockfile as found but not audited ([pending-set.md](pending-set.md)). The skill updates no tree: the repo does, through its own deploy (below). A tree whose advisories were fixed on the repo's `main` but not deployed is still pending here. Dependabot security updates are the repo's early PR for such an advisory, transitive ones included, but only with the dependency graph, alerts and security updates all on (`adopting-dependabot`, #376).
 
 ### Who applies each class, and when (#627)
 
@@ -131,7 +131,7 @@ exception <what> <review-by YYYY-MM-DD> <reason>
   3. check its md5 against the one `dpkg-query -W -f='${Conffiles}' <pkg>` records;
   4. `install` it in place as root, with the owner and mode the `.deb` gives it.
 
-  The next upgrade replaces the unmodified file without asking. fwupd on the exeuntu image is the worked example ([the profile](environments/exe-dev-exeuntu.md#other-facts)).
+  The next upgrade replaces the unmodified file without asking. fwupd on the exeuntu image is the worked example ([the image's packages](environments/exe-dev-packages.md)).
 
 **What `<what>` names.** Each probe finding an exception can cover carries it as `exception_what`:
 

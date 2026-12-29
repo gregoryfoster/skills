@@ -259,5 +259,5 @@ def test_help_and_the_docs_say_the_recovery_point_is_gated():
         if line.startswith("| `inflight ")
     ]
     assert "before the recovery point" in row
-    s2 = (refs / "run.md").read_text().split("## 2. ")[1].split("\n## 3. ")[0]
-    assert "a public record takes only the counts and `backup[].object`" in s2
+    doc = (refs / "recovery-point.md").read_text()
+    assert "a public record takes only the counts and `backup[].object`" in doc

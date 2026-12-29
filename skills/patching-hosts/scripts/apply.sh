@@ -179,7 +179,7 @@ one database, the backup line must name the databases it takes, as
 <unit>:<db>,<db> (#480), or the bulk refuses.
 
 The run's directory is root-only: 0700, and each file 0600.
-  recovery-point   written before the bulk (run.md section 2 has its lines)
+  recovery-point   written before the bulk (recovery-point.md has its lines)
   lane.conf        the run's APT_CONFIG, which each step reads: another
                    lane's origins, and the run's own archives (#818)
   dry-run          the dry run's summary, for the held steps' gate
@@ -1495,7 +1495,7 @@ gate_recovery() {
   done
   jadds o path "$run/recovery-point"
   if [ "$P_PRIV" = none ] || ! root_read rec "$run/recovery-point"; then
-    refuse "the host declares a datastore, and $run holds no recovery point that could be read: take one first, and pass its directory with --run (run.md section 2)"
+    refuse "the host declares a datastore, and $run holds no recovery point that could be read: take one first, and pass its directory with --run (recovery-point.md)"
     jadd J_GATE recovery_point "{$o}"
     return 0
   fi
@@ -1522,7 +1522,7 @@ gate_recovery() {
         unit_name u "$engine"
         ran_units+=("$u") ran_s+=("${BASH_REMATCH[1]}") ran_x+=("${BASH_REMATCH[2]}") ran_lines+=("$n")
       else
-        refuse "the recovery point's line $n isn't one apply.sh reads (run.md section 2)"
+        refuse "the recovery point's line $n isn't one apply.sh reads (recovery-point.md)"
       fi
       continue
     fi
@@ -1565,7 +1565,7 @@ gate_recovery() {
         kind=bad
       fi
     fi
-    [ "$kind" != bad ] || refuse "the recovery point's line $n isn't one apply.sh reads (run.md section 2)"
+    [ "$kind" != bad ] || refuse "the recovery point's line $n isn't one apply.sh reads (recovery-point.md)"
   done <<<"$rec"
   # Each names a backup unit the record names, once.
   for i in ${rp_ounits[@]+"${!rp_ounits[@]}"}; do
@@ -1584,7 +1584,7 @@ gate_recovery() {
       [ "$u" != "${ran_units[$i]}" ] || s=1
     done
     for ((x = 0; x < i; x++)); do [ "${ran_units[$x]}" != "${ran_units[$i]}" ] || s=0; done
-    [ "$s" -eq 1 ] || refuse "the recovery point's line ${ran_lines[$i]} isn't one apply.sh reads (run.md section 2)"
+    [ "$s" -eq 1 ] || refuse "the recovery point's line ${ran_lines[$i]} isn't one apply.sh reads (recovery-point.md)"
   done
   if ! is_int "$began"; then
     refuse "the recovery point has no began line, so whether it's this run's is unknown"

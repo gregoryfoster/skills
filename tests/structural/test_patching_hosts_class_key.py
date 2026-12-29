@@ -419,7 +419,7 @@ def test_a_bulk_that_reads_the_policy_says_nothing_of_it(tmp_path):
 
 # CR 2782: a repo whose Release file names no Origin prints the same text as
 # sury's ("noble"). Which of the two a package comes from can't be told, so
-# both keep apt's text, as readings.md says, and the sury lane takes neither.
+# both keep apt's text, as pending-set.md says, and the sury lane takes neither.
 NO_ORIGIN_POLICY = (
     " 500 https://vendor.example/apt noble/main arm64 Packages\n"
     "     release a=noble,n=noble,c=main,b=arm64\n"

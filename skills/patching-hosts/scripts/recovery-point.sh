@@ -12,7 +12,7 @@ Usage: bash recovery-point.sh --retain-until YYYY-MM-DD [--approve] [--run DIR]
                               [--rdb-within SECONDS]
                               [--config FILE] [--host NAME] [--today YYYY-MM-DD]
 
-Takes the recovery point in references/run.md section 2 for each datastore
+Takes the recovery point in references/recovery-point.md for each datastore
 the knob declares, and writes its record, recovery-point, into the run's
 directory. Until every check passes it changes nothing, and prints why.
 
@@ -142,7 +142,7 @@ free (#390), or its free space can't be read. A Qdrant snapshot is written
 under Docker's root first, then copied out: on one filesystem it counts
 twice, and on two, Docker's must hold it too, with the floor kept.
 
-The record, one line each (run.md section 2):
+The record, one line each (recovery-point.md):
   began <epoch seconds>    retain <date>
   dump postgres <unit> <database> <sha256> <path>
   dump redis <unit> <sha256> <path>
@@ -228,7 +228,7 @@ fi
 
 date_re='^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
 if [ -z "$retain" ]; then
-  echo "ERROR --retain-until is required: every recovery-point file has a stated retention (run.md section 2)" >&2
+  echo "ERROR --retain-until is required: every recovery-point file has a stated retention (recovery-point.md)" >&2
   exit 2
 fi
 if ! [[ $retain =~ $date_re ]]; then
@@ -1827,7 +1827,7 @@ if [ "${#FAILED[@]}" -eq 0 ]; then
   for _r in ${REDIS_PERSIST[@]+"${REDIS_PERSIST[@]}"}; do
     read -r _u _p <<<"$_r"
     [ "$_p" = aof ] || continue
-    NEXT+=("$_u runs appendonly yes: it loads its AOF at start and ignores dump.rdb, so a restore from this RDB file means staging it as the AOF's base, not copying it over dump.rdb (run.md section 2), or the host's own restore procedure.")
+    NEXT+=("$_u runs appendonly yes: it loads its AOF at start and ignores dump.rdb, so a restore from this RDB file means staging it as the AOF's base, not copying it over dump.rdb (recovery-point.md), or the host's own restore procedure.")
   done
   _aa=""
   approval_args _aa "$planf" "$standing" "$lane"
