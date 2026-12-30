@@ -46,6 +46,7 @@ from dataclasses import dataclass
 import anthropic
 import pytest
 
+from tests.utils.api_harness import log_usage
 from tests.utils.skill_loader import Skill, all_skills
 
 # The literal a model must emit when it judges that no skill fits. Parsed
@@ -233,6 +234,7 @@ def choose_skill(
                 max_tokens=max_tokens,
                 messages=[{"role": "user", "content": prompt}],
             )
+            log_usage(model, message)
             return message.content[0].text
         except (anthropic.APIStatusError, anthropic.APIConnectionError) as exc:
             last_error = exc

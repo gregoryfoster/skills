@@ -19,10 +19,12 @@ no-stack scenario could fail by picking a variant (#809). There are none now.
 ## Trial count and cost
 
 Two scenarios × 5 Haiku trials, plus the Go scenario × 3 Sonnet trials: 13
-calls, **≈$0.07 per full run** [estimated 2026-12-30 with `count_tokens`: 36,310
-input tokens on Haiku 4.5 and 10,947 on Sonnet 4.6]. The listing dominates the
-bill: every call carries all 22 descriptions, about 3,600 input tokens, against
-~10 output tokens for a bare skill name. So the cost grows with the library.
+calls, **$0.07 per full run** [measured 2026-12-30, #809: 36,310 input and 60
+output tokens on Haiku 4.5, 10,947 and 18 on Sonnet 4.6], in 15 s. All 13 picked
+`reviewing-code`. `SKILLS_API_USAGE_LOG` records the tokens. The listing
+dominates the bill: every call carries all 22 descriptions, about 3,600 input
+tokens, against 6 output tokens for a bare skill name. So the cost grows with
+the library.
 
 Five was chosen over #97's eight because the assertion is unanimity, and the
 failure it guards against was total (8/8 and 0/8, never a near-miss): at that

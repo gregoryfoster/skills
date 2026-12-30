@@ -22,11 +22,11 @@ Run with:
 
 Skipped by default (requires API key and explicit -m integration flag).
 Model: the harness default, `claude-haiku-5-5` at `effort: low` (#578).
-Cost [measured 2026-12-17, #578]: 192 calls, 1,039,836 input and 768 output
+Cost [measured 2026-12-30, #536]: 187 calls, 1,031,878 input and 748 output
 tokens, so $0.104 a run at Haiku 5.5's $0.10/M in and $0.50/M out (every prompt
 is far under the 100K-token rate-card split). Every call carries a whole
 SKILL.md body, so the cost is input, and it grows with the library, not the
-phrase count. The same set on Haiku 4.5 was ≈ $1.10.
+phrase count. On Haiku 4.5 a run of 192 calls was ≈ $1.10 (#578).
 """
 
 import pytest
