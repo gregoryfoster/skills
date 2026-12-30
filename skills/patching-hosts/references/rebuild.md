@@ -72,9 +72,32 @@ pg_restore --exit-on-error -d <db> <dump> &&
 psql -X -v ON_ERROR_STOP=1 -d postgres -f <lines>
 ```
 
-**Either way, a `rebuild-check` tests them,** since the restore's exit status doesn't. It compares `datdba` and `datacl` in `pg_database`, and the database's rows in `pg_db_role_setting`, with values written down from the old VM. An empty `datacl` means the default, where every role may connect.
+These lines leave out who made a grant. One made by a role that held it `WITH GRANT OPTION` comes back as the owner's own.
 
-Each command was run twice in a row on 2026-12-29, restoring a dump from Postgres 16.16 into 16.16 and into 18.7 (#944). No other version was tried.
+Each command above was run twice in a row on 2026-12-29, restoring a dump from Postgres 16.16 into 16.16 and into 18.7 (#944).
+
+**Either way, a `rebuild-check` tests them,** since the restore's exit status doesn't. Run these on the old VM, keep the output, and compare it with the same queries on the new one:
+
+```sql
+select d.datdba::regrole, a::text
+from pg_database d
+left join unnest(coalesce(d.datacl, acldefault('d', d.datdba))) a on true
+where d.datname = '<db>' order by a::text collate "C";
+
+select coalesce(r.rolname, '(every role)'), c
+from pg_db_role_setting s
+join pg_database d on d.oid = s.setdatabase
+left join pg_roles r on r.oid = s.setrole
+cross join unnest(s.setconfig) c
+where d.datname = '<db>' order by 1, c collate "C";
+```
+
+- **They compare names, not ids.** The database's id changes at every restore, and a role's can differ on a new server, so raw `datdba`, `setdatabase` and `setrole` can fail a good restore.
+- **They compare one grant or setting per row, sorted.** A good restore can store the same grants in another order, or store none where they equal the default. `collate "C"` keeps the order the same on servers with different locales.
+- **Keep the `left join` to `pg_roles`.** A setting for every role is stored with role 0, which has no row there.
+- **A row that starts with `=` is every role's.** `=Tc/<owner>` is the default, where every role may connect.
+
+The queries were tried on 2026-12-30, from Postgres 16.15 into 16.15 and 18.7, with the roles created in another order (#948). They matched after each good restore, and differed without the owner, a setting, a grant or a revoke. No other version was tried.
 
 ## What the knob names for a move
 
