@@ -1,8 +1,8 @@
 """A gate's producers must fail loudly, not resolve to nothing (#255).
 
-The click gate's `pre-ship.sh` (`shipping-work-python-click`, until #537's
-release 2 deleted it) delegated two questions to helper scripts — which package to import-check, and which directories hold the tests —
-and captures each helper's exit code carefully, because (its own comment) *"a
+The old click gate's `pre-ship.sh` delegated two questions to helper scripts —
+which package to import-check, and which directories hold the tests — and
+captured each helper's exit code carefully, because (its own comment) *"a
 missing helper or a broken pyproject.toml must not silently degrade to 'no
 tests, skip pytest'."*
 
@@ -10,7 +10,9 @@ Both helpers defeated that from the inside. Each ran `uv run python -c …` unde
 a `|| true` (one of them inside a `done < <(…)` besides), so a `uv` that could
 not run at all — no venv, a resolution failure — produced an empty list and
 exit 0. `pre-ship.sh` then printed *"No tests directory found … Skipping
-pytest"* and shipped a commit having run none.
+pytest"* and shipped a commit having run none. Only the import-target resolver
+is left: the unified gate leaves test discovery to pytest (#537), and
+`detect-test-dirs.sh` went with the click review variant (#536).
 
 The text gate in `test_content_invariants.py` catches the process-substitution
 spelling. This file pins the behaviour, because the second spelling (`… ||
@@ -37,10 +39,9 @@ import pytest
 
 SKILLS_DIR = Path(__file__).resolve().parents[2] / "skills"
 
-# The click review skill's copies. The ship-side copies lived in
-# `shipping-work-python-click` until #537's release 2; the unified gate's own
-# import-target resolver joins the cases below.
-VARIANTS = ["reviewing-code-python-click"]
+# The skills that carry a copy of the import-target resolver, held byte-equal by
+# test_content_invariants.py.
+VARIANTS = ["reviewing-code", "shipping-work"]
 
 # A resolver that cannot run, versus one that runs and answers nothing.
 UV_BROKEN = (
@@ -91,18 +92,8 @@ def _run(variant: str, script: str, project: Path) -> subprocess.CompletedProces
     )
 
 
-HELPERS = [
-    ("detect-test-dirs.sh", "detect-test-dirs"),
-    ("detect-import-targets.sh", "detect-import-targets"),
-]
-
-
-# The unified shipping-work gate carries a byte-equal copy of the
-# import-target resolver (#537), and no detect-test-dirs.sh: it leaves test
-# discovery to pytest (Step 5 row 8).
-CASES = [(v, s, p) for v in VARIANTS for s, p in HELPERS] + [
-    ("shipping-work", "detect-import-targets.sh", "detect-import-targets"),
-]
+HELPERS = [("detect-import-targets.sh", "detect-import-targets")]
+CASES = [(v, s, p) for v in VARIANTS for s, p in HELPERS]
 
 
 @pytest.mark.parametrize(
@@ -133,7 +124,7 @@ class TestAnUnanswerableQuestionIsNotAnEmptyAnswer:
         self, variant: str, script: str, prefix: str, project: Path
     ) -> None:
         """The other half of the distinction. A project with no `[project]`
-        name, or no `testpaths`, is a legitimate empty answer — turning that
+        name is a legitimate empty answer — turning that
         into an error would make the gate unusable on shared libraries."""
         _fake_uv(project, UV_SILENT)
         r = _run(variant, script, project)
@@ -142,43 +133,6 @@ class TestAnUnanswerableQuestionIsNotAnEmptyAnswer:
             f"fail the gate (exit {r.returncode}). stderr={r.stderr!r}"
         )
         assert r.stdout.strip() == "", r.stdout
-
-
-@pytest.mark.parametrize("variant", VARIANTS)
-class TestDetectTestDirsResolution:
-    def test_tests_dir_wins_without_consulting_uv(
-        self, variant: str, project: Path
-    ) -> None:
-        """`tests/` short-circuits before any resolver runs, so a broken `uv`
-        is irrelevant on the common layout."""
-        (project / "tests").mkdir()
-        _fake_uv(project, UV_BROKEN)
-        r = _run(variant, "detect-test-dirs.sh", project)
-        assert r.returncode == 0, r.stderr
-        assert r.stdout.strip() == "tests", r.stdout
-
-    def test_a_testpath_that_is_not_on_disk_is_skipped_not_fatal(
-        self, variant: str, project: Path
-    ) -> None:
-        """`testpaths = ["integration"]` with no `integration/` used to exit 1.
-
-        The loop's status is its body's last command, and `[[ -d … ]] && echo`
-        returns 1 when the directory is absent — so under `set -e` the script
-        exited 1 and pre-ship.sh reported "detect-test-dirs.sh failed", a
-        tooling error where the truth was "that directory is not there".
-        """
-        _fake_uv(project, "#!/bin/sh\necho integration\n")
-        r = _run(variant, "detect-test-dirs.sh", project)
-        assert r.returncode == 0, (
-            f"{variant}: a testpaths entry that is not on disk was reported as "
-            f"a resolver failure (exit {r.returncode}). stderr={r.stderr!r}"
-        )
-        assert r.stdout.strip() == "", r.stdout
-
-        (project / "integration").mkdir()
-        r = _run(variant, "detect-test-dirs.sh", project)
-        assert r.returncode == 0, r.stderr
-        assert r.stdout.strip() == "integration", r.stdout
 
 
 @pytest.mark.parametrize("variant", VARIANTS)

@@ -45,13 +45,13 @@ The next two catch regrowth *between* those weekly measurements.
 
 `context-delta.sh` reports the branch's effect on the surface — token delta and
 budget position per changed file, nothing at all when the diff touches no
-context-surface file. The four `reviewing-code*` variants already call it from
-their `gather-context.sh` when this skill is vendored alongside them, so it needs
-no wiring there. It is informational by construction and exits 0 on every path
+context-surface file. `reviewing-code` already calls it from its
+`gather-context.sh` when this skill is vendored alongside it, so it needs no
+wiring there. It is informational by construction and exits 0 on every path
 but one: when git can't list the changed files (a bad `--base`, a shallow
 clone), it prints "delta unknown" where the table would be, puts git's error on
 stderr and exits 2, rather than print nothing, which reads as "no change"
-([#570](https://github.com/gregoryfoster/skills/issues/570)). The `gather-context.sh` callers ignore the exit
+([#570](https://github.com/gregoryfoster/skills/issues/570)). `gather-context.sh` ignores the exit
 code, so the review shows the line and goes on.
 
 It sees what the write guard cannot, twice over: the guard evaluates one edit at a
@@ -63,8 +63,8 @@ whole branch however the bytes arrived, while the tradeoff is still cheap.
 
 As Phase 8 summarised it inline until v1.14:
 
-- **Review-time delta** — `context-delta.sh`, already wired into the four
-  `reviewing-code*` variants. It sees what the guard's `Edit|Write|MultiEdit`
+- **Review-time delta** — `context-delta.sh`, already wired into
+  `reviewing-code`. It sees what the guard's `Edit|Write|MultiEdit`
   matcher cannot: a shell redirect or `NotebookEdit`.
 
 ### Write guard

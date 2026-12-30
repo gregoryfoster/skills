@@ -494,7 +494,7 @@ def test_the_pattern_leaves_selection_alone(line: str) -> None:
 
 
 def test_no_skill_tells_the_reader_to_replace_the_projects_marker() -> None:
-    """reviewing-code-python-fastapi advised `uv run pytest -m "not
+    """The old FastAPI review variant advised `uv run pytest -m "not
     integration" <specific-test>` for a targeted run during review. On
     CannObserv/power-map, pointed at a directory, that runs the browser tier
     the project's `not integration and not browser` excludes. Measured with
@@ -520,8 +520,8 @@ def test_no_skill_tells_the_reader_to_replace_the_projects_marker() -> None:
 # ---------------------------------------------------------------------------
 #
 # With no `.skills/import-targets`, `detect-import-targets.sh` asks uv for the
-# `[project]` name. It is shared byte for byte with reviewing-code-python-click,
-# which has no args file, so it cannot call `uv_run`. It runs `uv run
+# `[project]` name. It is shared byte for byte with reviewing-code,
+# which reads no args file, so it cannot call `uv_run`. It runs `uv run
 # --no-project` instead: the probe parses pyproject.toml with stdlib tomllib and
 # needs no project environment, and with no project there is no sync and no
 # group set to disagree with the rest of the gate's. Measured on uv 0.11.8:
@@ -566,9 +566,9 @@ def test_without_import_targets_every_uv_call_carries_the_knob_or_no_project(
         assert _uv_args(call["argv"]) == [NO_PROJECT], call["argv"]
 
 
-# The copies of the resolver: the gate's and the click review skill's, held
+# The copies of the resolver: the gate's and the review skill's, held
 # byte-equal by test_content_invariants.py.
-RESOLVERS = ["shipping-work", "reviewing-code-python-click"]
+RESOLVERS = ["shipping-work", "reviewing-code"]
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="uv is not installed")
@@ -620,9 +620,9 @@ def test_the_probe_syncs_no_project(variant: str, tmp_path: Path) -> None:
 # "The gate's scripts" is every `*.sh` in shipping-work's scripts directory:
 # pre-ship.sh and every helper it can run, since a skill's scripts reach no
 # other skill's (test_skill_scripts_stay_in_their_skill.py). That includes
-# detect-import-targets.sh, and so, by byte-equality, the click review skill's
-# copy. Not reviewing-code-python-click's gather-context.sh or detect-test-dirs.sh:
-# review context, run informationally, and no args file applies to them. Not
+# detect-import-targets.sh, and so, by byte-equality, the review skill's copy.
+# Not reviewing-code's gather-context.sh: review context, run informationally,
+# and no args file applies to it. Not
 # the repo-root scripts/: this repo's own gate, which reads no args file and
 # runs no `uv run`.
 

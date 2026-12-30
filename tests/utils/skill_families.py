@@ -7,7 +7,10 @@ names. Each was individually correct, so a divergence would have been invisible
 — adding `reviewing-code-go` would have inherited the trigger xfails
 automatically while silently gaining no drift assertions.
 
-Both now read `VARIANT_FAMILIES` below.
+Both now read `VARIANT_FAMILIES` below. It is empty since #536's release 2: the
+two families there were are each one skill that detects the stack. The list
+stays, because AGENTS.md still allows a variant, and the checks that read it
+are tested on made-up families (`test_variant_families.py`).
 
 ## Why an explicit declaration rather than pure name inference
 
@@ -29,6 +32,11 @@ a variant but is not declared here, and `test_naming.py` fails on it. Adding
 fix, not a silent gap.
 
 Authority is explicit; detection is inferred. Neither alone is sufficient.
+
+The detector's baselines are not only the declared ones. Derived from
+`VARIANT_FAMILIES` alone they emptied with it, and a new `reviewing-code-go`
+went unreported (#536). `FOLDED_SKILLS` names the skills a stack variant is
+most likely to be cut from again, so the detector still watches them.
 """
 
 from tests.utils.skill_loader import all_skills
@@ -36,14 +44,14 @@ from tests.utils.skill_loader import all_skills
 # (baseline, variant, stack keyword asserted in the variant's `compatibility`).
 # The stack keyword belongs here rather than beside the drift assertions
 # because it is a property of the family relation, not of any one test.
-VARIANT_FAMILIES: list[tuple[str, str, str]] = [
-    ("reviewing-code", "reviewing-code-php", "PHP"),
-    ("reviewing-code", "reviewing-code-python-fastapi", "FastAPI"),
-    ("reviewing-code", "reviewing-code-python-click", "Click"),
-]
-# `shipping-work` left this list in #537's release 2: it is one skill that
-# detects the stack, and its retired variants live on only in the root
-# `retired-skills` map, which repoints a consumer's links.
+VARIANT_FAMILIES: list[tuple[str, str, str]] = []
+
+# Skills whose stack variants were folded back into one skill that detects the
+# stack: `shipping-work` in #537's release 2, `reviewing-code` in #536's. The
+# retired names live on only in the root `retired-skills` map, which repoints a
+# consumer's links. A folded skill is not a baseline, and must not describe
+# itself as a fallback (`test_folded_skill_descriptions.py`).
+FOLDED_SKILLS = ("reviewing-code", "shipping-work")
 
 # Skill directories that look like `<baseline>-<suffix>` but are deliberately
 # NOT variants. Empty today; an entry here is a decision with a reason, which
@@ -55,6 +63,10 @@ _VARIANT_TO_BASELINE = {variant: base for base, variant, _ in VARIANT_FAMILIES}
 
 BASELINES = sorted({base for base, _, _ in VARIANT_FAMILIES})
 
+# What the detector measures a name against: every declared baseline, and every
+# folded skill.
+DETECTOR_BASELINES = sorted({*BASELINES, *FOLDED_SKILLS})
+
 
 def skill_family(dir_name: str) -> str:
     """Return the baseline whose family `dir_name` belongs to.
@@ -64,13 +76,6 @@ def skill_family(dir_name: str) -> str:
     join a family (see module docstring).
     """
     return _VARIANT_TO_BASELINE.get(dir_name, dir_name)
-
-
-def family_members(family: str) -> list[str]:
-    """The baseline plus every skill declared as its variant."""
-    return [family] + sorted(
-        variant for variant, base in _VARIANT_TO_BASELINE.items() if base == family
-    )
 
 
 def infer_variant_candidates(
@@ -87,7 +92,7 @@ def infer_variant_candidates(
     `reviewing-code`; the longest match wins, so a nested baseline beats a
     shorter prefix of it.
     """
-    baselines = BASELINES if baselines is None else baselines
+    baselines = DETECTOR_BASELINES if baselines is None else baselines
     declared = _VARIANT_TO_BASELINE if declared is None else declared
     excluded = NOT_VARIANTS if excluded is None else excluded
 

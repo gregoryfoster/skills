@@ -22,11 +22,11 @@ Run with:
 
 Skipped by default (requires API key and explicit -m integration flag).
 Model: the harness default, `claude-haiku-5-5` at `effort: low` (#578).
-Cost [measured 2026-12-17, #578]: 192 calls, 1,039,836 input and 768 output
+Cost [measured 2026-12-30, #536]: 187 calls, 1,031,878 input and 748 output
 tokens, so $0.104 a run at Haiku 5.5's $0.10/M in and $0.50/M out (every prompt
 is far under the 100K-token rate-card split). Every call carries a whole
 SKILL.md body, so the cost is input, and it grows with the library, not the
-phrase count. The same set on Haiku 4.5 was ≈ $1.10.
+phrase count. On Haiku 4.5 a run of 192 calls was ≈ $1.10 (#578).
 """
 
 import pytest
@@ -85,12 +85,11 @@ except Exception:
 #
 # Keyed on the skill FAMILY, not the exact directory name (#243). Variants are
 # required to declare triggers byte-identical to their baseline's
-# (test_content_invariants.py::TestVariantFamilyConsistency::
-# test_triggers_match_baseline), so a phrase too ambiguous for the baseline is
+# (test_variant_families.py), so a phrase too ambiguous for the baseline is
 # exactly as ambiguous for every variant — but directory-name keying excused
 # only `shipping-work`, leaving its three variants to fail for an already
-# accepted reason. (#537's release 2 later folded those variants into
-# `shipping-work`; the family keying still holds for reviewing-code's.)
+# accepted reason. (Both families are folded since, #537 and #536; the keying
+# holds for the next variant declared.)
 #
 # Keying on the bare trigger phrase would be simpler and yields the same marks
 # today, but it excuses the phrase everywhere: a future skill declaring `AR` or
@@ -99,7 +98,7 @@ except Exception:
 #
 # `skill_family` resolves against tests/utils/skill_families.VARIANT_FAMILIES,
 # the single declaration this and the drift assertions in
-# test_content_invariants both read (CR findings 3/6). It is declared-only, so
+# test_variant_families.py both read (CR findings 3/6). It is declared-only, so
 # a future `reviewing-code-orders` does not join the family by name alone.
 # tests/structural/test_trigger_xfail_keying.py pins both directions.
 _CONTEXT_DEPENDENT_TRIGGERS: set[tuple[str, str]] = set()

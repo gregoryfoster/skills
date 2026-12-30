@@ -66,7 +66,7 @@ _DEFAULT = object()
 USAGE_LOG_ENV = "SKILLS_API_USAGE_LOG"
 
 
-def _log_usage(model: str, message) -> None:
+def log_usage(model: str, message) -> None:
     """Append this call's token usage to $SKILLS_API_USAGE_LOG, when it is set."""
     path = os.environ.get(USAGE_LOG_ENV)
     if not path:
@@ -131,7 +131,7 @@ def claude_with_skill(
         messages=[{"role": "user", "content": prompt}],
         **kwargs,
     )
-    _log_usage(model, message)
+    log_usage(model, message)
     text = "".join(block.text for block in message.content if block.type == "text")
     # Each case would otherwise reach the caller as an empty or partial
     # answer, which a YES/NO probe reads as "NO" and a gate probe as compliance.

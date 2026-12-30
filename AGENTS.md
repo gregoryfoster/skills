@@ -29,7 +29,7 @@ All active skills live under `skills/`. No other top-level layout is required by
 Two situations warrant a suffix:
 
 - **Agent-specific variant** when a skill genuinely needs to diverge for one provider (e.g. provider-specific tool invocation, prompt-style tuning that materially affects behavior). Allowed suffixes: `-claude`, `-cursor`, `-copilot`, `-gemini`.
-- **Stack-specific variant** when a skill diverges along a technology axis (e.g. `reviewing-code-php`, `reviewing-code-python-fastapi`). Use the language or framework as the suffix; when a single language hosts multiple genuinely-different workflows (e.g. Python FastAPI vs Python Click), include the framework in the suffix and skip the bare-language variant.
+- **Stack-specific variant** when a skill diverges along a technology axis and can't detect the stack itself, as `reviewing-code` and `shipping-work` do. Use the language or framework as the suffix; when a single language hosts multiple genuinely-different workflows (e.g. Python FastAPI vs Python Click), include the framework in the suffix and skip the bare-language variant.
 
 Without a sibling variant, do not add a suffix prophylactically — it adds noise without information.
 
@@ -39,10 +39,7 @@ When a skill needs a variant, each variant lives in its own directory:
 
 ```
 skills/
-  reviewing-code/                  # baseline (used when no variant matches)
-  reviewing-code-php/              # PHP/WordPress stack variant
-  reviewing-code-python-fastapi/   # Python/FastAPI stack variant
-  reviewing-code-python-click/     # Python/Click CLI stack variant
+  reviewing-code/                  # one skill: detects the stack (#536)
   reviewing-code-cursor/           # Cursor-specific agent variant (hypothetical)
   shipping-work/                   # one skill: detects the stack (#537)
 ```
@@ -277,7 +274,7 @@ file only when the new test belongs to the rule that file already owns.
 
 When an agent-specific or stack-specific divergence is needed (see "Variant strategy"):
 
-1. Copy the baseline: `cp -r skills/reviewing-code skills/reviewing-code-<suffix>` (e.g. `-php`, `-python`, `-cursor`)
+1. Copy the baseline: `cp -r skills/reviewing-code skills/reviewing-code-<suffix>` (e.g. `-cursor`)
 2. Update `name`, rewrite `description:`, declare in `VARIANT_FAMILIES` — [why](docs/CONVENTIONS.md#variant-selection-surface)
 3. Tune instructions, scripts, and references for the target stack or agent
 4. Validate and commit

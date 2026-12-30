@@ -86,7 +86,7 @@ def screen_cases(skills: list[Skill] | None = None) -> list[ScreenCase]:
     """Every (family, phrase) once, then the off-topic probes.
 
     Variants declare their baseline's triggers byte-for-byte
-    (test_content_invariants), and a bare phrase names no stack, so any member
+    (test_variant_families), and a bare phrase names no stack, so any member
     of the family is a correct route. Asking once per family keeps the
     duplicates from weighting the agreement.
     """

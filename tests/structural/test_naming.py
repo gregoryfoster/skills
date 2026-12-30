@@ -61,7 +61,8 @@ class TestVariantFamilyDeclaration:
 
     So name inference is kept as the *detector*. Adding `reviewing-code-go`
     without declaring it fails here, naming the fix — rather than silently
-    gaining no drift assertions and no inherited xfails.
+    gaining no drift assertions and no inherited xfails. That it still would,
+    with no variant declared, is test_variant_families.py's to show.
     """
 
     def test_no_undeclared_variant_candidates(self):
@@ -73,7 +74,9 @@ class TestVariantFamilyDeclaration:
                 f"  {name} -> looks like a variant of {base}"
                 for name, base in undeclared
             )
-            + "\n\nDeclare each as (baseline, variant, stack_keyword) so it inherits the "
+            + "\n\nreviewing-code and shipping-work each detect the stack: prefer a "
+            "reference or a check there (#536, #537). Otherwise declare each as "
+            "(baseline, variant, stack_keyword) so it inherits the "
             "family's drift assertions and trigger xfails — or, if it is genuinely not a "
             "variant, add it to NOT_VARIANTS with the reason."
         )

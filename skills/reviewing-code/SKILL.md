@@ -1,10 +1,10 @@
 ---
 name: reviewing-code
-description: Performs a structured code and documentation review using a severity-tiered findings format. Use when the user says "CR", "code review", or "perform a review". Produces a numbered findings report, waits for terse directives (fix/stet/GH), then implements and commits approved changes. Also accepts a blanket "address the findings" directive that applies them all in one pass. This is the fallback of last resort — use it for any stack with no dedicated reviewing-code-* variant (Go, Rust, TypeScript, Java, and anything else unlisted).
+description: "Performs a structured code and documentation review using a severity-tiered findings format. One skill for every stack: it detects the toolchain (uv, composer) and framework (FastAPI, Click, PHP/WordPress), runs each one's checks and loads its review checklist, and any other stack (Go, Rust, TypeScript, Java) gets the general review. Use when the user says 'CR', 'code review', or 'perform a review'. Produces a numbered findings report, waits for terse directives (fix/stet/GH), then implements and commits approved changes. Also accepts a blanket 'address the findings' directive that applies them all in one pass."
 compatibility: Designed for Claude (claude.ai, Claude Code, or similar). Requires git and gh CLI; uv, composer and php where the repo uses them.
 metadata:
   author: gregoryfoster
-  version: "2.2"
+  version: "2.3"
   triggers: CR, code review, perform a review
 ---
 

@@ -1,9 +1,9 @@
 """Two copies of one composer reach answer the same (#588, CR 2003).
 
 `shipping-work`'s gate (`detect-stack.sh`'s `nested`, `pre-ship.sh`'s
-`nested_dirs`) and `reviewing-code-php`'s `gather-context.sh` each find the
+`nested_dirs`) and `reviewing-code`'s `gather-context.sh` each find the
 `composer.json` files one level under `themes/` and `plugins/` and run
-`composer validate` on each. Skills are self-contained, so the PHP review
+`composer validate` on each. Skills are self-contained, so the review
 keeps its own copy of the lister; this file holds the two to the same
 answers. The rule (the operator's, 2026-11-08): a repo gates only its own
 code. A nested composer.json counts only when git tracks it, never through
@@ -31,11 +31,7 @@ from tests.structural.gate_fakes import ALL_TOOLS, fake_env
 from tests.utils.skill_loader import SKILLS_DIR
 
 GATE = SKILLS_DIR / "shipping-work" / "scripts" / "pre-ship.sh"
-REVIEW = SKILLS_DIR / "reviewing-code-php" / "scripts" / "gather-context.sh"
-# The folded reviewing-code (#536) carries the same lister; the PHP variant's
-# copy goes with the variant in release 2.
-FOLDED = SKILLS_DIR / "reviewing-code" / "scripts" / "gather-context.sh"
-REVIEWS = [REVIEW, FOLDED]
+REVIEW = SKILLS_DIR / "reviewing-code" / "scripts" / "gather-context.sh"
 WANT = [".", "themes/site"]
 
 
@@ -184,7 +180,7 @@ def _gate_validates(repo: Path, extra: dict) -> list[str]:
     )
 
 
-def _review_validates(repo: Path, extra: dict, script: Path = REVIEW) -> list[str]:
+def _review_validates(repo: Path, extra: dict) -> list[str]:
     log = repo.parent / "review-tools.log"
     cwd_log = repo.parent / "review-cwd.log"
     home = repo.parent / "home"
@@ -198,7 +194,7 @@ def _review_validates(repo: Path, extra: dict, script: Path = REVIEW) -> list[st
     )
     env.update(extra)
     result = subprocess.run(
-        ["bash", str(script)],
+        ["bash", str(REVIEW)],
         cwd=repo,
         capture_output=True,
         text=True,
@@ -215,25 +211,23 @@ def _review_validates(repo: Path, extra: dict, script: Path = REVIEW) -> list[st
     return sorted(dirs)
 
 
-@pytest.mark.parametrize("script", REVIEWS, ids=lambda p: p.parent.parent.name)
-def test_the_gate_and_the_php_review_validate_the_same_composer_dirs(case, script):
+def test_the_gate_and_the_review_validate_the_same_composer_dirs(case):
     repo, extra = case
     gate = _gate_validates(repo, extra)
-    review = _review_validates(repo, extra, script)
+    review = _review_validates(repo, extra)
     assert gate == WANT, gate
     assert review == WANT, review
 
 
-@pytest.mark.parametrize("script", REVIEWS, ids=lambda p: p.parent.parent.name)
-def test_the_review_names_its_twin(script):
+def test_the_review_names_its_twin():
     """The copy says where its twin lives, so a fix to one reaches both."""
-    text = script.read_text()
+    text = REVIEW.read_text()
     assert "detect-stack.sh" in text and "test_composer_reach_parity.py" in text
 
 
-def test_the_php_review_skill_says_which_composer_dirs_it_validates():
-    """CR 2003: SKILL.md said "every auto-discovered composer directory"."""
-    skill = (SKILLS_DIR / "reviewing-code-php" / "SKILL.md").read_text()
+def test_the_php_reference_says_which_composer_dirs_it_validates():
+    """CR 2003: the review said "every auto-discovered composer directory"."""
+    skill = (SKILLS_DIR / "reviewing-code" / "references" / "stack-php.md").read_text()
     text = " ".join(skill.split())
     assert "auto-discovered composer directory" not in text
     assert "directory whose `composer.json` git tracks" in text, text

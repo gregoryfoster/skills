@@ -1,18 +1,16 @@
-"""Every variant's clause lives on in the folded reviewing-code (#536).
+"""The folded reviewing-code keeps each stack's review clauses (#536).
 
-The fold moves each variant's stack prose into `reviewing-code/references/`
-(decision 3), word for word, so a cohort repo's review loses nothing it had.
-This file holds that mechanically: every non-blank line of a variant's body
-that the baseline's body lacks must appear, verbatim, in a reference that
-variant's stack loads, unless DECIDED names the line and the decision that
-changed it. A decided line's replacement is pinned by its own test below.
+The fold moved the three stack variants' review prose into
+`reviewing-code/references/`, word for word (decision 3). While the variants
+still shipped, `test_every_variant_line_is_carried_or_decided` compared every
+line; it passed for all three on `a4c2141f`, the commit before release 2 deleted
+them. What stays is a pin on each clause a cohort repo's review relies on, in
+the reference its stack loads. Which references load for which repo is
+`test_reviewing_code_fold.py`'s.
 
 It also pins the folded SKILL.md's own changes: one rule for tests during a
 review (decision 2), the Scope detection that #549 left stale, and the Stack
 section that tells the agent what to load.
-
-Deleted with the variants in release 2, except the SKILL.md tests, which move
-to the folded skill's own invariants.
 
 No API calls.
 """
@@ -28,154 +26,68 @@ from tests.utils.skill_loader import SKILLS_DIR
 SKILL = SKILLS_DIR / "reviewing-code"
 REFS = SKILL / "references"
 
-# The references each variant's stack loads: a variant's line must land in one
-# of these (or in SKILL.md), not merely somewhere.
-LOADED_FOR = {
-    "reviewing-code-php": ["stack-php.md"],
-    "reviewing-code-python-fastapi": [
-        "stack-python.md",
-        "stack-service.md",
-        "stack-fastapi.md",
-    ],
-    "reviewing-code-python-click": ["stack-python.md", "stack-click.md"],
-}
-
-ILLUSTRATIVE = "an illustrative path; the folded skill keeps the baseline's"
-ONE_SKILL = "the folded skill is one review, not a stack's"
-D2 = "decision 2: targeted tests only during a review, stated once in SKILL.md"
-D6_DEPLOY = (
-    "decision 6: Deploy artifacts keys on a tracked unit and checks where units "
-    "run from by `.skills/deploy_command` (stack-service.md)"
-)
-D6_LOGGING = (
-    "decision 6: the journald half moves to stack-service.md; the get_logger "
-    "half stays in stack-fastapi.md"
-)
-FOLDED_SCRIPT = "names the folded script's uv checks, not a variant's"
-SCOPE = "#549: Scope detection names the branch's changes since the review base"
-
-# Baseline lines the fold rewrites, which every variant still carries: "*"
-# matches any variant.
-
-# (variant, the line's opening words) -> why it is not carried verbatim
-DECIDED: dict[tuple[str, str], str] = {
-    ("*", "- Re-run tests if any implementation happened"): D2,
-    ("*", "After directives, implement all requested changes."): D2,
-    ("*", "3. **Uncommitted work**"): SCOPE,
-    ("*", "> **Deprecated — use [`reviewing-code`]"): (
-        "release 1's deprecation banner, which test_retired_skills_map.py requires"
-    ),
-    ("*", "Trigger phrases may include scope inline"): SCOPE,
-    ("reviewing-code-php", "# Code & Documentation Review — PHP"): ONE_SKILL,
-    ("reviewing-code-php", "A systematic review workflow for PHP"): ONE_SKILL,
-    ("reviewing-code-php", "N=reviewing-code-php"): ONE_SKILL,
-    ("reviewing-code-php", "| 1 | Fixed | `app/Providers/"): ILLUSTRATIVE,
-    (
-        "reviewing-code-python-fastapi",
-        "# Code & Documentation Review — Python/FastAPI",
-    ): ONE_SKILL,
-    (
-        "reviewing-code-python-fastapi",
-        "A systematic review workflow for Python FastAPI",
-    ): ONE_SKILL,
-    ("reviewing-code-python-fastapi", "N=reviewing-code-python-fastapi"): ONE_SKILL,
-    (
-        "reviewing-code-python-fastapi",
-        "| 1 | Fixed | `src/api/routes/items.py",
-    ): ILLUSTRATIVE,
-    (
-        "reviewing-code-python-fastapi",
-        "If you haven't run `gather-context.sh` and confirmed ruff and tests pass",
-    ): D2,
-    ("reviewing-code-python-fastapi", "**Do not run pytest during a review.**"): D2,
-    ("reviewing-code-python-fastapi", "- **Deploy artifacts** —"): D6_DEPLOY,
-    ("reviewing-code-python-fastapi", "- **Logging convention** —"): D6_LOGGING,
-    (
-        "reviewing-code-python-click",
-        "# Code & Documentation Review — Python/Click",
-    ): ONE_SKILL,
-    (
-        "reviewing-code-python-click",
-        "A systematic review workflow for Python Click",
-    ): ONE_SKILL,
-    ("reviewing-code-python-click", "N=reviewing-code-python-click"): ONE_SKILL,
-    (
-        "reviewing-code-python-click",
-        "| 1 | Fixed | `src/<project>/commands/",
-    ): ILLUSTRATIVE,
-    (
-        "reviewing-code-python-click",
-        "If you haven't run `gather-context.sh` and confirmed ruff and the import check",
-    ): D2,
-    (
-        "reviewing-code-python-click",
-        "The script runs the variant's review-time checks",
-    ): FOLDED_SCRIPT,
-    ("reviewing-code-python-click", "- `uv run pytest <dirs>`"): D2,
-    (
-        "reviewing-code-python-click",
-        "**Pytest in gather-context (variant-specific):**",
-    ): D2,
-}
-
 
 def _body(path: Path) -> str:
     return path.read_text().split("\n---\n", 1)[1]
-
-
-def _lines(text: str) -> list[str]:
-    return [ln.strip() for ln in text.splitlines() if ln.strip()]
-
-
-def _variant_only(variant: str) -> list[str]:
-    base = set(_lines(_body(SKILL / "SKILL.md")))
-    return [
-        ln for ln in _lines(_body(SKILLS_DIR / variant / "SKILL.md")) if ln not in base
-    ]
-
-
-def _decided(variant: str, line: str) -> str | None:
-    for (v, opening), why in DECIDED.items():
-        if v in (variant, "*") and line.startswith(opening):
-            return why
-    return None
 
 
 def _ref(name: str) -> str:
     return (REFS / name).read_text()
 
 
-@pytest.mark.parametrize("variant", sorted(LOADED_FOR))
-def test_every_variant_line_is_carried_or_decided(variant):
-    """Compared against the variants as they ship, and the folded SKILL.md
-    as it now reads. A baseline line the fold rewrites drops out of `base`,
-    so a variant line that matched it is checked here too."""
-    homes = {name: set(_lines(_ref(name))) for name in LOADED_FOR[variant]}
-    skill = set(_lines(_body(SKILL / "SKILL.md")))
-    missing = []
-    for line in _variant_only(variant):
-        if _decided(variant, line):
-            continue
-        if line in skill or any(line in lines for lines in homes.values()):
-            continue
-        missing.append(line)
-    assert not missing, (
-        f"{variant}: these lines reach no reference its stack loads "
-        f"({', '.join(LOADED_FOR[variant])}) and no DECIDED row:\n" + "\n".join(missing)
-    )
+# reference -> what it must keep saying. One phrase per review dimension or lint
+# gate that a variant's own test pinned before the fold.
+CLAUSES = {
+    "stack-php.md": [
+        "Bedrock conventions",
+        "Sage 11 patterns",
+        "$wpdb->prepare()",
+        "pint --test",
+    ],
+    "stack-python.md": [
+        "Datetime convention",
+        "Pydantic v2 idioms",
+        "uv run ruff check",
+        "uv run ruff format --check",
+    ],
+    "stack-fastapi.md": [
+        "TDD discipline",
+        "API contract",
+        "Logging convention",
+        "get_logger(__name__)",
+    ],
+    "stack-click.md": [
+        "Click command correctness",
+        "ParamType testability",
+        "Command registration",
+        "Cross-package boundary",
+    ],
+}
 
 
-def test_every_decided_row_still_matches_a_variant_line():
-    stale = [
-        (v, opening)
-        for (v, opening) in DECIDED
-        if not any(
-            ln.startswith(opening)
-            for name in (sorted(LOADED_FOR) if v == "*" else [v])
-            for ln in _variant_only(name)
-        )
-    ]
-    assert not stale, f"DECIDED rows that match no line: {stale}"
+@pytest.mark.parametrize(
+    "name,clause", [(name, c) for name, cs in CLAUSES.items() for c in cs]
+)
+def test_the_stacks_clause_is_kept(name, clause):
+    assert clause in _ref(name), f"references/{name} dropped {clause!r}"
+
+
+def test_paramtype_advice_names_the_one_conversion_hook():
+    """#208: Click's ParamType has no `callback`; `convert()` is the only
+    conversion hook (verified against click 8.3.2). The dimension once told
+    reviewers to prefer `ParamType.callback`, and so flagged conforming tests.
+    A COMMAND's callback is the separate, real advice: it is what bypasses
+    option parsing."""
+    text = _ref("stack-click.md")
+    assert "ParamType.callback" not in text
+    assert "`convert()` is a ParamType's only conversion hook" in text
+    assert "command.callback(" in text
+
+
+def test_no_substitution_marker_ships():
+    """The import target is detected, never filled in by hand."""
+    for path in [SKILL / "SKILL.md", *sorted(REFS.glob("*.md"))]:
+        assert "<PROJECT_PACKAGE>" not in path.read_text(), path.name
 
 
 class TestDecidedReplacements:
