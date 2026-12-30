@@ -10,11 +10,17 @@ metadata:
 
 # Vendoring an OpenAPI Client — snapshot, generate, guard
 
-Wires a consumer repo to a producer service's REST API through a vendored,
-generated Python client. The committed OpenAPI snapshot is the
-contract-of-record; the client is always generated FROM the snapshot (never
-directly from the live producer), and drift guards keep snapshot, generated
-tree, and live producer provably consistent.
+Two jobs, one for each side of a generated Python client for a REST API:
+
+- **Consumer:** vendor a sibling service's client, guard it against drift, and
+  refresh it.
+- **Producer:** publish a client of your own app's API, and tag each SDK release
+  so consumers can install it. `sdk_tag.py` makes the git tags and checks them.
+
+The committed OpenAPI snapshot is the contract-of-record; the
+client is always generated FROM the snapshot (never directly from the live
+producer), and drift guards keep snapshot, generated tree, and live producer
+provably consistent.
 
 Distilled from three CannObserv services that independently built this
 lifecycle (archiver, observo, usa-wa — see gregoryfoster/skills#66).
