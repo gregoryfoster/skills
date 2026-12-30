@@ -35,8 +35,46 @@ app-backup.service app/20261229T151725Z.dump
 - **`sudo` drops it by default,** so a restore that uses `sudo` passes it on: `sudo --preserve-env=REBUILD_OBJECTS <command>`.
 
 **The restore runs on the new VM while the old one still holds the host's name,** so:
-- **reach the store by loopback or its local socket,** never by the host's own name or address. That's still the old VM, and the restore would overwrite production;
-- **create the roles and the database's own settings first.** `pg_dump -Fc` holds neither. Without the roles the restore fails. Without the settings (`ALTER DATABASE ... SET`) it passes, and they're gone. The roles `recovery-point.sh` writes under `local` hold password hashes and stay on the old VM.
+- **reach the store by loopback or its local socket,** never by the host's own name or address. That's still the old VM, and the restore would overwrite production, or drop it;
+- **create the roles first,** with the settings they have in every database (`ALTER ROLE ... SET`). `pg_dump -Fc` holds neither, and without the roles the restore fails. The roles `recovery-point.sh` writes under `local` hold password hashes and stay on the old VM.
+
+### What Postgres restores only with `--create`
+
+**A restore into a database made beforehand loses what belongs to the database itself, and still exits 0:**
+- its owner. Without it, the application's role may not be able to create a table;
+- its settings, `ALTER DATABASE ... SET` and `ALTER ROLE ... IN DATABASE ... SET`;
+- its grants and revokes, such as `GRANT CONNECT ON DATABASE`. A lost `REVOKE` lets in roles that were kept out.
+
+The dump holds all of these, but `pg_restore` applies them only with `--create`. Tables keep their own grants either way. There are two ways to keep the rest, and each can run again at the cutover, over the rehearsal's database.
+
+**With `--create`,** the database's name comes from the dump, and `-d` names another one to connect to:
+
+```bash
+pg_restore --clean --if-exists --create --exit-on-error -d postgres <dump>
+```
+
+- **`--clean --if-exists` drops the database first,** if it's there, so the rule above about loopback matters most here.
+- **Keep `--exit-on-error`.** The drop fails while a session is open on the database. Without the flag, `pg_restore` goes on and loads the data into the old one: a table with no primary key then holds each row twice.
+- **Leave out `--no-owner` and `--no-privileges`:** they drop the owner and the grants, `--create` or not.
+
+**By hand,** print the lines once, and keep them with the host's restore:
+
+```bash
+pg_restore --create --schema-only --file=- <dump> | grep -E '^(ALTER|GRANT|REVOKE) .*DATABASE '
+```
+
+Then apply them at every restore, since dropping the database drops them too:
+
+```bash
+dropdb --if-exists <db> &&
+createdb <db> &&
+pg_restore --exit-on-error -d <db> <dump> &&
+psql -X -v ON_ERROR_STOP=1 -d postgres -f <lines>
+```
+
+**Either way, a `rebuild-check` tests them,** since the restore's exit status doesn't. It compares `datdba` and `datacl` in `pg_database`, and the database's rows in `pg_db_role_setting`, with values written down from the old VM. An empty `datacl` means the default, where every role may connect.
+
+Each command was run twice in a row on 2026-12-29, restoring a dump from Postgres 16.16 into 16.16 and into 18.7 (#944). No other version was tried.
 
 ## What the knob names for a move
 
