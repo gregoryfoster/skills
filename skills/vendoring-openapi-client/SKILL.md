@@ -10,8 +10,9 @@ metadata:
 
 # Vendoring an OpenAPI Client — snapshot, generate, guard
 
-Wires a consumer repo to a producer service's REST API through a vendored,
-generated Python client. The committed OpenAPI snapshot is the
+Covers both sides of a generated Python client for a REST API: a consumer repo
+vendors a sibling service's client, and the repo that holds the app publishes
+its own client and tags each SDK release. The committed OpenAPI snapshot is the
 contract-of-record; the client is always generated FROM the snapshot (never
 directly from the live producer), and drift guards keep snapshot, generated
 tree, and live producer provably consistent.
