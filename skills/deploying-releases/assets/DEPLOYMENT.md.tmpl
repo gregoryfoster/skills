@@ -19,8 +19,8 @@ Exit 0: deployed and verified. 1: refused, or failed and switched back to a buil
 
 ## Once, before the first deploy (the operator)
 
-1. The service user, with no home, no shell, no sudo and no group but its own:
-   `sudo useradd --system --no-create-home --shell /usr/sbin/nologin <PROJECT>`
+1. The service user, with no home, no shell, no sudo and no group but its own. Without `--home-dir`, its recorded home is `/home/<PROJECT>`, which a unit's sandbox hides:
+   `sudo useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin <PROJECT>`
 2. The root, root's alone:
    `sudo install -d -o root -g root -m 755 /srv/<PROJECT>`
 3. Settings and credentials, outside the repo:
