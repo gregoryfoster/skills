@@ -16,7 +16,6 @@ from pathlib import Path
 
 import pytest
 
-from tests.utils.skill_families import VARIANT_FAMILIES
 from tests.utils.skill_loader import SKILLS_DIR, load_skill
 
 
@@ -900,24 +899,18 @@ class TestOrchestratingIssueBacklog:
 
 
 # ---------------------------------------------------------------------------
-# reviewing-code (baseline + variants)
+# reviewing-code
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(
-    params=[
-        "reviewing-code",
-        "reviewing-code-php",
-        "reviewing-code-python-fastapi",
-        "reviewing-code-python-click",
-    ]
-)
-def reviewing_code_skill(request):
-    return skill(request.param)
+@pytest.fixture
+def reviewing_code_skill():
+    return skill("reviewing-code")
 
 
 class TestReviewingCode:
-    """Cross-cutting invariants — must hold for the baseline and every variant."""
+    """The review procedure's invariants. What each stack adds is held by
+    test_reviewing_code_stack_references.py."""
 
     def test_iron_law_no_changes_without_report(self, reviewing_code_skill):
         assert (
@@ -988,194 +981,18 @@ class TestReviewingCode:
         )
 
 
-class TestReviewingCodePhp:
-    """PHP variant-only invariants."""
-
-    @pytest.fixture(autouse=True)
-    def _load(self):
-        self.s = skill("reviewing-code-php")
-
-    def test_h1_includes_php_suffix(self):
-        assert "# Code & Documentation Review — PHP" in self.s.body, (
-            "PHP variant H1 must be '# Code & Documentation Review — PHP'"
-        )
-
-    def test_bedrock_dimension_present(self):
-        assert "Bedrock conventions" in self.s.body, (
-            "Bedrock conventions dimension must be present in Phase 2"
-        )
-
-    def test_sage_dimension_present(self):
-        assert "Sage 11 patterns" in self.s.body, (
-            "Sage 11 patterns dimension must be present in Phase 2"
-        )
-
-    def test_sql_safety_dimension_present(self):
-        assert "$wpdb->prepare()" in self.s.body, (
-            "SQL safety dimension must mention $wpdb->prepare()"
-        )
-
-    def test_pint_lint_gate_present(self):
-        assert "pint --test" in self.s.body, (
-            "Phase 3.5 must mention 'pint --test' for PHP lint/format gate"
-        )
-
-
-class TestReviewingCodePythonFastapi:
-    """Python/FastAPI variant-only invariants."""
-
-    @pytest.fixture(autouse=True)
-    def _load(self):
-        self.s = skill("reviewing-code-python-fastapi")
-
-    def test_h1_includes_python_fastapi_suffix(self):
-        assert "# Code & Documentation Review — Python/FastAPI" in self.s.body, (
-            "Python/FastAPI variant H1 must be '# Code & Documentation Review — Python/FastAPI'"
-        )
-
-    def test_tdd_dimension_present(self):
-        assert "TDD discipline" in self.s.body, (
-            "TDD discipline dimension must be present in Phase 2"
-        )
-
-    def test_api_contract_dimension_present(self):
-        assert "API contract" in self.s.body, (
-            "API contract dimension must be present in Phase 2"
-        )
-
-    def test_logging_convention_dimension_present(self):
-        body = self.s.body
-        assert "Logging convention" in body, (
-            "Logging convention dimension must be present in Phase 2"
-        )
-        assert "get_logger(__name__)" in body, (
-            "Logging convention must reference get_logger(__name__)"
-        )
-
-    def test_datetime_convention_dimension_present(self):
-        assert "Datetime convention" in self.s.body, (
-            "Datetime convention dimension must be present in Phase 2"
-        )
-
-    def test_pydantic_idioms_dimension_present(self):
-        assert "Pydantic v2 idioms" in self.s.body, (
-            "Pydantic v2 idioms dimension must be present in Phase 2"
-        )
-
-    def test_ruff_lint_gate_present(self):
-        body = self.s.body
-        assert "uv run ruff check" in body, (
-            "Phase 3.5 must mention 'uv run ruff check' for Python lint gate"
-        )
-        assert "uv run ruff format --check" in body, (
-            "Phase 3.5 must mention 'uv run ruff format --check' for Python format gate"
-        )
-
-    def test_pytest_excluded_from_review(self):
-        assert "Do not run pytest during a review" in self.s.body, (
-            "Variant must instruct reviewers not to run the full pytest suite "
-            "during review (full-suite runs belong in pre-ship.sh)"
-        )
-
-
-class TestReviewingCodePythonClick:
-    """Python/Click variant-only invariants."""
-
-    @pytest.fixture(autouse=True)
-    def _load(self):
-        self.s = skill("reviewing-code-python-click")
-
-    def test_h1_includes_python_click_suffix(self):
-        assert "# Code & Documentation Review — Python/Click" in self.s.body, (
-            "Python/Click variant H1 must be '# Code & Documentation Review — Python/Click'"
-        )
-
-    def test_click_command_correctness_dimension_present(self):
-        assert "Click command correctness" in self.s.body, (
-            "Click command correctness dimension must be present in Phase 2"
-        )
-
-    def test_paramtype_testability_dimension_present(self):
-        body = self.s.body
-        assert "ParamType testability" in body, (
-            "ParamType testability dimension must be present in Phase 2"
-        )
-        # Click's ParamType has no `callback`: `convert()` is the only
-        # conversion hook (verified against click 8.3.2 — #208). Naming
-        # `ParamType.callback` at all, in any call or attribute form, is the
-        # regression this pins, because the dimension told reviewers to prefer
-        # it over `convert()` and so flagged conforming tests as wrong.
-        assert "ParamType.callback" not in body, (
-            "ParamType has no `callback` attribute — `convert()` is its only "
-            "conversion hook; `callback` belongs to Parameter/Option and to "
-            "Command"
-        )
-        assert "`convert()` is a ParamType's only conversion hook" in body, (
-            "ParamType testability must name convert() as the sole conversion "
-            "hook rather than steering reviewers away from it"
-        )
-        assert "command.callback(" in body, (
-            "ParamType testability must keep the separate, real advice: a "
-            "COMMAND's callback is what bypasses option parsing"
-        )
-
-    def test_command_registration_dimension_present(self):
-        assert "Command registration" in self.s.body, (
-            "Command registration dimension must be present in Phase 2"
-        )
-
-    def test_pydantic_idioms_dimension_present(self):
-        assert "Pydantic v2 idioms" in self.s.body, (
-            "Pydantic v2 idioms dimension must be present in Phase 2"
-        )
-
-    def test_cross_package_boundary_dimension_present(self):
-        assert "Cross-package boundary" in self.s.body, (
-            "Cross-package boundary dimension must be present in Phase 2"
-        )
-
-    def test_ruff_lint_gate_present(self):
-        body = self.s.body
-        assert "uv run ruff check" in body, (
-            "Phase 3.5 must mention 'uv run ruff check' for Python lint gate"
-        )
-        assert "uv run ruff format --check" in body, (
-            "Phase 3.5 must mention 'uv run ruff format --check' for Python format gate"
-        )
-
-    def test_auto_detected_import_target_documented(self):
-        body = self.s.body
-        assert (
-            "auto-detected from `pyproject.toml`" in body
-            or "auto-detected from pyproject.toml" in body
-        ), (
-            "Variant must document that the import target is auto-detected from pyproject.toml"
-        )
-        assert ".skills/import-targets" in body, (
-            "Variant must document the .skills/import-targets override path"
-        )
-
-    def test_no_substitution_markers(self):
-        body = self.s.body
-        assert "<PROJECT_PACKAGE>" not in body, (
-            "Variant must not carry <PROJECT_PACKAGE> substitution markers — "
-            "import target is auto-detected from pyproject.toml"
-        )
-
-
 # ---------------------------------------------------------------------------
-# Python/Click cross-script integration
+# Import-target resolver: review and ship agree
 # ---------------------------------------------------------------------------
 
 
-class TestPythonClickHelperIntegration:
+class TestImportTargetHelperIntegration:
     """Both review and ship must resolve import targets via the same helper —
     a regression here would let the two skills disagree about which package
     to import-check."""
 
     @pytest.fixture(
         params=[
-            "reviewing-code-python-click/scripts/gather-context.sh",
             "reviewing-code/scripts/gather-context.sh",
             "shipping-work/scripts/pre-ship.sh",
         ],
@@ -1192,42 +1009,12 @@ class TestPythonClickHelperIntegration:
             "import target via one canonical resolver"
         )
 
-    def test_invokes_detect_test_dirs_helper(self):
-        """Review only: the unified gate leaves test discovery to pytest
-        (#537, Step 5 row 8), so there is no ship side to agree with."""
-        script_path = (
-            SKILLS_DIR / "reviewing-code-python-click/scripts/gather-context.sh"
-        )
-        content = script_path.read_text()
-        assert "detect-test-dirs.sh" in content, (
-            f"{script_path.parent.parent.name}/{script_path.name} must invoke "
-            "detect-test-dirs.sh — review and ship must agree on test "
-            "directory discovery via one canonical resolver"
-        )
 
-
-class TestPythonClickHelperByteEquality:
-    """`detect-import-targets.sh` exists as an independent copy in
-    reviewing-code-python-click/scripts/ and shipping-work/scripts/, so each
-    skill is self-contained per the Agent Skills spec (no cross-skill
-    symlinks). The copies must stay byte-equal until intentionally diverged.
-    A third copy lived in shipping-work-python-click until #537's release 2.
-    """
-
-    def test_the_unified_gates_copy_is_byte_equal_too(self):
-        """The one shipping-work gate runs the import check in every uv repo
-        (#537, Step 5 row 7), from its own copy: a skill may not reach into
-        another's scripts, so the resolver is a third byte-equal copy.
-        `detect-test-dirs.sh` has no third copy — the unified gate leaves
-        test discovery to pytest (row 8)."""
-        name = "detect-import-targets.sh"
-        unified = SKILLS_DIR / "shipping-work" / "scripts" / name
-        review = SKILLS_DIR / "reviewing-code-python-click" / "scripts" / name
-        assert not unified.is_symlink()
-        assert unified.read_bytes() == review.read_bytes(), (
-            f"shipping-work/scripts/{name} differs from reviewing-code-python-click's; "
-            "re-sync both"
-        )
+class TestSharedHelperByteEquality:
+    """The gate's resolvers exist as independent copies in each skill that runs
+    them, so each skill is self-contained per the Agent Skills spec (no
+    cross-skill symlinks). The copies must stay byte-equal until intentionally
+    diverged."""
 
     @pytest.mark.parametrize("name", ["detect-import-targets.sh", "detect-stack.sh"])
     def test_the_folded_reviews_copies_are_byte_equal(self, name):
@@ -1237,7 +1024,7 @@ class TestPythonClickHelperByteEquality:
         another's scripts."""
         unified = SKILLS_DIR / "shipping-work" / "scripts" / name
         review = SKILLS_DIR / "reviewing-code" / "scripts" / name
-        assert not review.is_symlink()
+        assert not unified.is_symlink() and not review.is_symlink()
         assert unified.read_bytes() == review.read_bytes(), (
             f"reviewing-code/scripts/{name} differs from shipping-work's; re-sync both"
         )
@@ -1334,12 +1121,6 @@ GATE_SCRIPTS = {
     "detect-import-targets.sh": (
         "produces pre-ship.sh's import-check list; an empty answer means "
         "nothing was import-checked"
-    ),
-    "detect-test-dirs.sh": (
-        "produces pre-ship.sh's test-directory list; an empty answer makes it "
-        "skip pytest and say 'No tests directory found' while doing it. The "
-        "reviewing-code-python-click copy is held byte-equal to the shipping "
-        "one, so both are held to the stricter role"
     ),
     "detect-stack.sh": (
         "decides which checks the ship gate runs (#537): a toolchain it "
@@ -1469,7 +1250,8 @@ GATE_SCRIPTS = {
 NON_GATE_SCRIPTS = {
     "gather-context.sh": (
         "reporting-only: its output is context for a human reviewer, not a "
-        "branch. It carries legitimate process-substitution sites"
+        "branch. Its stack detection is the exception, and "
+        "test_reviewing_code_fold.py holds that to exit 2"
     ),
     "gate-workers.sh": (
         "decides only how fast a suite runs, never whether it runs (#537): "
@@ -1836,19 +1618,12 @@ class TestManagingSkills:
 
 
 # ---------------------------------------------------------------------------
-# reviewing-code gather-context.sh shared-baseline (drift assertion)
+# reviewing-code gather-context.sh: the context every review gets
 # ---------------------------------------------------------------------------
 
 
-REVIEWING_CODE_GATHER_CONTEXT_PATHS = sorted(
-    p.relative_to(SKILLS_DIR).as_posix()
-    for p in SKILLS_DIR.glob("reviewing-code*/scripts/gather-context.sh")
-)
-
-# Each variant's gather-context.sh must invoke these commands. Captures the
-# shared boilerplate that's duplicated across variants; if one variant drops
-# (or renames) a required command, this test catches it before that variant
-# loses parity with the baseline.
+# gather-context.sh must invoke these commands in every repo, whatever stack it
+# detects.
 GATHER_CONTEXT_REQUIRED_COMMANDS = [
     "git rev-parse --show-toplevel",
     "git status --short",
@@ -1862,20 +1637,16 @@ GATHER_CONTEXT_REQUIRED_COMMANDS = [
 ]
 
 
-class TestReviewingCodeGatherContextSharedBaseline:
-    """The reviewing-code* gather-context.sh files share a boilerplate baseline
-    (project-root resolution + git status/diffs/log/changed-files). Stack
-    variants extend it with stack-specific commands (composer validate, ruff,
-    etc.) but must not drop the shared baseline — otherwise the variant's
-    Phase 1 returns less context than the user expects from a "code review."
-    """
+class TestReviewingCodeGatherContextBaseline:
+    """Project-root resolution plus git status, diffs, log and changed files.
+    Each stack adds its checks (composer validate, ruff, etc.) to these, and
+    none replaces them."""
 
-    @pytest.fixture(
-        params=REVIEWING_CODE_GATHER_CONTEXT_PATHS,
-        ids=lambda p: p.split("/")[0],
-    )
-    def script(self, request):
-        return (SKILLS_DIR / request.param).read_text()
+    @pytest.fixture
+    def script(self):
+        return (
+            SKILLS_DIR / "reviewing-code" / "scripts" / "gather-context.sh"
+        ).read_text()
 
     def test_shebang(self, script):
         assert script.startswith("#!/usr/bin/env bash\n"), (
@@ -1895,89 +1666,8 @@ class TestReviewingCodeGatherContextSharedBaseline:
     @pytest.mark.parametrize("cmd", GATHER_CONTEXT_REQUIRED_COMMANDS)
     def test_required_command_present(self, script, cmd):
         assert cmd in script, (
-            f"gather-context.sh must invoke `{cmd}` — shared baseline across the "
-            "reviewing-code* family. If this variant intentionally drops the command, "
-            "remove it from GATHER_CONTEXT_REQUIRED_COMMANDS and document the divergence."
-        )
-
-
-# ---------------------------------------------------------------------------
-# Cross-family variant consistency (drift assertions)
-# ---------------------------------------------------------------------------
-
-
-# (base, variant, stack-keyword-required-in-compatibility)
-#
-# Derived from the single family declaration rather than restated here (CR
-# finding 3). This list and test_trigger_routing's xfail keying used to encode
-# the same relation independently; each stayed internally correct, so a skill
-# added to one and not the other would have drifted invisibly.
-VARIANT_FAMILY_PAIRS = list(VARIANT_FAMILIES)
-
-
-def _iron_law_first_line(body: str) -> str:
-    """Extract the first line inside the Iron Law code fence."""
-    m = re.search(r"## The Iron Law\s*\n+```\s*\n(.+?)\n", body)
-    return m.group(1) if m else ""
-
-
-class TestVariantFamilyConsistency:
-    """Drift assertions across each baseline + variant family.
-
-    Catches the class of drift surfaced in the post-#11 review: identical
-    descriptions across variants, missing stack keyword in compatibility,
-    trigger drift between baseline and variant, and Iron Law text drift
-    between baseline and variants (the kind that left shipping-work baseline
-    on `NO PUSH WITHOUT PASSING TESTS` while all three variants used
-    `NO PUSH WITHOUT PASSING PRE-SHIP CHECKS` until #c3316b0 generalized it).
-    """
-
-    @pytest.fixture(
-        params=VARIANT_FAMILY_PAIRS,
-        ids=lambda p: f"{p[1]}_vs_{p[0]}",
-    )
-    def pair(self, request):
-        base_name, variant_name, stack_keyword = request.param
-        return skill(base_name), skill(variant_name), stack_keyword
-
-    def test_triggers_match_baseline(self, pair):
-        base, variant, _ = pair
-        base_triggers = (base.skill_metadata.get("triggers") or "").strip()
-        variant_triggers = (variant.skill_metadata.get("triggers") or "").strip()
-        assert base_triggers, f"{base.name}: missing metadata.triggers"
-        assert variant_triggers, f"{variant.name}: missing metadata.triggers"
-        assert variant_triggers == base_triggers, (
-            f"{variant.name} triggers ({variant_triggers!r}) must match baseline "
-            f"{base.name} triggers ({base_triggers!r}) — the runtime selects on triggers, "
-            "so divergence breaks variant discovery"
-        )
-
-    def test_description_differs_from_baseline(self, pair):
-        base, variant, _ = pair
-        assert variant.description != base.description, (
-            f"{variant.name} description must differ from baseline {base.name} — "
-            "identical descriptions give the runtime no signal to prefer the right variant. "
-            "Prepend a stack identifier (e.g., 'For PHP/WordPress projects:')"
-        )
-
-    def test_compatibility_mentions_stack(self, pair):
-        base, variant, stack_keyword = pair
-        assert stack_keyword.lower() in variant.compatibility.lower(), (
-            f"{variant.name} compatibility must mention {stack_keyword!r} so consumers "
-            f"can tell what stack this variant targets. Got: {variant.compatibility!r}"
-        )
-
-    def test_iron_law_first_line_matches_baseline(self, pair):
-        base, variant, _ = pair
-        base_first = _iron_law_first_line(base.body)
-        variant_first = _iron_law_first_line(variant.body)
-        assert base_first, f"{base.name}: could not locate Iron Law first line"
-        assert variant_first, f"{variant.name}: could not locate Iron Law first line"
-        assert variant_first == base_first, (
-            f"{variant.name} Iron Law first line ({variant_first!r}) must match "
-            f"baseline {base.name} ({base_first!r}). The Iron Law states what must be "
-            "true, not which tool — variant-specific tooling lives in gather-context.sh "
-            "and pre-ship.sh, not the law."
+            f"gather-context.sh must invoke `{cmd}`: every review gets it. If it "
+            "goes on purpose, remove it from GATHER_CONTEXT_REQUIRED_COMMANDS."
         )
 
 
@@ -1990,9 +1680,6 @@ class TestVariantFamilyConsistency:
 # gather-context.sh; shipping-* skills use pre-ship.sh.
 SKILLS_REQUIRING_DOCTOR_PREFLIGHT = [
     ("reviewing-code", "gather-context.sh"),
-    ("reviewing-code-php", "gather-context.sh"),
-    ("reviewing-code-python-click", "gather-context.sh"),
-    ("reviewing-code-python-fastapi", "gather-context.sh"),
     ("reviewing-architecture", "gather-context.sh"),
     ("shipping-work", "pre-ship.sh"),
 ]

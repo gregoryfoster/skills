@@ -11,12 +11,10 @@
 # the noise so a broken pyproject.toml or an unusual layout doesn't fail
 # silently). The script exits 0 with no stdout when nothing is found.
 #
-# Shared between gather-context.sh (reviewing-code, #536; and
-# reviewing-code-python-click until release 2) and pre-ship.sh
-# (shipping-work, #537) — review and ship must agree on the
-# import target, so the resolution logic lives in one place, kept as
-# byte-equal copies because a skill may not reach into another skill's
-# scripts.
+# Shared between gather-context.sh (reviewing-code, #536) and pre-ship.sh
+# (shipping-work, #537) — review and ship must agree on the import target,
+# so the resolution logic lives in one place, kept as byte-equal copies
+# because a skill may not reach into another skill's scripts.
 #
 # Exit codes:
 #   0  resolved (possibly to nothing — an empty answer is a valid one)

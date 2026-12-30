@@ -40,8 +40,6 @@ def test_the_vendor_loop_links_shipping_work_and_no_variant(tmp_path: Path):
         "gregoryfoster-skills": [
             "writing-plans",
             "reviewing-code",
-            "reviewing-code-php",
-            "reviewing-code-python-fastapi",
             "shipping-work",
             *_retired(),
         ],

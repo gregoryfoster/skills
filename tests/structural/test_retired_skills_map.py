@@ -51,21 +51,43 @@ def test_every_replacement_ships():
         assert new not in {old for old, _ in _pairs()}, f"{new} is itself retired"
 
 
+def _deprecation_problems(text: str, new: str) -> list[str]:
+    """What a retired SKILL.md's `text` leaves out about its replacement."""
+    problems = []
+    m = re.search(r"^  deprecated: \"?(.+?)\"?$", _frontmatter(text), re.M)
+    if not (m and re.search(rf"\b{re.escape(new)}\b", m.group(1))):
+        problems.append(f"metadata.deprecated must name {new}")
+    body = text.split("\n---\n", 1)[1].lstrip("\n")
+    banner = body.split("\n\n", 2)[1] if body.startswith("# ") else ""
+    if not (banner.startswith("> **Deprecated") and f"`{new}`" in banner):
+        problems.append(
+            f"the paragraph under its heading must be the deprecation banner "
+            f"naming `{new}`"
+        )
+    return problems
+
+
 def test_a_retired_skill_that_still_ships_says_so():
-    """Its frontmatter names the replacement, and so does its first line."""
+    """Its frontmatter names the replacement, and so does its first line.
+
+    Every name in the map is deleted since #536's release 2, so this loop finds
+    nothing until the next retirement's first release; the test below holds the
+    check itself."""
     for old, new in _pairs():
         skill = REPO_ROOT / "skills" / old / "SKILL.md"
-        if not skill.is_file():
-            continue
-        text = skill.read_text()
-        fm = _frontmatter(text)
-        m = re.search(r"^  deprecated: \"?(.+?)\"?$", fm, re.M)
-        assert m and re.search(rf"\b{re.escape(new)}\b", m.group(1)), (
-            f"{old}: metadata.deprecated must name {new}"
-        )
-        body = text.split("\n---\n", 1)[1].lstrip("\n")
-        banner = body.split("\n\n", 2)[1] if body.startswith("# ") else ""
-        assert banner.startswith("> **Deprecated") and f"`{new}`" in banner, (
-            f"{old}: the paragraph under its heading must be the deprecation "
-            f"banner naming `{new}`"
-        )
+        if skill.is_file():
+            problems = _deprecation_problems(skill.read_text(), new)
+            assert not problems, f"{old}: {problems}"
+
+
+def test_the_deprecation_check_reads_both_places():
+    good = (
+        "---\nname: old-x\nmetadata:\n  deprecated: use new-x\n---\n\n"
+        "# Old X\n\n> **Deprecated — use [`new-x`](../new-x/).**\n\nText.\n"
+    )
+    assert _deprecation_problems(good, "new-x") == []
+    assert len(_deprecation_problems(good, "other-x")) == 2
+    no_field = good.replace("  deprecated: use new-x\n", "  version: 1\n")
+    assert "metadata.deprecated" in _deprecation_problems(no_field, "new-x")[0]
+    no_banner = good.replace("> **Deprecated", "Deprecated")
+    assert "banner" in _deprecation_problems(no_banner, "new-x")[0]

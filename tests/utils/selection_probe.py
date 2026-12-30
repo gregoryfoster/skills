@@ -2,15 +2,14 @@
 
 `tests/integration/test_trigger_routing.py` injects **one** skill as the system
 prompt and asks a yes/no "does this match your skill" question. No call it makes
-ever sees two skills, so it measures activation *in isolation* and is
-structurally incapable of observing competition — its passing is fully
-consistent with total shadowing between the eight members of the two variant
-families ([#97 findings]).
+ever sees two skills, so it measures activation *in isolation* and cannot
+observe competition: it would pass in a library whose descriptions shadow each
+other completely ([#97 findings]).
 
-The instrument that actually answered the question in #97 was an ad-hoc probe
-that presented **every** skill's `name` + `description` in one listing — the
-shape of the runtime's real selection surface — and asked for exactly one pick.
-That probe lived only in a GitHub comment. This module is it, promoted.
+The instrument that answered the question in #97 was an ad-hoc probe that
+presented **every** skill's `name` + `description` in one listing — the shape of
+the runtime's real selection surface — and asked for exactly one pick. That
+probe lived only in a GitHub comment. This module is it, promoted.
 
 ## Split: what is free, what is billed
 
@@ -23,37 +22,19 @@ except `choose_skill` on every commit, for free;
 `tests/integration/test_competitive_selection.py` spends money only on the one
 question that genuinely needs a live model.
 
-## Why the stack contexts describe evidence rather than name the stack
+## Which scenarios
 
-#97's probe stated the stack in one explicit sentence lifted close to the
-variant's own wording ("the project is a Composer-managed PHP/WordPress
-monorepo"), and flagged that as a caveat: a real session infers the stack from
-files, not from a label handed to it. Echoing the description back at the model
-turns the probe into a string-match test that a genuinely shadowed library
-would still pass. The contexts below therefore name *artifacts* — `go.mod`,
-`alembic/versions/`, a `[project.scripts]` entry point — and leave the
-inference to the model.
+Two, both for `reviewing-code`: its bare trigger with no stack evidence, and the
+same trigger in a Go repository. Go is a stack the skill has no reference for,
+and #97 measured a small model picking no skill at all there, 8 times out of 8.
+Until #536's release 2 the matrix was derived from the variant families, with
+one scenario per covered stack; with no variant declared it would have been
+empty, and the billed suite would have passed without a call (#809).
+`unprobed_variants` is what remains of that link: a variant declared again needs
+a scenario of its own.
 
-No covered-stack context contains its own stack keyword: "PHP", "FastAPI", and
-"Click" appear nowhere in the sentences below, so all three covered scenarios
-test inference from evidence and none can be passed by token overlap alone.
-That is a property worth keeping rather than a coincidence, so
-`LABEL_NAMING_CONTEXTS` and its two structural guards hold it in place — a
-future context that does name its stack has to say why.
-
-The uncovered-stack context is the deliberate exception and names Go outright.
-There is no variant whose wording it could echo, and the contract under test is
-precisely that a *clearly identified* uncovered stack still reaches the
-baseline rather than `NONE`.
-
-## Why the stack keyword is the join
-
-`_STACK_CONTEXTS` is keyed on the same stack keyword `VARIANT_FAMILIES` carries
-(`"PHP"`, `"FastAPI"`, `"Click"`), so scenario coverage is derived from the
-family declaration rather than hand-listed beside it. Adding
-`reviewing-code-go` to `VARIANT_FAMILIES` without adding a `"Go"` context is
-then a loud structural failure naming the fix — not a silent shrinking of what
-the billed suite covers.
+The Go context names its stack outright, on purpose. The contract is that a
+*clearly identified* stack the skill knows nothing about still gets the skill.
 
 [#97 findings]: https://github.com/gregoryfoster/skills/issues/97#issuecomment-5443191395
 """
@@ -65,7 +46,6 @@ from dataclasses import dataclass
 import anthropic
 import pytest
 
-from tests.utils.skill_families import BASELINES, VARIANT_FAMILIES
 from tests.utils.skill_loader import Skill, all_skills
 
 # The literal a model must emit when it judges that no skill fits. Parsed
@@ -78,45 +58,17 @@ NONE_CHOICE = "NONE"
 UNPARSEABLE = "<unparseable>"
 
 # Retry budget for transient API failures. Three attempts at 2s/4s covers the
-# brief 429/529 blips that would otherwise abort a 56-call billed run; it is
+# brief 429/529 blips that would otherwise abort a billed run; it is
 # deliberately small, because a persistent outage should fail fast rather than
 # spend the run's cost slowly.
 _MAX_ATTEMPTS = 3
 _BACKOFF_BASE_SECONDS = 2.0
 
-# Stack evidence a real session would see, keyed on the stack keyword declared
-# in VARIANT_FAMILIES. None reuse their variant's description phrasing, and none
-# contain their own stack keyword — see the module docstring.
-_STACK_CONTEXTS: dict[str, str] = {
-    "PHP": (
-        "The repository is a WordPress site: `composer.json` at the root, themes under "
-        "`web/app/themes/`, and Blade templates."
-    ),
-    "FastAPI": (
-        "The repository is a Python web service: `app/main.py` instantiates the ASGI app "
-        "and serves async HTTP routes, and `alembic/versions/` holds the schema migrations."
-    ),
-    "Click": (
-        "The repository is a Python command-line tool: `pyproject.toml` declares a "
-        "`[project.scripts]` console entry point, and the commands are decorated functions "
-        "grouped into subcommands."
-    ),
-}
+# The skills the billed suite probes, by directory name.
+PROBED = ("reviewing-code",)
 
-# A stack no variant covers. This is the case #240 exists for: #97 measured
-# Haiku picking NONE 8/8 here, because nothing on the selection surface said the
-# baselines were the fallback. The expected answer is the family's baseline.
+# A stack no reference covers: the case #240 and #97 were about.
 UNCOVERED_STACK = "Go"
-
-# Covered stacks whose context is allowed to contain its own stack keyword.
-# Naming the stack weakens a scenario from "infer the stack from evidence" to
-# "match this token", so it is an exception with a stated reason rather than a
-# default — same shape as `skill_families.NOT_VARIANTS`, and for the same
-# reason: it forces the question to be answered rather than defaulted.
-# `test_selection_probe_surface` fails on any undeclared self-naming context.
-# Empty today: all three covered contexts describe artifacts without naming
-# their stack, so every covered scenario currently tests real inference.
-LABEL_NAMING_CONTEXTS: dict[str, str] = {}
 
 _UNCOVERED_CONTEXT = (
     "The repository is a Go service: `go.mod` at the root, `cmd/server/main.go`, "
@@ -141,16 +93,16 @@ User request: "{request}"
 
 @dataclass(frozen=True)
 class Scenario:
-    """One (family, stack) cell of the competitive-selection matrix."""
+    """One (skill, stack) cell of the competitive-selection matrix."""
 
     family: str
-    """The baseline skill whose family this scenario probes."""
+    """The skill this scenario probes."""
 
     trigger: str
-    """The user request — the family's first declared trigger phrase."""
+    """The user request — the skill's first declared trigger phrase."""
 
     stack: str
-    """Stack keyword, `UNCOVERED_STACK`, or `"none"` when no context is given."""
+    """`UNCOVERED_STACK`, or `"none"` when no context is given."""
 
     context: str
     """The stack-evidence sentence prepended to the request, or empty."""
@@ -166,9 +118,7 @@ class Scenario:
 def skill_listing(skills: list[Skill] | None = None) -> str:
     """Render every skill's name + description as the runtime's selection surface.
 
-    Order is `all_skills()`'s (sorted by directory name), which interleaves the
-    two families rather than grouping them — a grouped listing would hand the
-    model a structural hint the real surface does not provide.
+    Order is `all_skills()`'s (sorted by directory name).
     """
     skills = all_skills() if skills is None else skills
     return "\n".join(
@@ -177,10 +127,9 @@ def skill_listing(skills: list[Skill] | None = None) -> str:
 
 
 def _first_trigger(skill: Skill) -> str:
-    """The family's canonical bare trigger, read from frontmatter, not retyped.
+    """The skill's canonical bare trigger, read from frontmatter, not retyped.
 
-    `reviewing-code` declares `CR, code review, perform a review`;
-    `shipping-work` declares `ship it, push GH, close GH, wrap up`. Taking the
+    `reviewing-code` declares `CR, code review, perform a review`. Taking the
     first keeps this test and `test_trigger_routing.py` reading one source, so
     a renamed trigger cannot leave a stale literal here.
     """
@@ -189,52 +138,32 @@ def _first_trigger(skill: Skill) -> str:
 
 
 def scenarios(skills: list[Skill] | None = None) -> list[Scenario]:
-    """The full matrix: per family, no context + one per covered stack + uncovered.
-
-    Derived from `VARIANT_FAMILIES`, so a new variant extends the billed suite
-    automatically once its stack keyword has a context.
-    """
+    """Per probed skill: its bare trigger alone, and in an uncovered stack."""
     skills = all_skills() if skills is None else skills
     by_dir = {skill.dir_name: skill for skill in skills}
-
-    out: list[Scenario] = []
-    for family in BASELINES:
-        baseline = by_dir.get(family)
-        if baseline is None:
-            continue
-        trigger = _first_trigger(baseline)
-
-        out.append(
-            Scenario(
-                family=family,
-                trigger=trigger,
-                stack="none",
-                context=_NO_CONTEXT,
-                expected=family,
-            )
+    return [
+        Scenario(
+            family=name,
+            trigger=_first_trigger(by_dir[name]),
+            stack=stack,
+            context=context,
+            expected=name,
         )
-        for base, variant, stack in VARIANT_FAMILIES:
-            if base != family or stack not in _STACK_CONTEXTS:
-                continue
-            out.append(
-                Scenario(
-                    family=family,
-                    trigger=trigger,
-                    stack=stack,
-                    context=_STACK_CONTEXTS[stack],
-                    expected=variant,
-                )
-            )
-        out.append(
-            Scenario(
-                family=family,
-                trigger=trigger,
-                stack=UNCOVERED_STACK,
-                context=_UNCOVERED_CONTEXT,
-                expected=family,
-            )
+        for name in PROBED
+        for stack, context in (
+            ("none", _NO_CONTEXT),
+            (UNCOVERED_STACK, _UNCOVERED_CONTEXT),
         )
-    return out
+    ]
+
+
+def unprobed_variants(
+    families: list[tuple[str, str, str]], matrix: list[Scenario]
+) -> list[str]:
+    """Declared variants no scenario expects: the billed suite would never
+    ask whether the runtime can tell them from their baseline."""
+    expected = {s.expected for s in matrix}
+    return sorted(variant for _, variant, _ in families if variant not in expected)
 
 
 def selection_prompt(scenario: Scenario, listing: str) -> str:
@@ -285,9 +214,8 @@ def choose_skill(
     *deterministic under sampling*, and a temperature-0 run of N trials would
     answer a different, weaker question N times.
 
-    Transient API failures are retried with backoff (CR finding 10). A full
-    run is 56 billed calls over ~45s, so a single 429 or 529 would otherwise
-    abort the suite with an exception instead of a selection verdict — and the
+    Transient API failures are retried with backoff (CR finding 10). A single
+    429 or 529 would otherwise abort the suite with an exception instead of a selection verdict — and the
     obvious response, re-running, costs the whole run again. Only transport
     and status errors are retried; a selection result is never retried.
     """

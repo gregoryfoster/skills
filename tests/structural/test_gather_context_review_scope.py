@@ -1,6 +1,6 @@
 """The review's changed-files list must cover the branch, not just the tree (#549).
 
-Every `reviewing-code*/scripts/gather-context.sh` printed its "Changed files"
+`reviewing-code`'s `gather-context.sh` printed its "Changed files"
 section from `git diff --name-only HEAD` plus `--staged HEAD`: the working tree
 against HEAD. On a branch whose work is fully committed — the normal state when
 a review runs before shipping — the section was empty, and nothing said so. A
@@ -14,13 +14,13 @@ files; its header names the base, or says why the list is working tree only.
 An argument other than `--help`
 is refused with exit 2 rather than ignored.
 
-The scripts run end to end against fixture repositories, with a stub `uv` and
-`php` first on PATH and HOME pointed at the fixture, so no variant reaches a
-real toolchain or the user's own vendored skills.
+The script runs end to end against fixture repositories, with stub `uv`,
+`composer` and `php` first on PATH and HOME pointed at the fixture, so it reaches
+no real toolchain and none of the user's own vendored skills. That it carries on
+without uv is `test_reviewing_code_fold.py`'s.
 """
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -29,12 +29,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 SKILLS_DIR = REPO / "skills"
 
-VARIANTS = [
-    "reviewing-code",
-    "reviewing-code-php",
-    "reviewing-code-python-click",
-    "reviewing-code-python-fastapi",
-]
+SCRIPT = SKILLS_DIR / "reviewing-code" / "scripts" / "gather-context.sh"
 
 SECTION = "=== Changed files"
 
@@ -78,13 +73,16 @@ def _commit(cwd: Path, name: str, text: str) -> str:
 
 @pytest.fixture
 def home(tmp_path: Path) -> Path:
-    """A HOME with no vendored skills, and stub `uv` and `php` on PATH: the
-    variants' own sections run, reach nothing real, and stay fast."""
+    """A HOME with no vendored skills, and stub `uv`, `composer` and `php` on
+    PATH: each stack's sections run, reach nothing real, and stay fast."""
     h = tmp_path / "home"
     (h / "bin").mkdir(parents=True)
     uv = h / "bin" / "uv"
     uv.write_text("#!/bin/sh\nexit 0\n")
     uv.chmod(0o755)
+    composer = h / "bin" / "composer"
+    composer.write_text("#!/bin/sh\nexit 0\n")
+    composer.chmod(0o755)
     php = h / "bin" / "php"
     php.write_text('#!/bin/sh\necho "php-stub $*"\n')
     php.chmod(0o755)
@@ -116,10 +114,9 @@ def _committed_branch(clone: Path, name: str = "feature.txt") -> str:
     return fork
 
 
-def _run(variant: str, cwd: Path, home: Path, *args: str):
-    script = SKILLS_DIR / variant / "scripts" / "gather-context.sh"
+def _run(cwd: Path, home: Path, *args: str):
     return subprocess.run(
-        ["bash", str(script), *args],
+        ["bash", str(SCRIPT), *args],
         cwd=str(cwd),
         capture_output=True,
         text=True,
@@ -142,54 +139,49 @@ def _section(stdout: str) -> tuple[str, list[str]]:
 
 
 class TestTheIssueReproduction:
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_issue_549_verbatim(self, variant, clone, home):
+    def test_issue_549_verbatim(self, clone, home):
         """#549, Done when: "On a fully committed branch, `gather-context.sh`
         lists the branch's files, and a range argument is either honoured or
         refused." """
         _committed_branch(clone)
 
-        r = _run(variant, clone, home)
+        r = _run(clone, home)
         assert r.returncode == 0, r.stderr
         _, body = _section(r.stdout)
         assert "feature.txt" in body, (
-            f"{variant}: on a fully committed branch the changed-files section "
+            f"on a fully committed branch the changed-files section "
             f"listed {body!r}, not the branch's file. A review run before "
             "shipping saw an empty scope and nothing said so (#549)."
         )
 
-        r = _run(variant, clone, home, "origin/main..HEAD")
+        r = _run(clone, home, "origin/main..HEAD")
         if r.returncode == 0:
             _, body = _section(r.stdout)
             assert "feature.txt" in body, (
-                f"{variant}: `gather-context.sh origin/main..HEAD` exited 0 "
+                "`gather-context.sh origin/main..HEAD` exited 0 "
                 "and did not list the range's file: the range was accepted "
                 "and ignored (#549)."
             )
         else:
             assert r.returncode == 2, (
-                f"{variant}: a range argument must be honoured or refused "
+                f"a range argument must be honoured or refused "
                 f"with exit 2, not exit {r.returncode}.\n{r.stderr}"
             )
 
 
 class TestTheReviewBase:
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_the_header_names_the_merge_base_and_its_ref(self, variant, clone, home):
+    def test_the_header_names_the_merge_base_and_its_ref(self, clone, home):
         fork = _committed_branch(clone)
-        r = _run(variant, clone, home)
+        r = _run(clone, home)
         assert r.returncode == 0, r.stderr
         header, _ = _section(r.stdout)
         assert fork[:12] in header and "origin/HEAD" in header, (
-            f"{variant}: the header must name the base the list runs from, so "
+            f"the header must name the base the list runs from, so "
             f"the reviewer sees the scope. Got {header!r}; base {fork[:12]} "
             "from origin/HEAD."
         )
 
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_the_working_tree_and_untracked_files_still_count(
-        self, variant, clone, home
-    ):
+    def test_the_working_tree_and_untracked_files_still_count(self, clone, home):
         """The branch's commits plus the tree: an edit not yet committed and
         a new file not yet added are both in review, and a file both
         committed and edited is listed once."""
@@ -197,13 +189,12 @@ class TestTheReviewBase:
         (clone / "README.md").write_text("edited, uncommitted\n")
         (clone / "feature.txt").write_text("edited again\n")
         (clone / "new.txt").write_text("untracked\n")
-        r = _run(variant, clone, home)
+        r = _run(clone, home)
         assert r.returncode == 0, r.stderr
         _, body = _section(r.stdout)
         assert sorted(body) == ["README.md", "feature.txt", "new.txt"], body
 
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_no_base_says_the_list_is_working_tree_only(self, variant, tmp_path, home):
+    def test_no_base_says_the_list_is_working_tree_only(self, tmp_path, home):
         """No remote and a default branch with neither common name: the list
         falls back to the working tree, and the header says so."""
         repo = tmp_path / "solo"
@@ -211,30 +202,26 @@ class TestTheReviewBase:
         git(repo, "init", "-q", "-b", "trunk")
         _commit(repo, "a.txt", "a\n")
         (repo / "a.txt").write_text("dirty\n")
-        r = _run(variant, repo, home)
+        r = _run(repo, home)
         assert r.returncode == 0, r.stderr
         header, body = _section(r.stdout)
         assert "working tree" in header and "only" in header, header
         assert body == ["a.txt"], body
 
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_an_empty_list_is_never_silent(self, variant, clone, home):
+    def test_an_empty_list_is_never_silent(self, clone, home):
         """On main with everything pushed, every candidate's merge base is
         HEAD, so no base qualifies and the tree is clean. The section must
         say it is empty, and why, rather than print nothing."""
         assert git(clone, "status", "--porcelain") == ""
-        r = _run(variant, clone, home)
+        r = _run(clone, home)
         assert r.returncode == 0, r.stderr
         header, body = _section(r.stdout)
         assert "only" in header, header
         assert len(body) == 1 and body[0].startswith("(none"), (
-            f"{variant}: an empty changed-files list must say so. Got {body!r}"
+            f"an empty changed-files list must say so. Got {body!r}"
         )
 
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_on_main_everything_pushed_does_not_claim_no_merge_base(
-        self, variant, clone, home
-    ):
+    def test_on_main_everything_pushed_does_not_claim_no_merge_base(self, clone, home):
         """CR 1788. The fallback's commonest case: a merge base exists and
         is HEAD itself, which the loop skips by design. A header or empty
         line saying "no merge base" asserts something false there, and on a
@@ -243,33 +230,30 @@ class TestTheReviewBase:
         assert git(clone, "merge-base", "HEAD", "origin/HEAD") == git(
             clone, "rev-parse", "HEAD"
         )
-        r = _run(variant, clone, home)
+        r = _run(clone, home)
         assert r.returncode == 0, r.stderr
         header, body = _section(r.stdout)
         assert "only" in header, header
         for line in [header, *body]:
             assert "no merge base" not in line, (
-                f"{variant}: {line!r} says there is no merge base; there is "
-                "one, and it is HEAD."
+                f"{line!r} says there is no merge base; there is one, and it is HEAD."
             )
         # CR 1805: the ref that decided is named, and what its base means.
         assert "its own merge base with origin/HEAD" in header, header
 
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_an_empty_list_against_a_base_is_never_silent(self, variant, clone, home):
+    def test_an_empty_list_against_a_base_is_never_silent(self, clone, home):
         """Two unpushed commits on main that cancel out, and a clean tree:
         origin/HEAD qualifies as the base, and nothing differs from it."""
         _commit(clone, "x.txt", "x\n")
         git(clone, "rm", "-q", "x.txt")
         git(clone, "commit", "-q", "-m", "revert x")
-        r = _run(variant, clone, home)
+        r = _run(clone, home)
         assert r.returncode == 0, r.stderr
         header, body = _section(r.stdout)
         assert "origin/HEAD" in header, header
         assert len(body) == 1 and body[0].startswith("(none"), body
 
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_a_failed_git_is_incomplete_not_none(self, variant, tmp_path, home):
+    def test_a_failed_git_is_incomplete_not_none(self, tmp_path, home):
         """A repo with no commit yet: `git diff HEAD` fails. The list must
         say it is incomplete and leave git's error on stderr, not read the
         failure as an empty answer — the silent-empty class #549 is."""
@@ -277,7 +261,7 @@ class TestTheReviewBase:
         repo.mkdir()
         git(repo, "init", "-q", "-b", "main")
         (repo / "a.txt").write_text("untracked\n")
-        r = _run(variant, repo, home)
+        r = _run(repo, home)
         assert r.returncode == 0, r.stderr
         _, body = _section(r.stdout)
         assert body and body[-1].startswith("(incomplete"), body
@@ -309,16 +293,15 @@ class TestTheFirstDefaultBranchRefDecides:
     commits. The first default-branch ref with a merge base now decides, and
     a base of HEAD means the working tree alone."""
 
-    @pytest.mark.parametrize("variant", VARIANTS)
     def test_a_fresh_branch_over_a_stale_main_lists_only_its_own_work(
-        self, variant, tmp_path, clone, home
+        self, tmp_path, clone, home
     ):
         _fresh_branch_over_a_stale_main(tmp_path, clone)
-        r = _run(variant, clone, home)
+        r = _run(clone, home)
         assert r.returncode == 0, r.stderr
         header, body = _section(r.stdout)
         assert body == ["mine.txt"], (
-            f"{variant}: a branch cut from origin/main with nothing committed "
+            f"a branch cut from origin/main with nothing committed "
             f"listed {body!r}. theirs.txt and theirs-too.txt are someone "
             "else's, reached through the stale local main (CR 1805)."
         )
@@ -329,36 +312,35 @@ class TestTheFirstDefaultBranchRefDecides:
 class TestPathsGitWouldQuoteOrMisread:
     """CR 1807. With git's default core.quotePath a non-ASCII path is listed
     C-quoted (`"sub dir/caf\\303\\251.php"`), a name no file has and one the
-    PHP variant's `\\.php$` filter drops; and `git diff --name-only HEAD`
+    `php -l` step's `\\.php$` filter drops; and `git diff --name-only HEAD`
     with no `--` fails as ambiguous when a file is named HEAD."""
 
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_a_non_ascii_path_is_listed_as_named(self, variant, clone, home):
+    def test_a_non_ascii_path_is_listed_as_named(self, clone, home):
         _committed_branch(clone, "sub dir/café.php")
-        r = _run(variant, clone, home)
+        r = _run(clone, home)
         assert r.returncode == 0, r.stderr
         _, body = _section(r.stdout)
         assert body == ["sub dir/café.php"], body
 
     def test_php_lints_a_non_ascii_php_file(self, clone, home):
+        _commit(clone, "composer.json", "{}\n")
         _committed_branch(clone, "sub dir/café.php")
-        r = _run("reviewing-code-php", clone, home)
+        r = _run(clone, home)
         assert r.returncode == 0, r.stderr
         assert "php-stub -l sub dir/café.php" in r.stdout, (
-            "the PHP variant skipped a changed PHP file whose name git quoted "
+            "the review skipped a changed PHP file whose name git quoted "
             f"(CR 1807):\n{r.stdout}"
         )
 
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_a_file_named_head_is_listed_not_a_failure(self, variant, clone, home):
+    def test_a_file_named_head_is_listed_not_a_failure(self, clone, home):
         """On main with everything pushed the base is HEAD itself, the name
         the new file shares."""
         (clone / "HEAD").write_text("a file, not a revision\n")
-        r = _run(variant, clone, home)
+        r = _run(clone, home)
         assert r.returncode == 0, r.stderr
         header, body = _section(r.stdout)
         assert body == ["HEAD"], (
-            f"{variant}: an untracked file named HEAD made the list {body!r}; "
+            f"an untracked file named HEAD made the list {body!r}; "
             f"git's stderr:\n{r.stderr}"
         )
         assert "its own merge base with origin/HEAD" in header, header
@@ -404,11 +386,8 @@ class TestAShallowCloneSaysSo:
     the default branch is there; the history that joins them was not
     fetched."""
 
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_the_header_and_the_empty_line_name_the_shallow_clone(
-        self, variant, shallow, home
-    ):
-        r = _run(variant, shallow, home)
+    def test_the_header_and_the_empty_line_name_the_shallow_clone(self, shallow, home):
+        r = _run(shallow, home)
         assert r.returncode == 0, r.stderr
         header, body = _section(r.stdout)
         assert "only" in header and "shallow clone" in header, header
@@ -419,15 +398,12 @@ class TestAShallowCloneSaysSo:
             assert "its own merge base" not in line, line
             assert "shares history" not in line, line
 
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_a_base_from_the_upstream_says_the_clone_is_shallow(
-        self, variant, shallow, home
-    ):
+    def test_a_base_from_the_upstream_says_the_clone_is_shallow(self, shallow, home):
         """One unpushed commit: the upstream gives a base other than HEAD,
         and the list runs from the last push only. The header says that is
         the upstream's, in a shallow clone."""
         _commit(shallow, "unpushed.txt", "local\n")
-        r = _run(variant, shallow, home)
+        r = _run(shallow, home)
         assert r.returncode == 0, r.stderr
         header, body = _section(r.stdout)
         assert body == ["unpushed.txt"], body
@@ -435,113 +411,37 @@ class TestAShallowCloneSaysSo:
 
 
 class TestArguments:
-    @pytest.mark.parametrize("variant", VARIANTS)
     @pytest.mark.parametrize("arg", ["origin/main..HEAD", "main", "-h", "--base"])
-    def test_an_unknown_argument_is_refused_with_exit_2(
-        self, variant, arg, clone, home
-    ):
-        r = _run(variant, clone, home, arg)
+    def test_an_unknown_argument_is_refused_with_exit_2(self, arg, clone, home):
+        r = _run(clone, home, arg)
         assert r.returncode == 2, (
-            f"{variant}: `{arg}` exited {r.returncode}; an argument the script "
+            f"`{arg}` exited {r.returncode}; an argument the script "
             "does not take must be refused, not ignored (#549)."
         )
         assert "--help" in r.stderr and arg in r.stderr, r.stderr
         assert r.stdout == "", "refused before printing any context"
 
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_help_exits_0_and_names_the_contract(self, variant, clone, home):
-        r = _run(variant, clone, home, "--help")
+    def test_help_exits_0_and_names_the_contract(self, clone, home):
+        r = _run(clone, home, "--help")
         assert r.returncode == 0, r.stderr
         assert "merge base" in r.stdout and "2 =" in r.stdout, r.stdout
 
 
 def test_php_lints_the_branchs_committed_php_files(clone, home):
-    """The PHP variant's `php -l` reads the same list, so a committed
-    branch's PHP file is linted, not skipped as unchanged."""
+    """The `php -l` step reads the same list, so a committed branch's PHP file
+    is linted, not skipped as unchanged."""
+    _commit(clone, "composer.json", "{}\n")
     _committed_branch(clone, "src/thing.php")
-    r = _run("reviewing-code-php", clone, home)
+    r = _run(clone, home)
     assert r.returncode == 0, r.stderr
     assert "php-stub -l src/thing.php" in r.stdout, r.stdout
 
 
-def _path_without_uv(tmp_path: Path) -> str:
-    """A PATH holding only what the Python variants run before and through
-    the budget block, so a `uv` installed on this machine cannot leak in."""
-    shim = tmp_path / "no-uv-bin"
-    shim.mkdir()
-    for tool in ("bash", "git", "sort", "sed", "dirname", "cat"):
-        found = shutil.which(tool)
-        assert found, f"{tool} not on PATH"
-        (shim / tool).symlink_to(found)
-    assert shutil.which("uv", path=str(shim)) is None
-    return str(shim)
-
-
-class TestNoUvStillReachesTheBudgetBlock:
-    """CR 1813. The Click variant exited 0 as soon as uv was missing, before
-    the context-budget block its --help promises; FastAPI skips its uv step
-    inline and carries on. Both must reach the block."""
-
-    @pytest.mark.parametrize(
-        "variant", ["reviewing-code-python-click", "reviewing-code-python-fastapi"]
+def test_the_base_is_resolved_once():
+    """One resolver feeds both the list and the budget block."""
+    text = SCRIPT.read_text()
+    assert text.count("git merge-base") == 1, (
+        "the review base must be resolved once and shared by the changed-files "
+        "list and the budget block."
     )
-    def test_the_budget_block_runs_without_uv(self, variant, tmp_path, clone, home):
-        _committed_branch(clone)
-        stub = clone / "skills" / "curating-context" / "scripts" / "context-delta.sh"
-        stub.parent.mkdir(parents=True)
-        stub.write_text('echo "=== Context budget stub $* ==="\n')
-        env = _clean_env(home)
-        env["PATH"] = _path_without_uv(tmp_path)
-        r = subprocess.run(
-            ["bash", str(SKILLS_DIR / variant / "scripts" / "gather-context.sh")],
-            cwd=str(clone),
-            capture_output=True,
-            text=True,
-            timeout=60,
-            env=env,
-        )
-        assert r.returncode == 0, r.stderr
-        assert "uv not installed" in r.stdout, r.stdout
-        assert "=== Context budget stub --base " in r.stdout, (
-            f"{variant}: with no uv the script stopped before the "
-            f"context-budget block its --help promises (CR 1813):\n{r.stdout}"
-        )
-
-
-class TestOneBaseInLockstep:
-    """The base is resolved once and feeds both the list and the budget
-    block; the two blocks are the same text in all four copies until #536
-    folds them."""
-
-    @staticmethod
-    def _block(variant: str, first: str) -> str:
-        lines = (
-            (SKILLS_DIR / variant / "scripts" / "gather-context.sh")
-            .read_text()
-            .splitlines()
-        )
-        starts = [i for i, ln in enumerate(lines) if ln.startswith(first)]
-        assert len(starts) == 1, f"{variant}: expected one line starting {first!r}"
-        out = []
-        for ln in lines[starts[0] :]:
-            if ln == "":
-                break
-            out.append(ln)
-        return "\n".join(out)
-
-    @pytest.mark.parametrize("first", ["# --- Review base", "# Changed files:"])
-    def test_the_blocks_match_across_variants(self, first):
-        blocks = {v: self._block(v, first) for v in VARIANTS}
-        assert len(set(blocks.values())) == 1, (
-            f"the block starting {first!r} differs across variants: "
-            + ", ".join(v for v in VARIANTS if blocks[v] != blocks[VARIANTS[0]])
-        )
-
-    @pytest.mark.parametrize("variant", VARIANTS)
-    def test_one_resolver(self, variant):
-        text = (SKILLS_DIR / variant / "scripts" / "gather-context.sh").read_text()
-        assert text.count("git merge-base") == 1, (
-            f"{variant}: the review base must be resolved once and shared by "
-            "the changed-files list and the budget block."
-        )
-        assert '--base "$_cd_base"' in text
+    assert '--base "$_cd_base"' in text

@@ -2,42 +2,47 @@
 
 `tests/integration/test_competitive_selection.py` spends real money asking a
 live model to pick one skill from the full listing. Everything *around* that
-question — the listing is complete, every declared variant gets a scenario, the
-uncovered-stack case is genuinely uncovered, the parser scores a hedge as a
+question — the listing is complete, the two scenarios are there and well formed,
+the uncovered stack is genuinely uncovered, the parser scores a hedge as a
 hedge — needs no API call at all, and so belongs here, where it runs on every
 commit.
 
 This is #243's lesson applied forward. That bug survived because its only guard
 lived in a suite `pyproject.toml` deselects by default; the same asymmetry would
-let this probe silently stop covering a family. The specific rot this file
-prevents: someone adds `reviewing-code-go` to `VARIANT_FAMILIES` and the billed
-suite quietly keeps testing three stacks instead of four, with nothing red
-anywhere. `test_every_declared_variant_has_a_scenario` makes that a loud failure
-on the next commit, naming the fix.
+let this probe silently stop covering a skill. #536's release 2 came close:
+the scenarios were derived from the variant list, which it emptied, and a billed
+suite with no scenarios passes (#809).
 
 What this file cannot do is verify that selection *works*. That is the billed
 suite's job and it is not substitutable — the whole point of #97 was that a
 structurally well-formed surface can still shadow.
 """
 
+import re
+
 import pytest
 
 from tests.utils.selection_probe import (
-    LABEL_NAMING_CONTEXTS,
     NONE_CHOICE,
     UNCOVERED_STACK,
     parse_choice,
     scenarios,
     selection_prompt,
     skill_listing,
+    unprobed_variants,
 )
-from tests.utils.skill_families import BASELINES, VARIANT_FAMILIES
-from tests.utils.skill_loader import all_skills
+from tests.utils.skill_families import VARIANT_FAMILIES
+from tests.utils.skill_loader import SKILLS_DIR, all_skills
 
 _SKILLS = all_skills()
 _SCENARIOS = scenarios(_SKILLS)
 _LISTING = skill_listing(_SKILLS)
-_VARIANTS = sorted({variant for _, variant, _ in VARIANT_FAMILIES})
+# The stacks reviewing-code has a reference for, from the files themselves.
+# stack-service.md is about tracked systemd units, not a language or framework.
+_COVERED = {
+    p.stem.removeprefix("stack-")
+    for p in (SKILLS_DIR / "reviewing-code" / "references").glob("stack-*.md")
+} - {"service"}
 
 
 class TestTheListingIsTheWholeSurface:
@@ -65,10 +70,9 @@ class TestTheListingIsTheWholeSurface:
     def test_no_two_skills_share_a_description(self):
         """Identical descriptions are unresolvable by any selection layer.
 
-        `test_content_invariants` already forbids a variant copying its
-        baseline's description verbatim; this states the same requirement as a
-        property of the surface itself, across all skills rather than within a
-        family.
+        `test_variant_families.py` forbids a variant copying its baseline's
+        description; this states the same requirement as a property of the
+        surface itself, across all skills.
         """
         seen: dict[str, str] = {}
         for skill in _SKILLS:
@@ -80,58 +84,32 @@ class TestTheListingIsTheWholeSurface:
             seen[skill.description] = skill.dir_name
 
 
-class TestTheMatrixCoversTheDeclaredFamilies:
-    """Scenario coverage is derived from `VARIANT_FAMILIES`, and pinned here."""
-
-    @pytest.mark.parametrize("variant", _VARIANTS)
-    def test_every_declared_variant_has_a_scenario(self, variant):
-        """The growth ratchet — see the module docstring.
-
-        A variant with no `_STACK_CONTEXTS` entry for its stack keyword is
-        silently skipped by `scenarios()`. That silence is the failure mode this
-        catches.
-        """
-        matching = [s for s in _SCENARIOS if s.expected == variant]
-        assert matching, (
-            f"No competitive-selection scenario expects {variant}. Add its stack "
-            "keyword (the third element of its VARIANT_FAMILIES row) to "
-            "`_STACK_CONTEXTS` in tests/utils/selection_probe.py, with a sentence "
-            "describing the evidence a real session would see for that stack."
-        )
-        assert len(matching) == 1, (
-            f"{variant} is expected by {len(matching)} scenarios; one is intended"
-        )
-
-    @pytest.mark.parametrize("baseline", BASELINES)
-    def test_every_baseline_gets_a_no_context_scenario(self, baseline):
-        """The bare trigger with no stack evidence must resolve to the baseline."""
-        matching = [s for s in _SCENARIOS if s.family == baseline and s.stack == "none"]
-        assert len(matching) == 1
-        assert matching[0].expected == baseline
-        assert matching[0].context == ""
-
-    @pytest.mark.parametrize("baseline", BASELINES)
-    def test_every_baseline_gets_an_uncovered_stack_scenario(self, baseline):
-        """#240's assertion: an uncovered stack falls back to the baseline."""
-        matching = [
-            s for s in _SCENARIOS if s.family == baseline and s.stack == UNCOVERED_STACK
+class TestTheMatrix:
+    def test_it_is_the_two_reviewing_code_scenarios(self):
+        """Fixed, not derived, so it cannot empty itself (#809)."""
+        assert [(s.id, s.expected, bool(s.context)) for s in _SCENARIOS] == [
+            ("reviewing-code/none", "reviewing-code", False),
+            (f"reviewing-code/{UNCOVERED_STACK}", "reviewing-code", True),
         ]
-        assert len(matching) == 1, (
-            f"{baseline} has no uncovered-stack scenario — the case #240 exists for"
+
+    def test_every_declared_variant_has_a_scenario(self):
+        missing = unprobed_variants(VARIANT_FAMILIES, _SCENARIOS)
+        assert not missing, (
+            f"no competitive-selection scenario expects {missing}. Add one to "
+            "`scenarios()` in tests/utils/selection_probe.py, with a sentence "
+            "describing the evidence a session would see for that stack."
         )
-        assert matching[0].expected == baseline
-        assert matching[0].context, "the uncovered-stack scenario needs stack evidence"
+
+    def test_a_variant_without_a_scenario_is_reported(self):
+        """The check above, on a made-up family: none is declared today."""
+        families = [("reviewing-code", "reviewing-code-go", "Go")]
+        assert unprobed_variants(families, _SCENARIOS) == ["reviewing-code-go"]
 
     def test_the_uncovered_stack_is_actually_uncovered(self):
-        """If a `-go` variant ever lands, this scenario stops testing fallback.
-
-        It would then assert that a covered stack routes to the *baseline*,
-        which is the opposite of the contract — a false green rather than a gap.
-        """
-        declared = {stack for _, _, stack in VARIANT_FAMILIES}
-        assert UNCOVERED_STACK not in declared, (
-            f"A variant now declares the stack keyword {UNCOVERED_STACK!r}, so the "
-            "fallback scenarios are no longer probing an uncovered stack. Pick a "
+        """With a reference for it, the scenario would stop testing a stack the
+        skill knows nothing about."""
+        assert UNCOVERED_STACK.lower() not in _COVERED, (
+            f"reviewing-code now has a reference for {UNCOVERED_STACK!r}. Pick a "
             "still-uncovered stack for `UNCOVERED_STACK`."
         )
 
@@ -141,7 +119,7 @@ class TestTheMatrixCoversTheDeclaredFamilies:
 
     @pytest.mark.parametrize("scenario", _SCENARIOS, ids=lambda s: s.id)
     def test_each_scenario_uses_a_declared_trigger(self, scenario):
-        """The probe must fire the family's real trigger, not a paraphrase."""
+        """The probe must fire the skill's real trigger, not a paraphrase."""
         baseline = next(s for s in _SKILLS if s.dir_name == scenario.family)
         declared = [
             t.strip()
@@ -170,59 +148,12 @@ class TestTheContextsDoNotGiveTheAnswerAway:
             "Describe the repository's artifacts and let the model infer."
         )
 
-    @pytest.mark.parametrize(
-        "scenario",
-        [s for s in _SCENARIOS if s.context and s.stack != UNCOVERED_STACK],
-        ids=lambda s: s.id,
-    )
-    def test_context_does_not_name_its_own_stack_undeclared(self, scenario):
-        """Naming the stack turns inference into token matching.
-
-        A context that says "this is a Click project" would be passed by a
-        library where every description had been replaced with its stack tag —
-        which is exactly the shadowing this suite exists to detect. Allowed,
-        but only as a declared exception carrying its reason.
-        """
-        if scenario.stack.lower() in scenario.context.lower():
-            assert scenario.stack in LABEL_NAMING_CONTEXTS, (
-                f"{scenario.id}'s context contains its own stack keyword "
-                f"{scenario.stack!r}, weakening the scenario to a token match. "
-                "Rewrite it to describe the repository's artifacts, or — if the "
-                "stack genuinely cannot be described without naming it — add an "
-                "entry to `LABEL_NAMING_CONTEXTS` in tests/utils/selection_probe.py "
-                "stating why."
-            )
-
-    @pytest.mark.parametrize("stack", sorted(LABEL_NAMING_CONTEXTS))
-    def test_declared_label_naming_exceptions_are_still_needed(self, stack):
-        """A stale exception silently re-permits what it was granted for.
-
-        If the context is reworded to stop naming its stack, the entry should
-        go with it — otherwise the next contributor inherits a standing licence
-        nobody re-examined.
-        """
-        matching = [s for s in _SCENARIOS if s.stack == stack]
-        assert matching, (
-            f"{stack!r} is declared in LABEL_NAMING_CONTEXTS but has no scenario"
-        )
-        assert any(stack.lower() in s.context.lower() for s in matching), (
-            f"{stack!r} no longer names itself in its context, so its "
-            "LABEL_NAMING_CONTEXTS exception is stale — remove it."
-        )
-
-    @pytest.mark.parametrize(
-        "scenario",
-        [s for s in _SCENARIOS if s.stack == UNCOVERED_STACK],
-        ids=lambda s: s.id,
-    )
-    def test_the_uncovered_context_names_no_covered_stack(self, scenario):
-        """Any covered-stack keyword leaking in would hand the model a variant."""
-        lowered = scenario.context.lower()
-        leaked = [stack for _, _, stack in VARIANT_FAMILIES if stack.lower() in lowered]
-        assert not leaked, (
-            f"{scenario.id}'s uncovered-stack context mentions {leaked}, which a "
-            "variant covers — the scenario would no longer be testing fallback."
-        )
+    def test_the_uncovered_context_names_no_covered_stack(self):
+        """Evidence of a covered stack would make this the easy case."""
+        [scenario] = [s for s in _SCENARIOS if s.stack == UNCOVERED_STACK]
+        words = set(re.findall(r"[a-z]+", scenario.context.lower()))
+        leaked = sorted(_COVERED & words)
+        assert not leaked, f"{scenario.id}'s context mentions {leaked}"
 
 
 class TestThePromptIsWellFormed:
@@ -262,9 +193,9 @@ class TestParseChoice:
         [
             ("reviewing-code", "reviewing-code"),
             ("reviewing-code\n", "reviewing-code"),
-            ("`reviewing-code-php`", "reviewing-code-php"),
+            ("`reviewing-code`", "reviewing-code"),
             ('"shipping-work"', "shipping-work"),
-            ("**shipping-work-python-click**", "shipping-work-python-click"),
+            ("**shipping-work**", "shipping-work"),
             ("reviewing-code.", "reviewing-code"),
             ("shipping-work\nBecause the project is a Go service.", "shipping-work"),
             ("NONE", NONE_CHOICE),
@@ -278,9 +209,9 @@ class TestParseChoice:
     @pytest.mark.parametrize(
         "response",
         [
-            "Either reviewing-code or reviewing-code-php would work.",
+            "Either reviewing-code or reviewing-architecture would work.",
             "I would choose reviewing-code.",
-            "reviewing-code, reviewing-code-php",
+            "reviewing-code, reviewing-architecture",
         ],
     )
     def test_hedged_answers_do_not_normalise_to_a_name(self, response):

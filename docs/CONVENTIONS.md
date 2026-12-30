@@ -180,16 +180,17 @@ schema.
 
 A variant is created by copying its baseline, so it inherits that baseline's
 `description:` — and the runtime selects on `name` + `description` alone. Three
-rules follow, each with a test behind it.
+rules follow, each checked by `tests/structural/test_variant_families.py` over
+every declared variant. None is declared today: `shipping-work` (#537) and
+`reviewing-code` (#536) each fold their stack variants into one skill that
+detects the stack.
 
-**Remove the baseline's fallback clause.** Both baselines end their description
-by declaring themselves the fallback of last resort for stacks with no dedicated
-variant (#240 — on a Go project, Haiku-tier models otherwise pick *no* skill at
-all, 8/8 in #97's probe). A variant repeating that claim tells the runtime to
-pick it for stacks it does not handle. `tests/structural/test_baseline_fallback_clause.py`
-asserts the clause is on the baselines and on nothing else. Note that
-`test_description_differs_from_baseline` does **not** cover this — it catches a
-byte-identical copy, not a lightly-edited one that keeps the sentence.
+**State the fallback on the baseline, and only there.** A baseline with variants
+says it is the fallback of last resort for whatever has no dedicated variant
+(#240 — on a Go project, Haiku-tier models otherwise picked *no* skill at all,
+8/8 in #97's probe). A variant repeating that claim tells the runtime to pick it
+for stacks it does not handle. A skill with no variants makes no such claim: it
+says that it detects the stack, which `test_folded_skill_descriptions.py` holds.
 
 **Add a stack-distinguishing parenthetical.** Name what this variant actually
 covers, in terms traceable to its own body: `Click decorator order, custom
@@ -200,10 +201,9 @@ ParamTypes` versus `async route handlers, Alembic migration safety`. Before
 capabilities the skill does not have; an unhonoured coverage claim on the
 selection surface is the same defect as a missing one, pointed the other way.
 
-**Leave `metadata.triggers` byte-identical to the baseline's.**
-`TestVariantFamilyConsistency::test_triggers_match_baseline` asserts exact
-equality, so editing a baseline's triggers turns every variant in its family red
-at once. This equality is also what licenses trigger xfails to be inherited
+**Leave `metadata.triggers` byte-identical to the baseline's.** The check is
+exact equality, so editing a baseline's triggers turns every variant in its
+family red at once. This equality is also what licenses trigger xfails to be inherited
 family-wide (#243).
 
 ### Declaring the family
@@ -218,7 +218,9 @@ cannot silently inherit the family's xfails and turn a real routing regression
 into a quiet pass. Because an authoritative list is also a list you can forget
 to update, the name inference survives as a *detector*:
 `undeclared_variant_candidates()` flags anything shaped like `<baseline>-<suffix>`
-that is undeclared, and `test_naming.py` fails on it by name. If a lookalike is
+that is undeclared, and `test_naming.py` fails on it by name. It watches the
+folded skills too (`FOLDED_SKILLS`), which have no declared variant to be
+derived from. If a lookalike is
 genuinely not a variant, record it in `NOT_VARIANTS` with the reason.
 
 ## Claims about another repository

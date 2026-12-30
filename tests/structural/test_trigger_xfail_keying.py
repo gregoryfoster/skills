@@ -7,7 +7,7 @@ key and costs money — so nothing in the free, always-on gate noticed when the
 keying went wrong (#243): the set was keyed on the exact skill directory name,
 so `shipping-work/close GH` was excused while the three `shipping-work-*`
 variants, which are *required* to declare byte-identical triggers
-(TestVariantFamilyConsistency::test_triggers_match_baseline), were not. Six
+(test_variant_families.py), were not. Six
 parametrized cases failed for a reason that had already been accepted as
 not-a-defect.
 
@@ -22,7 +22,8 @@ they pull in opposite directions:
 
 Since #813 the live set is empty: Haiku 5.5 routes every former entry. The
 keying tests run against a fixture entry instead, so the contract holds for
-the next entry, and one test pins the live set's emptiness.
+the next entry, and one test pins the live set's emptiness. Since #536's release
+2 no variant is declared either, so they run against a made-up one as well.
 """
 
 import importlib.util
@@ -31,6 +32,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.utils import skill_families
 from tests.utils.skill_families import (
     infer_variant_candidates,
     skill_family,
@@ -43,7 +45,7 @@ def _candidates_for(names, baselines=None, declared=None):
 
     `declared` defaults to empty rather than to the real declaration: these
     cases ask what the *inference* does with a name, so a name that happens to
-    be declared today (`reviewing-code-python-click`) must not be skipped.
+    be declared must not be skipped.
     """
     return infer_variant_candidates(
         names, baselines=baselines, declared={} if declared is None else declared
@@ -86,23 +88,14 @@ def marked_pairs(routing):
     return pairs
 
 
-@pytest.fixture(scope="module")
-def declared(routing):
-    """Every (dir_name, trigger) pair the skills tree actually declares."""
-    return {
-        (skill.dir_name, trigger)
-        for skill in routing._all_skills
-        for trigger in routing._triggers_from_skill(skill)
-    }
+# A made-up variant of a real skill, since none is declared (#536).
+_VARIANT, _BASELINE = "reviewing-code-go", "reviewing-code"
 
 
-def _family_members(routing, family: str) -> list[str]:
-    """Skill dirs belonging to `family`: the baseline plus its `-<stack>` variants."""
-    return [
-        skill.dir_name
-        for skill in routing._all_skills
-        if skill.dir_name == family or skill.dir_name.startswith(family + "-")
-    ]
+@pytest.fixture
+def variant_declared(monkeypatch):
+    """`_VARIANT` as `VARIANT_FAMILIES` would declare it."""
+    monkeypatch.setattr(skill_families, "_VARIANT_TO_BASELINE", {_VARIANT: _BASELINE})
 
 
 class TestSkillFamilyResolution:
@@ -114,32 +107,22 @@ class TestSkillFamilyResolution:
     `undeclared_variant_candidates`; see TestTheDetectorCatchesStaleness.
     """
 
-    # The examples use the reviewing-code family: #243 was found on
-    # shipping-work's, which #537's release 2 folded into one skill.
-
     def test_a_baseline_resolves_to_itself(self):
         assert skill_family("reviewing-code") == "reviewing-code"
 
-    @pytest.mark.parametrize(
-        "variant",
-        [
-            "reviewing-code-php",
-            "reviewing-code-python-click",
-            "reviewing-code-python-fastapi",
-        ],
-    )
-    def test_a_variant_resolves_to_its_baseline(self, variant):
-        assert skill_family(variant) == "reviewing-code"
+    def test_a_declared_variant_resolves_to_its_baseline(self, variant_declared):
+        assert skill_family(_VARIANT) == _BASELINE
 
-    def test_a_retired_variant_is_no_longer_a_family_member(self):
-        """#537's release 2 deleted the shipping-work variants and their
-        declarations, so the name no longer joins a family."""
-        assert skill_family("shipping-work-php") == "shipping-work-php"
+    @pytest.mark.parametrize("retired", ["shipping-work-php", "reviewing-code-php"])
+    def test_a_retired_variant_is_no_longer_a_family_member(self, retired):
+        """Release 2 of each fold (#537, #536) deleted the variants and their
+        declarations, so the names no longer join a family."""
+        assert skill_family(retired) == retired
 
     def test_an_unrecognized_name_resolves_to_itself(self):
         assert skill_family("no-such-skill") == "no-such-skill"
 
-    def test_a_lookalike_name_does_not_join_the_family(self):
+    def test_a_lookalike_name_does_not_join_the_family(self, variant_declared):
         """`reviewing-code-orders` is not a variant just because it reads like one.
 
         This is the whole point of declaring membership. Under the previous
@@ -187,24 +170,26 @@ class TestTheDetectorCatchesStaleness:
     def test_the_longest_matching_baseline_wins(self):
         """With nested baselines the more specific family is the right one."""
         assert _candidates_for(
-            ["reviewing-code-python-click"],
-            baselines=["reviewing-code", "reviewing-code-python"],
-        ) == [("reviewing-code-python-click", "reviewing-code-python")]
+            ["doing-x-python-click"],
+            baselines=["doing-x", "doing-x-python"],
+        ) == [("doing-x-python-click", "doing-x-python")]
 
 
 # A fixture entry for the keying tests (#813). The live set is empty since
 # Haiku 5.5 routes all eight former entries, so a test reading it would pass
-# on nothing. reviewing-code is the family that still declares variants, so
-# its `CR` exercises both directions of the family key.
+# on nothing.
 _FIXTURE_ENTRY = ("reviewing-code", "CR")
 
 
 def _marked_under(routing, monkeypatch, entries) -> set[tuple[str, str]]:
-    """The (dir_name, trigger) pairs `_trigger_param` marks under `entries`."""
+    """The (dir_name, trigger) pairs `_trigger_param` marks under `entries`,
+    over the library plus `_VARIANT`, which copies its baseline's triggers."""
     monkeypatch.setattr(routing, "_CONTEXT_DEPENDENT_TRIGGERS", set(entries))
+    [baseline] = [s for s in routing._all_skills if s.dir_name == _BASELINE]
+    variant = SimpleNamespace(dir_name=_VARIANT, skill_metadata=baseline.skill_metadata)
     return {
         (skill.dir_name, trigger)
-        for skill in routing._all_skills
+        for skill in [*routing._all_skills, variant]
         for trigger in routing._triggers_from_skill(skill)
         if any(m.name == "xfail" for m in routing._trigger_param(skill, trigger).marks)
     }
@@ -245,27 +230,17 @@ class TestContextDependentTriggerKeying:
             )
 
     def test_every_family_member_inherits_the_xfail(
-        self, routing, monkeypatch, declared
+        self, routing, monkeypatch, variant_declared
     ):
         """The #243 regression: variants must inherit their baseline's xfail.
 
         Variant triggers are required to equal the baseline's byte for byte,
         so a trigger that is too ambiguous for the baseline is exactly as
-        ambiguous for every variant.
+        ambiguous for every variant. Exactly the two are marked, so an
+        unrelated skill gaining the mark fails here as well.
         """
         marked = _marked_under(routing, monkeypatch, {_FIXTURE_ENTRY})
-        family, trigger = _FIXTURE_ENTRY
-        members = _family_members(routing, family)
-        assert len(members) > 1, f"{family} declares no variant to inherit"
-        missing = {
-            (member, trigger)
-            for member in members
-            if (member, trigger) in declared and (member, trigger) not in marked
-        }
-        assert not missing, (
-            "these family members declare a context-dependent trigger but did "
-            f"not inherit its xfail: {sorted(missing)}"
-        )
+        assert marked == {(_BASELINE, "CR"), (_VARIANT, "CR")}
 
     def test_no_skill_outside_a_flagged_family_is_marked(self, routing, monkeypatch):
         """Over-application guard — the reason not to key on the bare phrase.
@@ -276,12 +251,11 @@ class TestContextDependentTriggerKeying:
         `reviewing-code-orders`, declaring `CR` stays unmarked.
         """
         marked = _marked_under(routing, monkeypatch, {_FIXTURE_ENTRY})
-        family, trigger = _FIXTURE_ENTRY
-        allowed = {(member, trigger) for member in _family_members(routing, family)}
-        assert marked <= allowed, (
+        assert marked == {_FIXTURE_ENTRY}, (
             "xfail leaked onto pairs outside the declared families: "
-            f"{sorted(marked - allowed)}"
+            f"{sorted(marked - {_FIXTURE_ENTRY})}"
         )
+        _, trigger = _FIXTURE_ENTRY
         lookalike = SimpleNamespace(dir_name="reviewing-code-orders")
         assert not routing._trigger_param(lookalike, trigger).marks
 

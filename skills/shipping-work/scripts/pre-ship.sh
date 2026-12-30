@@ -604,7 +604,7 @@ if [[ $UV -eq 1 ]]; then
   check "Lint (ruff)" uv_run ruff check .
   check "Format check (ruff)" uv_run ruff format --check .
 
-  # The resolver is shared, byte for byte, with reviewing-code-python-click,
+  # The resolver is shared, byte for byte, with reviewing-code,
   # so review and ship import the same packages.
   IMPORTS="$SCRIPT_DIR/detect-import-targets.sh"
   if [[ ! -f "$IMPORTS" ]]; then

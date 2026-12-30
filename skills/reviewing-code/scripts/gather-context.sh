@@ -258,7 +258,7 @@ git log --oneline -10 2>/dev/null || true
 # a git that failed is reported rather than read as "nothing changed". Unlike
 # the sections above, git's stderr is kept: this list's emptiness is a claim.
 # core.quotePath=false lists a non-ASCII path as named, where git's default
-# C-quotes it and the PHP variant's `\.php$` filter then drops it; the `--`
+# C-quotes it and the php -l step's `\.php$` filter then drops it; the `--`
 # keeps a file named HEAD from making the base ambiguous (CR 1807).
 echo ""
 if [ "$_cd_base" = HEAD ]; then
@@ -328,7 +328,7 @@ if has "toolchain	uv"; then
     uv run ruff check . 2>&1 || true
 
     # The resolver is detect-import-targets.sh, byte-equal with the ship
-    # gate's, and its exit code is read, not dropped: the Click variant read
+    # gate's, and its exit code is read, not dropped: the old Click variant read
     # it through `done < <(…)`, so a resolver that could not run printed "No
     # import target detected" (#536's harvested note). A target named in
     # .skills/import-targets always runs; one guessed from the [project] name
