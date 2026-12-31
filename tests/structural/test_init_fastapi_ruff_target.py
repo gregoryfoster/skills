@@ -11,7 +11,8 @@ What this file pins:
 
 - **Target equals floor**: every `[tool.ruff]` `target-version` in
   `pyproject-toml.md`'s TOML fences is the `pyNNN` of the `requires-python`
-  floor, and there is at least one of each, so it cannot pass vacuously.
+  floor, and there is at least one of each, so it cannot pass vacuously. Both
+  are placeholders since #958, so it holds for each `HOST_RELEASE`, rendered.
 - **Current hook id**: the scaffold's `.pre-commit-config.yaml` runs
   ruff-pre-commit's `ruff-check`, not the bare `ruff` that current releases
   run as a legacy alias.
@@ -24,6 +25,8 @@ from pathlib import Path
 
 import pytest
 import tomllib
+
+from tests.structural.init_fastapi_rig import HOST_RELEASES, render
 
 REFS = Path(__file__).resolve().parents[2] / "skills/init-project-fastapi/references"
 PYPROJECT = REFS / "pyproject-toml.md"
@@ -54,9 +57,10 @@ def _floor_target(text: str) -> tuple[list[str], list[str]]:
     return floors, targets
 
 
+@pytest.mark.parametrize("release", HOST_RELEASES)
 class TestRuffTargetMatchesFloor:
-    def test_target_version_equals_the_requires_python_floor(self):
-        floors, targets = _floor_target(PYPROJECT.read_text())
+    def test_target_version_equals_the_requires_python_floor(self, release: str):
+        floors, targets = _floor_target(render(PYPROJECT.read_text(), release))
         assert len(floors) == 1, f"expected one requires-python, found {floors}"
         assert targets, "no [tool.ruff] target-version found — nothing checked"
         wrong = [t for t in targets if t != floors[0]]
@@ -65,10 +69,9 @@ class TestRuffTargetMatchesFloor:
             f"{floors[0]}: ruff format would write syntax the floor can't parse (#648)"
         )
 
-    @pytest.mark.parametrize("target", ["py314", "py312"])
-    def test_a_mismatch_is_caught(self, target: str):
-        text = PYPROJECT.read_text().replace('"py313"', f'"{target}"')
-        floors, targets = _floor_target(text)
+    def test_a_mismatch_is_caught(self, release: str):
+        text = PYPROJECT.read_text().replace('"<PYTHON_TAG>"', '"py310"')
+        floors, targets = _floor_target(render(text, release))
         assert floors and targets and set(targets) != {floors[0]}
 
 

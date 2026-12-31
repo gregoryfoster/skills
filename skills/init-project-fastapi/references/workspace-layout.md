@@ -37,4 +37,4 @@ members = ["packages/*"]
 
 ## What does not change
 
-Skills wiring (Phases 8–11), deploy units, `.claude/` setup, GH issue flow — all root-level and layout-independent.
+Skills wiring (Phases 8–11), deploy units, `.claude/` setup, the issue and PR flow — all root-level and layout-independent.
