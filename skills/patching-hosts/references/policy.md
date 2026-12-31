@@ -50,6 +50,7 @@ The needrestart drop-in is part of both postures: every run relies on the hook r
   ```
 
   - **What that gives:** the bulk leaves the package alone, and `--step tailscale` takes it, with its own approval, gate, latest start and `steps` line. If the owner declines the step, the run's hold stays on until it's released by hand.
+  - **Under a `standing` line, it can stop the bulk too:** with `no-held` or `no-datastore`, a run that reaches the held step is refused whole, so it waits for a session or a plan ([executor.md](executor.md#a-standing-approval)).
   - **The version is apt's newest, not one the knob names.** Read it after the bulk, before approving the step: with the apt timers masked, only the bulk refreshes the lists, and its `verdict.version_moved` says whether the version changed since the dry run.
   - **`origin <origin> hold <reason>` is the opposite:** no lane takes that origin at all.
   - **`pin` is for an owner who must choose the exact version**, and accepts installing it by hand. A minimum version isn't a pin: `gh`, which `using-github-cli` needs at v2.78.0 or later, is `follow` alone, since its upgrade restarts nothing. SocratiCode's pin is npm's, which no apt lane reaches (`init-socraticode`).
