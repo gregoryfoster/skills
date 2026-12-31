@@ -292,3 +292,21 @@ def test_the_monitor_is_the_units_alone():
     named there has a dev worker checking in for a dead live one."""
     assert "`Environment=LIVE_MONITOR_ID=<its id>` to the unit" in WORKER
     assert "Never put it in the env file" in WORKER
+
+
+def test_a_worker_with_no_port_is_told_each_line_that_names_one():
+    """CR 7436: AGENTS.md read "Port none belongs to the release"."""
+    phase = WORKER.split("## Phase 4", 1)[1].split("\n## ", 1)[0]
+    for deploy in ("releases", "none"):
+        text = agents_md(
+            SERVICE_SHAPE="worker", AUTH_STYLE="none", DEPLOY_TARGET=deploy
+        )
+        told = 0
+        for line in text.splitlines():
+            if re.search(r"[Pp]ort `?<API_PORT", line) and not line.startswith("|"):
+                opening = re.split(
+                    r"`?<API_PORT", line.replace("**Dev server workflow.** ", "")
+                )[0]
+                assert opening.strip("* ") in phase, line
+                told += 1
+        assert told, deploy

@@ -79,7 +79,7 @@ Confirm all core parameters AND all branch-point parameters (or their defaults) 
 
 ## Procedure
 
-**The phases describe `api` on `loopback`.** Under `SERVICE_SHAPE=worker`, `worker.md` changes Phases 3, 5, 5b, 6, 7b, 7d and 12. Under `BIND=tailnet`, `tailnet-bind.md` changes Phases 4 to 7b. Read each before Phase 3.
+**The phases describe `api` on `loopback`.** Under `SERVICE_SHAPE=worker`, `worker.md` changes Phases 3, 4, 5, 5b, 6, 7b, 7d and 12. Under `BIND=tailnet`, `tailnet-bind.md` changes Phases 4 to 7b. Read each before Phase 3.
 
 ### Phase 0 — Acquire skill source
 

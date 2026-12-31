@@ -17,6 +17,14 @@ For a service whose work isn't answering HTTP: a consumer, a poller, or a listen
 - `dev`: leave out `anyio` and `httpx`.
 - Ruff's `select`: leave out `FAST`.
 
+## Phase 4: `AGENTS.md`
+
+With `API_PORT=none` there is no port to name, so edit the rendered file, and give the README and `docs/COMMANDS.md` none either:
+
+- Drop "**Port … belongs to the release.** Never start a dev server on it."
+- "Run on port `…` so the live service stays up" becomes "It runs beside the live service".
+- "No production deployment yet. Run dev server on port …" ends "Run the dev server".
+
 ## Phases 5 and 5b: the source
 
 No `src/api/`, and no `src/core/log_config.json`. In `src/core/logging.py`, leave out `ColorMessageFilter`, which only uvicorn's records need. Then copy:
