@@ -75,6 +75,8 @@ One long-running unit, `<PROJECT_NAME>-worker`, with `IMPORT_MODULES=(src.worker
 
 ```ini
 Type=exec
+# Exit 2 is an invalid setting, and no retry fixes one.
+RestartPreventExitStatus=2
 # SIGTERM to the worker alone. The default sends it to its children too, and
 # kills the work it is finishing.
 KillMode=mixed

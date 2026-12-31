@@ -318,3 +318,9 @@ def test_a_worker_with_no_port_is_told_each_line_that_names_one():
                 assert opening.strip("* ") in phase, line
                 told += 1
         assert told, deploy
+
+
+def test_an_invalid_setting_is_not_retried():
+    """CR 7440: Restart=on-failure started it ten times over."""
+    assert "\nRestartPreventExitStatus=2\n" in unit("none")
+    assert "return 2" in (SKILL / "assets" / "worker.py").read_text()

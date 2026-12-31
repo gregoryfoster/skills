@@ -1,8 +1,8 @@
 """The worker: one loop, until SIGTERM. Replace `work_once()`.
 
 `python -m src.worker [--host H --port P]`. With a port it also answers
-GET /health. Exit 0 after a signal, 2 on invalid settings, 1 on anything else,
-which systemd restarts.
+GET /health. Exit 0 after a signal, 2 on invalid settings, which the unit doesn't
+retry, and 1 on anything else, which it does.
 
 Its records are a contract. The deploy reads `ready`, whose `revision` names the
 build, so log it only once the worker can take work.
