@@ -1678,7 +1678,7 @@ bgsave_wait() {  # <unit>
       esac
     done <<<"$out"
     if [ "$busy" = 0 ] && is_int "$now" && [ "$now" -gt "$t0" ]; then break; fi
-    if [ $((SECONDS - w0)) -ge "$redis_within" ]; then BS_ST=timeout; break; fi
+    if [ $((SECONDS - w0)) -ge "$redis_within" ]; then BS_ST="timeout"; break; fi
     sleep 1
   done
   if [ "$BS_ST" != ok ]; then

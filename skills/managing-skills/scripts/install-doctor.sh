@@ -105,7 +105,7 @@ fi
 # Grep for the stable marker comment that doctor.sh carries near the top of
 # the file (intentionally orthogonal to the wording of the doctor's intro
 # paragraph, which is allowed to change).
-if [ -f "$DEST" ] && ! head -n 3 "$DEST" | grep -q '^# managing-skills-doctor:'; then
+if [ -f "$DEST" ] && ! grep -q '^# managing-skills-doctor:' < <(head -n 3 "$DEST"); then
   err "refusing to overwrite $DEST — file exists and is not a managing-skills doctor"
   err "remove the file manually if you want to install the doctor"
   exit 1

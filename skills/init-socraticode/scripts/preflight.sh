@@ -2135,7 +2135,12 @@ if command -v claude >/dev/null 2>&1; then
   # install in Phase 2 cannot resolve until the marketplace is registered.
   # Reported separately from the connection check so a fresh host doesn't read
   # its missing marketplace as "just needs a restart".
-  if claude plugin marketplace list 2>/dev/null | grep -q 'socraticode'; then
+  # Captured, then searched, as is the list below: under pipefail, `… | grep -q`
+  # loses a match when grep exits while the listing is still being written, and
+  # the marketplace reads as missing (#963). A listing that fails is still
+  # "not registered", whatever it printed.
+  if MARKETS="$(claude plugin marketplace list 2>/dev/null)" \
+     && grep -q 'socraticode' <<<"$MARKETS"; then
     pass "Marketplace 'socraticode' registered"
   else
     printf '  \033[33m•\033[0m %s\n' "Marketplace 'socraticode' not registered — 'claude plugin install socraticode@socraticode' will fail"
@@ -2171,7 +2176,7 @@ if command -v claude >/dev/null 2>&1; then
   # claude ever stopped passing its environment through, the probe would
   # regress to the auto-resume it had before, no worse.
   MCP_LIST="$(SOCRATICODE_AUTO_RESUME=off claude mcp list 2>/dev/null || true)"
-  if printf '%s\n' "$MCP_LIST" | grep -q 'plugin:socraticode:socraticode.*Connected'; then
+  if grep -q 'plugin:socraticode:socraticode.*Connected' <<<"$MCP_LIST"; then
     pass "Plugin MCP server connected (plugin:socraticode:socraticode)"
   else
     printf '  \033[33m•\033[0m %s\n' "Plugin MCP server not confirmed connected (native path may need a restart)"
@@ -2180,8 +2185,8 @@ if command -v claude >/dev/null 2>&1; then
   fi
   # Duplicate-config trap: a standalone 'socraticode' server (its list entry
   # starts the line) coexisting with the plugin entry.
-  if printf '%s\n' "$MCP_LIST" | grep -q 'plugin:socraticode' \
-     && printf '%s\n' "$MCP_LIST" | grep -q '^socraticode'; then
+  if grep -q 'plugin:socraticode' <<<"$MCP_LIST" \
+     && grep -q '^socraticode' <<<"$MCP_LIST"; then
     printf '  \033[33m•\033[0m %s\n' "Duplicate config: a standalone 'socraticode' server coexists with the plugin"
     hint "Remove the standalone: claude mcp remove socraticode"
   fi

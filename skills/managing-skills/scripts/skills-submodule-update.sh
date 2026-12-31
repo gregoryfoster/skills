@@ -2710,7 +2710,7 @@ _pr_doctor_source() {
 _pr_doctor_entry() {
   local dest=.skills/doctor.sh blob mode=100755 tracked
   if [ -e "$dest" ] || [ -L "$dest" ]; then
-    if [ -f "$dest" ] && ! head -n 3 "$dest" 2>/dev/null | grep -q '^# managing-skills-doctor:'; then
+    if [ -f "$dest" ] && ! grep -q '^# managing-skills-doctor:' < <(head -n 3 "$dest" 2>/dev/null); then
       _log "pr: $dest is not a managing-skills doctor — staged as it is, as install-doctor.sh refuses to overwrite it"
       git add -- "$dest" >>"$LOG" 2>&1 || true
       return 0
@@ -2793,7 +2793,7 @@ _check_renders() {
     _log "renders: could not check $wf (exit $rc)"
     return 0
   fi
-  if ! printf '%s\n' "$out" | grep -qE '^re-render: +behind'; then
+  if ! grep -qE '^re-render: +behind' <<<"$out"; then
     _log "renders: $wf is what $renderer writes"
     return 0
   fi
