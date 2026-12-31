@@ -58,7 +58,7 @@ In the host's own session, with the operator. Each step is checked before the ne
 
 ### The migration unit in its own sandbox
 
-The migration is the first unit a deploy starts, so a sandbox that breaks it stops the cutover ([#950](https://github.com/gregoryfoster/skills/issues/950)). Run it first against a test database, as a copy that `/run` forgets at the next boot. It needs the one-time steps and a build (`scripts/deploy.sh --build-only`), and touches no running unit:
+The migration is the first unit a deploy starts, so a sandbox that breaks it stops the cutover ([#950](https://github.com/gregoryfoster/skills/issues/950)). Run it first against a test database, as a copy that `/run` forgets at the next boot. It needs the one-time steps and a build (`scripts/deploy.sh --build-only`), and touches no running unit. First write its two files, or it fails to start for want of them: `/etc/<repo>/test.env`, the settings file with nothing of production's database in it, and `/etc/<repo>/credentials/test_database_url`, the test database's DSN (`root`, `0600`).
 
 ```bash
 P=<repo>; SHA=<sha12>; UNITS_DIR=deploy  # as in scripts/deploy_hooks.sh
