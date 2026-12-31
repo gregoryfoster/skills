@@ -81,8 +81,8 @@ sudo journalctl -t "$P-migrate-try" -n 30
 sudo rm -r "$U" "$U.d" && sudo systemctl daemon-reload
 ```
 
-- **`Permission denied` on `~/.postgresql`** is `ProtectHome=yes` with a `User=` whose home is under `/home`, as `exedev`'s is. Set `ProtectHome=tmpfs`, as the templates do.
-- **On systemd 255 (Ubuntu 24.04), that empty `/home` is writable:** a write under `~` lands in memory and is gone at the stop, with no error, so settle each [written path](#1-inventory) first. Don't add `ReadOnlyPaths=/home`: it brings the real `/home` back into view.
+- **`Permission denied` on `~/.postgresql`** is `ProtectHome=yes` with a `User=` whose home is under `/home`, as `exedev`'s is. Set `ProtectHome=tmpfs` and `TemporaryFileSystem=/home:ro /root:ro /run/user:ro`, as the templates do.
+- **Take both lines.** On systemd 255 (Ubuntu 24.04), `ProtectHome=tmpfs` alone leaves that empty `/home` writable: a write under `~` lands in memory and is gone at the stop, with no error. With the second line it fails as read-only, so settle each [written path](#1-inventory) first. Don't use `ReadOnlyPaths=/home` instead: it brings the real `/home` back into view.
 - **An exit 0 proves asyncpg connects, not that libpq kept TLS.** Under `yes`, psycopg and `pg_dump` go on without it unless the DSN says `sslmode=require`.
 - It stands for each unit with the same `User=` and sandbox. A `DynamicUser=` unit has no home under `/home`, so `yes` is safe there.
 

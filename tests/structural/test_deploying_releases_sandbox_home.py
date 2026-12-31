@@ -6,6 +6,10 @@ permission error: asyncpg fails, and libpq goes on without TLS, or fails under
 ``sslmode=require``. ``tmpfs`` hides as much and is searchable. Measured on
 systemd 255 against a real Postgres 16.
 
+systemd 255 also drops the read-only flag from ``ProtectHome=tmpfs``, so a job
+saving under ``/home`` reports success and keeps nothing. ``TemporaryFileSystem=``
+with ``:ro`` makes that write fail.
+
 The rule holds this repo's templates only. A consumer's unit may keep ``yes``: a
 ``DynamicUser=`` unit has no home below ``/home``, and one that never connects
 isn't hit, so the copied test_deploy_units.py has no such rule.
@@ -43,6 +47,15 @@ def test_a_template_with_a_user_hides_home_but_leaves_it_searchable(name):
     assert settings(name, "ProtectHome") == ["tmpfs"], (
         f"{name}: a Postgres client looks for ~/.postgresql, and under yes that is "
         "a permission error (#950)"
+    )
+
+
+@pytest.mark.parametrize("name", AS_A_USER)
+def test_a_write_under_the_hidden_home_fails(name):
+    (paths,) = settings(name, "TemporaryFileSystem")
+    assert sorted(paths.split()) == ["/home:ro", "/root:ro", "/run/user:ro"], (
+        f"{name}: systemd 255 leaves ProtectHome=tmpfs writable, and a file saved "
+        "there is lost with no error (#950)"
     )
 
 

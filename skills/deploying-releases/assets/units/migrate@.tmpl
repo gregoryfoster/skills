@@ -36,6 +36,9 @@ ProtectSystem=strict
 # tmpfs, not yes: both hide /home, but a Postgres client looks for ~/.postgresql
 # there, and under yes asyncpg fails on it and libpq drops TLS, unsaid (#950).
 ProtectHome=tmpfs
+# Read-only, said again: systemd 255 (Ubuntu 24.04) leaves tmpfs's /home writable,
+# and a file saved there is gone at the stop, with no error.
+TemporaryFileSystem=/home:ro /root:ro /run/user:ro
 PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
