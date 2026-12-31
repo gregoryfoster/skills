@@ -134,7 +134,8 @@ bash .claude/hooks/socraticode-reminder.sh
   each. One ranking spans every artifact, so dated plans can outrank a small
   current file; `artifactName` searches one.
 - **`codebase_update`** is the incremental catch-up and the repair for a stale
-  artifact: it re-embeds only what changed.
+  artifact: it re-embeds only what changed, which for an artifact is its
+  content or its manifest `description` or `path`.
 - **`codebase_context_index`** re-embeds **every** artifact with no progress,
   and can outlast Claude Code's 1800 s tool idle timeout, which is
   not evidence it failed: check `lastIndexedAt` in `socraticode_metadata`

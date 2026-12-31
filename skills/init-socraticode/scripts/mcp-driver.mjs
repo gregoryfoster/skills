@@ -1426,13 +1426,14 @@ function newestMtimeMs(target) {
 // ── content confirmation (#326) ──────────────────────────────────────────────
 // mtime is a prefilter, not a verdict. A checkout, a local merge, `git stash
 // pop`, a rebase or a bare `touch` rewrites a file with IDENTICAL bytes and a
-// new mtime — and the server's repair is keyed on content, so codebase_update
-// answers `0 files changed`, re-embeds nothing, and the finding it was named
-// to clear comes back the next day. Measured on CannObserv/wslcb-licensing-
-// tracker: two artifacts called stale at 18:49 by a merge, their last content
-// change at 18:32:14, indexed 30 and 42 seconds later (#326).
+// new mtime — and the server's repair is keyed on content and the manifest
+// entry (#956), both unchanged there, so codebase_update answers `0 files
+// changed`, re-embeds nothing, and the finding it was named to clear comes
+// back the next day. Measured on CannObserv/wslcb-licensing-tracker: two
+// artifacts called stale at 18:49 by a merge, their last content change at
+// 18:32:14, indexed 30 and 42 seconds later (#326).
 //
-// So a newer mtime is confirmed against the key the server itself uses before
+// So a newer mtime is confirmed against the server's own content key before
 // it is reported: the artifact's contentHash, recomputed here the way
 // dist/services/context-artifacts.js readArtifactContent computes it (1.14.0),
 // and compared with the one stored on the project's socraticode_metadata
@@ -3666,9 +3667,10 @@ async function cmdHealthCheck(projectPath, probePath) {
 
         // ── newer ≠ changed (#326) ────────────────────────────────────────
         // A newer mtime only nominates. Each candidate is confirmed against
-        // the contentHash the server stored for it — the key its own repair
-        // uses — so a checkout that rewrote identical bytes is `touched`, not
-        // stale, and the finding stays one that codebase_update can clear.
+        // the contentHash the server stored for it — the content half of the
+        // key its own repair uses — so a checkout that rewrote identical bytes
+        // is `touched`, not stale, and the finding stays one that
+        // codebase_update can clear.
         // The metadata point is read only when something was nominated, so on
         // a fresh tree this read costs nothing — the store itself is read on
         // every run since #333, by the counts above. Its environment is the
@@ -3728,8 +3730,9 @@ async function cmdHealthCheck(projectPath, probePath) {
         if (presence.empty.length) {
           // A DEFECT: absent from every context search, reported by nothing
           // else, and repaired by a named sequence. Not the stale remedy —
-          // codebase_update re-embeds only what moved by content hash, and the
-          // metadata that says these are indexed says nothing moved.
+          // codebase_update re-embeds only what moved by content hash or
+          // manifest entry, and the metadata that says these are indexed says
+          // nothing moved.
           // codebase_context_index re-embeds every artifact with no hash skip
           // (#317), which is what clears it; remove-then-index is the sequence
           // that repaired cannobserv, whose metadata had outlived one remove.
@@ -3741,7 +3744,7 @@ async function cmdHealthCheck(projectPath, probePath) {
             + `${presence.empty.map((e) => e.name).join(', ')}`
             + `${store.missing ? ` (the store holds no ${store.collection} collection)` : ''}; `
             + 'run codebase_context_remove, then codebase_context_index — a full re-embed, which can outlast the 1800 s '
-            + 'tool timeout and still finish (check lastIndexedAt); codebase_update skips them, their content hash unmoved'
+            + 'tool timeout and still finish (check lastIndexedAt); codebase_update skips them, their content and manifest entry unchanged'
           );
         }
         if (stale.length) {
@@ -3803,7 +3806,7 @@ async function cmdHealthCheck(projectPath, probePath) {
           note(
             `context artifacts with source newer than the index, content unverified — `
             + `${[...byReason].map(([reason, names]) => `${names.join(', ')} (${reason})`).join('; ')}; `
-            + 'codebase_update re-embeds any whose content moved and changes nothing for the rest'
+            + 'codebase_update re-embeds any whose content or manifest entry changed and does nothing for the rest'
           );
         }
         if (presence.miscounted.length) {

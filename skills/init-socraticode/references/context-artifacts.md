@@ -18,9 +18,12 @@ After `codebase_index` finishes embeddings + graph, run `codebase_context_index`
 > after that. **A timeout there is not evidence the index failed** — check the
 > project's `lastIndexedAt` in the `socraticode_metadata` collection before
 > re-running. Once the manifest is indexed, the repair for a *stale* artifact
-> is `codebase_update`: its `ensureArtifactsIndexed` pass compares each
-> artifact's content hash and re-embeds only the ones that moved
-> ([#317](https://github.com/gregoryfoster/skills/issues/317)).
+> is `codebase_update`: its `ensureArtifactsIndexed` pass re-embeds only the
+> artifacts whose content hash, or manifest `description` or `path`, changed
+> ([#317](https://github.com/gregoryfoster/skills/issues/317),
+> [#956](https://github.com/gregoryfoster/skills/issues/956)). It compares the
+> path as resolved, so a second checkout sharing the `projectId` re-embeds them
+> all.
 
 > **Adapt, do not copy.** The acceptance criteria require the manifest to name
 > the project's *actual* files. The canonical categories below are the taxonomy
@@ -209,16 +212,22 @@ comma never means "combine into one `path`"; there is no multi-path `path`.
   remedy that cannot clear it: re-indexing does not bring in the file whose
   mtime moved (#235). A newer mtime only **nominates** an artifact, though:
   `git checkout`, a local merge, `git stash pop` or `touch` rewrite identical
-  bytes, and `codebase_update` — which compares content hashes — then re-embeds
-  nothing and the finding recurs daily (#326). So each nominee is hashed the
-  way the server hashes it and compared with the `contentHash` on its
-  `socraticode_metadata` point: equal is `touched`, and silent; different is
-  `stale`. What the driver does **not** mirror is the chain's other two layers
-  — artifact-local `.gitignore`/`.socraticodeignore`, and virtualenvs found by
-  marker — so it refuses to hash a directory holding one, and a nominee it
-  cannot hash, or whose stored hash it cannot read, is reported as a **note**
-  ("content unverified"), not a defect. `codebase_update` settles it either
-  way, and is a no-op when nothing moved.
+  bytes, and `codebase_update` — which compares content hashes and manifest
+  entries — then re-embeds nothing and the finding recurs daily (#326). So
+  each nominee is hashed the way the server hashes it and compared with the
+  `contentHash` on its `socraticode_metadata` point: equal is `touched`, and
+  silent; different is `stale`. What the driver does **not** mirror is the
+  chain's other two layers — artifact-local `.gitignore`/`.socraticodeignore`,
+  and virtualenvs found by marker — so it refuses to hash a directory holding
+  one, and a nominee it cannot hash, or whose stored hash it cannot read, is
+  reported as a **note** ("content unverified"), not a defect.
+  `codebase_update` settles it either way, and is a no-op when nothing moved.
+  **A manifest edit can go unreported** (#956): only a source newer than the
+  index nominates, so an edited `description` never does, nor a `path` pointed
+  at an older file. The store then keeps the old description, which is never
+  embedded, or the old file's chunks, until the next `codebase_update` or
+  `codebase_context_search` re-embeds the artifact. The search does so before
+  it ranks.
 - **Store parity — listed is not present.** `codebase_context`'s
   `✓ indexed (N chunks, <time>)` is the server's per-artifact metadata, not
   its points. After a full rebuild on CannObserv/cannobserv#464 (1.14.0:
@@ -232,8 +241,8 @@ comma never means "combine into one `path`"; there is no multi-path `path`.
   unreadable store, or a non-zero count that disagrees with the listing (a run
   in flight moves both), is a note. The repair is `codebase_context_remove`,
   then `codebase_context_index`, which re-embeds every artifact without a hash
-  skip; `codebase_update` cannot help, since the metadata says no content
-  moved. The cause is not isolated: some metadata outlived
+  skip; `codebase_update` cannot help, since the metadata says nothing
+  changed. The cause is not isolated: some metadata outlived
   `codebase_context_remove`, and the collection was recreated after artifacts
   were stamped. SocratiCode 1.15.0 fixes a collection-create race
   (giancarloerra/SocratiCode#176) that may be one cause.
@@ -322,14 +331,16 @@ the source — for a directory, its newest file, not the directory's own
 timestamp — and read a newer source as a nominee rather than an edit, since a
 checkout or merge restamps bytes it did not change. The daily check hashes
 each nominee to settle it (**Staleness parity**, above), and `codebase_update`
-settles it too, re-embedding nothing where the content has not moved.
+settles it too, re-embedding nothing where neither the content nor the manifest
+entry changed.
 
 A fourth case answers nothing from an artifact every listing calls indexed:
 `✓ indexed`, a fresh index time, and no chunks in the store. `codebase_context`
 cannot show it, since its listing is the metadata that survived; the daily
 check counts the store and names it (**Store parity**, above). The repair is
 `codebase_context_remove` then `codebase_context_index`, not
-`codebase_update`, which skips an artifact whose content hash has not moved
+`codebase_update`, which skips an artifact whose content and manifest entry
+match its metadata
 ([#333](https://github.com/gregoryfoster/skills/issues/333)).
 
 ## Index exclusions — `.socraticodeignore`
