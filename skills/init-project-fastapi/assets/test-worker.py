@@ -14,7 +14,6 @@ from src.core import health
 from src.core.config import get_settings
 from src.core.liveness import Progress
 
-
 #: Every one a shell may hold: the dev recipe loads the unit's env file.
 SETTINGS = (
     "LIVE_INTERVAL_S",
