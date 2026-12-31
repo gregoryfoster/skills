@@ -3744,7 +3744,7 @@ async function cmdHealthCheck(projectPath, probePath) {
             + `${presence.empty.map((e) => e.name).join(', ')}`
             + `${store.missing ? ` (the store holds no ${store.collection} collection)` : ''}; `
             + 'run codebase_context_remove, then codebase_context_index — a full re-embed, which can outlast the 1800 s '
-            + 'tool timeout and still finish (check lastIndexedAt); codebase_update skips them, their content hash unmoved'
+            + 'tool timeout and still finish (check lastIndexedAt); codebase_update skips them, their content and manifest entry unchanged'
           );
         }
         if (stale.length) {
@@ -3806,7 +3806,7 @@ async function cmdHealthCheck(projectPath, probePath) {
           note(
             `context artifacts with source newer than the index, content unverified — `
             + `${[...byReason].map(([reason, names]) => `${names.join(', ')} (${reason})`).join('; ')}; `
-            + 'codebase_update re-embeds any whose content moved and changes nothing for the rest'
+            + 'codebase_update re-embeds any whose content or manifest entry changed and does nothing for the rest'
           );
         }
         if (presence.miscounted.length) {
