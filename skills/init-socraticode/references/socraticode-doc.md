@@ -132,7 +132,8 @@ bash .claude/hooks/socraticode-reminder.sh
   `codebase_context_index`. An answer can be **stale**: the search re-indexes
   changed artifacts first, `codebase_context` never. The daily check names
   each. One ranking spans every artifact, so dated plans can outrank a small
-  current file; `artifactName` searches one.
+  current file; `artifactName` searches one. In a worktree, pass the main
+  checkout's path as `projectPath`: the worktree's re-embeds every artifact.
 - **`codebase_update`** is the incremental catch-up and the repair for a stale
   artifact: it re-embeds only what changed, which for an artifact is its
   content or its manifest `description` or `path`.
