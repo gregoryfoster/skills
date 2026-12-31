@@ -112,6 +112,13 @@ def test_a_tailnet_scaffold_passes_its_own_test(scaffold):
             "no_unit_or_env_file",
         ),
         ("AGENTS.md", "--host TAILNET_HOST", "--host 0.0.0.0", "nothing_says_to_bind"),
+        ("AGENTS.md", "scripts/tailnet_exec.sh", "UVICORN_HOST=:: x", "nothing_says"),
+        (
+            UNIT,
+            "[Install]\n",
+            "ExecStart=/x/gunicorn -b [::]:8000 app\n[Install]\n",
+            "a_unit_that_listens",
+        ),
         ("scripts/tailnet_bind.sh", '"$FIB_TRIE"', "/dev/null", "own_tailnet_address"),
         ("scripts/tailnet_bind.sh", "octet[1] == 100 &&", "", "own_tailnet_address"),
         ("scripts/tailnet_exec.sh", "cd -P", "cd", "releases_own_program"),
@@ -181,3 +188,13 @@ def test_a_workspace_still_collects_the_guard():
     text = (REFS / "workspace-layout.md").read_text()
     (paths,) = re.findall(r"`testpaths = \[(.*?)\]`", text)
     assert '"tests"' in paths
+
+
+def test_the_carried_test_finds_the_units_where_the_hooks_say(scaffold):
+    """CR 7438: with another UNITS_DIR its checks of each unit were skipped."""
+    (scaffold / "deploy").rename(scaffold / "infra")
+    (scaffold / "scripts" / "deploy_hooks.sh").write_text("UNITS_DIR=infra\n")
+    assert run_tests(scaffold).returncode == 0
+    moved = scaffold / "infra" / UNIT.name
+    moved.write_text(moved.read_text().replace("TAILNET_HOST", "127.0.0.1"))
+    assert run_tests(scaffold).returncode == 1

@@ -28,7 +28,13 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 BIND = REPO / "scripts" / "tailnet_bind.sh"
 EXEC = REPO / "scripts" / "tailnet_exec.sh"
-UNITS = sorted((REPO / "deploy").glob("*.service"))
+HOOKS = REPO / "scripts" / "deploy_hooks.sh"
+_HOOKS_TEXT = HOOKS.read_text() if HOOKS.exists() else ""
+_SET = re.findall(r"^UNITS_DIR=[\"']?([\w./-]+)", _HOOKS_TEXT, re.M)
+UNITS_DIR = REPO / (_SET[-1] if _SET else "deploy")
+UNITS = sorted(UNITS_DIR.glob("*.service"))
+#: Other ways to name an address: gunicorn's, IPv6's "any", uvicorn's variable.
+OTHER_WAYS = re.compile(r"--bind\b|\[::\]|\bUVICORN_HOST=")
 #: What people and agents are told to run.
 DOCS = [
     REPO / "AGENTS.md",
@@ -142,7 +148,7 @@ def test_no_address_starts_nothing(release, tmp_path):
 @pytest.mark.parametrize("path", UNITS, ids=lambda p: p.name)
 def test_a_unit_that_listens_goes_through_the_script(path):
     for line in re.findall(r"^ExecStart=(.*)$", path.read_text(), flags=re.M):
-        if re.search(r"--(host|port)\b", line):
+        if re.search(r"--(host|port|bind)\b| -b ", line):
             assert "tailnet_exec.sh" in line and "--host TAILNET_HOST" in line, line
             assert "/scripts/" in line, f"{line}: the script isn't in the venv's bin/"
 
@@ -158,10 +164,11 @@ def test_nothing_says_to_bind_another_address(path):
     for found in re.findall(r"--host[ =](\S+)", path.read_text()):
         assert found.strip("`") == "TAILNET_HOST", f"{path.name}: --host {found}"
     assert "0.0.0.0" not in path.read_text()
+    assert not OTHER_WAYS.search(path.read_text())
 
 
 def test_no_unit_or_env_file_sets_the_override():
-    for path in [p for p in (REPO / "deploy").rglob("*") if p.is_file()]:
+    for path in [p for p in UNITS_DIR.rglob("*") if p.is_file()]:
         assert "TAILNET_BIND_HOST=" not in path.read_text(), path.name
 
 
