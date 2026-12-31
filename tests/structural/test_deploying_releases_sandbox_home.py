@@ -60,12 +60,19 @@ def test_a_write_under_the_hidden_home_fails(name):
 
 
 @pytest.mark.parametrize("name", AS_A_USER)
-def test_the_reason_is_beside_the_setting(name):
-    above = (UNITS / name).read_text().split("\nProtectHome=")[0].splitlines()
+@pytest.mark.parametrize(
+    ("key", "reason"),
+    [
+        ("ProtectHome", "~/.postgresql"),
+        ("TemporaryFileSystem", "is lost with no error"),
+    ],
+)
+def test_the_reason_is_beside_the_setting(name, key, reason):
+    above = (UNITS / name).read_text().split(f"\n{key}=")[0].splitlines()
     comment = []
     while above and above[-1].startswith("#"):
         comment.insert(0, above.pop())
-    assert "~/.postgresql" in " ".join(comment), name
+    assert reason in " ".join(comment), (name, key)
 
 
 def test_the_service_user_has_no_home_under_home():
