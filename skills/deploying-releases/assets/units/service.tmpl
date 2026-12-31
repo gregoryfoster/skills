@@ -35,7 +35,9 @@ SyslogIdentifier=%N
 # <PROJECT>-dev here and in the path below, or the two overwrite each other's.
 RuntimeDirectory=<PROJECT>
 RuntimeDirectoryPreserve=yes
-ExecStartPre=/bin/cp REVISION /run/<PROJECT>/build-id
+# -f: the copy is read-only like the release's file, and the kept directory
+# still has it at the next start, when a plain cp can't write over it.
+ExecStartPre=/bin/cp -f REVISION /run/<PROJECT>/build-id
 Environment=PYTHONDONTWRITEBYTECODE=1
 Restart=on-failure
 RestartSec=5

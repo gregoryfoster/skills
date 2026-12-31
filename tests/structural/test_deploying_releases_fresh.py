@@ -158,6 +158,25 @@ def test_the_units_render_onto_the_release_not_the_checkout(repo):
     assert "User=acme" in api
 
 
+def test_a_second_start_can_still_write_the_build_id(tmp_path):
+    """REVISION is read-only in a release, `cp` keeps that mode, and
+    RuntimeDirectoryPreserve=yes keeps the copy. Without -f, every start after
+    the first failed with "Permission denied", on 24.04 and 26.04 (#958)."""
+    if os.geteuid() == 0:
+        pytest.skip("root writes over a read-only file, as a unit's User= can't")
+    text = render(UNITS / "service.tmpl", PROJECT="acme")
+    (command,) = re.findall(r"^ExecStartPre=(.*REVISION.*)$", text, flags=re.M)
+    argv = shlex.split(command.replace("/run/acme", str(tmp_path / "run")))
+    (tmp_path / "run").mkdir()
+    revision = tmp_path / "REVISION"
+    for build in ("build1", "build2"):
+        revision.unlink(missing_ok=True)
+        revision.write_text(build)
+        revision.chmod(0o444)
+        subprocess.run(argv, cwd=tmp_path, check=True)
+        assert (tmp_path / "run" / "build-id").read_text() == build
+
+
 def systemd_argv(line: str, instance: str) -> list[str]:
     """An ExecStart= value as systemd execs it: split, then %i, %% and $$ resolved.
     A bare $ or % is refused: systemd would expand it before the shell saw it."""
