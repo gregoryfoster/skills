@@ -35,4 +35,6 @@ SetCredential=status-checkin-key:\n
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
+# yes is safe here: a DynamicUser= has no home under /home, and this connects to
+# no database. A unit with a User= takes tmpfs, as service.tmpl says.
 ProtectHome=yes
