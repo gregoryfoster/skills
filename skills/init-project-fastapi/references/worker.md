@@ -10,6 +10,7 @@ For a service whose work isn't answering HTTP: a consumer, a poller, or a listen
 | `AUTH_STYLE`, `ADMIN_UI` | `none`. Both are FastAPI's, so refuse any other value |
 | `SETTINGS_STYLE` | `pydantic-settings`. The entry point checks every setting before it starts, so refuse `os.environ` |
 | `BIND` | `tailnet` needs a port: refuse it with `API_PORT=none` |
+| `LAYOUT` | `single`. The copies below go in a root `src/`, so refuse `workspace` |
 
 ## Phase 3: `pyproject.toml`
 

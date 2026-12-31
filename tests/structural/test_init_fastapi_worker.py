@@ -209,7 +209,7 @@ def test_the_tests_it_drops_exist_and_the_rest_need_nothing_they_used():
 
 def test_the_choices_it_refuses_are_named():
     table = WORKER.split("## Phase 3", 1)[0]
-    for name in ("AUTH_STYLE", "ADMIN_UI", "SETTINGS_STYLE", "BIND"):
+    for name in ("AUTH_STYLE", "ADMIN_UI", "SETTINGS_STYLE", "BIND", "LAYOUT"):
         rows = [ln for ln in table.splitlines() if ln.startswith("| `")]
         (row,) = [ln for ln in rows if f"`{name}`" in ln.split("|")[1]]
         assert "refuse" in row, name

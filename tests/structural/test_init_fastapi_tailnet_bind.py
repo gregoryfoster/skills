@@ -174,3 +174,10 @@ def test_it_refuses_the_admin_ui_whose_header_a_tailnet_host_could_forge():
 
 def test_the_body_offers_the_bind():
     assert "| `BIND` | `loopback` | `loopback` \\| `tailnet` |" in BODY
+
+
+def test_a_workspace_still_collects_the_guard():
+    """CR 7437: `testpaths = ["packages"]` left tests/deploy/ out of every run."""
+    text = (REFS / "workspace-layout.md").read_text()
+    (paths,) = re.findall(r"`testpaths = \[(.*?)\]`", text)
+    assert '"tests"' in paths
