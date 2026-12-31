@@ -42,7 +42,7 @@ The needrestart drop-in is part of both postures: every run relies on the hook r
 - **Under `scheduled`, both lanes run in the same window, at the host's cadence.** A week with nothing pending costs a probe ([run.md](run.md#a-run-with-nothing-pending)).
 - **A security package never waits for the maintenance lane.** docker.io 29 and containerd 2.2 shipped in `noble-security`, so holding them "for the maintenance lane" leaves a security fix with no lane at all. Deferring one is an exception, with a reason and a review-by date.
 - **Third-party origins** each get a policy in the knob: *follow* (taken in the maintenance lane), *pin* (a stated version), or *hold, with a reason*. The lane never takes a pinned or held one: a pin moves only by hand (in a run, [after the held steps](run.md#before-each-step-the-gate)).
-- **To take an origin only as its own approved step, follow it and hold its packages; don't pin it** (#954). For Tailscale:
+- **To take an origin only as its own approved step, follow it and hold the package whose upgrade needs the approval; don't pin it** (#954). The bulk takes anything else the origin serves, such as Tailscale's keyring:
 
   ```
   origin pkgs.tailscale.com follow
