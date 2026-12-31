@@ -122,7 +122,9 @@ select = ["E", "F", "I", "W", "UP", "B904", "PLC0415", "FAST", "ASYNC"]
 known-first-party = ["src"]
 ```
 
-### `LINT_PROFILE=strict` (matches `address-validator`; opt-in)
+### `LINT_PROFILE=strict` (matches `address-validator`, less `TCH`; opt-in)
+
+Never add `TCH`. It moves an import used only in annotations under `TYPE_CHECKING`, and pydantic and FastAPI read those annotations at runtime. On Python 3.14, where annotations are lazy, ruff offers that for `SecretStr` and `AsyncSession` too, and `Settings()` then raises.
 
 ```toml
 [tool.ruff]
@@ -133,7 +135,7 @@ extend-exclude = ["skills-vendor/"]
 [tool.ruff.lint]
 select = [
     "E", "W", "F", "I", "B", "C4", "UP", "S", "SIM",
-    "ANN", "RUF", "PL", "SLF", "PTH", "TCH",
+    "ANN", "RUF", "PL", "SLF", "PTH",
     "FAST", "ASYNC",
 ]
 ignore = [

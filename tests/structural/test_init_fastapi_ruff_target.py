@@ -16,6 +16,7 @@ What this file pins:
 - **Current hook id**: the scaffold's `.pre-commit-config.yaml` runs
   ruff-pre-commit's `ruff-check`, not the bare `ruff` that current releases
   run as a legacy alias.
+- **No `TCH`**: neither profile moves an import pydantic or FastAPI reads at runtime.
 
 Keep this list current — it is the file's index.
 """
@@ -87,3 +88,14 @@ class TestPreCommitHookId:
         assert "ruff" not in ids, (
             "bare `ruff` is ruff-pre-commit's legacy alias; use `ruff-check` (#648)"
         )
+
+
+def test_no_profile_moves_an_import_that_is_read_at_runtime():
+    """CR 7433: under py314 ruff's TC rules flag imports that pydantic and
+    FastAPI read from annotations at runtime, and the fix breaks Settings()."""
+    docs = [tomllib.loads(body) for body in _fences(PYPROJECT, "toml")]
+    ruffs = [doc.get("tool", {}).get("ruff", {}) for doc in docs]
+    selects = [ruff["lint"]["select"] for ruff in ruffs if "lint" in ruff]
+    assert len(selects) == 2, "the minimal and strict profiles"
+    for rules in selects:
+        assert not [rule for rule in rules if rule.startswith("TC")]
