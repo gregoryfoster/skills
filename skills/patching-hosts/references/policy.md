@@ -41,7 +41,7 @@ The needrestart drop-in is part of both postures: every run relies on the hook r
 
 - **Under `scheduled`, both lanes run in the same window, at the host's cadence.** A week with nothing pending costs a probe ([run.md](run.md#a-run-with-nothing-pending)).
 - **A security package never waits for the maintenance lane.** docker.io 29 and containerd 2.2 shipped in `noble-security`, so holding them "for the maintenance lane" leaves a security fix with no lane at all. Deferring one is an exception, with a reason and a review-by date.
-- **Third-party origins** each get a policy in the knob: *follow* (taken in the maintenance lane), *pin* (a stated version), or *hold, with a reason*. The lane never takes a pinned or held one: a pin moves only by hand.
+- **Third-party origins** each get a policy in the knob: *follow* (taken in the maintenance lane), *pin* (a stated version), or *hold, with a reason*. The lane never takes a pinned or held one: a pin moves only by hand (in a run, [after the held steps](run.md#before-each-step-the-gate)).
 - **A *follow* origin is scoped to the packages it was added for, by apt pins.** Named by its site, it selects every upgradable package that site serves. At apt's default priority, 500, which ties Ubuntu's, a package it serves under an Ubuntu name, at a higher version, replaces Ubuntu's: on noble, an unpinned NodeSource replaced Ubuntu's `nodejs` 18 with its own 22 (apt 2.8.3, 2026-10-05). So:
   - a `Package: *` pin for its site goes below 500, so Ubuntu's version stays for everything else;
   - each package it was added for gets a package pin above 500. The catch-all alone doesn't scope what's already installed from the origin: at 100, an installed NodeSource `nodejs` was still upgraded, and only below 100 was it kept;
