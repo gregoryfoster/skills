@@ -42,6 +42,18 @@ The needrestart drop-in is part of both postures: every run relies on the hook r
 - **Under `scheduled`, both lanes run in the same window, at the host's cadence.** A week with nothing pending costs a probe ([run.md](run.md#a-run-with-nothing-pending)).
 - **A security package never waits for the maintenance lane.** docker.io 29 and containerd 2.2 shipped in `noble-security`, so holding them "for the maintenance lane" leaves a security fix with no lane at all. Deferring one is an exception, with a reason and a review-by date.
 - **Third-party origins** each get a policy in the knob: *follow* (taken in the maintenance lane), *pin* (a stated version), or *hold, with a reason*. The lane never takes a pinned or held one: a pin moves only by hand (in a run, [after the held steps](run.md#before-each-step-the-gate)).
+- **To take an origin only as its own approved step, follow it and hold the package whose upgrade needs the approval; don't pin it** (#954). The bulk takes anything else the origin serves, such as Tailscale's keyring:
+
+  ```
+  origin pkgs.tailscale.com follow
+  hold tailscale tailscale
+  ```
+
+  - **What that gives:** the bulk leaves the package alone, and `--step tailscale` takes it, with its own approval, gate, latest start and `steps` line. If the owner declines the step, release the run's hold by hand (`sudo apt-mark unhold tailscale`): left on, it reads as the owner's own, and every later run skips the package.
+  - **Under a `standing` line, it can stop the bulk too:** with `no-held` or `no-datastore`, a run that reaches the held step is refused whole, so it waits for a session or a plan ([executor.md](executor.md#a-standing-approval)).
+  - **The version is apt's newest, not one the knob names.** Read it in the bulk's `holds.versions`, before approving the step: with the apt timers masked, only the bulk refreshes the lists, and its `verdict.version_moved` says whether the version changed since the dry run.
+  - **`origin <origin> hold <reason>` is the opposite:** no lane takes that origin at all.
+  - **`pin` is for an owner who must choose the exact version**, and accepts installing it by hand. A minimum version isn't a pin: `gh`, which `using-github-cli` needs at v2.78.0 or later, is `follow` alone, since its upgrade restarts nothing. SocratiCode's pin is npm's, which no apt lane reaches (`init-socraticode`).
 - **A *follow* origin is scoped to the packages it was added for, by apt pins.** Named by its site, it selects every upgradable package that site serves. At apt's default priority, 500, which ties Ubuntu's, a package it serves under an Ubuntu name, at a higher version, replaces Ubuntu's: on noble, an unpinned NodeSource replaced Ubuntu's `nodejs` 18 with its own 22 (apt 2.8.3, 2026-10-05). So:
   - a `Package: *` pin for its site goes below 500, so Ubuntu's version stays for everything else;
   - each package it was added for gets a package pin above 500. The catch-all alone doesn't scope what's already installed from the origin: at 100, an installed NodeSource `nodejs` was still upgraded, and only below 100 was it kept;
@@ -66,7 +78,7 @@ The needrestart drop-in is part of both postures: every run relies on the hook r
   The probe reports each followed origin's priority, and each installed package it serves that no package pin names (`updates.origin_scope`): the findings `unscoped:<origin>` and `unpinned:<package>`.
 - **NodeSource is a third-party apt origin, policy *follow*** (decided 2026-10-05, #344): apt is how it updates, and the repo-owned class under [Owners](#owners) is for what updates outside apt. Its `o=` field is `. nodistro`, which holds a dot, so the knob names it by its site: `origin deb.nodesource.com follow`.
 - **A deploy that restarts a declared `service` takes a window**, as any restart does, though the skill runs no deploy. That includes a deploy of the repo's own dependency bumps: on notifier, merging them changed nothing until `systemctl restart`. A bump that fixes an advisory may take an out-of-cycle window, as a Tailscale bulletin does, and the run records it (decided 2026-10-09, #366).
-- **Tailscale** belongs in the maintenance lane, because upgrading tailscaled drops the host's tailnet path and needs a planned window. A Tailscale security bulletin expedites it into an out-of-cycle window: `apply.sh --lane origin:<its origin>` takes that one origin and nothing else. Its own auto-update takes it out of any window, so the probe reports it under either posture.
+- **Tailscale** belongs in the maintenance lane, because upgrading tailscaled drops the host's tailnet path and needs a planned window. A Tailscale security bulletin expedites it into an out-of-cycle window: `apply.sh --lane origin:<its origin>` takes that one origin and nothing else, and where a `hold` line names `tailscale`, that run's `--step tailscale` installs it. Its own auto-update takes it out of any window, so the probe reports it under either posture.
 
 ### A pre-announced security release
 
