@@ -4,6 +4,17 @@ Full `AGENTS.md` template for the `init-project-fastapi` skill (Phase 4). Adapt 
 
 Conditional blocks are gated on branch-point parameters, opened with `> Include when <PARAM>=<value>:` and closed with `> end include` — always both, so the block's extent is unambiguous. Conditions may be `AND`-joined (`> Include when A=x AND B=y:`), in which case every clause must hold. Drop the block when the condition is false; otherwise write the rendered contents (with placeholders substituted).
 
+**`<DEV_SERVER>`** is the command that runs a checkout. `<port>` is `<API_PORT_DEV>`, or `<API_PORT>` when `DEPLOY_TARGET=none`:
+
+| `SERVICE_SHAPE` | `BIND` | Command |
+|---|---|---|
+| `api` | `loopback` | `uv run uvicorn src.api.main:app --host 0.0.0.0 --port <port> --reload --log-config src/core/log_config.json` |
+| `api` | `tailnet` | `scripts/tailnet_exec.sh uvicorn src.api.main:app --host TAILNET_HOST --port <port> --reload --log-config src/core/log_config.json` |
+| `worker` | `loopback` | `uv run python -m src.worker --host 127.0.0.1 --port <port>`, or with no arguments when `API_PORT=none` |
+| `worker` | `tailnet` | `scripts/tailnet_exec.sh python -m src.worker --host TAILNET_HOST --port <port>` |
+
+The first binds `0.0.0.0` because exe.dev's HTTPS proxy reaches a dev server no other way.
+
 ```markdown
 # <PROJECT_NAME> — Agent Guidelines
 
@@ -47,9 +58,16 @@ Prefetch query — run via `ToolSearch` at session start:
 ## Project Layout
 
 ​```
+> Include when SERVICE_SHAPE=api:
 src/api/        — FastAPI app (ASGI, routes, schemas); /api/v1/ versioned; /health, /ready root-level
 src/api/main.py — App factory, lifespan, router registration
 src/api/deps.py — FastAPI dependencies (DB session, auth)
+> end include
+> Include when SERVICE_SHAPE=worker:
+src/worker.py   — Entry point: checks settings, then loops until SIGTERM; work_once() is one turn
+src/core/liveness.py — Check-in to co-status, sent only while turns finish
+src/core/health.py   — GET /health on asyncio, when the worker has a port
+> end include
 > Include when ADMIN_UI=htmx:
 src/api/admin/  — Server-rendered admin surface (HTMX + Jinja2); /admin/ gated by trusted-proxy header
 src/templates/  — Jinja2 templates (base.html + admin pages/partials)
@@ -68,6 +86,9 @@ docs/           — Reference docs (COMMANDS, SKILLS); docs/plans/ holds impleme
 > Include when DEPLOY_TARGET=releases:
 deploy/         — systemd units; scripts/deploy.sh (installed, never edited) installs them
 > end include
+> Include when BIND=tailnet:
+scripts/tailnet_exec.sh — Runs a program on this host's tailnet address, and no other
+> end include
 ​```
 
 ## Infrastructure
@@ -76,21 +97,32 @@ deploy/         — systemd units; scripts/deploy.sh (installed, never edited) i
 
 | Service | Framework | Port | Managed by |
 |---|---|---|---|
+> Include when SERVICE_SHAPE=api:
 | API (live) | FastAPI | <API_PORT> | `<PROJECT_NAME>-api.service` on `/srv/<PROJECT_NAME>/live` [DEPLOY_TARGET=releases] |
 | API (dev) | FastAPI | <API_PORT_DEV> | manual uvicorn |
+> end include
+> Include when SERVICE_SHAPE=worker:
+| Worker (live) | asyncio | <API_PORT> (`/health`), or none | `<PROJECT_NAME>-worker.service` on `/srv/<PROJECT_NAME>/live` [DEPLOY_TARGET=releases] |
+| Worker (dev) | asyncio | <API_PORT_DEV>, or none | by hand |
+> end include
 
+> Include when SERVICE_SHAPE=api AND BIND=loopback:
 `<API_PORT_DEV>` = `<API_PORT> + 1`. The exe.dev proxy transparently forwards ports 3000–9999; the dev server is reachable at `https://<PROJECT_NAME>.exe.xyz:<API_PORT_DEV>/`.
+> end include
+> Include when BIND=tailnet:
+**Live and dev listen on this host's tailnet address alone**, through `scripts/tailnet_exec.sh`. Never start either on another. On a machine with no tailnet, set `TAILNET_BIND_HOST=127.0.0.1` for the one command.
+> end include
 
 ## Server Lifecycle
 
 > Include when DEPLOY_TARGET=releases:
-**Port <API_PORT> belongs to the release.** Never start uvicorn on it.
+**Port <API_PORT> belongs to the release.** Never start a dev server on it.
 
 | Situation | Action |
 |---|---|
 | Merged to main, CI green | `scripts/deploy.sh` (`shipping-work` runs it) |
-| Testing a worktree/branch | `uv run uvicorn ... --port <API_PORT_DEV> --reload --log-config src/core/log_config.json` |
-| Debugging the live service | `journalctl -u <PROJECT_NAME>-api -f`, `journalctl -t <PROJECT_NAME>-deploy` |
+| Testing a worktree/branch | The dev server, below |
+| Debugging the live service | `journalctl -u <PROJECT_NAME>-api -f` (a worker's unit is `<PROJECT_NAME>-worker`), `journalctl -t <PROJECT_NAME>-deploy` |
 | After DB model changes [DB_BACKED=yes] | Commit the migration; the deploy applies it |
 
 **Dev server workflow.** Run on port `<API_PORT_DEV>` so the live service stays up. Load env in the same command (§ Environment Variables):
@@ -99,7 +131,7 @@ deploy/         — systemd units; scripts/deploy.sh (installed, never edited) i
 eval "$(sed -n 's/^#   //; /^load_env() [{]/,/^[}]/p' skills/shipping-work/scripts/pre-ship.sh)"
 ENV_FILE=.env; [ -r "$ENV_FILE" ] || ENV_FILE="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.env"
 load_env /etc/<PROJECT_NAME>/<PROJECT_NAME>.env; load_env "$ENV_FILE"
-uv run uvicorn src.api.main:app --host 0.0.0.0 --port <API_PORT_DEV> --reload --log-config src/core/log_config.json
+<DEV_SERVER>
 ​```
 > end include
 
@@ -107,7 +139,7 @@ uv run uvicorn src.api.main:app --host 0.0.0.0 --port <API_PORT_DEV> --reload --
 No production deployment yet. Run dev server on port <API_PORT>:
 
 ​```bash
-uv run uvicorn src.api.main:app --host 0.0.0.0 --port <API_PORT> --reload --log-config src/core/log_config.json
+<DEV_SERVER>
 ​```
 > end include
 
@@ -189,9 +221,8 @@ uv run ty check
 uv run alembic upgrade head
 uv run alembic revision --autogenerate -m "description"
 
-# FastAPI dev server
-uv run uvicorn src.api.main:app --host 0.0.0.0 --port <API_PORT_DEV> --reload --log-config src/core/log_config.json   # DEPLOY_TARGET=releases
-# uv run uvicorn src.api.main:app --host 0.0.0.0 --port <API_PORT> --reload --log-config src/core/log_config.json     # DEPLOY_TARGET=none
+# Dev server
+<DEV_SERVER>
 
 # [DEPLOY_TARGET=releases] once CI is green; `scripts/deploy.sh <sha12>` rolls back
 scripts/deploy.sh
@@ -228,9 +259,9 @@ Types: feat, fix, refactor, docs, test, chore
 from src.core.logging import get_logger
 logger = get_logger(__name__)
 ​```
-Entry points only: `configure_logging()` is called once inside the FastAPI `lifespan`. Never in library modules.
+Entry points only: `configure_logging()` is called once, inside the FastAPI `lifespan`, or a worker's `main()`. Never in library modules.
 
-The app's own records — including uvicorn's access/error lines, via `--log-config src/core/log_config.json` — are JSON, one object per line, keyed `{level, logger, message, timestamp}`.
+The app's own records are JSON (an API's uvicorn lines too, via `--log-config src/core/log_config.json`), one object per line, keyed `{level, logger, message, timestamp}`.
 
 **Date & Time:**
 - All UTC

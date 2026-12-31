@@ -6,6 +6,8 @@ Stats refreshed 2026-07 from the 8-service cohort (address-validator, wslcb-lice
 
 - **`DB_BACKED=yes`**: 7/8 use SQLAlchemy[asyncio] + asyncpg. Power-map is the lone exception (raw asyncpg + hand-parsed `schema.sql`, no ORM/alembic).
 - **`HOST_RELEASE=24.04`**: every cohort host's release on 2026-12-31. CannObserv/proxy's will be the first on 26.04 ([#958](https://github.com/gregoryfoster/skills/issues/958)). The project declares its host's Python because the release build runs that one, and uv refuses it when `requires-python` doesn't admit it.
+- **`SERVICE_SHAPE=api`**: most services answer HTTP. CannObserv/processor is `worker`'s model: a consumer with no port, whose deploy reads its start record.
+- **`BIND=loopback`**: the safe default, since nothing off the host can reach it. CannObserv/notifier's scripts are `tailnet`'s model.
 - **`PROVISION_POSTGRES=yes`**: a fresh Ubuntu/Debian VM with no Postgres is the assumed CannObserv host (the API unit's `After=postgresql.service` reflects this). Set to `no` when the host already has Postgres or when Postgres lives on a separate machine — Phase 5d then prints the manual provisioning checklist instead.
 - **`SETTINGS_STYLE=pydantic-settings`**: observo, usa-wa, and address-validator use pydantic-settings; archiver/power-map/notifier/watcher read `os.environ` directly. Both work; the typed default remains recommended.
 - **`MODELS_LAYOUT=monolithic`**: most start monolithic; archiver and notifier promoted to a `models/` package at ~5+ tables — the documented promotion path.
