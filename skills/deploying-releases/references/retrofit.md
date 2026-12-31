@@ -79,6 +79,7 @@ Go on only if what follows the last empty line of each names the test database's
 sudo systemctl start "$P-migrate-try@$SHA.service"; echo "exit $?"
 sudo journalctl -t "$P-migrate-try" -n 30
 sudo rm -r "$U" "$U.d" && sudo systemctl daemon-reload
+sudo systemctl reset-failed "$P-migrate-try@*"  # or a failed run leaves the host degraded
 ```
 
 - **`Permission denied` on `~/.postgresql`** is `ProtectHome=yes` with a `User=` whose home is under `/home`, as `exedev`'s is. Set `ProtectHome=tmpfs` and `TemporaryFileSystem=/home:ro /root:ro /run/user:ro`, as the templates do.
