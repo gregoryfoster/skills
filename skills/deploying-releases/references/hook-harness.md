@@ -92,4 +92,4 @@ Linux only, as the core is: GNU coreutils, util-linux `flock`, `jq`, `git` and b
 ## What it is not
 
 - **The core's own test.** The 70 behaviour tests stay in this skill's repo (`tests/structural/test_deploying_releases_core.py`). The harness plays the same stubs against the consumer's units.
-- **A host.** No unit runs. A service "runs" the release its `WorkingDirectory=` resolves to, and the verify helpers read that back.
+- **A host.** No unit runs, so no `User=` or sandbox is tried: a unit whose `ProtectHome=` hides what it needs passes here ([run it on the host](retrofit.md#the-migration-unit-in-its-own-sandbox)). A service "runs" the release its `WorkingDirectory=` resolves to, and the verify helpers read that back.

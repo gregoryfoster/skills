@@ -44,7 +44,12 @@ TimeoutStopSec=30
 
 NoNewPrivileges=yes
 ProtectSystem=strict
-ProtectHome=yes
+# tmpfs, not yes: both hide /home, but a Postgres client looks for ~/.postgresql
+# there, and under yes asyncpg fails on it and libpq drops TLS, unsaid (#950).
+ProtectHome=tmpfs
+# :ro, or a file saved under /home is lost with no error: systemd 255 (Ubuntu
+# 24.04) leaves the empty /home of ProtectHome=tmpfs writable.
+TemporaryFileSystem=/home:ro /root:ro /run/user:ro
 PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

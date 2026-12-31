@@ -41,6 +41,7 @@ In the host's own session, with the operator. Each step is checked before the ne
 
 - **The units pass the skill's tests:** copy `assets/tests/test_deploy_contract.py` and `test_deploy_units.py` into `tests/deploy/`. They read the hooks file, so most repos need no edit; one whose `UNITS_DIR` holds more than units and host configs excludes the rest there. A dev unit loads [none of live's files](fresh.md#a-dev-unit).
 - **The hooks run under the harness** ([hook-harness.md](hook-harness.md)): each `verify` and `migrate`, and each handler unit, passing and failing as the host will.
+- **The migration unit reaches a database from its own sandbox,** on the host, before step 3 ([how](#the-migration-unit-in-its-own-sandbox)). Nothing above runs a unit.
 
 1. **The operator's one-time steps** from the repo's `DEPLOYMENT.md`: the root, `/etc/<repo>/` and the credentials, and the service user when it is a dedicated one. A retrofit starts on `exedev` (D2), with the dedicated user as a named follow-up issue.
 2. **Credential paths first.** Anything a unit reads from the old tree (a key under `~/<repo>`, a profile pointing at a checkout file) is *copied* to its new path before the deploy, or the first verify fails and switches back (observo#699). The old copy stays until the cleanup: the way back starts the old units.
@@ -54,6 +55,39 @@ In the host's own session, with the operator. Each step is checked before the ne
 - The old units start from the checkout as it is then. Keep what they use there (a guard script an `ExecStartPre=` calls, the venv, a key at its old path) until the cleanup.
 - Don't install the release's units by hand first. The core then replaces nothing, so it has no old copy to put back: exit 4, service down.
 - A migration stays applied, so it is expand-only.
+
+### The migration unit in its own sandbox
+
+The migration is the first unit a deploy starts, so a sandbox that breaks it stops the cutover ([#950](https://github.com/gregoryfoster/skills/issues/950)). Run it first against a test database, as a copy that `/run` forgets at the next boot. It needs the one-time steps and a build (`scripts/deploy.sh --build-only`), and touches no running unit. First write its two files, or it fails to start for want of them: `/etc/<repo>/test.env`, the settings file with nothing of production's database in it, and `/etc/<repo>/credentials/test_database_url`, the test database's DSN (`root`, `0600`).
+
+```bash
+P=<repo>; SHA=<sha12>; UNITS_DIR=deploy  # as in scripts/deploy_hooks.sh
+U=/run/systemd/system/$P-migrate-try@.service
+sudo install -m 644 "/srv/$P/releases/$SHA/$UNITS_DIR/$P-migrate@.service" "$U"
+sudo install -d "$U.d"
+# Each empty line clears the unit's own: without it, production's is loaded too.
+printf '%s\n' '[Service]' \
+  EnvironmentFile= "EnvironmentFile=/etc/$P/test.env" \
+  LoadCredential= "LoadCredential=database_url:/etc/$P/credentials/test_database_url" \
+  "SyslogIdentifier=$P-migrate-try" | sudo tee "$U.d/test-database.conf"
+sudo systemctl daemon-reload
+systemctl cat "$P-migrate-try@$SHA.service" | grep -E '^(Environment|EnvironmentFile|LoadCredential)='
+```
+
+Go on only if what follows the last empty line of each names the test database's files and no other. (`systemctl show` prints a credential as `[unprintable]`.) A unit that finds its DSN another way needs that overridden too.
+
+```bash
+sudo systemctl start "$P-migrate-try@$SHA.service"; echo "exit $?"
+sudo journalctl -t "$P-migrate-try" -n 30
+sudo rm -r "$U" "$U.d" && sudo systemctl daemon-reload
+sudo systemctl reset-failed "$P-migrate-try@*"  # or a failed run leaves the host degraded
+```
+
+- **`Permission denied` on `~/.postgresql`** is `ProtectHome=yes` with a `User=` whose home is under `/home`, as `exedev`'s is. Set `ProtectHome=tmpfs` and `TemporaryFileSystem=/home:ro /root:ro /run/user:ro`, as the templates do.
+- **Take both lines.** On systemd 255 (Ubuntu 24.04), `ProtectHome=tmpfs` alone leaves that empty `/home` writable: a write under `~` lands in memory and is gone at the stop, with no error. With the second line it fails as read-only, so settle each [written path](#1-inventory) first. Don't use `ReadOnlyPaths=/home` instead: it brings the real `/home` back into view.
+- **`status=226/NAMESPACE`** is a `ReadWritePaths=` under `/home`, which isn't there to open. Move the path out; until then, `BindPaths=` brings that one directory back.
+- **An exit 0 proves asyncpg connects, not that libpq kept TLS.** Under `yes`, psycopg and `pg_dump` go on without it unless the DSN says `sslmode=require`.
+- It stands for each unit with the same `User=` and sandbox. A `DynamicUser=` unit has no home under `/home`, so `yes` is safe there.
 
 ### When the cutover takes two steps
 
