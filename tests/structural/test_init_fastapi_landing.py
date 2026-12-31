@@ -255,3 +255,12 @@ def test_no_stale_instruction_is_left(pattern):
             text = text.replace("  git push -u origin main\nfi\n", "fi\n")
         found = re.search(pattern, text)
         assert not found, f"{path.name}: {found.group(0)!r}"
+
+
+def test_no_reference_leaves_a_note_in_the_issue():
+    """CR 7434: ISSUE may be someone's own, so every note goes to the PR."""
+    pattern = re.compile(r"\b(?:in|to|on) the (?:bootstrap )?(?:GH |GitHub )?issue\b")
+    for path in sorted(REFS.glob("*.md")):
+        for n, line in enumerate(path.read_text().splitlines(), 1):
+            note = "note" in line.lower() or "recorded" in line
+            assert not (note and pattern.search(line)), f"{path.name}:{n}: {line[:120]}"
