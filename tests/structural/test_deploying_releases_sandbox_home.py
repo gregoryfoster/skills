@@ -82,6 +82,14 @@ def test_the_service_user_has_no_home_under_home():
     assert words[words.index("--home-dir") + 1] == "/nonexistent"
 
 
+@pytest.mark.parametrize("key", ["ProtectHome", "TemporaryFileSystem"])
+def test_the_retrofit_page_names_the_templates_settings(key):
+    page = RETROFIT.read_text().split("### The migration unit in its own sandbox")[1]
+    advised = re.search(rf"Set .*`({key}=[^`]*)`", page)
+    assert advised, key
+    assert advised[1] == f"{key}={settings('migrate@.tmpl', key)[0]}"
+
+
 def test_the_retrofit_check_clears_productions_files_first():
     """A drop-in adds to a list; only an empty assignment clears it. Without one
     the copy loads production's env file or DSN as well."""
