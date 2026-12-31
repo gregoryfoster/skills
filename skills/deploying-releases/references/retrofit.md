@@ -61,8 +61,9 @@ In the host's own session, with the operator. Each step is checked before the ne
 The migration is the first unit a deploy starts, so a sandbox that breaks it stops the cutover ([#950](https://github.com/gregoryfoster/skills/issues/950)). Run it first against a test database, as a copy that `/run` forgets at the next boot. It needs the one-time steps and a build (`scripts/deploy.sh --build-only`), and touches no running unit:
 
 ```bash
-P=<repo>; SHA=<sha12>; U=/run/systemd/system/$P-migrate-try@.service
-sudo install -m 644 "/srv/$P/releases/$SHA/deploy/$P-migrate@.service" "$U"
+P=<repo>; SHA=<sha12>; UNITS_DIR=deploy  # as in scripts/deploy_hooks.sh
+U=/run/systemd/system/$P-migrate-try@.service
+sudo install -m 644 "/srv/$P/releases/$SHA/$UNITS_DIR/$P-migrate@.service" "$U"
 sudo install -d "$U.d"
 # Each empty line clears the unit's own: without it, production's is loaded too.
 printf '%s\n' '[Service]' \
