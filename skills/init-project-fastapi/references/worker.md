@@ -77,7 +77,7 @@ LoadCredential=status_checkin_key:/etc/<PROJECT_NAME>/credentials/status_checkin
 SetCredential=status_checkin_key:\n
 ```
 
-Set `TimeoutStopSec=` on purpose. A deploy waits that long for the old process, and work cut off by SIGKILL has to be safe to repeat. `LIVE_MONITOR_ID` goes in `/etc/<PROJECT_NAME>/<PROJECT_NAME>.env` once the operator has made the monitor.
+Set `TimeoutStopSec=` on purpose. A deploy waits that long for the old process, and work cut off by SIGKILL has to be safe to repeat. Once the operator has made the monitor, add `Environment=LIVE_MONITOR_ID=<its id>` to the unit. **Never put it in the env file,** which a dev shell loads too: a dev worker would check in as live, and hide that live is dead.
 
 **`verify`:** with a port, `verify_http_health http://127.0.0.1:<API_PORT>/health "$2"`. With none, [the `ready` record](../../deploying-releases/references/hook-contract.md#a-workers-ready-record).
 

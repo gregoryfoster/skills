@@ -285,3 +285,10 @@ def test_verify_counts_only_this_processs_ready_record(tmp_path, journal, pid, c
 
 def test_verify_has_no_check_for_another_unit(tmp_path):
     assert run_verify(tmp_path, "acme-sweep.service", READY % "build1").returncode == 2
+
+
+def test_the_monitor_is_the_units_alone():
+    """CR 7435: the dev recipe loads /etc/<project>/<project>.env, so a monitor
+    named there has a dev worker checking in for a dead live one."""
+    assert "`Environment=LIVE_MONITOR_ID=<its id>` to the unit" in WORKER
+    assert "Never put it in the env file" in WORKER
