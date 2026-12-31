@@ -15,10 +15,21 @@ from src.core.config import get_settings
 from src.core.liveness import Progress
 
 
+#: Every one a shell may hold: the dev recipe loads the unit's env file.
+SETTINGS = (
+    "LIVE_INTERVAL_S",
+    "LIVE_MONITOR_ID",
+    "LOG_LEVEL",
+    "STALE_AFTER_S",
+    "STATUS_CHECKIN_KEY",
+    "STATUS_URL",
+)
+
+
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
     """Settings read afresh, and the root logger put back."""
-    for name in ("LIVE_MONITOR_ID", "STATUS_CHECKIN_KEY", "LIVE_INTERVAL_S"):
+    for name in SETTINGS:
         monkeypatch.delenv(name, raising=False)
     root = logging.getLogger()
     handlers, level = root.handlers[:], root.level

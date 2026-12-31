@@ -80,6 +80,7 @@ def run(argv: list[str], cwd: Path = REPO, **env: str) -> subprocess.CompletedPr
         capture_output=True,
         text=True,
         timeout=30,
+        check=False,
     )
 
 

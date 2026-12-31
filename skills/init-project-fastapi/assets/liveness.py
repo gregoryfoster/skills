@@ -21,6 +21,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
+from http import HTTPStatus
 
 logger = logging.getLogger(__name__)
 
@@ -61,14 +62,16 @@ def post_checkin(base_url: str, monitor_id: str, key: str, revision: str) -> Non
     """One `ok` to a co-status monitor. Raises when it isn't taken (202)."""
     if not _KEY.fullmatch(key):
         raise ValueError("the status_checkin_key credential is not one ASCII token")
-    request = urllib.request.Request(
+    # S310: the scheme is the operator's own, from the unit's settings.
+    request = urllib.request.Request(  # noqa: S310
         f"{base_url.rstrip('/')}/api/v1/monitors/{monitor_id}/checkin",
         data=json.dumps({"status": "ok", "variables": {"revision": revision}}).encode(),
         headers={"Content-Type": "application/json", "X-API-Key": key},
         method="POST",
     )
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-        if response.status != 202:
+    opened = urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS)  # noqa: S310
+    with opened as response:
+        if response.status != HTTPStatus.ACCEPTED:
             raise urllib.error.URLError(f"co-status answered {response.status}")
 
 

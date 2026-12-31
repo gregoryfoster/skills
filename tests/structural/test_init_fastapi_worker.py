@@ -43,6 +43,13 @@ DEPLOYING = ROOT / "skills" / "deploying-releases"
 CONTRACT = (DEPLOYING / "references" / "hook-contract.md").read_text()
 WEB = {"fastapi", "uvicorn", "httpx", "starlette", "anyio"}
 
+UNIT_SETTINGS = {
+    "STATUS_URL": "http://elsewhere:1",
+    "STALE_AFTER_S": "0",
+    "LIVE_MONITOR_ID": "01LIVE",
+    "STATUS_CHECKIN_KEY": "live",
+}
+
 STAND_INS = {
     "pydantic_settings.py": """\
 import os
@@ -158,7 +165,8 @@ def test_a_worker_scaffold_passes_its_own_tests(scaffold):
         cwd=scaffold,
         capture_output=True,
         text=True,
-        env=nested_pytest_env(scaffold.parent, clean_env()),
+        # CR 7439: a shell with the unit's settings in it changes no result.
+        env=nested_pytest_env(scaffold.parent, clean_env(UNIT_SETTINGS)),
         timeout=120,
     )
     assert result.returncode == 0, result.stdout + result.stderr
