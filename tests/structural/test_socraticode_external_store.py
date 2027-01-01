@@ -1007,6 +1007,21 @@ class TestTheExternalStoreGate:
         assert "env block of .claude/settings.local.json" in from_main, from_main
 
     @requires_bash
+    def test_a_key_is_not_sent_to_a_checkout_that_would_commit_it(
+        self, tmp_path: Path
+    ) -> None:
+        """CR 7459: on a first install the ignore rule can be on the worktree's
+        branch alone, and the hint called the main checkout's file ignored."""
+        binv = _host(tmp_path, docker=False)
+        main, wt = _with_worktree(tmp_path, shared=EXTERNAL)
+        (main / ".gitignore").unlink()
+        curl = {**STORE_OPEN, f"{STORE_URL}/collections": ["401", 0]}
+        out = _preflight(tmp_path, wt, binv, curl).stdout
+        hint = _line(out, f"git does not ignore {main}/.claude/settings.local.json")
+        assert "Not yet" in hint and "ignore rule" in hint, out
+        assert "Put it in the env block" not in out, out
+
+    @requires_bash
     def test_a_bare_repos_worktree_borrows_no_key(self, tmp_path: Path) -> None:
         binv = _host(tmp_path, docker=False)
         curl = {**STORE_OPEN, f"{STORE_URL}/collections": ["401", 0]}

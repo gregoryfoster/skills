@@ -145,7 +145,7 @@ echo
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 PROJECT_SETTINGS=("$ROOT/.claude/settings.local.json" "$ROOT/.claude/settings.json")
 # Where a key belongs, as the hint below names it.
-KEY_FILE=".claude/settings.local.json"
+KEY_FILE=".claude/settings.local.json" MAIN_DIR=""
 # A session in a worktree reads the main checkout's local file too, and that one
 # wins (Claude Code 2.1.211 and later, #969): read without it, a configured
 # worktree was told its key was not set. The main checkout is the parent of a
@@ -155,7 +155,8 @@ KEY_FILE=".claude/settings.local.json"
 # and needs no git 2.31.
 COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null)" || COMMON_DIR=""
 if [ "${COMMON_DIR##*/}" = .git ] && ! [ "$COMMON_DIR/.." -ef "$ROOT" ]; then
-  KEY_FILE="${COMMON_DIR%/.git}/.claude/settings.local.json"
+  MAIN_DIR="${COMMON_DIR%/.git}"
+  KEY_FILE="$MAIN_DIR/.claude/settings.local.json"
   PROJECT_SETTINGS=("$KEY_FILE" "${PROJECT_SETTINGS[@]}")
 fi
 # User settings rank last, for values only (#287 CR 7): the reference offers
@@ -1161,7 +1162,14 @@ if [ "$STORE_MODE" = external ]; then
               hint "Run this check from a Claude Code session started here, whose environment carries the key decoded"
             else
               fail "Qdrant store at $Q_URL requires an API key (HTTP $Q_CODE without one), and QDRANT_API_KEY is not set"
-              hint "Put it in the env block of $KEY_FILE — git-ignored — never in the tracked settings.json"
+              # In a worktree that file is in another checkout, whose branch may
+              # lack the ignore rule this one has (CR 7459). MAIN_DIR is set
+              # only there.
+              if [ -n "$MAIN_DIR" ] && ! git -C "$MAIN_DIR" check-ignore -q .claude/settings.local.json 2>/dev/null; then
+                hint "Not yet: git does not ignore $KEY_FILE, so a key there could be committed. Get the ignore rule onto that checkout's branch first, then put the key in the file's env block"
+              else
+                hint "Put it in the env block of $KEY_FILE — git-ignored — never in the tracked settings.json"
+              fi
             fi
           else
             K_RC=0
