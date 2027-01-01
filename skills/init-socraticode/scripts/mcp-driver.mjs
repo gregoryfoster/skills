@@ -50,7 +50,7 @@ import { createRequire } from 'node:module';
 import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import {
-  resolve as resolvePath, join as joinPath, isAbsolute as isAbsolutePath, dirname as dirnamePath,
+  resolve as resolvePath, join as joinPath, isAbsolute as isAbsolutePath, dirname as dirnamePath, basename,
 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -2745,17 +2745,40 @@ const STORE_KEYS = [
   'OLLAMA_MODE', 'OLLAMA_URL', 'EMBEDDING_PROVIDER', 'EMBEDDING_MODEL', 'EMBEDDING_DIMENSIONS',
 ];
 
-// Each store variable a project's settings files declare, local over shared,
-// with the file that declared it. Only the project's files: theirs is the block
-// an untrusted folder drops, where user settings apply everywhere regardless.
-function declaredStoreEnv(root) {
+// The project settings files a session started in `dir` reads, lowest
+// precedence first: `path` absolute, `in` the name to print for one of them.
+//
+// A session in a worktree reads the main checkout's git-ignored local file as
+// well as its own, and the main checkout's wins key by key, while the tracked
+// settings.json stays the worktree's. Claude Code has done so since 2.1.211;
+// its docs say where the file is, and sessions on 2.1.278 and 2.1.310 showed
+// the order (#969). It finds that checkout by name: the parent of a shared git
+// dir called `.git`. Not mainCheckoutOf(), which asks git for a work tree and
+// so differs for a bare repo twice: one named `.git` has a folder whose file
+// IS read, and one inside an unrelated checkout has a parent whose is not.
+function settingsFiles(dir) {
+  const files = [...PROJECT_SETTINGS].reverse().map((rel) => ({ path: joinPath(dir, rel), in: rel }));
+  const common = gitCommonDir(dir);
+  if (common !== null && basename(common) === '.git') {
+    const main = resolvePath(common, '..');
+    const path = joinPath(main, LOCAL_SETTINGS);
+    if (realOrSelf(main) !== realOrSelf(dir)) files.push({ path, in: path });
+  }
+  return files;
+}
+
+// Each store variable a project's settings files declare, by the precedence
+// above, with the file that declared it. Only the project's files: theirs is
+// the block an untrusted folder drops, where user settings apply everywhere
+// regardless.
+function declaredStoreEnv(dir) {
   const out = {};
-  for (const rel of [...PROJECT_SETTINGS].reverse()) {
-    const env = readJsonOrNull(joinPath(root, rel))?.env;
+  for (const file of settingsFiles(dir)) {
+    const env = readJsonOrNull(file.path)?.env;
     if (!env || typeof env !== 'object') continue;
     for (const key of STORE_KEYS) {
       const v = env[key];
-      if (typeof v === 'string' || typeof v === 'number') out[key] = { value: String(v), in: rel };
+      if (typeof v === 'string' || typeof v === 'number') out[key] = { value: String(v), ...file };
     }
   }
   return out;
@@ -2782,10 +2805,11 @@ function effectiveProjectId(root, env) {
 // The checkout a process here runs in, when that is ANOTHER worktree of the
 // project's repository; else null. A session carries the env block of the
 // checkout it was started in, while the hook — and a relative projectPath —
-// measure the main checkout (#180). From a worktree session the two differ,
-// and the main checkout's git-ignored settings.local.json, the key's home, is
-// not a file that session ever read (#287 round 2, CR 30). A process in an
-// unrelated repository, or in none, is still held to the project's block.
+// measure the main checkout (#180). From a worktree session the two differ in
+// the tracked settings.json, which is each checkout's own (#287 round 2, CR
+// 30); the main checkout's local file reaches both (settingsFiles, #969). A
+// process in an unrelated repository, or in none, is still held to the
+// project's block.
 function otherWorktree(root, cwd) {
   const top = gitIn(cwd, ['rev-parse', '--show-toplevel']);
   if (top === null || realOrSelf(top) === realOrSelf(root)) return null;
@@ -2822,7 +2846,8 @@ function storeConfig(projectPath, env = process.env, cwd = process.cwd()) {
   const store = env.QDRANT_MODE === 'external' ? 'external' : 'managed';
   const declaredEnv = declaredStoreEnv(root);
   const worktree = otherWorktree(root, cwd);
-  // The block this process could have been handed: its own checkout's.
+  // The block this process could have been handed: the one a session in its
+  // own checkout reads.
   const carriedBlock = worktree ? declaredStoreEnv(worktree) : declaredEnv;
   const declared = declaredEnv.QDRANT_MODE
     ? { mode: declaredEnv.QDRANT_MODE.value, in: declaredEnv.QDRANT_MODE.in }
@@ -2840,16 +2865,22 @@ function storeConfig(projectPath, env = process.env, cwd = process.cwd()) {
   // session — the untrusted-folder fallback by another road — and the store a
   // launch would address cannot be known. A defect, then: it blocks (#287
   // round 2, CR 34).
-  for (const dir of worktree ? [root, worktree] : [root]) {
-    for (const rel of PROJECT_SETTINGS) {
-      const why = unreadable(joinPath(dir, rel));
-      if (why) {
-        defect(
-          `${dir === root ? rel : joinPath(dir, rel)} does not parse (${why}) — Claude Code applies none of it, `
-          + 'so any env block it declares reaches no session, and the store a server here would address '
-          + 'cannot be checked. Fix its JSON'
-        );
-      }
+  //
+  // Both checkouts' lists name the main checkout's local file; it is reported
+  // once, by the first name it has here.
+  const checked = new Set();
+  const own = worktree ? settingsFiles(worktree).map(({ path }) => ({ path, in: path })) : [];
+  for (const file of [...settingsFiles(root), ...own]) {
+    const real = realOrSelf(file.path);
+    if (checked.has(real)) continue;
+    checked.add(real);
+    const why = unreadable(file.path);
+    if (why) {
+      defect(
+        `${file.in} does not parse (${why}) — Claude Code applies none of it, `
+        + 'so any env block it declares reaches no session, and the store a server here would address '
+        + 'cannot be checked. Fix its JSON'
+      );
     }
   }
 
@@ -2875,24 +2906,8 @@ function storeConfig(projectPath, env = process.env, cwd = process.cwd()) {
       else if (carried !== carriedBlock[k].value) different.push(k);
     }
     const named = (keys) => keys
-      .map((k) => `${k} (${worktree ? joinPath(worktree, carriedBlock[k].in) : carriedBlock[k].in})`)
+      .map((k) => `${k} (${worktree ? carriedBlock[k].path : carriedBlock[k].in})`)
       .join(', ');
-    // Declared in the main checkout's local file and nowhere this worktree
-    // reads: no restart or trust prompt brings it, and saying so sent the
-    // operator after a trust problem that did not exist.
-    const stranded = worktree
-      ? Object.keys(declaredEnv).filter((k) => declaredEnv[k].in === LOCAL_SETTINGS
-        && !(k in carriedBlock) && (env[k] ?? '') === '')
-      : [];
-    if (stranded.length) {
-      const them = stranded.length > 1 ? 'them' : 'it';
-      defect(
-        `${stranded.join(', ')} ${stranded.length > 1 ? 'are' : 'is'} declared only in `
-        + `${joinPath(root, LOCAL_SETTINGS)}, which belongs to that checkout — this process runs in ${worktree}, `
-        + `another worktree whose settings do not declare ${them}, so a server launched from here runs without ${them}. `
-        + `Hold ${them} in user settings, which every checkout reads, or copy the file into this worktree`
-      );
-    }
     if (unset.length) {
       defect(
         'the project settings declare store variables this process\'s environment does not carry: '
@@ -4245,13 +4260,13 @@ Commands:
            hash as one); a projectId outside [a-zA-Z0-9_-], or one a linked
            project also resolves to; a store variable the project settings
            declare that this environment does not carry, or carries with
-           another value (from a worktree, one only the main checkout's
-           settings.local.json holds); a project settings file that does not
-           parse. index, update, status and verify refuse to launch a server
-           on any of them, and health-check reports them and skips its server
-           checks — a launch is itself a write. A linked project's invalid
-           projectId, or two linked projects on one id, is reported and
-           blocks nothing.
+           another value (for a worktree those settings include the main
+           checkout's settings.local.json, which its sessions read too); a
+           project settings file that does not parse. index, update, status and
+           verify refuse to launch a server on any of them, and health-check
+           reports them and skips its server checks — a launch is itself a
+           write. A linked project's invalid projectId, or two linked projects
+           on one id, is reported and blocks nothing.
 
 projectPath defaults to the current working directory.
 

@@ -197,9 +197,17 @@ def _preflight(
 
 
 def _keys_in_play(project: Path, stub_dir: Path, env: dict) -> set[str]:
-    """Every QDRANT_API_KEY a preflight run could have read."""
+    """Every QDRANT_API_KEY a preflight run could have read: in a worktree, the
+    main checkout's too (CR 7461)."""
     keys = {env.get("QDRANT_API_KEY", "")}
+    shared_git_dir = subprocess.run(
+        ["git", "-C", str(project), "rev-parse", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        env=_clean_env(),
+    ).stdout.strip()
     for settings in (
+        (project / shared_git_dir).parent / ".claude" / "settings.local.json",
         project / ".claude" / "settings.local.json",
         project / ".claude" / "settings.json",
         stub_dir / "claude-config" / "settings.json",
@@ -234,6 +242,86 @@ STORE_OPEN = {
     f"{STORE_URL}/collections": ["200", 0],
     f"{OLLAMA_URL}/api/tags": ["200", 0],
 }
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.email=t@example.com"]
+        + ["-c", "user.name=t", *args],
+        check=True,
+        capture_output=True,
+        env=_clean_env(),
+    )
+
+
+def _with_worktree(
+    tmp_path: Path, local: dict | None = None, shared: dict | None = None
+) -> tuple[Path, Path]:
+    """A main checkout on an external store, and a worktree of it.
+
+    `local` is the main checkout's git-ignored file, so the worktree lacks it.
+    Real paths: git reports those, and macOS's tmp is behind a symlink."""
+    tmp_path = tmp_path.resolve()
+    main = _project(
+        tmp_path,
+        shared=shared or {"QDRANT_MODE": "external", "QDRANT_URL": STORE_URL},
+        **({"local": local} if local else {}),
+    )
+    _config(main, {"projectId": "broker"})
+    (main / ".gitignore").write_text(".claude/settings.local.json\n")
+    _git(main, "add", ".")
+    _git(main, "commit", "-q", "-m", "init")
+    _git(main, "worktree", "add", "-q", str(tmp_path / "wt"))
+    assert not (tmp_path / "wt" / ".claude" / "settings.local.json").exists()
+    return main, tmp_path / "wt"
+
+
+def _bare_worktrees(tmp_path: Path, shared: dict | None = None) -> list[Path]:
+    """Worktrees of two bare clones: one in a plain folder that holds a local
+    settings file, one inside an unrelated checkout that holds one."""
+    tmp_path = tmp_path.resolve()
+    main, _ = _with_worktree(tmp_path, shared=shared)
+    worktrees = []
+    for name in ("plain", "checkout"):
+        outer = tmp_path / name
+        (outer / ".claude").mkdir(parents=True)
+        (outer / ".claude" / "settings.local.json").write_text(
+            json.dumps({"env": {"QDRANT_API_KEY": KEY}})
+        )
+        if name == "checkout":
+            _git(outer, "init", "-q")
+        _git(outer, "clone", "-q", "--bare", str(main), "repo.git")
+        wt = tmp_path / f"{name}-wt"
+        _git(outer / "repo.git", "worktree", "add", "-q", "-b", name, str(wt))
+        worktrees.append(wt)
+    return worktrees
+
+
+def _hub_worktree(tmp_path: Path, shared: dict | None = None) -> tuple[Path, Path]:
+    """A hub folder whose `.git` is a bare repo, and a worktree of it. No work
+    tree, yet Claude Code reads the hub's local file (measured, #969)."""
+    tmp_path = tmp_path.resolve()
+    main, _ = _with_worktree(tmp_path, shared=shared)
+    hub = tmp_path / "hub"
+    (hub / ".claude").mkdir(parents=True)
+    (hub / ".claude" / "settings.local.json").write_text(
+        json.dumps({"env": {"QDRANT_API_KEY": KEY}})
+    )
+    _git(main, "clone", "-q", "--bare", str(main), str(hub / ".git"))
+    _git(hub / ".git", "worktree", "add", "-q", "-b", "hub", str(hub / "wt"))
+    return hub, hub / "wt"
+
+
+def _gate(project: Path, cwd: Path, **env: str) -> subprocess.CompletedProcess:
+    """`validate-store <project>` run from `cwd`, in a session on the store."""
+    return subprocess.run(
+        ["node", str(DRIVER), "validate-store", str(project)],
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=_clean_env(**{"QDRANT_MODE": "external", "QDRANT_URL": STORE_URL, **env}),
+    )
 
 
 class TestDockerIsGatedOnlyWhenSomethingRunsInIt:
@@ -885,6 +973,85 @@ class TestTheExternalStoreGate:
         assert "Docker not needed" in result.stdout, result.stdout
 
     @requires_bash
+    def test_a_worktree_reads_the_main_checkouts_key(self, tmp_path: Path) -> None:
+        """#969: from a plain shell in a worktree the key was "not set", with a
+        hint to write it where a session there did not need it."""
+        binv = _host(tmp_path, docker=False)
+        main, wt = _with_worktree(
+            tmp_path, local={"QDRANT_API_KEY": KEY}, shared=EXTERNAL
+        )
+        curl = {
+            f"{STORE_URL}/collections": ["401", 0],
+            f"{STORE_URL}/collections +key": ["200", 0],
+            f"{OLLAMA_URL}/api/tags": ["200", 0],
+        }
+        (wt / "sub").mkdir()
+        for cwd in (wt, wt / "sub", main):
+            result = _preflight(tmp_path, cwd, binv, curl)
+            assert "accepts QDRANT_API_KEY" in result.stdout, result.stdout
+            assert KEY not in result.stdout + result.stderr
+        # The worktree's own file is read after it: it cannot replace the key.
+        (wt / ".claude" / "settings.local.json").write_text(
+            json.dumps({"env": {"QDRANT_API_KEY": "wt-key-value"}})
+        )
+        _preflight(tmp_path, wt, binv, curl)
+        sent = [c["stdin"] for c in _curl_calls(binv) if c["stdin"]]
+        assert sent and all(KEY in s for s in sent), "the main checkout's key wins"
+        # And alone, it is still used.
+        (main / ".claude" / "settings.local.json").unlink()
+        _preflight(tmp_path, wt, binv, curl)
+        assert any("wt-key-value" in c["stdin"] for c in _curl_calls(binv))
+
+    @requires_bash
+    def test_a_missing_key_is_sent_to_the_file_a_session_reads(
+        self, tmp_path: Path
+    ) -> None:
+        binv = _host(tmp_path, docker=False)
+        main, wt = _with_worktree(tmp_path, shared=EXTERNAL)
+        curl = {**STORE_OPEN, f"{STORE_URL}/collections": ["401", 0]}
+        from_wt = _preflight(tmp_path, wt, binv, curl).stdout
+        assert f"env block of {main}/.claude/settings.local.json" in from_wt, from_wt
+        from_main = _preflight(tmp_path, main, binv, curl).stdout
+        assert "env block of .claude/settings.local.json" in from_main, from_main
+
+    @requires_bash
+    def test_a_key_is_not_sent_to_a_checkout_that_would_commit_it(
+        self, tmp_path: Path
+    ) -> None:
+        """CR 7459: on a first install the ignore rule can be on the worktree's
+        branch alone, and the hint called the main checkout's file ignored."""
+        binv = _host(tmp_path, docker=False)
+        main, wt = _with_worktree(tmp_path, shared=EXTERNAL)
+        (main / ".gitignore").unlink()
+        curl = {**STORE_OPEN, f"{STORE_URL}/collections": ["401", 0]}
+        out = _preflight(tmp_path, wt, binv, curl).stdout
+        hint = _line(out, f"git does not ignore {main}/.claude/settings.local.json")
+        assert "Not yet" in hint and "ignore rule" in hint, out
+        assert "Put it in the env block" not in out, out
+
+    @requires_bash
+    def test_a_bare_repos_worktree_borrows_no_key(self, tmp_path: Path) -> None:
+        binv = _host(tmp_path, docker=False)
+        curl = {**STORE_OPEN, f"{STORE_URL}/collections": ["401", 0]}
+        for wt in _bare_worktrees(tmp_path, shared=EXTERNAL):
+            result = _preflight(tmp_path, wt, binv, curl)
+            assert "QDRANT_API_KEY is not set" in result.stdout, result.stdout
+            assert "env block of .claude/settings.local.json" in result.stdout
+
+    @requires_bash
+    def test_a_hub_folders_key_reaches_its_worktrees(self, tmp_path: Path) -> None:
+        binv = _host(tmp_path, docker=False)
+        _, wt = _hub_worktree(tmp_path, shared=EXTERNAL)
+        curl = {
+            f"{STORE_URL}/collections": ["401", 0],
+            f"{STORE_URL}/collections +key": ["200", 0],
+            f"{OLLAMA_URL}/api/tags": ["200", 0],
+        }
+        result = _preflight(tmp_path, wt, binv, curl)
+        assert "accepts QDRANT_API_KEY" in result.stdout, result.stdout
+        assert KEY not in result.stdout + result.stderr
+
+    @requires_bash
     def test_an_escaped_value_is_refused_not_misread(self, tmp_path: Path) -> None:
         """#287 CR 7: `"se\\"c\\\\ret"` used to read as `se\\` and be probed,
         then reported as a rejected 3-character key."""
@@ -1494,55 +1661,109 @@ class TestStoreConfig:
         assert result.returncode == 1 and not marker.exists(), result.stderr
 
     @requires_node
-    def test_a_worktree_is_held_to_its_own_settings(self, tmp_path: Path) -> None:
-        """#287 round 2, CR 30: the hook measures the main checkout, whose
-        git-ignored settings.local.json holds the key — a file a session in a
-        worktree never reads. Blaming trust there sent the operator after a
-        problem no restart could fix."""
-        main = _project(
-            tmp_path,
-            shared={"QDRANT_MODE": "external", "QDRANT_URL": STORE_URL},
-            local={"QDRANT_API_KEY": KEY},
-        )
-        _config(main, {"projectId": "broker"})
-        (main / ".gitignore").write_text(".claude/settings.local.json\n")
-        for args in (
-            ["add", "."],
-            ["commit", "-q", "-m", "init"],
-            ["worktree", "add", "-q", str(tmp_path / "wt")],
-        ):
-            subprocess.run(
-                ["git", "-C", str(main), "-c", "user.email=t@example.com"]
-                + ["-c", "user.name=t", *args],
-                check=True,
-                capture_output=True,
-                env=_clean_env(),
+    def test_a_worktree_reads_the_main_checkouts_local_file(
+        self, tmp_path: Path
+    ) -> None:
+        """#969: Claude Code hands a worktree session the main checkout's
+        git-ignored settings.local.json, so a key missing there is the dropped
+        block it is anywhere else. CR 30 (#287 round 2) had it the other way,
+        and told the operator to copy the key into the worktree."""
+        main, wt = _with_worktree(tmp_path, local={"QDRANT_API_KEY": KEY})
+        key_file = main / ".claude" / "settings.local.json"
+        # Measured from the worktree as the hook does (the main checkout), and
+        # named outright: `validate-store <worktree>` takes another path to the
+        # same block, and used to report nothing at all.
+        for project in (main, wt):
+            missing = _gate(project, wt)
+            assert missing.returncode == 1, missing.stderr
+            assert f"does not carry: QDRANT_API_KEY ({key_file})" in missing.stderr, (
+                missing.stderr
             )
-
-        def gate(cwd: Path, **env: str) -> subprocess.CompletedProcess:
-            return subprocess.run(
-                ["node", str(DRIVER), "validate-store", str(main)],
-                cwd=str(cwd),
-                capture_output=True,
-                text=True,
-                timeout=60,
-                env=_clean_env(QDRANT_MODE="external", QDRANT_URL=STORE_URL, **env),
-            )
-
-        from_worktree = gate(tmp_path / "wt")
-        assert from_worktree.returncode == 1, from_worktree.stderr
-        assert "QDRANT_API_KEY is declared only in" in from_worktree.stderr
-        assert "user settings" in from_worktree.stderr, from_worktree.stderr
-        assert "trusted folder" not in from_worktree.stderr, from_worktree.stderr
-        assert gate(tmp_path / "wt", QDRANT_API_KEY=KEY).returncode == 0
-        # From the main checkout the local file IS the session's, so a missing
-        # key there is still the dropped block it always was.
-        from_main = gate(main)
+            assert "trusted folder" in missing.stderr, missing.stderr
+            for wrong in ("declared only in", "copy the file"):
+                assert wrong not in missing.stderr, missing.stderr
+            carried = _gate(project, wt, QDRANT_API_KEY=KEY)
+            assert carried.returncode == 0, carried.stderr
+            stale = _gate(project, wt, QDRANT_API_KEY="old-key-value")
+            assert "other values" in stale.stderr, stale.stderr
+            for r in (missing, carried, stale):
+                assert KEY not in r.stdout + r.stderr
+                assert "old-key-value" not in r.stdout + r.stderr
+        from_main = _gate(main, main)
         assert "does not carry: QDRANT_API_KEY (.claude/settings.local.json)" in (
             from_main.stderr
         ), from_main.stderr
-        for r in (from_worktree, from_main):
+        assert KEY not in from_main.stdout + from_main.stderr
+
+    @requires_node
+    def test_the_main_checkouts_local_file_wins_over_the_worktrees(
+        self, tmp_path: Path
+    ) -> None:
+        """Both are read and merged key by key (measured on Claude Code
+        2.1.278 and 2.1.310, #969): the worktree's own file adds a variable,
+        and does not override one."""
+        main, wt = _with_worktree(tmp_path, local={"QDRANT_API_KEY": KEY})
+        (wt / ".claude" / "settings.local.json").write_text(
+            json.dumps(
+                {"env": {"QDRANT_API_KEY": "wt-key-value", "EMBEDDING_MODEL": "m"}}
+            )
+        )
+        for project in (main, wt):
+            ok = _gate(project, wt, QDRANT_API_KEY=KEY, EMBEDDING_MODEL="m")
+            assert ok.returncode == 0, ok.stderr
+            added = _gate(project, wt, QDRANT_API_KEY=KEY)
+            assert "does not carry: EMBEDDING_MODEL" in added.stderr, added.stderr
+            own = _gate(project, wt, QDRANT_API_KEY="wt-key-value", EMBEDDING_MODEL="m")
+            assert "other values" in own.stderr, own.stderr
+            for r in (ok, added, own):
+                assert KEY not in r.stdout + r.stderr
+                assert "wt-key-value" not in r.stdout + r.stderr
+
+    @requires_node
+    def test_a_worktrees_tracked_settings_stay_its_own(self, tmp_path: Path) -> None:
+        """Only the local file crosses over: a branch that declares another
+        store URL is held to its own."""
+        main, wt = _with_worktree(tmp_path)
+        other = "https://branch.tail0.ts.net:6333"
+        (wt / ".claude" / "settings.json").write_text(
+            json.dumps({"env": {"QDRANT_MODE": "external", "QDRANT_URL": other}})
+        )
+        assert _gate(main, wt, QDRANT_URL=other).returncode == 0
+        stale = _gate(main, wt)
+        assert "other values" in stale.stderr, stale.stderr
+        assert str(wt / ".claude" / "settings.json") in stale.stderr, stale.stderr
+
+    @requires_node
+    def test_a_broken_main_local_file_is_reported_once_from_a_worktree(
+        self, tmp_path: Path
+    ) -> None:
+        main, wt = _with_worktree(tmp_path)
+        (main / ".claude" / "settings.local.json").write_text('{"env": {},}')
+        for project in (main, wt):
+            r = _gate(project, wt)
+            assert r.returncode == 1, r.stderr
+            assert r.stderr.count("does not parse") == 1, r.stderr
+
+    @requires_node
+    def test_a_bare_repos_worktree_borrows_no_local_file(self, tmp_path: Path) -> None:
+        """Claude Code finds the main checkout as the parent of a shared git
+        dir named `.git`. A bare `<repo>.git` has none, even inside an
+        unrelated checkout, whose settings are not this repo's."""
+        for wt in _bare_worktrees(tmp_path):
+            r = _gate(wt, wt)
+            assert r.returncode == 0, r.stderr
             assert KEY not in r.stdout + r.stderr
+
+    @requires_node
+    def test_a_hub_folders_local_file_reaches_its_worktrees(
+        self, tmp_path: Path
+    ) -> None:
+        hub, wt = _hub_worktree(tmp_path)
+        r = _gate(wt, wt)
+        assert f"QDRANT_API_KEY ({hub}/.claude/settings.local.json)" in r.stderr, (
+            r.stderr
+        )
+        assert KEY not in r.stdout + r.stderr
 
     @requires_node
     def test_a_config_that_does_not_parse_is_not_called_missing(

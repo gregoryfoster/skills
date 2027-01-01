@@ -77,10 +77,11 @@ What it reports (to stdout, which Claude Code injects as session context):
     with no projectId, or with the checkout's own path hash as one; a
     projectId outside [a-zA-Z0-9_-], or one a linked project shares; a store
     variable the project settings declare that the session does not carry, or
-    carries with another value — or, in a worktree, a key only the main
-    checkout's settings.local.json holds; a project settings file that does
-    not parse. The driver then skips its server checks, since the launch is
-    itself a write, and says that nothing past the configuration was measured.
+    carries with another value — for a worktree those settings include the
+    main checkout's settings.local.json, which its sessions read too; a
+    project settings file that does not parse. The driver then skips its
+    server checks, since the launch is itself a write, and says that nothing
+    past the configuration was measured.
   - Linked projects that break includeLinked search without blocking the
     check: one whose projectId is invalid, or two that share one.
   - Linked projects that resolve and still add nothing (#573): one whose
