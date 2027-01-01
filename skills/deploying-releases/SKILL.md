@@ -59,7 +59,7 @@ done
 | `scripts/deploy.sh` | the core, installed | Never edited. Line 2 is its version; line 3 the sha256 of the file with that digest zeroed. |
 | `scripts/deploy_hooks.sh` | the repo's | `PROJECT`, `GITHUB_REPO`, the other variables, and up to six hooks. Written once from the template, never overwritten. |
 | `deploy/<project>-*.{service,timer}` | the repo's | The units, each on `WorkingDirectory=/srv/<project>/live` (or `/dev`): a unit's target **is** its working directory. |
-| `.skills/deploy_command` | the repo's | `scripts/deploy.sh`, so `shipping-work` deploys through it (#345). |
+| `.skills/deploy_command` | the repo's | `setsid -w scripts/deploy.sh`, so `shipping-work` deploys through it (#345). |
 | `scripts/co-pypi.sh`, `scripts/co_pypi_token.py`, `scripts/co_pypi_wheels.py`, `scripts/co_pypi_closure_diff.py` | installed, under a private index | Never edited; markers as the core's, `install.sh --co-pypi`. |
 | `scripts/deploy_drift.py` | installed, with a drift monitor | Never edited; markers as the core's, `install.sh --drift`. Reads `pyproject.toml`'s `[tool.deploying-releases.drift]`. |
 | `tests/deploy/deploy_harness.py` | installed, optional | Never edited; runs the repo's hooks through its core on a throwaway world, `install.sh --harness` ([references/hook-harness.md](references/hook-harness.md)). |

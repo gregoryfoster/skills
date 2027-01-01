@@ -36,6 +36,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.structural.init_fastapi_rig import render as for_release
 from tests.utils.nested_pytest import nested_pytest_env
 
 yaml = pytest.importorskip("yaml")
@@ -68,9 +69,10 @@ def _blocks() -> list[str]:
     return re.findall(r"```yaml\n(.*?)```", DOC.read_text(encoding="utf-8"), re.S)
 
 
-def render(deploy: str, mode: str) -> dict:
+def render(deploy: str, mode: str, release: str = "24.04") -> dict:
     """The splices github-ci.md names, applied as written."""
     workflow, *rest = _blocks()
+    workflow = for_release(workflow, release)
     doc = yaml.safe_load(workflow.replace("<PROJECT_UNDERSCORE>", "demo"))
     test = doc["jobs"]["test"]
     if mode == "pre-commit":

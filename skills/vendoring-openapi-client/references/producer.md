@@ -167,7 +167,7 @@ stays green, and every PR after it is red until the tag is pushed. Not on pushes
 feature branch, where the commit before may be the bump itself:
 
 ```yaml
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: every client release on the base is tagged

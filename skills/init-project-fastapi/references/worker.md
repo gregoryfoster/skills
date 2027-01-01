@@ -62,7 +62,7 @@ cp "<SKILL_DIR>/assets/test-liveness.py" tests/core/test_liveness.py
 ```
 
 - No `tests/api/`, no `tests/test_health.py`, and with `DB_BACKED=no` no `tests/conftest.py`.
-- With `DB_BACKED=yes`, the conftest loses its `client` and `anyio_backend` fixtures, and the `httpx` and `src.api.deps` imports.
+- With `DB_BACKED=yes`, copy `test-db-safety.py` and not `test-database.py`, whose subjects are the web app's. The conftest loses its `client` and `anyio_backend` fixtures, and the `httpx` and `src.api.deps` imports.
 - `tests/core/test_logging.py` loses `LOG_CONFIG_PATH`, `ColorMessageFilter` and the four tests that use uvicorn's records or config. `ruff check` names the imports they leave unused:
   - `test_uvicorn_log_config_is_valid_and_shares_formatter`
   - `test_shared_formatter_renders_uvicorn_access_record`
@@ -94,6 +94,6 @@ Set `TimeoutStopSec=` on purpose. A deploy waits that long for the old process, 
 
 **`verify`:** with a port, `verify_http_health http://127.0.0.1:<API_PORT>/health "$2"`. With none, [the `ready` record](../../deploying-releases/references/hook-contract.md#a-workers-ready-record).
 
-## Phases 7d and 12
+## Phase 7d
 
-No allowlist entry for `ColorMessageFilter`. If coverage reads under 80, the `--no-cov` subset has `tests/test_worker.py` in place of `tests/test_health.py`.
+No allowlist entry for `ColorMessageFilter`.
