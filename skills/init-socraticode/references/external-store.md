@@ -239,8 +239,9 @@ indexing does, `.socraticode.json` first. So the order decides what they delete:
   ([#969](https://github.com/gregoryfoster/skills/issues/969)). If the key is
   missing, the folder isn't trusted or the session started before the key was
   written: don't copy the file into the worktree.
-- A worktree's own `settings.local.json` is read too. Where both files set a
-  variable, the main checkout's value wins, so a worktree can add an opt-out the
-  main checkout doesn't set, but can't undo one it does.
+- A worktree's own `settings.local.json` is still read too, as the place older
+  versions kept it. Where both files set a variable, the main checkout's value
+  wins, so a worktree can add an opt-out the main checkout doesn't set, but
+  can't undo one it does.
 - A worktree reads only its own local file when the shared git directory isn't
   named `.git`: a bare `<repo>.git`, or a `--separate-git-dir` clone.
