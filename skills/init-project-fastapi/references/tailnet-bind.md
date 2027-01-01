@@ -28,7 +28,7 @@ A worker's has `python -m src.worker --host TAILNET_HOST --port <API_PORT>` afte
 - Add `tailscaled.service` to `After=`. It orders the start, and doesn't wait for an address.
 - Set `StartLimitIntervalSec=900`. A start that finds no address takes 60 s, then `RestartSec=5`. Ten of those take 650 s, so the template's 300 s would never count ten, and the unit would retry forever.
 
-**`verify`** asks the address the unit bound:
+**`verify`** asks the address the unit bound (`-worker.service` for a worker):
 
 ```bash
     <PROJECT_NAME>-api.service)

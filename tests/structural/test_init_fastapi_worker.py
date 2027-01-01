@@ -334,3 +334,11 @@ def test_ready_is_logged_after_what_it_vouches_for():
     order = [run.index(s) for s in ("serve_health(", '"ready"', "while not stop")]
     assert order == sorted(order)
     assert "Start it in `run()`, before `ready` is logged" in WORKER
+
+
+def test_the_workers_unit_gets_what_the_api_units_phase_adds():
+    """CR 7446: SKILL.md says "the API unit", which a worker has none of."""
+    phase = BODY.split("### Phase 7b", 1)[1].split("### Phase 7c", 1)[0]
+    ours = WORKER.split("## Phase 7b", 1)[1].split("\n## ", 1)[0]
+    for name in ("database_url", "_ALLOW_PRODUCTION_DB", "postgresql.service"):
+        assert name in phase and name in ours, name

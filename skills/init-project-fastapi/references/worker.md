@@ -90,6 +90,8 @@ SetCredential=status_checkin_key:\n
 
 Set `TimeoutStopSec=` on purpose. A deploy waits that long for the old process, and work cut off by SIGKILL has to be safe to repeat. Once the operator has made the monitor, add `Environment=LIVE_MONITOR_ID=<its id>` to the unit. **Never put it in the env file,** which a dev shell loads too: a dev worker would check in as live, and hide that live is dead.
 
+**Whatever Phase 7b adds to "the API unit", this unit gets.** With `DB_BACKED=yes` that is the `database_url` credential, the `_ALLOW_PRODUCTION_DB` opt-in and, for a local Postgres, `postgresql.service` in `After=`.
+
 **`verify`:** with a port, `verify_http_health http://127.0.0.1:<API_PORT>/health "$2"`. With none, [the `ready` record](../../deploying-releases/references/hook-contract.md#a-workers-ready-record).
 
 ## Phases 7d and 12
