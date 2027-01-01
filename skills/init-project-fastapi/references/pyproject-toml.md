@@ -124,7 +124,7 @@ known-first-party = ["src"]
 
 ### `LINT_PROFILE=strict` (matches `address-validator`, less `TCH`; opt-in)
 
-Never add `TCH`. It moves an import used only in annotations under `TYPE_CHECKING`, and pydantic and FastAPI read those annotations at runtime. On Python 3.14, where annotations are lazy, ruff offers that for `SecretStr` and `AsyncSession` too, and `Settings()` then raises.
+Never add `TCH`. It moves an import used only in annotations under `TYPE_CHECKING`, and pydantic and FastAPI read those annotations at runtime. Under `HOST_RELEASE=26.04`, whose Python evaluates annotations lazily, ruff offers that for `SecretStr` and `AsyncSession` too, and `Settings()` then raises.
 
 ```toml
 [tool.ruff]
