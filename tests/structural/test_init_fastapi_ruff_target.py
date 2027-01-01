@@ -11,10 +11,12 @@ What this file pins:
 
 - **Target equals floor**: every `[tool.ruff]` `target-version` in
   `pyproject-toml.md`'s TOML fences is the `pyNNN` of the `requires-python`
-  floor, and there is at least one of each, so it cannot pass vacuously.
+  floor, and there is at least one of each, so it cannot pass vacuously. Both
+  are placeholders since #958, so it holds for each `HOST_RELEASE`, rendered.
 - **Current hook id**: the scaffold's `.pre-commit-config.yaml` runs
   ruff-pre-commit's `ruff-check`, not the bare `ruff` that current releases
   run as a legacy alias.
+- **No `TCH`**: neither profile moves an import pydantic or FastAPI reads at runtime.
 
 Keep this list current — it is the file's index.
 """
@@ -24,6 +26,8 @@ from pathlib import Path
 
 import pytest
 import tomllib
+
+from tests.structural.init_fastapi_rig import HOST_RELEASES, render
 
 REFS = Path(__file__).resolve().parents[2] / "skills/init-project-fastapi/references"
 PYPROJECT = REFS / "pyproject-toml.md"
@@ -54,9 +58,10 @@ def _floor_target(text: str) -> tuple[list[str], list[str]]:
     return floors, targets
 
 
+@pytest.mark.parametrize("release", HOST_RELEASES)
 class TestRuffTargetMatchesFloor:
-    def test_target_version_equals_the_requires_python_floor(self):
-        floors, targets = _floor_target(PYPROJECT.read_text())
+    def test_target_version_equals_the_requires_python_floor(self, release: str):
+        floors, targets = _floor_target(render(PYPROJECT.read_text(), release))
         assert len(floors) == 1, f"expected one requires-python, found {floors}"
         assert targets, "no [tool.ruff] target-version found — nothing checked"
         wrong = [t for t in targets if t != floors[0]]
@@ -65,10 +70,9 @@ class TestRuffTargetMatchesFloor:
             f"{floors[0]}: ruff format would write syntax the floor can't parse (#648)"
         )
 
-    @pytest.mark.parametrize("target", ["py314", "py312"])
-    def test_a_mismatch_is_caught(self, target: str):
-        text = PYPROJECT.read_text().replace('"py313"', f'"{target}"')
-        floors, targets = _floor_target(text)
+    def test_a_mismatch_is_caught(self, release: str):
+        text = PYPROJECT.read_text().replace('"<PYTHON_TAG>"', '"py310"')
+        floors, targets = _floor_target(render(text, release))
         assert floors and targets and set(targets) != {floors[0]}
 
 
@@ -84,3 +88,14 @@ class TestPreCommitHookId:
         assert "ruff" not in ids, (
             "bare `ruff` is ruff-pre-commit's legacy alias; use `ruff-check` (#648)"
         )
+
+
+def test_no_profile_moves_an_import_that_is_read_at_runtime():
+    """CR 7433: under py314 ruff's TC rules flag imports that pydantic and
+    FastAPI read from annotations at runtime, and the fix breaks Settings()."""
+    docs = [tomllib.loads(body) for body in _fences(PYPROJECT, "toml")]
+    ruffs = [doc.get("tool", {}).get("ruff", {}) for doc in docs]
+    selects = [ruff["lint"]["select"] for ruff in ruffs if "lint" in ruff]
+    assert len(selects) == 2, "the minimal and strict profiles"
+    for rules in selects:
+        assert not [rule for rule in rules if rule.startswith("TC")]

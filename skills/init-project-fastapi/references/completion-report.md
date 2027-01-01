@@ -8,7 +8,7 @@ Then present a completion table. Branch-point rows show the choice made (or "ski
 |---|---|
 | SSH deploy key | Configured |
 | Git remote | `git@github-<PROJECT_NAME>:<GITHUB_ORG>/<PROJECT_NAME>.git` |
-| Python tooling | uv, pytest (+timeout), ruff, ty (non-gating), uv_build |
+| Python tooling | Python `<PYTHON_VERSION>` (Ubuntu `<HOST_RELEASE>`'s), uv, pytest (+timeout), ruff, ty (non-gating), uv_build |
 | FastAPI skeleton | `src/api/main.py` (lifespan + /health[+/ready][+/api/v1 authed]), `src/core/logging.py`, `src/core/log_config.json` |
 | Settings | `src/core/config.py` (`<SETTINGS_STYLE>`) |
 | Auth | `<AUTH_STYLE>` — when header-token: `require_api_key` + `tests/api/test_auth.py` |
@@ -22,5 +22,7 @@ Then present a completion table. Branch-point rows show the choice made (or "ski
 | Private index | `<PRIVATE_INDEX>` — when co-pypi: index + sources, `scripts/co-pypi.sh` + `co_pypi_token.py` + `co_pypi_wheels.py` + `co_pypi_closure_diff.py`, `tests/test_co_pypi.py` + `test_co_pypi_wheels.py` + `test_co_pypi_closure_diff.py`, CI's WIF step |
 | Vendor submodules | `gregoryfoster/skills`, `obra/superpowers` |
 | Skills | Vendor skills symlinked, no local override (one `reviewing-code`, one `shipping-work`) + `.claude/skills/` discovery symlinks + `.skills/doctor.sh` |
-| GH issue | #1 closed |
+| GH issue | `#<ISSUE>` open: the merge closes it (or `Refs`, left open) |
+| Pull request | `#<m>` open, for the user to merge |
+| `main`'s ruleset | To do, by the user: [`landing.md`](landing.md) says when |
 | Phase 0 scratch | Cleaned up (`<SKILL_TMP>` removed) |

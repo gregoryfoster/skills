@@ -127,7 +127,7 @@ fi
 
 With the lock skipped the repo *looks* complete but can't be installed, so Phase 15's follow-up is mandatory.
 
-## (f) Follow-ups: Phase 15
+## (f) Follow-ups: Phase 15's PR body
 
 Add these to `## Follow-ups`:
 

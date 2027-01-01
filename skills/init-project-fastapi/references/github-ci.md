@@ -125,7 +125,7 @@ jobs:
       # config) clears fail_under=80 on a typical bootstrap (replicator: 91%).
       # If a given branch-point mix lands under 80 (DB_BACKED / ADMIN_UI add
       # thinly-covered modules), add `--no-cov` here until the first feature
-      # tests land — and note the shortfall in the bootstrap issue.
+      # tests land — and note the shortfall in the PR.
       - run: uv run pytest
       # The database's side of a failure, which `services:` printed itself. Not
       # failure(): it's false once the job reaches timeout-minutes (skills#903).

@@ -1,6 +1,6 @@
 # AGENTS.md template
 
-Full `AGENTS.md` template for the `init-project-fastapi` skill (Phase 4). Adapt for the project. Replace `<PROJECT_NAME>`, `<PROJECT_DESCRIPTION>`, `<API_PORT>`, `<API_PORT_DEV>` (= `<API_PORT> + 1`) throughout.
+Full `AGENTS.md` template for the `init-project-fastapi` skill (Phase 4). Adapt for the project. Replace `<PROJECT_NAME>`, `<PROJECT_DESCRIPTION>`, `<API_PORT>`, `<API_PORT_DEV>` (= `<API_PORT> + 1`) and `<PYTHON_VERSION>` ([`core-config-files.md`](core-config-files.md)) throughout.
 
 Conditional blocks are gated on branch-point parameters, opened with `> Include when <PARAM>=<value>:` and closed with `> end include` — always both, so the block's extent is unambiguous. Conditions may be `AND`-joined (`> Include when A=x AND B=y:`), in which case every clause must hold. Drop the block when the condition is false; otherwise write the rendered contents (with placeholders substituted).
 
@@ -19,7 +19,7 @@ TDD required. Red → Green → Refactor. No production code without a failing t
 
 ## Environment & Tooling
 
-Python ≥3.13, uv, pytest, ruff. `ty` is available as a **non-gating** type checker (`uv run ty check`) — advisory only; no pre-commit or CI gate.
+Python ≥<PYTHON_VERSION> (the host's own), uv, pytest, ruff. `ty` is available as a **non-gating** type checker (`uv run ty check`) — advisory only; no pre-commit or CI gate.
 
 <!-- BEGIN socraticode-policy -->
 ## Code Exploration Policy
@@ -220,6 +220,8 @@ This project's preferences for `brainstorming` and `writing-plans`. Both are lin
 [type]: <description>                # without issue
 ​```
 Types: feat, fix, refactor, docs, test, chore
+
+**Landing:** `main` takes no push. Work on a branch and open a PR (`.skills/merge_mode` is `pr`).
 
 **Logging:**
 ​```python

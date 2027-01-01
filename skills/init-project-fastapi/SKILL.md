@@ -1,7 +1,7 @@
 ---
 name: init-project-fastapi
 description: Bootstraps a new FastAPI project with the full CannObserv agent tooling foundation — SSH deploy key, pyproject.toml, FastAPI skeleton, structured logging, TDD scaffold, vendor skill submodules and GitHub issue tracking. Use when starting a new service in the CannObserv org.
-compatibility: Designed for Claude. Requires git, gh CLI, ssh-keygen, uv. Must run inside an initialized git repository.
+compatibility: Designed for Claude. Requires git, gh CLI, ssh-keygen, uv. Must run in a clone of the project's GitHub repo.
 metadata:
   author: gregoryfoster
   version: "2.0.0"
@@ -10,7 +10,7 @@ metadata:
 
 # Initialize FastAPI Project — CannObserv Foundation
 
-Bootstraps a new CannObserv FastAPI service from an empty git repo to a fully wired foundation: SSH deploy key, Python tooling, FastAPI skeleton, agent skills, and a closed GitHub issue.
+Bootstraps a new CannObserv FastAPI service from a clone of its GitHub repo, new or with commits and issues of its own, to a pull request with a fully wired foundation: SSH deploy key, Python tooling, FastAPI skeleton and agent skills.
 
 When the new service will consume a sibling service's REST API, follow the bootstrap with the [`vendoring-openapi-client`](../vendoring-openapi-client/) skill — client vendoring and its drift guards are deliberately out of scope here. When it will publish a client of its own, follow that skill's [producer mode](../vendoring-openapi-client/references/producer.md).
 
@@ -26,7 +26,7 @@ Ask the user (one at a time if not provided upfront).
 
 | Parameter | Example | Used in |
 |---|---|---|
-| `PROJECT_NAME` | `watcher` | pyproject.toml, AGENTS.md, README.md, skill headers, GH issue |
+| `PROJECT_NAME` | `watcher` | pyproject.toml, AGENTS.md, README.md, skill headers, GH issue and PR |
 | `PROJECT_DESCRIPTION` | `monitors cannabis industry activity: licenses, regulatory filings...` | pyproject.toml, AGENTS.md, README.md |
 | `GITHUB_ORG` | `CannObserv` | git remote, deploy key host alias, GH issue |
 | `API_PORT` | `8000` | AGENTS.md, README.md, docs/COMMANDS.md, the API unit |
@@ -53,6 +53,8 @@ Each has a default the user can accept silently. Defaults come from comparing 7 
 
 | Parameter | Default | Choices | Drives |
 |---|---|---|---|
+| `HOST_RELEASE` | `24.04` | `24.04` \| `26.04` | The Ubuntu release the service runs on, whose Python it declares and runs: `<PYTHON_VERSION>` and `<PYTHON_TAG>` in Phases 3, 4 and 7b, from [`references/core-config-files.md`](references/core-config-files.md) |
+| `ISSUE` | opened in Phase 13 | an open issue's number | The commit and the PR ([`references/landing.md`](references/landing.md)) |
 | `DB_BACKED` | `yes` | `yes` \| `no` | Phase 3 deps, Phase 5c (database + models + alembic + deps.py + db_safety), Phase 6 conftest savepoint fixture, Phase 12 alembic smoke check |
 | `PROVISION_POSTGRES` | `yes` | `yes` \| `no` | Phase 5d (apt-install Postgres, create role + databases, write `DATABASE_URL`/`TEST_DATABASE_URL` to `.env`); gated on `DB_BACKED=yes`. Set to `no` when an external Postgres is already wired up. |
 | `SETTINGS_STYLE` | `pydantic-settings` | `pydantic-settings` \| `os.environ` | Phase 3 deps, Phase 5b (`src/core/config.py` shape) |
@@ -63,7 +65,7 @@ Each has a default the user can accept silently. Defaults come from comparing 7 
 | `LAYOUT` | `single` | `single` \| `workspace` | uv workspace monorepo — Phase 3/5 shape per [`references/workspace-layout.md`](references/workspace-layout.md) (`single` is the fully-templated path) |
 | `GITHUB_CI` | `no` | `no` \| `yes` \| `pre-commit` | Phase 7c (`.github/workflows/ci.yml` and its guard `tests/ci/test_ci_workflow.py`, plus `test_gate_workflow.py` under `pre-commit`, from [`references/github-ci.md`](references/github-ci.md)) |
 | `DEPLOY_TARGET` | `releases` | `releases` \| `none` | Phase 5c (`schema_state`), Phase 7b (`deploying-releases` fresh mode: the deploy core and hooks, units on `/srv/<PROJECT_NAME>/live`, `tests/deploy/`, `DEPLOYMENT.md`), README "Deploy" section |
-| `PRIVATE_INDEX` | `no` | `no` \| `co-pypi` | Phase 3 (index, sources, the `co-pypi` group, ruff exclude), Phase 3b (the wrapper, installed by `deploying-releases`; the dev recipe), Phase 7b (`UV_WRAPPER`), Phase 7c (the WIF token step), Phase 12 (lock and sync through the wrapper), Phase 15 (grants) — all per [`references/private-index.md`](references/private-index.md) |
+| `PRIVATE_INDEX` | `no` | `no` \| `co-pypi` | Phase 3 (index, sources, the `co-pypi` group, ruff exclude), Phase 3b (the wrapper, installed by `deploying-releases`; the dev recipe), Phase 7b (`UV_WRAPPER`), Phase 7c (the WIF token step), Phase 12 (lock and sync through the wrapper), Phase 15 (follow-ups) — all per [`references/private-index.md`](references/private-index.md) |
 
 Under `releases` a unit runs a root-owned, read-only release as its own `<PROJECT_NAME>` system user, never the checkout ([#372](https://github.com/gregoryfoster/skills/issues/372); `deploying-releases` D2, D7), so there is no unit user or home to choose.
 
@@ -95,7 +97,7 @@ echo "SKILL_TMP=$SKILL_TMP"
 
 **Scope of the variable names.** `$SKILL_TMP` / `$SKILL_DIR` / `$SKILL_SHA` are live bash variables only *inside* the single invocation above. Everywhere else the angle-bracketed forms are placeholders — see the first Key invariant.
 
-Record the three printed values. `<SKILL_SHA>` lands in the Phase 15 GH issue body so the bootstrap is reproducible; `<SKILL_TMP>` is what Phase 16 cleans up.
+Record the three printed values. `<SKILL_SHA>` lands in the Phase 15 PR body so the bootstrap is reproducible; `<SKILL_TMP>` is what Phase 16 cleans up.
 
 > **Pinning.** The clone above tracks `main`. Once this repo starts tagging releases, pass `-b <tag>` (or `-b <sha>`) to `git clone` to lock the bootstrap to a specific version.
 
@@ -111,7 +113,9 @@ Present the **public key** to the user:
 
 **Wait for confirmation before continuing.**
 
-### Phase 2 — Configure git remote
+### Phase 2 — Clone and configure the remote
+
+Start from a clone, never `git init`: "Start" in [`references/landing.md`](references/landing.md). From its root:
 
 ```bash
 bash "<SKILL_DIR>/scripts/configure-remote.sh" <PROJECT_NAME> <GITHUB_ORG>
@@ -140,6 +144,10 @@ Verify:
 git config user.name   # should echo GIT_USER_NAME
 git config user.email  # should echo GIT_USER_EMAIL
 ```
+
+### Phase 2b — The branch
+
+Run "The branch" from [`references/landing.md`](references/landing.md): `chore/foundation` on `origin/main`, and a table of what to do with each file the repo already has. **Check it before any phase writes over a file.** Nothing is committed to `main`.
 
 ### Phase 3 — Core config files
 
@@ -256,7 +264,7 @@ Create empty `__init__.py` files (`tests/`, `tests/api/`, `tests/core/`), then c
 
 Delegate to [`deploying-releases`](../deploying-releases/SKILL.md) in **fresh mode**, following `<SKILL_DIR>/../deploying-releases/references/fresh.md` with its installer resolved there. Its inputs:
 
-- `PROJECT=<PROJECT_NAME>`, `GITHUB_REPO=<GITHUB_ORG>/<PROJECT_NAME>`, and `CI_JOBS=(test)`, or `CI=none` when `GITHUB_CI=no`.
+- `PROJECT=<PROJECT_NAME>`, `GITHUB_REPO=<GITHUB_ORG>/<PROJECT_NAME>`, and `CI_JOBS=(test)`, or `CI=none` when `GITHUB_CI=no`. `PYTHON=/usr/bin/python<PYTHON_VERSION>`.
 - One long-running unit, `<PROJECT_NAME>-api`, with `EXEC_START` `uvicorn src.api.main:app --host 127.0.0.1 --port <API_PORT> --log-config src/core/log_config.json`. `IMPORT_MODULES=(src.api.main)`, and its `verify` is `verify_http_health http://127.0.0.1:<API_PORT>/health "$2"`.
 - No dev unit: the dev server stays a manual uvicorn on `<API_PORT_DEV>`.
 - `DB=alembic` when `DB_BACKED=yes`. The deploy user can't read the DSN credential below, so `migrate` takes hook-contract's oneshot form: `deploy/<PROJECT_NAME>-migrate@.service` from `migrate@.tmpl`, in `/srv/<PROJECT_NAME>/releases/%i` with the API unit's `LoadCredential=`, upgrading only when `src.core.schema_state` exits 3; add the API unit's opt-in.
@@ -281,6 +289,8 @@ Run [`pruning-dead-code`](../pruning-dead-code/SKILL.md)'s install mode from `<S
 Copy `managing-skills`' `skills-submodule-update.sh` into `.claude/hooks/`, then write `.claude/settings.json` with its `SessionStart` wiring — commands and literal JSON in [`references/claude-settings.md`](references/claude-settings.md).
 
 The hook ships as a **script file**, not an inline JSON one-liner: the script is lock-gated once per UTC day, log-bounded, auto-commits **only on `main`** (the old inline form happily committed submodule bumps onto feature branches), and opportunistically re-installs `.skills/doctor.sh` each session.
+
+Write `pr` to `.skills/merge_mode` and commit it: the hook then opens a PR for a bump, and `shipping-work` lands work the same way.
 
 ### Phase 9 — Vendor submodules
 
@@ -314,12 +324,13 @@ Always run:
 ```bash
 uv sync
 uv run pre-commit install
+uv run ruff format .
 uv run ruff check .
 ```
 
 Expected: ruff clean.
 
-Also run the advisory type checker — non-gating, so report diagnostics but do not block the bootstrap. `skills-vendor/` is excluded via `[tool.ty.src]` in `pyproject.toml`, so output is project code only; a fresh scaffold may still surface one genuine `src`-import diagnostic (seen on the `CannObserv/replicator` bootstrap) — note anything real in the GH issue rather than fixing it here.
+Also run the advisory type checker — non-gating, so report diagnostics but do not block the bootstrap. `skills-vendor/` is excluded via `[tool.ty.src]` in `pyproject.toml`, so output is project code only; a fresh scaffold may still surface one genuine `src`-import diagnostic (seen on the `CannObserv/replicator` bootstrap) — note anything real for the PR rather than fixing it here.
 
 ```bash
 uv run ty check
@@ -331,58 +342,24 @@ When `DB_BACKED=yes`, also run:
 # Confirm Alembic can introspect models and report current revision.
 # Output should be empty (no revisions yet) or list the head revision.
 uv run alembic current 2>&1 | grep -Ev "^(INFO|$)" || true
-# Autogenerate-drift tripwire (needs a reachable DATABASE_URL; skip + note in
-# the GH issue if the DB isn't provisioned yet). Clean on a fresh scaffold.
+# Autogenerate-drift tripwire (needs a reachable DATABASE_URL; skip + note for
+# the PR if the DB isn't provisioned yet). Clean on a fresh scaffold.
 uv run alembic check
 ```
 
-Run the full suite gated and **measure** — `uv run pytest` (when `DB_BACKED=yes`, only after `TEST_DATABASE_URL` is set via Phase 5d/out-of-band; the conftest raises at import without it — if unset, skip and note in the GH issue). The scaffolded suite (health + logging + config) clears `fail_under=80` on a typical bootstrap (replicator: 91%), so keep the gate on; **only if it reports under 80** for a given mix (`DB_BACKED=yes`/`ADMIN_UI=htmx` add thinly-covered modules; CI-vs-local skew — see [`references/github-ci.md`](references/github-ci.md)) fall back to a `--no-cov` subset run (`uv run pytest --no-cov tests/test_health.py tests/core/test_logging.py tests/core/test_config.py`) plus a GH note. Everything above must pass before proceeding — **except** that coverage shortfall, which takes the fallback, not filler tests (the gate activates naturally once feature tests land).
+Run the full suite gated and **measure** — `uv run pytest` (when `DB_BACKED=yes`, only after `TEST_DATABASE_URL` is set via Phase 5d/out-of-band; the conftest raises at import without it — if unset, skip and note for the PR). The scaffolded suite (health + logging + config) clears `fail_under=80` on a typical bootstrap (replicator: 91%), so keep the gate on; **only if it reports under 80** for a given mix (`DB_BACKED=yes`/`ADMIN_UI=htmx` add thinly-covered modules; CI-vs-local skew — see [`references/github-ci.md`](references/github-ci.md)) fall back to a `--no-cov` subset run (`uv run pytest --no-cov tests/test_health.py tests/core/test_logging.py tests/core/test_config.py`) plus a note for the PR. Everything above must pass before proceeding — **except** that coverage shortfall, which takes the fallback, not filler tests (the gate activates naturally once feature tests land).
 
 ### Phase 13 — Commit
 
-Stage everything and commit:
-
-```bash
-git add -A
-git commit -m "#1 feat: set up project foundation"
-```
-
-Commit message body should list all key scaffold components (see AGENTS.md commit convention).
+Follow [`references/landing.md`](references/landing.md) for this phase and the next two. Open the bootstrap issue, unless `ISSUE` was given, and use the number that returns. Then commit on `chore/foundation` as `#<ISSUE> feat: set up project foundation`. Never assume a number: `#1` may be someone's design issue ([#958](https://github.com/gregoryfoster/skills/issues/958)).
 
 ### Phase 14 — Push
 
-```bash
-bash skills/shipping-work/scripts/push.sh
-```
+`bash skills/shipping-work/scripts/push.sh`, from the branch.
 
-**If the push is rejected with `! [rejected] main -> main (fetch first)`,** the GitHub repo was created via the UI with "Add LICENSE" or "Add README" checked, leaving an unrelated initial commit on `main`. Prevent it next time by creating the repo with no LICENSE/README; recover this time by rebasing onto the remote and re-pushing:
+### Phase 15 — Pull request
 
-```bash
-# Only run when the push above was rejected for divergent history.
-git pull --rebase --allow-unrelated-histories origin main
-bash skills/shipping-work/scripts/push.sh
-```
-
-### Phase 15 — GitHub issue
-
-Create and immediately close issue #1:
-
-```bash
-gh issue create \
-  --title "Set up project foundation" \
-  --body "..."
-```
-
-Body must include: Summary (1–2 sentences), Design doc (N/A), Scope (bulleted list of all scaffold components), and a `## Bootstrap provenance` line citing the Phase 0 clone (`gregoryfoster/skills@<SKILL_SHA>`) so future bootstraps are reproducible against the same skill revision. When Phase 12's pytest smoke step was skipped because `TEST_DATABASE_URL` wasn't set on the fresh bootstrap, add a `## Follow-ups` section noting that the smoke test must run before the first feature PR lands.
-
-When `PRIVATE_INDEX=co-pypi`, add (f)'s follow-ups from [`references/private-index.md`](references/private-index.md) to `## Follow-ups`: the skipped lock, the `GCP_WIF_PROVIDER` and WIF-provider grants unless `GITHUB_CI=no`, the reader key on each host, and Dependabot admission.
-
-Post a completion comment referencing the commit SHA, then close:
-
-```bash
-gh issue comment 1 --body "..."
-gh issue close 1
-```
+Open it against `main`, with the summary, scope, `<SKILL_SHA>` and every note an earlier phase left for it. **Stop there:** the user merges it, the merge closes the issue, and the ruleset goes on `main` when that reference says.
 
 ### Phase 16 — Report
 

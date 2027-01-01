@@ -8,7 +8,7 @@ Detailed `pyproject.toml` structure for the `init-project-fastapi` skill (Phase 
 
 ### `[project]` table — base dependencies
 
-Start from the block below. Then, before writing the file, splice in the optional dependency lines based on branch-point values:
+Start from the block below. `<PYTHON_VERSION>` here and `<PYTHON_TAG>` in the ruff profiles come from `HOST_RELEASE` ([`core-config-files.md`](core-config-files.md)). Then, before writing the file, splice in the optional dependency lines based on branch-point values:
 
 - When `DB_BACKED=yes`: insert `"sqlalchemy[asyncio]>=2.0,<3"`, `"asyncpg>=0.30.0,<1"`, `"alembic>=1.15.0,<2"` into the `dependencies` array.
 - When `SETTINGS_STYLE=pydantic-settings`: insert `"pydantic-settings>=2.5.0,<3"` into the `dependencies` array.
@@ -22,7 +22,7 @@ name = "<PROJECT_NAME>"
 version = "0.1.0"
 description = "<PROJECT_DESCRIPTION>"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=<PYTHON_VERSION>"
 dependencies = [
     "fastapi>=0.126.0,<1",
     "pydantic>=2.9,<3",
@@ -109,7 +109,7 @@ The historical minimal set was `E,F,I,W,UP`; the additions codify rules the coho
 ```toml
 [tool.ruff]
 line-length = 100
-target-version = "py313"
+target-version = "<PYTHON_TAG>"
 extend-exclude = ["skills-vendor/"]
 
 [tool.ruff.lint]
@@ -122,18 +122,20 @@ select = ["E", "F", "I", "W", "UP", "B904", "PLC0415", "FAST", "ASYNC"]
 known-first-party = ["src"]
 ```
 
-### `LINT_PROFILE=strict` (matches `address-validator`; opt-in)
+### `LINT_PROFILE=strict` (matches `address-validator`, less `TCH`; opt-in)
+
+Never add `TCH`. It moves an import used only in annotations under `TYPE_CHECKING`, and pydantic and FastAPI read those annotations at runtime. Under `HOST_RELEASE=26.04`, whose Python evaluates annotations lazily, ruff offers that for `SecretStr` and `AsyncSession` too, and `Settings()` then raises.
 
 ```toml
 [tool.ruff]
 line-length = 100
-target-version = "py313"
+target-version = "<PYTHON_TAG>"
 extend-exclude = ["skills-vendor/"]
 
 [tool.ruff.lint]
 select = [
     "E", "W", "F", "I", "B", "C4", "UP", "S", "SIM",
-    "ANN", "RUF", "PL", "SLF", "PTH", "TCH",
+    "ANN", "RUF", "PL", "SLF", "PTH",
     "FAST", "ASYNC",
 ]
 ignore = [

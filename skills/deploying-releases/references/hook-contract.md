@@ -90,7 +90,7 @@ All optional except `PROJECT`, and `GITHUB_REPO` when `CI=github`.
 | `CI` | `github` | `github` or `none` (a local gate: a standing switch) |
 | `CI_AUTH` | `anonymous` | `anonymous` (curl, a public repo), `token` ([the deploying shell's](#asking-github)) or `gh` (gh's own login, `GH_TOKEN`/`GITHUB_TOKEN` unset) |
 | `CI_WORKFLOW`, `GITHUB_REPO`, `CI_JOBS` | `ci.yml`, —, `()` | The workflow, `<owner>/<repo>`, the job names a run must have |
-| `PYTHON` | `/usr/bin/python3.12` | The system interpreter every venv runs |
+| `PYTHON` | `/usr/bin/python3.12` | The system interpreter every venv runs: Ubuntu 24.04's by default, `/usr/bin/python3.14` on 26.04 |
 | `UV_WRAPPER` | empty | The checkout's credential wrapper: `scripts/co-pypi.sh`, installed by `install.sh --co-pypi` (#632) |
 | `SOURCE_DIRS` | `(src)` | Compiled to bytecode in the release |
 | `IMPORT_MODULES`, `REVISION_PROBE` | `()`, empty | Imported, then the build printed (the core reads `REVISION` unless a probe prints it as the app does) |

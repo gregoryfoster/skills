@@ -2,10 +2,21 @@
 
 Literal file contents for the `init-project-fastapi` skill's Phase 3. Create each file at the repo root, substituting parameters. `pyproject.toml` has its own reference — [`pyproject-toml.md`](pyproject-toml.md).
 
+## The host's release
+
+`HOST_RELEASE` is the Ubuntu release the service runs on. A release build runs `uv sync --locked --python /usr/bin/python<PYTHON_VERSION>`, and uv refuses an interpreter outside `requires-python`. So the project declares its host's own Python, once, everywhere ([#958](https://github.com/gregoryfoster/skills/issues/958)):
+
+| `HOST_RELEASE` | `<PYTHON_VERSION>` | `<PYTHON_TAG>` |
+|---|---|---|
+| `24.04` | `3.12` | `py312` |
+| `26.04` | `3.14` | `py314` |
+
+`<PYTHON_VERSION>` goes in `.python-version`, `requires-python`, AGENTS.md and the deploy hooks' `PYTHON`. `<PYTHON_TAG>` is ruff's `target-version`. CI needs no setting: `setup-uv`'s uv reads `.python-version`. For a host moving to a newer release later, raise all of them in one change.
+
 ## `.python-version`
 
 ```
-3.14
+<PYTHON_VERSION>
 ```
 
 ## `.gitignore`

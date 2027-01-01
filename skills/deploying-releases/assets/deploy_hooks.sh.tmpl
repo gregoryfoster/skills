@@ -42,7 +42,8 @@ GITHUB_REPO="<OWNER>/<REPO>"
 CI_JOBS=("lint + test")
 
 # The interpreter every release's venv runs: the system one, never uv-managed
-# (a unit's ProtectHome= hides /home).
+# (a unit's ProtectHome= hides /home). Ubuntu 24.04 has 3.12 and 26.04 has 3.14;
+# pyproject.toml's requires-python must admit it, or every build is refused.
 PYTHON=/usr/bin/python3.12
 # The checkout's wrapper that hands a private index's credential to one uv
 # (co-pypi: scripts/co-pypi.sh). Empty when every dependency is public.
