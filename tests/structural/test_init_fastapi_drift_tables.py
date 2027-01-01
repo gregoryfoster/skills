@@ -106,11 +106,11 @@ def scaffold(tmp_path: Path, db: bool, ci: bool, tailnet: bool) -> Path:
         path.write_text(content.replace("<PROJECT>", "acme"))
     git = ["git", "-C", str(repo)]
     subprocess.run([*git, "add", "-A"], check=True, env=env)
-    # The vendored skills are a submodule: in a release, an empty directory.
-    gitlink = f"160000,{'1' * 40},skills-vendor/gregoryfoster-skills"
-    subprocess.run(
-        [*git, "update-index", "--add", "--cacheinfo", gitlink], check=True, env=env
-    )
+    # The vendored skills are submodules: in a release, empty directories.
+    for vendor in ("gregoryfoster-skills", "obra-superpowers"):
+        link = f"160000,{'1' * 40},skills-vendor/{vendor}"
+        add = [*git, "update-index", "--add", "--cacheinfo", link]
+        subprocess.run(add, check=True, env=env)
     return repo
 
 
@@ -151,6 +151,24 @@ def test_it_fails_on_another_mixs_tables(tmp_path, db, ci, table):
     repo = scaffold(tmp_path, db, ci, tailnet=False)
     (repo / "pyproject.toml").write_text(tables(*table))
     assert run(repo).returncode == 1
+
+
+def test_the_patching_units_entries_fit_beside_the_tables(tmp_path):
+    """due.md's two, for a host whose root units run the release's scripts."""
+    due = (ROOT / "skills/patching-hosts/references/due.md").read_text()
+    added = ("skills-vendor/gregoryfoster-skills", ".skills/patching-hosts")
+    assert "count `{}` and `{}` in its `runtime_paths`".format(*added) in due
+    repo = scaffold(tmp_path, db=True, ci=True, tailnet=False)
+    (repo / ".skills" / "patching-hosts").write_text("posture scheduled\n")
+    add = ["git", "-C", str(repo), "add", ".skills"]
+    subprocess.run(add, check=True, env=clean_env())
+    last = '"scripts/deploy_drift.py"]'
+    text = tables(True, True, False)
+    assert text.count(last) == 1
+    more = ", ".join(f'"{path}"' for path in added)
+    (repo / "pyproject.toml").write_text(text.replace(last, f"{last[:-1]}, {more}]"))
+    result = run(repo)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_the_tables_name_no_monitor():

@@ -2,7 +2,7 @@
 
 The report template for the `init-project-fastapi` skill's Phase 16. Present it after the Phase 0 scratch clone is cleaned up.
 
-Then present a completion table. Branch-point rows show the choice made (or "skipped" when the branch was disabled):
+Then present a completion table. Every **To do** row stays in it: until those are done, the service isn't running anywhere. Branch-point rows show the choice made (or "skipped" when the branch was disabled):
 
 | Component | Status |
 |---|---|
@@ -28,4 +28,8 @@ Then present a completion table. Branch-point rows show the choice made (or "ski
 | GH issue | `#<ISSUE>` open: the merge closes it (or `Refs`, left open) |
 | Pull request | `#<m>` open, for the user to merge |
 | `main`'s ruleset | To do, by the user: [`landing.md`](landing.md) says when |
+| The machine | **To do:** [`host-setup.md`](host-setup.md), steps 1 to 13. The tag and grants, the VM, its disk cleanup and its first patch run |
+| The service on it | **To do:** steps 14 to 19. Its database, credentials, user and first deploy |
+| What reports on it | **To do:** steps 20 to 25. Drift, liveness, disk, the daily report and patch due |
+| The repo's other skills | **To do:** steps 26 to 29. Dependabot, code search, the weekly context measure, the agents' token |
 | Phase 0 scratch | Cleaned up (`<SKILL_TMP>` removed) |

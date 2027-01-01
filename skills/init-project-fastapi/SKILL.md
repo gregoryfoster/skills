@@ -4,7 +4,7 @@ description: Bootstraps a new FastAPI project, or a headless Python worker, with
 compatibility: Designed for Claude. Requires git, gh CLI, ssh-keygen, uv. Must run in a clone of the project's GitHub repo.
 metadata:
   author: gregoryfoster
-  version: "2.2.0"
+  version: "2.3.0"
   triggers: init project, bootstrap project, new fastapi project, set up foundation
 ---
 
@@ -363,6 +363,10 @@ Follow [`references/landing.md`](references/landing.md) for this phase and the n
 ### Phase 15 — Pull request
 
 Open it against `main`, with the summary, scope, `<SKILL_SHA>` and every note an earlier phase left for it. **Stop there:** the user merges it, the merge closes the issue, and the ruleset goes on `main` when that reference says.
+
+### Phase 15b — The host
+
+Nothing so far sets up the VM the service will run on. [`references/host-setup.md`](references/host-setup.md) is that checklist, in order: each step, who does it, and where it's documented. Do none of it here. List it in the report as still to do, and offer the user an issue that holds it.
 
 ### Phase 16 — Report
 
