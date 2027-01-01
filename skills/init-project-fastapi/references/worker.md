@@ -36,12 +36,12 @@ cp "<SKILL_DIR>/assets/liveness.py" src/core/liveness.py
 cp "<SKILL_DIR>/assets/health.py" src/core/health.py
 ```
 
-Add these fields to `Settings`, and import `SecretStr` from `pydantic`:
+Add these fields to `Settings`, and import `PositiveFloat` and `SecretStr` from `pydantic`:
 
 ```python
     live_monitor_id: str | None = None  # the co-status monitor; None: no check-in
-    live_interval_s: float = 60.0
-    stale_after_s: float = 300.0  # longer than any one turn takes
+    live_interval_s: PositiveFloat = 60.0
+    stale_after_s: PositiveFloat = 300.0  # longer than any one turn takes
     status_url: str = "http://status:9000"
     status_checkin_key: SecretStr | None = None  # the unit's LoadCredential=
 ```

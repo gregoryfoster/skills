@@ -91,6 +91,13 @@ def test_invalid_settings_exit_2_and_never_quote_the_value(monkeypatch, capsys):
     assert "live_interval_s" in out.out
 
 
+@pytest.mark.parametrize("name", ["LIVE_INTERVAL_S", "STALE_AFTER_S"])
+def test_a_duration_of_zero_is_invalid(monkeypatch, name):
+    """An interval of 0 checks in as fast as threads start."""
+    monkeypatch.setenv(name, "0")
+    assert worker.main([]) == 2
+
+
 def test_a_turn_that_raises_exits_1(monkeypatch, capsys):
     async def turn(stop):
         raise RuntimeError("no broker")

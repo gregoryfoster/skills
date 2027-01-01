@@ -45,7 +45,7 @@ WEB = {"fastapi", "uvicorn", "httpx", "starlette", "anyio"}
 
 UNIT_SETTINGS = {
     "STATUS_URL": "http://elsewhere:1",
-    "STALE_AFTER_S": "0",
+    "STALE_AFTER_S": "0.001",
     "LIVE_MONITOR_ID": "01LIVE",
     "STATUS_CHECKIN_KEY": "live",
 }
@@ -142,7 +142,7 @@ def scaffold(tmp_path, request) -> Path:
     level = '    log_level: str = "INFO"\n'
     assert level in settings
     settings = settings.replace(level, level + fields)
-    settings = "from pydantic import SecretStr\n" + settings
+    settings = "from pydantic import PositiveFloat, SecretStr\n" + settings
     (repo / "src/core/config.py").write_text(settings)
     logs = fences("source-skeleton.md", "python", "## `src/core/logging.py`")[0]
     logs = without_defs(logs, ["ColorMessageFilter"])
