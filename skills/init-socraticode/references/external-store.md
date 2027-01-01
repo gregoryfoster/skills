@@ -35,6 +35,7 @@ The key alone addresses nothing: no `QDRANT_MODE` travels with it.
 
 Preflight reads each value from the environment, then
 `.claude/settings.local.json`, then `.claude/settings.json`, then user settings.
+In a worktree, the main checkout's `settings.local.json` comes before its own.
 A value holding a JSON escape is refused, with a warning, rather than misread.
 Before Phase 3 has written the rest, pass them to the Phase 1 run:
 
@@ -232,6 +233,14 @@ indexing does, `.socraticode.json` first. So the order decides what they delete:
   whose next update does. So start the session in the primary checkout, and
   pass that checkout's path as `projectPath` even for work in a worktree: it
   reads the same collections.
-- `.claude/settings.local.json` belongs to one checkout. A worktree has none, so
-  a session started there carries no key, and neither opt-out above, unless
-  user settings hold it.
+- **A session in a worktree has the key**, so it can write to the store. Claude
+  Code 2.1.211 and later reads the main checkout's `.claude/settings.local.json`
+  there, its key and its opt-outs included
+  ([#969](https://github.com/gregoryfoster/skills/issues/969)). If the key is
+  missing, the folder isn't trusted or the session started before the key was
+  written: don't copy the file into the worktree.
+- A worktree's own `settings.local.json` is read too. Where both files set a
+  variable, the main checkout's value wins, so a worktree can add an opt-out the
+  main checkout doesn't set, but can't undo one it does.
+- A worktree reads only its own local file when the shared git directory isn't
+  named `.git`: a bare `<repo>.git`, or a `--separate-git-dir` clone.

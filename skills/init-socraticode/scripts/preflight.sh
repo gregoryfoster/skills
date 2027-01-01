@@ -21,7 +21,9 @@
 # unless the embedder does. The mode, and each value below, is read the way the
 # server will see it: this process's environment first, then the env block of
 # .claude/settings.local.json, then .claude/settings.json, then the user's
-# settings.json (under CLAUDE_CONFIG_DIR, default ~/.claude). On a first
+# settings.json (under CLAUDE_CONFIG_DIR, default ~/.claude). In a git
+# worktree the main checkout's settings.local.json comes before the worktree's
+# own, as it does for a Claude Code session there (#969). On a first
 # install, before the skill has written those files, pass them in the
 # environment:
 #
@@ -134,7 +136,7 @@ echo
 # ── Configuration: the values the server will see ───────────────────────────
 # Environment first: inside a Claude Code session it already carries the
 # settings `env` block, so this is the server's own view. The settings files
-# next, for a run from a plain shell: the project's two, then the user's.
+# next, for a run from a plain shell: the project's, then the user's.
 #
 # A pattern match, not a JSON parse: this script has to run where node is
 # missing (#281 sends exactly that host here). The values it reads — a mode, a
@@ -142,6 +144,20 @@ echo
 # rather than misread (from_settings).
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 PROJECT_SETTINGS=("$ROOT/.claude/settings.local.json" "$ROOT/.claude/settings.json")
+# Where a key belongs, as the hint below names it.
+KEY_FILE=".claude/settings.local.json"
+# A session in a worktree reads the main checkout's local file too, and that one
+# wins (Claude Code 2.1.211 and later, #969): read without it, a configured
+# worktree was told its key was not set. The main checkout is the parent of a
+# shared git dir named `.git`, the driver's settingsFiles() rule and Claude
+# Code's own, so a bare <repo>.git or a --separate-git-dir clone has none. The
+# plain --git-common-dir may be relative to this directory, which is fine here,
+# and needs no git 2.31.
+COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null)" || COMMON_DIR=""
+if [ "${COMMON_DIR##*/}" = .git ] && ! [ "$COMMON_DIR/.." -ef "$ROOT" ]; then
+  KEY_FILE="${COMMON_DIR%/.git}/.claude/settings.local.json"
+  PROJECT_SETTINGS=("$KEY_FILE" "${PROJECT_SETTINGS[@]}")
+fi
 # User settings rank last, for values only (#287 CR 7): the reference offers
 # them as the home of a host-wide key, and ignoring them told such a host its
 # key was not set. The trust gate's declared block stays the project's alone.
@@ -149,7 +165,7 @@ USER_SETTINGS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
 ESCAPED=""
 
 # from_settings KEY [project] [quiet] — the first settings file declaring KEY
-# as a string: the project's two, then (without `project`) the user's. Sets
+# as a string: the project's, then (without `project`) the user's. Sets
 # S_VAL and S_SRC (relative to the repo root where it can be); both empty if
 # none. S_ESC is set when the value was refused.
 #
@@ -1145,7 +1161,7 @@ if [ "$STORE_MODE" = external ]; then
               hint "Run this check from a Claude Code session started here, whose environment carries the key decoded"
             else
               fail "Qdrant store at $Q_URL requires an API key (HTTP $Q_CODE without one), and QDRANT_API_KEY is not set"
-              hint "Put it in the env block of .claude/settings.local.json — git-ignored — never in the tracked settings.json"
+              hint "Put it in the env block of $KEY_FILE — git-ignored — never in the tracked settings.json"
             fi
           else
             K_RC=0
