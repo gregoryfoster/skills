@@ -149,7 +149,18 @@ laptop — opts out of both writers in its git-ignored
 { "env": { "SOCRATICODE_AUTO_RESUME": "off", "SOCRATICODE_WATCHER": "off" } }
 ```
 
-It still searches. An explicit `codebase_index` from it is still a write; don't.
+It still searches code, and with both variables `off` that only reads. **Every
+index and update tool still writes, and so does `codebase_context_search`**
+([#961](https://github.com/gregoryfoster/skills/issues/961)): don't run them
+there. To read an artifact, open its file, which the checkout has.
+
+The context search syncs the store to this checkout's manifest before it
+answers, and neither variable stops that. It compares each artifact's path as
+resolved here, so from any other path than the home checkout's it re-embeds
+every artifact, and the home checkout's next update or context search
+re-embeds them all back. An artifact this checkout's manifest lacks is deleted
+from the store. At the same absolute path, unchanged content is left alone
+(all measured on 1.16.2).
 
 Other hosts reach a project through `linkedProjects` and a one-file stub, never
 by indexing a clone:
@@ -161,6 +172,12 @@ by indexing a clone:
 The linked path only selects which collection to query; no source is read from
 it. A stub naming a collection that does not exist yet is skipped by search,
 silently.
+
+Links carry code search only: `codebase_context_search` follows none. Given a
+stub's own path it finds no manifest and says so, unless the host has a global
+one (`.socraticodecontextartifacts.json` in `~/.claude/arch`, or in
+`SOCRATICODE_GLOBAL_CONFIG_DIR`). Then it replaces the linked project's
+artifacts in the store with the global manifest's. Never pass it a stub's path.
 
 **A stub is a host step, not this skill's.** It sits outside the repo, so the
 skill writes none. Instead the completion table's Store config row prints the
@@ -209,6 +226,12 @@ indexing does, `.socraticode.json` first. So the order decides what they delete:
   ignores it.
 - With a `projectId`, every checkout of the repo addresses the same
   collections, worktrees included: a session started in a worktree updates
-  them from that worktree's files.
+  them from that worktree's files, re-embedding every context artifact, before
+  any tool is called. A call given a worktree's path writes too: a context
+  search re-embeds them as above, and a code search starts the watcher there,
+  whose next update does. So start the session in the primary checkout, and
+  pass that checkout's path as `projectPath` even for work in a worktree: it
+  reads the same collections.
 - `.claude/settings.local.json` belongs to one checkout. A worktree has none, so
-  a session started there carries no key unless user settings hold it.
+  a session started there carries no key, and neither opt-out above, unless
+  user settings hold it.

@@ -71,7 +71,8 @@ _all_scripts += [
 # This was a floor (#140), on the theory that a linter's rules only accumulate.
 # They do, and that is the trouble: 0.9.0 added SC2317 and a later release
 # SC2329, so the same commit passed on a developer's 0.8.0 and failed 5 tests
-# on the cloud VM's 0.9.0, and 0.11.0 reported 13 findings 0.8.0 passed. Any
+# on the cloud VM's 0.9.0, 0.11.0 reported 13 findings 0.8.0 passed, and
+# 0.12.0 reported 11 that 0.11.0 passed, ten of them SC2337 (#963). Any
 # version but the pin therefore degrades exactly as an absent binary does: a
 # loud skip, or a failure under SHELLCHECK_REQUIRED=1.
 #
@@ -80,7 +81,7 @@ _all_scripts += [
 # `--external-sources` in 0.4.7), and an older binary does not ignore the flag
 # — it exits 3 with a usage dump and lints nothing, so every script "fails" for
 # a reason that has nothing to do with the script.
-SHELLCHECK_PIN = (0, 11, 0)
+SHELLCHECK_PIN = (0, 12, 0)
 SHELLCHECK_INVOCATION_FLOOR = (0, 7, 0)
 SHELLCHECK_SEVERITY = "style"
 SHELLCHECK_ARGS = [
@@ -305,6 +306,15 @@ def _shellcheck_stub(tmp_path: Path, stdout: str, exit_code: int = 0) -> str:
     return str(stub)
 
 
+def _pin_neighbour(*, major: int = 0, minor: int = 0, patch: int = 0) -> str:
+    """A version one step from the pin, so a bump moves the neighbours with it.
+
+    Written out, "newer" was 0.12.0, and the bump to 0.12.0 made it the pin (#963).
+    """
+    steps = zip(SHELLCHECK_PIN, (major, minor, patch), strict=True)
+    return _version_str(tuple(part + step for part, step in steps))
+
+
 class TestShellcheckVersionPin:
     """Any shellcheck but the pinned build must degrade exactly as an absent one does.
 
@@ -340,7 +350,14 @@ class TestShellcheckVersionPin:
 
     @pytest.mark.parametrize(
         "version",
-        ["0.6.0", "0.8.0", "0.10.0", "0.11.1", "0.12.0", "1.0.0"],
+        [
+            "0.6.0",
+            "0.8.0",
+            _pin_neighbour(minor=-1),
+            _pin_neighbour(patch=1),
+            _pin_neighbour(minor=1),
+            _pin_neighbour(major=1),
+        ],
         ids=[
             "below-floor",
             "older",

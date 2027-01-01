@@ -1090,7 +1090,7 @@ count_tokens() {
   rm -f "$TMP/last_fell_back" 2>/dev/null || true
   if [ "$EXACT_OK" -ne 1 ]; then printf '%s' "$est"; return 0; fi
   out="$(python3 "$TMP/count.py" "$f" "$MODEL" 2>"$TMP/ct.err")" || rc=$?
-  if [ "$rc" -ne 0 ] || ! printf '%s' "$out" | grep -qE '^[0-9]+$'; then
+  if [ "$rc" -ne 0 ] || ! grep -qE '^[0-9]+$' <<<"$out"; then
     # `tr '\n' ' '`, not `tr -d`: the request builder reports a redirected host
     # on its own `endpoint:` line, and deleting the newline would run it into
     # the message. This is the WARN a scheduled run actually meets when a
