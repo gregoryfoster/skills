@@ -149,6 +149,8 @@ In the host's own session:
      /srv/<p>/live/.venv/bin/python scripts/deploy_drift.py --test-alert
    ```
 
+6. **Only then, the timer:** `sudo systemctl enable --now <p>-drift.timer`. With no monitor, every run exits 1.
+
 ## GitHub's budget
 
 Anonymous requests are 60 an hour per outbound address, shared with the deploy's CI gate and with every host behind that address. A run costs:

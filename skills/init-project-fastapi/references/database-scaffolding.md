@@ -56,7 +56,7 @@ def get_session_factory() -> async_sessionmaker[AsyncSession]:
 
 ## Models — choose layout based on `MODELS_LAYOUT`
 
-### `MODELS_LAYOUT=monolithic` (default; matches 6/7 of cohort)
+### `MODELS_LAYOUT=monolithic` (default)
 
 Create `src/core/models.py`:
 
@@ -107,7 +107,7 @@ class TimestampMixin:
 # domain boundaries.
 ```
 
-ULID PKs are a 4/4 cohort convergence (archiver/power-map/observo via `python-ulid`, usa-wa via a custom column type) — time-ordered so B-tree inserts stay append-mostly, and safe to generate client-side.
+ULID PKs are the cohort's convention (`python-ulid` in 9 of its 14 services) — time-ordered so B-tree inserts stay append-mostly, and safe to generate client-side.
 
 ### `MODELS_LAYOUT=package` (matches notifier)
 
@@ -172,6 +172,8 @@ Startup guard against pointing a dev/test process at a production database. Posi
 
 import os
 
+from sqlalchemy.engine import make_url
+
 from src.core.config import get_database_url
 
 _ALLOW_ENV = "<PROJECT_UNDERSCORE_UPPER>_ALLOW_PRODUCTION_DB"
@@ -193,7 +195,8 @@ def assert_database_safety() -> None:
         # /health works during DB-less bring-up); the first real DB use raises
         # get_database_url's helpful error.
         return
-    db_name = url.rsplit("/", 1)[-1].split("?")[0]
+    # Parsed, not split on "/": a parameter may hold a path (`?host=/run/postgresql`).
+    db_name = make_url(url).database or ""
     if not db_name.endswith(_SAFE_SUFFIXES):
         raise ProductionDatabaseRefused(
             f"database {db_name!r} looks like production; "
@@ -202,6 +205,15 @@ def assert_database_safety() -> None:
 ```
 
 `<PROJECT_UNDERSCORE_UPPER>` = `<PROJECT_UNDERSCORE>` uppercased (e.g. `usa-wa` → `USA_WA`). The production API unit sets `Environment=<PROJECT_UNDERSCORE_UPPER>_ALLOW_PRODUCTION_DB=1` (Phase 7b), and so does whatever runs the deploy's migration. Never in an env file: a developer's shell loads `/etc/<PROJECT_NAME>/<PROJECT_NAME>.env` too, and the opt-in would reach a dev server. Skip this module when `DB_BACKED=no`.
+
+**Its test, and the app's own database path.** Both are real checks, and with them the default scaffold clears `fail_under`:
+
+```bash
+cp "<SKILL_DIR>/assets/test-db-safety.py" tests/core/test_db_safety.py
+cp "<SKILL_DIR>/assets/test-database.py" tests/api/test_database.py
+```
+
+The second covers `get_db_session`, `/ready` and the lifespan's guard, which the `client` fixture replaces or never runs. A worker has none of the three, so it takes the first alone.
 
 ## `src/api/deps.py`
 

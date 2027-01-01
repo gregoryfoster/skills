@@ -2,11 +2,11 @@
 
 Workflow template for the `init-project-fastapi` skill's CI branch point. One `test` job runs lint, then starts Postgres and runs the alembic drift tripwire and pytest against it. A `merge-check` job before it skips a merge commit whose tree a pull request's run already tested (skills#537 step 11, from CannObserv/archiver#460).
 
-Default is `GITHUB_CI=no` — the org's single-VM model gates locally (pre-commit + `pre-ship.sh`) and treats main-on-the-VM as the deployed truth. Choose `yes` when the repo will take PRs from more than one working copy, or when you want the `alembic check` tripwire to run somewhere a developer can't skip.
+Default is `GITHUB_CI=yes`. The bootstrap lands through a PR, `deploy.sh` waits for CI's verdict on the commit, and 13 of the cohort's 14 services test in CI. Choose `no` only for a repo whose gate stays local (pre-commit + `pre-ship.sh`): its deploys then ask nobody (`CI=none`).
 
 ## `.github/workflows/ci.yml`
 
-Splice per the branch points:
+`<CI_RUNNER>` and `<POSTGRES_MAJOR>` are `HOST_RELEASE`'s, from [`core-config-files.md`](core-config-files.md#the-hosts-release). Splice per the branch points:
 - `DB_BACKED=no`: drop the *start Postgres*, *log lock waits*, migration, `alembic check` and *Postgres's log* steps, and `TEST_DATABASE_URL`.
 - `DB_BACKED=yes`: copy [`assets/ci_service.sh`](../assets/ci_service.sh) to `scripts/ci_service.sh`. It starts the database, from a second registry when the first refuses ([below](#a-registry-that-refuses-the-pull)).
 - Either `DEPLOY_TARGET`: copy [`assets/ci_tested.sh`](../assets/ci_tested.sh) to `scripts/ci_tested.sh`. Under `releases`, the deploy core reads the same evidence before it deploys a skipped merge commit (version 2, skills#776).
@@ -45,7 +45,7 @@ jobs:
   merge-check:
     name: merge-check
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: <CI_RUNNER>
     timeout-minutes: 5
     permissions:
       contents: read
@@ -54,7 +54,7 @@ jobs:
       tested: ${{ steps.rule.outputs.tested }}
     steps:
       # The commit and both its parents: all the rule reads from git.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       # Fails open: only a clean "tested" skips anything.
@@ -74,12 +74,12 @@ jobs:
     name: test
     needs: merge-check
     if: ${{ !cancelled() && needs.merge-check.outputs.tested != 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: <CI_RUNNER>
     timeout-minutes: 20
     env:
       TEST_DATABASE_URL: postgresql+asyncpg://ci:ci@localhost:5432/<PROJECT_UNDERSCORE>_test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # What this run tests, where ci_tested.sh reads it: the next step's
       # name. On a pull request it is GitHub's merge of the head into the base.
       - name: read the tested tree
@@ -89,7 +89,7 @@ jobs:
         env:
           TREE: ${{ steps.tree.outputs.sha }}
         run: echo "$TREE"
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           # Keep the downloaded wheels: pruning re-downloads them every run.
@@ -103,7 +103,7 @@ jobs:
       - name: start Postgres
         id: postgres
         run: >-
-          bash "$GITHUB_WORKSPACE/scripts/ci_service.sh" --image postgres:16 --name postgres
+          bash "$GITHUB_WORKSPACE/scripts/ci_service.sh" --image postgres:<POSTGRES_MAJOR> --name postgres
           --publish 5432:5432
           --env POSTGRES_USER=ci --env POSTGRES_PASSWORD=ci
           --env POSTGRES_DB=<PROJECT_UNDERSCORE>_test
@@ -121,11 +121,7 @@ jobs:
         env: { DATABASE_URL: "${{ env.TEST_DATABASE_URL }}" }
       - run: uv run alembic check
         env: { DATABASE_URL: "${{ env.TEST_DATABASE_URL }}" }
-      # Coverage gate is active. The scaffolded suite (health + logging +
-      # config) clears fail_under=80 on a typical bootstrap (replicator: 91%).
-      # If a given branch-point mix lands under 80 (DB_BACKED / ADMIN_UI add
-      # thinly-covered modules), add `--no-cov` here until the first feature
-      # tests land — and note the shortfall in the PR.
+      # With pyproject.toml's coverage gate, fail_under.
       - run: uv run pytest
       # The database's side of a failure, which `services:` printed itself. Not
       # failure(): it's false once the job reaches timeout-minutes (skills#903).
@@ -197,7 +193,7 @@ Path filters are not part of this template. Add them only through [`auditing-ci-
 - **`pg_isready -h 127.0.0.1`, never bare.** While the image initialises, as MariaDB's and MySQL's do, it runs a temporary server on the socket only, then stops it. A bare `pg_isready` passes there, and the first connection is refused (4 of 4 starts measured). `services:` mostly missed this by checking every 5 s. The script refuses a `pg_isready` with no `-h`, and a `mysqladmin` or `mariadb-admin` without `-h 127.0.0.1`.
 - **Port 5432 is free.** GitHub's Ubuntu images install PostgreSQL but stop and disable its service.
 - **Its log after a timeout.** GitHub cancels a job that reaches `timeout-minutes`, and `failure()` is false in a cancelled job. So the log step under `failure()`, as this template had it, was skipped after a timeout, where `!success()` printed the log. Both print after a failed test, and neither after a pass. `!success()` also prints when someone cancels the run ([measured](https://github.com/gregoryfoster/skills/issues/903)). A repo that copied the step with `failure()` makes the edit in its own `ci.yml`, for each service it starts, and in any test that pins the condition: re-copying `ci_service.sh` doesn't bring it.
-- **The lock in that log.** Postgres 16 leaves `log_lock_waits` off, and then the log says nothing of the lock a stuck test waits on. The *log lock waits* step turns it on: after 1 s (`deadlock_timeout`), the log has the waiting process and its statement, the lock, and the PID holding it ([measured](https://github.com/gregoryfoster/skills/issues/919)). It logs in as the container's `POSTGRES_USER`, a superuser. A repo with its own copy of these steps adds this one to its `ci.yml`, after each Postgres it starts.
+- **The lock in that log.** Postgres leaves `log_lock_waits` off (16 and 18 both), and then the log says nothing of the lock a stuck test waits on. The *log lock waits* step turns it on: after 1 s (`deadlock_timeout`), the log has the waiting process and its statement, the lock, and the PID holding it ([measured](https://github.com/gregoryfoster/skills/issues/919)). It logs in as the container's `POSTGRES_USER`, a superuser. A repo with its own copy of these steps adds this one to its `ci.yml`, after each Postgres it starts.
 - **Skipping it.** The step can carry the `if:` of the tests that need it, so an attested PR starts no database. The *log lock waits* step then carries the same `if:`, since it fails with no container. The `tested tree` step never carries one.
 
 ## `GITHUB_CI=pre-commit`: the hooks run in `test`
@@ -219,7 +215,9 @@ A hook that needs another tool gets its setup step in that job and an entry in t
 
 ## Notes
 
+- **Actions are pinned by SHA,** the version in a comment, as 8 of the cohort's 13 CI services do: whoever controls a tag can move it, and `setup-uv` has published no major tag since v8. Copy the lines as they stand. They are what the template was tested with, and the repo's own Dependabot ([`adopting-dependabot`](../../adopting-dependabot/SKILL.md)) moves them from there, SHA and comment together.
 - **`UV_LOCKED: "1"`, not `--frozen`** — every uv call asserts the committed `uv.lock` matches `pyproject.toml`, so a stale lock fails CI as the release build's `uv sync --locked` would. `uv sync --frozen` installs a stale lock without complaint, and the next `uv run` silently re-locks and tests the re-resolved environment (measured, uv 0.11.8). The check needs no network once the lock is current, so the token-less `uv run`s under co-pypi pass. uv refuses `UV_LOCKED` with `--frozen`.
+- **Under 80.** The default scaffold measures 85%, and every `SERVICE_SHAPE` and `DB_BACKED` mix clears the gate. If another choice doesn't, add `--no-cov` to the pytest step until the first feature tests land, and say so in the PR. Never add a test only to fill the number.
 - **Coverage gate skew.** `pyproject.toml`'s `fail_under` measures all of `src/`; if CI installs a different extras set than dev machines, the percentages diverge (observo #214 lowered its gate to reconcile a 78.6% CI vs 80.2% local split). Keep the CI install set identical to the local one, or pin the gate to the CI number.
 - **The wheelhouse cache.** An uncached sync was 40–77% of job time in four cohort repos (skills#537's census). `enable-cache` keys uv's cache on `uv.lock`, and `prune-cache: false` keeps the downloaded wheels in it. Under `PRIVATE_INDEX=co-pypi`, (d) sets `prune-cache: true` instead, because the cache would hold the private wheels where a fork's PR can restore it.
 - **No deploy from CI.** The VM deploys with `scripts/deploy.sh`, which waits for this workflow to pass on the commit (`CI_JOBS`); CI is a gate, not a pipeline. Don't add deploy steps here without revisiting that model.

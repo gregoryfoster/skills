@@ -4,7 +4,7 @@ description: Bootstraps a new FastAPI project, or a headless Python worker, with
 compatibility: Designed for Claude. Requires git, gh CLI, ssh-keygen, uv. Must run in a clone of the project's GitHub repo.
 metadata:
   author: gregoryfoster
-  version: "2.1.0"
+  version: "2.2.0"
   triggers: init project, bootstrap project, new fastapi project, set up foundation
 ---
 
@@ -47,13 +47,13 @@ Enter GIT_USER_EMAIL [press Enter to use global value]:
 
 If the user accepts both global values, skip Phase 2a.
 
-### Branch-point parameters (defaults reflect CannObserv cohort majority)
+### Branch-point parameters
 
 Each has a default the user can accept silently. The "drives" column names the phase(s) the choice activates or modifies.
 
 | Parameter | Default | Choices | Drives |
 |---|---|---|---|
-| `HOST_RELEASE` | `24.04` | `24.04` \| `26.04` | The Ubuntu release the service runs on, whose Python it declares and runs: `<PYTHON_VERSION>` and `<PYTHON_TAG>` in Phases 3, 4 and 7b, from [`references/core-config-files.md`](references/core-config-files.md) |
+| `HOST_RELEASE` | `24.04` | `24.04` \| `26.04` | The Ubuntu release the service runs on, whose Python it declares and runs, and whose runner and Postgres CI takes: Phases 3, 4, 7b and 7c, from [`references/core-config-files.md`](references/core-config-files.md) |
 | `ISSUE` | opened in Phase 13 | an open issue's number | The commit and the PR ([`references/landing.md`](references/landing.md)) |
 | `SERVICE_SHAPE` | `api` | `api` \| `worker` | `worker`: one asyncio loop, with no FastAPI or uvicorn. [`references/worker.md`](references/worker.md) has its phases, and the choices it refuses |
 | `BIND` | `loopback` | `loopback` \| `tailnet` | `tailnet`: the service and its dev server listen on the host's Tailscale address alone, per [`references/tailnet-bind.md`](references/tailnet-bind.md) |
@@ -65,7 +65,7 @@ Each has a default the user can accept silently. The "drives" column names the p
 | `ADMIN_UI` | `none` | `none` \| `htmx` | Phase 3 deps (jinja2 + python-multipart), Phase 5 (`/static` mount + admin router include), Phase 5b (admin accessors), Phase 5e (templates + vendored htmx + `src/api/admin/` + `require_admin`), Phase 6 (`tests/api/test_admin.py`) — all per [`references/admin-ui.md`](references/admin-ui.md) |
 | `LINT_PROFILE` | `minimal` | `minimal` \| `strict` | Phase 3 (ruff `select` rules + per-file ignores) |
 | `LAYOUT` | `single` | `single` \| `workspace` | uv workspace monorepo — Phase 3/5 shape per [`references/workspace-layout.md`](references/workspace-layout.md) (`single` is the fully-templated path) |
-| `GITHUB_CI` | `no` | `no` \| `yes` \| `pre-commit` | Phase 7c (`.github/workflows/ci.yml` and its guard `tests/ci/test_ci_workflow.py`, plus `test_gate_workflow.py` under `pre-commit`, from [`references/github-ci.md`](references/github-ci.md)) |
+| `GITHUB_CI` | `yes` | `yes` \| `pre-commit` \| `no` | Phase 7c (`.github/workflows/ci.yml` and its guard `tests/ci/test_ci_workflow.py`, plus `test_gate_workflow.py` under `pre-commit`, from [`references/github-ci.md`](references/github-ci.md)) |
 | `DEPLOY_TARGET` | `releases` | `releases` \| `none` | Phase 5c (`schema_state`), Phase 7b (`deploying-releases` fresh mode: the deploy core and hooks, units on `/srv/<PROJECT_NAME>/live`, `tests/deploy/`, `DEPLOYMENT.md`), README "Deploy" section |
 | `PRIVATE_INDEX` | `no` | `no` \| `co-pypi` | Phase 3 (index, sources, the `co-pypi` group, ruff exclude), Phase 3b (the wrapper, installed by `deploying-releases`; the dev recipe), Phase 7b (`UV_WRAPPER`), Phase 7c (the WIF token step), Phase 12 (lock and sync through the wrapper), Phase 15 (follow-ups) — all per [`references/private-index.md`](references/private-index.md) |
 
@@ -73,13 +73,13 @@ Under `releases` a unit runs a root-owned, read-only release as its own `<PROJEC
 
 **Sub-parameter of `PRIVATE_INDEX=co-pypi`:** `PRIVATE_DEPS` (required), the private requirement lines with floors, **transitive cannobserv siblings included**: uv sources direct dependencies only, per [`references/private-index.md`](references/private-index.md).
 
-Each default reflects the CannObserv cohort majority. When the user asks "why this default?", the per-parameter rationale (which sibling services chose what, and why) lives in [`references/cohort-context.md`](references/cohort-context.md) — informational only; it gates no phase.
+When the user asks "why this default?", the per-parameter rationale (which of the cohort's 14 services chose what, and why) lives in [`references/cohort-context.md`](references/cohort-context.md) — informational only; it gates no phase.
 
 Confirm all core parameters AND all branch-point parameters (or their defaults) before proceeding.
 
 ## Procedure
 
-**The phases describe `api` on `loopback`.** Under `SERVICE_SHAPE=worker`, `worker.md` changes Phases 3, 4, 5, 5b, 6, 7b, 7d and 12. Under `BIND=tailnet`, `tailnet-bind.md` changes Phases 4 to 7b. Read each before Phase 3.
+**The phases describe `api` on `loopback`.** Under `SERVICE_SHAPE=worker`, `worker.md` changes Phases 3, 4, 5, 5b, 6, 7b and 7d. Under `BIND=tailnet`, `tailnet-bind.md` changes Phases 4 to 7b. Read each before Phase 3.
 
 ### Phase 0 — Acquire skill source
 
@@ -215,8 +215,8 @@ For hyphen-free project names `PROJECT_UNDERSCORE == PROJECT_NAME`.
 Then follow [`references/database-scaffolding.md`](references/database-scaffolding.md), which covers five artifacts:
 
 1. **`src/core/database.py`** — async engine + session factory (`get_engine`, `get_session_factory`, `reset_engine`). Reads via `get_database_url` from `src/core/config.py`.
-2. **Models** — `src/core/models.py` (monolithic, default) or `src/core/models/` package (`__init__.py` re-exports + `base.py`), per `MODELS_LAYOUT`. Ships `UlidPkMixin` (ULID string PKs — 4/4 cohort convergence) + `TimestampMixin`.
-3. **`src/core/db_safety.py`** — boot guard refusing production-looking databases without `<PROJECT_UNDERSCORE_UPPER>_ALLOW_PRODUCTION_DB=1` (incident-driven; called from lifespan and from `alembic/env.py`'s online run).
+2. **Models** — `src/core/models.py` (monolithic, default) or `src/core/models/` package (`__init__.py` re-exports + `base.py`), per `MODELS_LAYOUT`. Ships `UlidPkMixin` (ULID string PKs — the cohort's convention) + `TimestampMixin`.
+3. **`src/core/db_safety.py`** — boot guard refusing production-looking databases without `<PROJECT_UNDERSCORE_UPPER>_ALLOW_PRODUCTION_DB=1` (incident-driven; called from lifespan and from `alembic/env.py`'s online run). The reference copies its test, and one of the app on its own pool.
 4. **Alembic** — run `uv run alembic init alembic`, then overwrite `alembic/env.py` with the asset: `cp "<SKILL_DIR>/assets/alembic-env.py" alembic/env.py`. Then edit `alembic.ini` (script_location, prepend_sys_path, offline-fallback DSN — substitute `<PROJECT_UNDERSCORE>` derived above).
 5. **`src/api/deps.py`** — `get_db_session` async generator that yields an `AsyncSession`. This is the FastAPI dependency the conftest overrides for test isolation.
 6. **`src/core/schema_state.py`** (when `DEPLOY_TARGET=releases`) — copied from the asset with its test: the database's revision against the code's head, which the deploy's `migrate` hook asks before upgrading (exit 0 current or ahead, 3 behind, 2 anything else).
@@ -248,7 +248,7 @@ Create empty `__init__.py` files (`tests/`, `tests/api/`, `tests/core/`), then c
 - `tests/conftest.py` — default (DB_BACKED=yes) includes session-scoped event loop fixture, `_check_test_url_safety` guard (name-based `_test` check + inequality) with `DATABASE_URL` env pinning, `test_engine` (create_all/drop_all; migration-driven alternative documented for later), savepoint-isolated `db_session`, and `client` AsyncClient with `get_db_session` dependency override. The reference also ships a no-DB variant for `DB_BACKED=no`.
 - `tests/test_health.py` — minimal smoke test that asserts `/health` returns 200 with `status` and `revision` (`dev` in a checkout), the field the deploy's verify reads. Always created.
 - `tests/core/test_logging.py` — pins the JSON log fields (skills#69), uvicorn's share of them (skills#81, #82) and the journald priority prefix (skills#500). Always created.
-- `tests/core/test_config.py` — pins the settings contract (defaults + env-override for `log_level`, and `get_build_id()` read from `REVISION`: the branch-point-invariant fields). Always created; the `SETTINGS_STYLE` variant matches Phase 5b. Cheap, and it lifts a fresh scaffold well clear of the coverage floor (see Phase 12).
+- `tests/core/test_config.py` — pins the settings contract (defaults + env-override for `log_level`, and `get_build_id()` read from `REVISION`: the branch-point-invariant fields). Always created; the `SETTINGS_STYLE` variant matches Phase 5b.
 - `tests/api/test_auth.py` — auth-gate test. Only when `AUTH_STYLE=header-token`.
 - `tests/api/test_admin.py` — admin gate + rendering tests (browser 303 vs htmx `HX-Redirect`, fail-closed 503, full page vs fragment). Only when `ADMIN_UI=htmx`; template in [`references/admin-ui.md`](references/admin-ui.md).
 
@@ -270,15 +270,16 @@ Delegate to [`deploying-releases`](../deploying-releases/SKILL.md) in **fresh mo
 - One long-running unit, `<PROJECT_NAME>-api`, with `EXEC_START` `uvicorn src.api.main:app --host 127.0.0.1 --port <API_PORT> --log-config src/core/log_config.json`. `IMPORT_MODULES=(src.api.main)`, and its `verify` is `verify_http_health http://127.0.0.1:<API_PORT>/health "$2"`.
 - No dev unit: the dev server stays a manual uvicorn on `<API_PORT_DEV>`.
 - `DB=alembic` when `DB_BACKED=yes`. The deploy user can't read the DSN credential below, so `migrate` takes hook-contract's oneshot form: `deploy/<PROJECT_NAME>-migrate@.service` from `migrate@.tmpl`, in `/srv/<PROJECT_NAME>/releases/%i` with the API unit's `LoadCredential=`, upgrading only when `src.core.schema_state` exits 3; add the API unit's opt-in.
+- `DRIFT=yes`: the drift check, its units and [its tables](references/pyproject-toml.md#the-drift-checks-tables-deploy_targetreleases). It has no monitor yet, so its timer stays off, and out of `ENABLE_NEW`.
 - `PRIVATE_INDEX` as chosen, which adds `UV_WRAPPER=scripts/co-pypi.sh`.
 
 That gives the installed core and hooks, `deploy/<PROJECT_NAME>-api.service`, `tests/deploy/`, `DEPLOYMENT.md` and `.skills/deploy_command`. Then edit the rendered API unit. When `DB_BACKED=yes`, add `postgresql.service` to `After=` for a local Postgres, `LoadCredential=database_url:/etc/<PROJECT_NAME>/credentials/database_url`, and `Environment=<PROJECT_UNDERSCORE_UPPER>_ALLOW_PRODUCTION_DB=1`, never in the env file, which a dev shell loads too. Append a README "Deploy" section that links `DEPLOYMENT.md`. `tests/deploy/` must pass in Phase 12. Nothing here touches the host: the operator's one-time steps are in `DEPLOYMENT.md`.
 
 ### Phase 7c — CI workflow
 
-> Skip this entire phase when `GITHUB_CI=no` (default).
+> Skip this entire phase when `GITHUB_CI=no`.
 
-Create `.github/workflows/ci.yml` from [`references/github-ci.md`](references/github-ci.md) — one `test` job (ruff check + format, `alembic upgrade` + `alembic check` drift tripwire, pytest) with a Postgres 16 container, and a `merge-check` job that skips a merge commit a PR run already tested. Copy its guard test under either mode. Under `pre-commit`, the hooks replace the ruff steps, with a second guard test, per the same reference.
+Create `.github/workflows/ci.yml` from [`references/github-ci.md`](references/github-ci.md) — one `test` job (ruff check + format, `alembic upgrade` + `alembic check` drift tripwire, pytest) with the host's Postgres major in a container, and a `merge-check` job that skips a merge commit a PR run already tested. Copy its guard test under either mode. Under `pre-commit`, the hooks replace the ruff steps, with a second guard test, per the same reference.
 
 When `PRIVATE_INDEX=co-pypi`: give the job that runs `uv sync` (`test`) `id-token: write`, `prune-cache: true`, the `GCP_WIF_PROVIDER` assert, the WIF auth step minting `co-pypi-reader`'s access token, and the pair on the `uv sync` step alone, per (d) in [`references/private-index.md`](references/private-index.md).
 
@@ -349,7 +350,7 @@ uv run alembic current 2>&1 | grep -Ev "^(INFO|$)" || true
 uv run alembic check
 ```
 
-Run the full suite gated and **measure** — `uv run pytest` (when `DB_BACKED=yes`, only after `TEST_DATABASE_URL` is set via Phase 5d/out-of-band; the conftest raises at import without it — if unset, skip and note for the PR). The scaffolded suite (health + logging + config) clears `fail_under=80` on a typical bootstrap (replicator: 91%), so keep the gate on; **only if it reports under 80** for a given mix (`DB_BACKED=yes`/`ADMIN_UI=htmx` add thinly-covered modules; CI-vs-local skew — see [`references/github-ci.md`](references/github-ci.md)) fall back to a `--no-cov` subset run (`uv run pytest --no-cov tests/test_health.py tests/core/test_logging.py tests/core/test_config.py`) plus a note for the PR. Everything above must pass before proceeding — **except** that coverage shortfall, which takes the fallback, not filler tests (the gate activates naturally once feature tests land).
+Run the full suite, gated: `uv run pytest` (when `DB_BACKED=yes`, only after `TEST_DATABASE_URL` is set via Phase 5d/out-of-band; the conftest raises at import without it — if unset, skip and note for the PR). Everything above must pass before proceeding, `fail_under=80` included. Only a mix of choices that reads under it takes the fallback: *Under 80* in [`references/github-ci.md`](references/github-ci.md#notes).
 
 ### Phase 13 — Commit
 

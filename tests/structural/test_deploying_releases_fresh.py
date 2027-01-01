@@ -46,6 +46,7 @@ def as_dev(unit: str) -> str:
         ("RuntimeDirectory=acme", "RuntimeDirectory=acme-dev"),
         ("/run/acme/", "/run/acme-dev/"),
         ("--port 8000", "--port 8001"),
+        ("OOMScoreAdjust=-500\n", ""),
     ):
         assert old in unit, old
         unit = unit.replace(old, new)

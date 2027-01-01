@@ -20,6 +20,7 @@ from collections.abc import AsyncGenerator
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import event
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from src.api.deps import get_db_session
@@ -43,7 +44,7 @@ def _check_test_url_safety(test_url: str) -> None:
     2. Inequality check — TEST_DATABASE_URL must not equal DATABASE_URL,
        because teardown drops all model-mapped tables (Base.metadata.drop_all).
     """
-    db_name = test_url.rsplit("/", 1)[-1].split("?")[0]
+    db_name = make_url(test_url).database or ""
     if not db_name.endswith("_test"):
         raise RuntimeError(
             f"TEST_DATABASE_URL database {db_name!r} must end in '_test'. "
@@ -400,7 +401,7 @@ def test_configure_logging_uses_the_journal_handler():
 
 ## `tests/core/test_config.py` — always created
 
-Pins the settings contract: defaults and env-override behaviour for the single source of env access (`src/core/config.py`). A regression that hard-codes a default or stops reading an env var becomes a failure here. Asserts only what every branch-point combination has (`log_level`, `get_build_id()` read from `REVISION`); `DATABASE_URL` / auth / admin fields are exercised by their own gated tests (`test_health.py`, `test_auth.py`, `test_admin.py`). Cheap (~3 tests, no DB or client fixture), and it contributes to a fresh scaffold clearing `fail_under=80` (replicator's full bootstrap — health + logging + config together — landed at 91%).
+Pins the settings contract: defaults and env-override behaviour for the single source of env access (`src/core/config.py`). A regression that hard-codes a default or stops reading an env var becomes a failure here. Asserts only what every branch-point combination has (`log_level`, `get_build_id()` read from `REVISION`); `DATABASE_URL` / auth / admin fields are exercised by their own gated tests (`test_health.py`, `test_auth.py`, `test_admin.py`).
 
 ### `SETTINGS_STYLE=pydantic-settings` (default)
 

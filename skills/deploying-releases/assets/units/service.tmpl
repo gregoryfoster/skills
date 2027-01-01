@@ -41,6 +41,10 @@ ExecStartPre=/bin/cp -f REVISION /run/<PROJECT>/build-id
 Environment=PYTHONDONTWRITEBYTECODE=1
 Restart=on-failure
 RestartSec=5
+# The host is an agents' workspace too: short of memory, the kernel takes one of
+# their sessions before this service. Its children inherit the rank. A dev unit
+# leaves this out, or it outranks them as well.
+OOMScoreAdjust=-500
 # The drain the deploy's restart waits for.
 TimeoutStopSec=30
 

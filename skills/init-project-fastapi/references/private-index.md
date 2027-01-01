@@ -69,8 +69,8 @@ This is a delta on [`github-ci.md`](github-ci.md)'s workflow for **every** job t
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           # Unpruned, the saved cache holds the private wheels unpacked, in a
@@ -90,7 +90,7 @@ This is a delta on [`github-ci.md`](github-ci.md)'s workflow for **every** job t
 
       - name: Authenticate to Google Cloud (WIF, read-only)
         id: auth
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: co-pypi-reader@co-gcs.iam.gserviceaccount.com

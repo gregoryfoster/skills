@@ -29,7 +29,9 @@
 # (#373), but test_cadence_checkout_pin.py holds the template's pin to it
 # (#675): a bump of that file fails the gate until TEMPLATE_CHECKOUT_SHA and
 # _VERSION, and curating-context's references/cadence/workflow.md, move with it
-# in a commit on top of the PR's head.
+# in a commit on top of the PR's head. test_action_pins.py holds the workflows
+# other skills template to the same checkout pin (#960), so those move too, and
+# no Dependabot reaches their other actions: raise them by hand.
 # Runbook: skills/adopting-dependabot/references/merge-paths.md.
 version: 2
 updates:

@@ -62,7 +62,7 @@ async def ready() -> JSONResponse:
         try:
             await session.execute(text("SELECT 1"))
             return JSONResponse(status_code=200, content={"status": "ready", "db": True})
-        except SQLAlchemyError:
+        except (SQLAlchemyError, OSError):  # OSError: refused, or no such host
             return JSONResponse(
                 status_code=503, content={"status": "not_ready", "db": False}
             )

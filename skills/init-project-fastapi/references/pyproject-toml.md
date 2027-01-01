@@ -10,11 +10,11 @@ Detailed `pyproject.toml` structure for the `init-project-fastapi` skill (Phase 
 
 Start from the block below. `<PYTHON_VERSION>` here and `<PYTHON_TAG>` in the ruff profiles come from `HOST_RELEASE` ([`core-config-files.md`](core-config-files.md)). Then, before writing the file, splice in the optional dependency lines based on branch-point values:
 
-- When `DB_BACKED=yes`: insert `"sqlalchemy[asyncio]>=2.0,<3"`, `"asyncpg>=0.30.0,<1"`, `"alembic>=1.15.0,<2"` into the `dependencies` array.
+- When `DB_BACKED=yes`: insert `"sqlalchemy[asyncio]>=2.0,<3"`, `"asyncpg>=0.30.0,<1"`, `"alembic>=1.15.0,<2"`, `"python-ulid>=4.2,<5"` (the models' primary keys) into the `dependencies` array.
 - When `SETTINGS_STYLE=pydantic-settings`: insert `"pydantic-settings>=2.5.0,<3"` into the `dependencies` array.
 - When `ADMIN_UI=htmx`: insert `"jinja2>=3.1,<4"`, `"python-multipart>=0.0.18,<0.1"` into the `dependencies` array. (`aiofiles` is **not** needed — Starlette ≥0.15 serves `StaticFiles`/`FileResponse` via anyio worker threads.)
 
-Floors reflect hard ecosystem boundaries: FastAPI 0.126 dropped Pydantic v1 support entirely (and requires pydantic ≥2.9), so the explicit `pydantic` floor keeps the resolver from ever considering a v1-compatible range. `python-ulid` is a base dependency (not DB-gated) — all four mature cohort services use ULIDs as identifiers, DB-backed or not.
+Floors reflect hard ecosystem boundaries: FastAPI 0.126 dropped Pydantic v1 support entirely (and requires pydantic ≥2.9), so the explicit `pydantic` floor keeps the resolver from ever considering a v1-compatible range. A project with `DB_BACKED=no` adds `python-ulid` when it needs an identifier: 5 of the cohort's 14 services don't have it.
 
 ```toml
 [project]
@@ -27,7 +27,6 @@ dependencies = [
     "fastapi>=0.126.0,<1",
     "pydantic>=2.9,<3",
     "python-json-logger>=4.0.0,<5",
-    "python-ulid>=3.1.0,<4",
     "uvicorn[standard]>=0.34.0,<1",
 ]
 
@@ -40,7 +39,7 @@ dev = [
     "pytest-asyncio>=1.0,<2",
     "pytest-cov>=7.0,<8",
     "pytest-timeout>=2.3,<3",
-    "ruff>=0.16,<0.17",
+    "ruff>=0.17,<0.18",
     "ty",  # beta — deliberately unpinned; non-gating advisory checker
 ]
 ```
@@ -63,6 +62,9 @@ asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 timeout = 300
 timeout_method = "thread"
+# pytest keeps the last three runs' temp trees in /tmp. Keep one, a failure's only.
+tmp_path_retention_count = 1
+tmp_path_retention_policy = "failed"
 markers = [
     "integration: marks tests that hit live external services or a real database; excluded by default (run with -m integration)",
 ]
@@ -71,7 +73,7 @@ filterwarnings = [
 ]
 ```
 
-`timeout_method = "thread"` (not the default signal method) so the timeout fires even when a test is blocked inside an asyncpg connection that holds the event loop — the exact failure mode of observo's silent hang.
+`timeout_method = "thread"` (not the default signal method) so the timeout fires even when a test is blocked inside an asyncpg connection that holds the event loop — the exact failure mode of observo's silent hang. Why the two `tmp_path_retention_*` keys: [`repo-knobs.md`](../../maintaining-host-disk/references/repo-knobs.md#pytest-basetemps).
 
 ### Coverage config
 
@@ -90,7 +92,7 @@ fail_under = 80
 
 ```toml
 [build-system]
-requires = ["uv_build>=0.12.0,<0.13"]
+requires = ["uv_build>=0.14.0,<0.15"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
@@ -100,7 +102,7 @@ module-root = ""
 
 ## Ruff config — choose based on `LINT_PROFILE`
 
-When `DB_BACKED=yes`, append `"alembic/versions/"` to the `extend-exclude` array in whichever profile you pick.
+When `DB_BACKED=yes`, append `"alembic/versions/"` to the `extend-exclude` array in whichever profile you pick. When `DEPLOY_TARGET=releases`, append `"scripts/deploy_drift.py"`: it's installed, never edited, and ruff would reformat it.
 
 ### `LINT_PROFILE=minimal` (default)
 
@@ -164,3 +166,31 @@ Always-present, regardless of `LINT_PROFILE`. `ty` walks the whole tree by defau
 [tool.ty.src]
 exclude = ["skills-vendor/"]
 ```
+
+## The drift check's tables (`DEPLOY_TARGET=releases`)
+
+The deploy's drift check (Phase 7b) reads the first table, and its copied test reads both: each directory git tracks is counted or declared, and a `not_run` entry that covers nothing fails.
+
+```toml
+[tool.deploying-releases.drift]
+repo = "<GITHUB_ORG>/<PROJECT_NAME>"
+runtime_paths = ["src/*", "alembic/*", "alembic.ini", "deploy/<PROJECT_NAME>-*", "scripts/deploy_drift.py"]
+# monitor = "<id>": the co-status monitor's, once the operator has made it.
+
+[tool.deploying-releases.not_run]
+".claude" = "agent settings and hooks"
+".github" = "CI"
+".skills" = "the agent skills' settings"
+docs = "prose"
+scripts = "the deploy, CI and developer tools, run from the checkout"
+skills = "links to the vendored agent skills"
+skills-vendor = "the vendored agent skills"
+tests = "the suite"
+```
+
+- `DB_BACKED=no`: drop `alembic/*` and `alembic.ini`.
+- `GITHUB_CI=no`: drop `.github`, and add `workflow = ""` to the first table.
+- `BIND=tailnet`: add `"scripts/tailnet_*.sh"` to `runtime_paths`.
+- A private repo: add `auth = "token"`, and uncomment the unit's `github-token` pair.
+
+Every key, and what the test can't see: [`drift.md`](../../deploying-releases/references/drift.md#install).

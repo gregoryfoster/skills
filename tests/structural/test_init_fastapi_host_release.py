@@ -42,7 +42,11 @@ def default_release() -> str:
 
 def test_the_table_is_ubuntus():
     # apt in ubuntu:24.04 and ubuntu:26.04, 2026-12-31: 3.12.3 and 3.14.3.
-    assert HOST_RELEASES == {"24.04": ("3.12", "py312"), "26.04": ("3.14", "py314")}
+    # The runner labels are GitHub's, and the Postgres majors apt's (#960).
+    assert HOST_RELEASES == {
+        "24.04": ("3.12", "py312", "ubuntu-24.04", "16"),
+        "26.04": ("3.14", "py314", "ubuntu-26.04", "18"),
+    }
 
 
 def test_the_parameter_offers_the_tables_releases():
@@ -94,5 +98,5 @@ def test_fresh_mode_lists_python_for_each_release():
     fresh = (DEPLOYING / "references" / "fresh.md").read_text()
     step = next(ln for ln in fresh.splitlines() if ln.startswith("2. **Fill in"))
     assert "`PYTHON`" in step
-    for version, _ in HOST_RELEASES.values():
-        assert f"`/usr/bin/python{version}`" in step
+    for row in HOST_RELEASES.values():
+        assert f"`/usr/bin/python{row.python}`" in step

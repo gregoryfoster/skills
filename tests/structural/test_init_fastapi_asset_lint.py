@@ -25,6 +25,8 @@ PLACES = {
     "health.py": "src/core/health.py",
     "test-worker.py": "tests/test_worker.py",
     "test-liveness.py": "tests/core/test_liveness.py",
+    "test-db-safety.py": "tests/core/test_db_safety.py",
+    "test-database.py": "tests/api/test_database.py",
     "test-tailnet-bind.py": "tests/deploy/test_tailnet_bind.py",
 }
 
