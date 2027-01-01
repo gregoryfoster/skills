@@ -3,8 +3,8 @@
 A worker can hang with its process up. So the check-in is sent only while the
 loop turns: `Progress.mark()` at the end of each turn, an idle one included. The
 first waits for the first turn, or a worker that dies in it, start after start,
-would look alive. A stale loop sends nothing, never an alert, and the monitor's silence is what
-pages. A hung loop then pages as a stopped process does. From
+would look alive. A stale loop sends nothing, never an alert, and the monitor's
+silence is what pages. A hung loop then pages as a stopped process does. From
 CannObserv/processor's liveness.py.
 
 A check-in never holds up the work. It runs in a daemon thread, once per

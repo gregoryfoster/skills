@@ -109,13 +109,13 @@
 5552 2215 skills/init-project-fastapi/references/landing.md
 4032 1900 skills/init-project-fastapi/references/postgres-provisioning.md
 9030 3792 skills/init-project-fastapi/references/private-index.md
-7705 3359 skills/init-project-fastapi/references/pyproject-toml.md
+7732 3375 skills/init-project-fastapi/references/pyproject-toml.md
 5464 2291 skills/init-project-fastapi/references/settings-scaffolding.md
 5663 2241 skills/init-project-fastapi/references/skill-symlinks.md
 15755 6044 skills/init-project-fastapi/references/source-skeleton.md
-2828 1232 skills/init-project-fastapi/references/tailnet-bind.md
+3041 1313 skills/init-project-fastapi/references/tailnet-bind.md
 22364 8713 skills/init-project-fastapi/references/tests-scaffolding.md
-5454 2332 skills/init-project-fastapi/references/worker.md
+5868 2510 skills/init-project-fastapi/references/worker.md
 2814 1082 skills/init-project-fastapi/references/workspace-layout.md
 22854 8934 skills/init-socraticode/SKILL.md
 4585 1684 skills/init-socraticode/references/audit-rerun.md
