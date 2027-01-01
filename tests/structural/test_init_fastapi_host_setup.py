@@ -129,8 +129,30 @@ def test_the_inflight_line_reads_as_the_knob_takes_it(tmp_path):
     )
     read = json.loads(result.stdout)
     command = line.split(" ", 1)[1].replace("<API_PORT>", "8000")
-    assert command in json.dumps(read["inflight"]).replace('\\"', '"'), read
+    assert json.dumps(command) in json.dumps(read["inflight"]), read
     assert not read.get("findings"), read
+
+
+@pytest.mark.parametrize(
+    ("ss", "printed", "ok"),
+    [("exit 0", "0", True), ("echo a; echo b", "2", True), ("exit 1", "", False)],
+    ids=["idle", "two-open", "ss-fails"],
+)
+def test_the_inflight_line_never_reads_a_failure_as_idle(tmp_path, ss, printed, ok):
+    """`ss | wc -l` printed 0 with no `ss` at all, and a reboot cuts what's open
+    (CR 7452)."""
+    (line,) = re.findall(r"^inflight (.+)$", TEXT, re.M)
+    stub = tmp_path / "ss"
+    stub.write_text(f"#!/bin/sh\n{ss}\n")
+    stub.chmod(0o755)
+    result = subprocess.run(
+        ["sh", "-c", line.replace("<API_PORT>", "8000")],
+        capture_output=True,
+        text=True,
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin"},
+        timeout=30,
+    )
+    assert (result.stdout.strip(), result.returncode == 0) == (printed, ok)
 
 
 def test_the_phase_points_to_it_and_does_none_of_it():

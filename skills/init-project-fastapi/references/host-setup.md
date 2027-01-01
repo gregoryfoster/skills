@@ -77,7 +77,9 @@ Skills the bootstrap doesn't run, and how many of the cohort's 14 services have 
 A patch run's reboot cuts every open connection. Where they must be let finish (a tunnel, a stream, a long download), the knob's `inflight` line counts them, and the run goes on only at `0`:
 
 ```
-inflight ss -Htn state established '( sport = :<API_PORT> )' | wc -l
+inflight n=$(ss -Htn state established '( sport = :<API_PORT> )') && printf %s "$n" | awk 'END{print NR}'
 ```
+
+Never `ss … | wc -l`: where `ss` fails, that prints `0`, and the reboot goes ahead.
 
 A client that never disconnects would hold off every run, so count only what will end.
