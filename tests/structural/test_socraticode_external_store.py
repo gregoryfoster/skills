@@ -197,9 +197,17 @@ def _preflight(
 
 
 def _keys_in_play(project: Path, stub_dir: Path, env: dict) -> set[str]:
-    """Every QDRANT_API_KEY a preflight run could have read."""
+    """Every QDRANT_API_KEY a preflight run could have read: in a worktree, the
+    main checkout's too (CR 7461)."""
     keys = {env.get("QDRANT_API_KEY", "")}
+    shared_git_dir = subprocess.run(
+        ["git", "-C", str(project), "rev-parse", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        env=_clean_env(),
+    ).stdout.strip()
     for settings in (
+        (project / shared_git_dir).parent / ".claude" / "settings.local.json",
         project / ".claude" / "settings.local.json",
         project / ".claude" / "settings.json",
         stub_dir / "claude-config" / "settings.json",
@@ -1744,6 +1752,7 @@ class TestStoreConfig:
         for wt in _bare_worktrees(tmp_path):
             r = _gate(wt, wt)
             assert r.returncode == 0, r.stderr
+            assert KEY not in r.stdout + r.stderr
 
     @requires_node
     def test_a_hub_folders_local_file_reaches_its_worktrees(
