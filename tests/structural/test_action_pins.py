@@ -19,14 +19,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 USES = re.compile(r"^\s*(?:- )?uses: ([\w.-]+/[\w./-]+)@(.+)$", re.M)
+KINDS = {".md", ".yml", ".yaml", ".tmpl"}
 PINNED = re.compile(r"[0-9a-f]{40} # v\d+\.\d+\.\d+")
 
 
 def uses() -> list[tuple[str, str, str]]:
-    """(where, action, ref) for each `uses:` in a skill's docs."""
+    """(where, action, ref) for each `uses:` in a skill's docs and templates."""
     return [
         (str(path.relative_to(ROOT)), action, ref.strip())
-        for path in sorted((ROOT / "skills").rglob("*.md"))
+        for path in sorted((ROOT / "skills").rglob("*"))
+        if path.suffix in KINDS and path.is_file()
         for action, ref in USES.findall(path.read_text())
     ]
 
