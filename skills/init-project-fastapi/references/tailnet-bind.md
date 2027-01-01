@@ -10,7 +10,7 @@ cp "<SKILL_DIR>/assets/tailnet_bind.sh" "<SKILL_DIR>/assets/tailnet_exec.sh" scr
 chmod +x scripts/tailnet_bind.sh scripts/tailnet_exec.sh
 ```
 
-- **`tailnet_bind.sh`** prints the address. It waits up to 60 s for one, then fails. It never falls back to another address.
+- **`tailnet_bind.sh`** prints the address. It waits up to 60 s for one, then fails. It never falls back to another address, and it refuses to choose between two in Tailscale's range, 100.64.0.0/10. So a host whose own network uses that range, as some carriers' and clouds' do, can't take `BIND=tailnet`.
 - **`tailnet_exec.sh <program> … --host TAILNET_HOST …`** puts that address in the command and runs the venv's program. It refuses a command without `TAILNET_HOST`.
 
 A step before the start could write the address to an env file instead. But a stale file could outlive a failed start, and the dev server has no unit.

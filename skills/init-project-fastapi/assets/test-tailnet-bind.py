@@ -101,6 +101,19 @@ def test_no_address_is_an_error_and_never_another_address(tmp_path):
     assert "no Tailscale address" in result.stderr
 
 
+def test_two_addresses_in_the_range_are_refused(tmp_path):
+    """The other may be a carrier's or a cloud's, which isn't the tailnet."""
+    result = bind(tmp_path, FIB_TRIE.replace("10.100.0.4", "100.64.0.9"))
+    assert (result.returncode, result.stdout) == (1, "")
+    assert "100.64.0.9 100.101.102.103" in result.stderr
+
+
+def test_one_address_listed_twice_is_one(tmp_path):
+    """The kernel lists it under Main and Local when they share a table."""
+    result = bind(tmp_path, FIB_TRIE + FIB_TRIE)
+    assert (result.returncode, result.stdout) == (0, "100.101.102.103\n"), result.stderr
+
+
 def test_it_reads_proc_and_asks_no_netlink_client():
     assert "/proc/net/fib_trie" in code(BIND)
     netlink = r"\bip (-\d |a|route)|\bifconfig\b|\btailscale ip\b"

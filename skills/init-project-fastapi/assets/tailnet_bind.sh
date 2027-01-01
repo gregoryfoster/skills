@@ -14,7 +14,10 @@
 #      so the start fails and systemd retries it.
 #
 # Usage: host="$(scripts/tailnet_bind.sh)": the address on stdout, notes on stderr.
-# Exit 0 with an address, 1 when none came within TAILNET_WAIT_SECONDS (60).
+# Exit 0 with an address, 1 when none came within TAILNET_WAIT_SECONDS (60), or
+# when there are two in Tailscale's range. Carrier and cloud networks use that
+# range too, and nothing here says which of the two is the tailnet's. A host whose
+# own network is in 100.64.0.0/10 can't use this script.
 set -euo pipefail
 
 case "${1:-}" in
@@ -41,12 +44,11 @@ FIB_TRIE="${TAILNET_FIB_TRIE:-/proc/net/fib_trie}" # another file in a test
 
 # Tailscale's range is 100.64.0.0/10. Only an address the kernel calls LOCAL
 # counts, so a peer's route is never taken for this host's own address.
-tailnet_address() {
+tailnet_addresses() {
   awk '
     $1 == "|--" { split($2, octet, "."); address = $2; next }
     /\/32 host LOCAL/ && octet[1] == 100 && octet[2] >= 64 && octet[2] <= 127 {
-      print address
-      exit
+      if (!seen[address]++) print address
     }
   ' "$FIB_TRIE"
 }
@@ -54,7 +56,12 @@ tailnet_address() {
 deadline=$((SECONDS + WAIT_SECONDS))
 announced=0
 while :; do
-  if address="$(tailnet_address)" && [[ -n "$address" ]]; then
+  if address="$(tailnet_addresses)" && [[ -n "$address" ]]; then
+    if [[ "$address" == *$'\n'* ]]; then
+      echo "tailnet_bind: more than one address in 100.64.0.0/10, so which is the tailnet's is unknown:" \
+        "${address//$'\n'/ }" >&2
+      exit 1
+    fi
     if ((announced)); then echo "tailnet_bind: address ready: $address" >&2; fi
     echo "$address"
     exit 0
