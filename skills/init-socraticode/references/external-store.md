@@ -30,6 +30,9 @@ The one write `SKILL.md`'s HARD-GATE allows before preflight, in this order:
    never on a command line, where `ps` and shell history keep it, and never in
    the tracked file. Where the operator delivers it out of band, wait for it
    rather than asking for it in the conversation.
+   From a worktree, write it to the main checkout's file, and only once
+   `git -C <main checkout> check-ignore .claude/settings.local.json` prints the
+   path: the rule from step 1 may be on the worktree's branch alone.
 
 The key alone addresses nothing: no `QDRANT_MODE` travels with it.
 
