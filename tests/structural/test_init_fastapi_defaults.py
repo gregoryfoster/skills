@@ -85,6 +85,13 @@ def test_ulids_come_with_the_models_that_use_them():
     assert '"python-ulid>=' in line
 
 
+def test_the_disk_skill_advises_the_same():
+    knobs = ROOT / "skills/maintaining-host-disk/references/repo-knobs.md"
+    block = knobs.read_text().split("```toml", 1)[1].split("```", 1)[0]
+    assert "tmp_path_retention_count = 1\n" in block
+    assert "tmp_path_retention_policy" not in block
+
+
 def test_a_passing_run_keeps_its_temp_tree():
     """`policy = "failed"` deletes it, and two runs that end at once then race
     to unlink `pytest-current`: 12 of 48 green runs exited 1 (CR 7450)."""
