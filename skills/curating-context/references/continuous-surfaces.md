@@ -150,5 +150,8 @@ An exact count gets no margin, for as long as the doc stays that size.
   the gate always passes.
 - **A merge with no conflict,** which runs no pre-commit hook. In one that needed
   a commit by hand, only growth beyond every parent counts.
+- **What is staged, apart from what is on disk.** It reads the files on disk, as
+  `--gate` does. pre-commit sets unstaged edits aside first; a hook script of your
+  own doesn't, so there an unstaged trim can hide a staged breach.
 - **A commit made with `--no-verify`,** or an amend of one: that growth is already
   in `HEAD`. The weekly run still reports the doc.

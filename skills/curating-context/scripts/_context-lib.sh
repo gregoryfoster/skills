@@ -251,9 +251,9 @@ CTX_PROXIMITY_DEFAULT_PCT=90
 
 # What --gate-docs adds to an estimate before comparing it with the budget (#967).
 # The estimate can run low, so a doc just over budget can read as just under.
-# Priced over 3,956 recorded changes in 16 repos, 209 of them
-# over budget: no margin missed 45, 50 missed 5, 100 missed 2 and refused half as
-# many good files again as 50 did.
+# Priced over 3,956 recorded changes in 16 repos, 209 of them over budget: no
+# margin missed 45 and 50 missed 5. 100 missed 2, and refused half as many good
+# files again as 50 did.
 CTX_DOC_MARGIN_DEFAULT=50
 
 ctx_read_num_knob() {
