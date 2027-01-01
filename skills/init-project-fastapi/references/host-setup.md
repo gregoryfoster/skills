@@ -48,7 +48,7 @@ With `DEPLOY_TARGET=none` there's no `DEPLOYMENT.md` yet: steps 16, 17 and 20 wa
 
 ## 4. What reports on it
 
-**The monitor and the key come before the timer, for every check.** A timer without them fails each run, or reports to nobody. From there each check's own doc has the order. A monitor is enabled only once a check-in has reached it, or it pages that the host stopped reporting.
+**The monitor and the key come before the timer,** for every check but the daily report, which needs only its key. A timer without them fails each run, or reports to nobody. From there each check's own doc has the order. A monitor is enabled only once a check-in has reached it, or it pages that the host stopped reporting.
 
 **One key, several files.** co-status's keys are per tenant, and each unit loads its own root-only copy. A rotation replaces them all.
 
