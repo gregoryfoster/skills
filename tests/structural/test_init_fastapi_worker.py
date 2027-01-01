@@ -324,3 +324,13 @@ def test_an_invalid_setting_is_not_retried():
     """CR 7440: Restart=on-failure started it ten times over."""
     assert "\nRestartPreventExitStatus=2\n" in unit("none")
     assert "return 2" in (SKILL / "assets" / "worker.py").read_text()
+
+
+def test_ready_is_logged_after_what_it_vouches_for():
+    """CR 7444: the deploy's verify reads `ready`, so a listener started after it
+    would be verified before it can take a connection."""
+    source = (SKILL / "assets" / "worker.py").read_text()
+    run = source.split("async def run(", 1)[1].split("\ndef ", 1)[0]
+    order = [run.index(s) for s in ("serve_health(", '"ready"', "while not stop")]
+    assert order == sorted(order)
+    assert "Start it in `run()`, before `ready` is logged" in WORKER

@@ -50,7 +50,7 @@ Add these fields to `Settings`, and import `SecretStr` from `pydantic`:
 
 **`work_once()` is the project's to replace.** One turn takes one piece of work, or waits a few seconds for some. The liveness check-in stops when turns stop, so a turn has to end even when there is nothing to do.
 
-**A listener has no turns.** Its `work_once()` has to prove the listener works, by connecting to it and getting an answer, not only that a timer fired.
+**A listener has no turns.** Start it in `run()`, before `ready` is logged, on the same `host` as `/health`, and close it after the loop. The deploy takes `ready` as proof that it listens. Its `work_once()` has to prove the listener works, by connecting to it and getting an answer, not only that a timer fired.
 
 With `DB_BACKED=yes`, `run()` calls `assert_database_safety()` first. The worker takes sessions from `get_session_factory()`, so `src/api/deps.py` isn't needed.
 
