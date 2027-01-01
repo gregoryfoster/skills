@@ -118,5 +118,8 @@ async def _in_thread(post: Callable[[], None]) -> str | None:
         with contextlib.suppress(RuntimeError):  # the loop closed meanwhile
             loop.call_soon_threadsafe(settle, error)
 
-    threading.Thread(target=target, name="liveness", daemon=True).start()
+    try:
+        threading.Thread(target=target, name="liveness", daemon=True).start()
+    except RuntimeError as exc:  # no thread to be had: the next one may start
+        return f"{type(exc).__name__}: {exc}"
     return await done

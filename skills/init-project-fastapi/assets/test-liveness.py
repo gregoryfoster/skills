@@ -57,6 +57,15 @@ async def test_a_failure_is_a_warning_and_the_next_one_is_sent(caplog):
     assert "liveness check-in failed" in caplog.text
 
 
+async def test_a_thread_that_cannot_start_is_only_a_failure(monkeypatch, caplog):
+    def start(self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    await beating(turning(), lambda: None)
+    assert caplog.text.count("liveness check-in failed") > 1
+
+
 async def test_a_hung_check_in_holds_up_nothing():
     release, calls = threading.Event(), []
 
