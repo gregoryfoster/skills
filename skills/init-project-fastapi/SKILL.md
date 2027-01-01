@@ -4,7 +4,7 @@ description: Bootstraps a new FastAPI project, or a headless Python worker, with
 compatibility: Designed for Claude. Requires git, gh CLI, ssh-keygen, uv. Must run in a clone of the project's GitHub repo.
 metadata:
   author: gregoryfoster
-  version: "2.0.0"
+  version: "2.1.0"
   triggers: init project, bootstrap project, new fastapi project, set up foundation
 ---
 
