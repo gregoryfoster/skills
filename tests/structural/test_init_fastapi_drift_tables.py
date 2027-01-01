@@ -171,6 +171,26 @@ def test_the_patching_units_entries_fit_beside_the_tables(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def test_a_workspaces_members_count(tmp_path):
+    """Its code is in packages/, which neither table named (CR 7453)."""
+    assert '- `LAYOUT=workspace`: `"packages/*"` in place of `"src/*"`.' in BULLETS
+    repo = scaffold(tmp_path, db=True, ci=True, tailnet=False)
+    member = repo / "packages" / "acme-api"
+    member.mkdir(parents=True)
+    (repo / "src").rename(member / "src")
+    text = tables(True, True, False)
+    members = '[tool.uv.workspace]\nmembers = ["packages/*"]\n\n'
+    add = ["git", "-C", str(repo), "add", "-A", "packages", "src"]
+    subprocess.run(add, check=True, env=clean_env())
+    (repo / "pyproject.toml").write_text(members + text)
+    assert run(repo).returncode == 1
+    (repo / "pyproject.toml").write_text(
+        members + text.replace('"src/*"', '"packages/*"')
+    )
+    result = run(repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_the_tables_name_no_monitor():
     found = tomllib.loads(tables(True, True, False))["tool"]["deploying-releases"]
     assert "monitor" not in found["drift"]

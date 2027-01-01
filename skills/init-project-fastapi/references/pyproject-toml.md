@@ -189,6 +189,7 @@ tests = "the suite"
 
 - `DB_BACKED=no`: drop `alembic/*` and `alembic.ini`.
 - `GITHUB_CI=no`: drop `.github`, and add `workflow = ""` to the first table.
+- `LAYOUT=workspace`: `"packages/*"` in place of `"src/*"`.
 - `BIND=tailnet`: add `"scripts/tailnet_*.sh"` to `runtime_paths`.
 - A private repo: add `auth = "token"`, and uncomment the unit's `github-token` pair.
 
