@@ -10,6 +10,8 @@ The bootstrap ends at a pull request. This is the rest: what makes a new VM a co
 
 A step that asks something of another repo (a monitor, a grant, a place in a list) is a request to that repo, sent once the operator approves it. Where a bootstrap runs on the host itself, steps 1 to 9 come before it.
 
+With `DEPLOY_TARGET=none` there's no `DEPLOYMENT.md` yet: steps 16, 17 and 20 wait until the service has a unit, and steps 23 and 24 run from the checkout.
+
 ## 1. Before the VM exists
 
 | # | Step | Who | Where |

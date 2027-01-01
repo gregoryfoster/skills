@@ -96,6 +96,12 @@ def test_the_deployment_steps_it_names_are_those():
     assert steps["6"].startswith("The drift check")
 
 
+def test_with_no_deploy_it_says_which_steps_wait():
+    (line,) = [ln for ln in TEXT.splitlines() if "`DEPLOY_TARGET=none`" in ln]
+    waiting = [n for n, row in ROWS.items() if "`DEPLOYMENT.md`" in row["Where"]]
+    assert "steps {}, {} and {} wait".format(*waiting) in line
+
+
 def test_each_key_path_is_the_one_its_doc_gives():
     keyed = {n: row for n, row in ROWS.items() if row.get("Key file")}
     assert len(keyed) == 5
