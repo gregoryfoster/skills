@@ -154,6 +154,21 @@ def test_a_monitor_with_no_key_is_an_error_and_still_starts(monkeypatch, capsys,
     assert ready["liveness"] is False
 
 
+def test_a_worker_that_dies_in_its_first_turn_never_checks_in(monkeypatch):
+    monkeypatch.setenv("LIVE_MONITOR_ID", "01TEST")
+    monkeypatch.setenv("STATUS_CHECKIN_KEY", "k")
+    sent = []
+    monkeypatch.setattr(worker, "post_checkin", lambda *args: sent.append(args))
+
+    async def turn(stop):
+        await asyncio.sleep(0.05)
+        raise RuntimeError("no broker")
+
+    monkeypatch.setattr(worker, "work_once", turn)
+    assert worker.main([]) == 1
+    assert not sent
+
+
 def test_with_a_key_it_checks_in(monkeypatch):
     monkeypatch.setenv("LIVE_MONITOR_ID", "01TEST")
     monkeypatch.setenv("STATUS_CHECKIN_KEY", "k")
@@ -165,7 +180,12 @@ def test_with_a_key_it_checks_in(monkeypatch):
 
     monkeypatch.setattr(worker, "post_checkin", post)
 
+    turns = []
+
     async def turn(stop):
+        turns.append(1)
+        if len(turns) == 1:
+            return  # the first check-in waits for a finished turn
         await asyncio.to_thread(called.wait, 5)
         signal.raise_signal(signal.SIGTERM)
         await asyncio.sleep(0)

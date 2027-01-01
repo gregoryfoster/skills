@@ -17,9 +17,25 @@ async def beating(progress: Progress, post, seconds: float = 0.1) -> None:
             await beat(progress, post, interval_s=0.01)
 
 
+def turning(**kwargs) -> Progress:
+    """A loop that has finished a turn."""
+    progress = Progress(60, **kwargs)
+    progress.mark()
+    return progress
+
+
+async def test_nothing_is_sent_before_the_first_turn_finishes():
+    progress, sent = Progress(60), []
+    await beating(progress, lambda: sent.append(1))
+    assert not sent, "a worker that dies in its first turn would look alive"
+    progress.mark()
+    await beating(progress, lambda: sent.append(1))
+    assert sent
+
+
 async def test_it_checks_in_only_while_there_is_progress(caplog):
     now, sent = [0.0], []
-    progress = Progress(60, clock=lambda: now[0])
+    progress = turning(clock=lambda: now[0])
     now[0] = 61.0
     await beating(progress, lambda: sent.append(1))
     assert not sent
@@ -36,7 +52,7 @@ async def test_a_failure_is_a_warning_and_the_next_one_is_sent(caplog):
         tries.append(1)
         raise OSError("co-status is down")
 
-    await beating(Progress(60), post)
+    await beating(turning(), post)
     assert len(tries) > 1
     assert "liveness check-in failed" in caplog.text
 
@@ -48,7 +64,7 @@ async def test_a_hung_check_in_holds_up_nothing():
         calls.append(1)
         release.wait(5)
 
-    await asyncio.wait_for(beating(Progress(60), post), 2)
+    await asyncio.wait_for(beating(turning(), post), 2)
     release.set()
     assert calls == [1]
 

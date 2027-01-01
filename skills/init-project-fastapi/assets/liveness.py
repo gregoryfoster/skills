@@ -1,8 +1,9 @@
 """Tell co-status this worker is making progress, and nothing when it isn't.
 
 A worker can hang with its process up. So the check-in is sent only while the
-loop turns: `Progress.mark()` at the end of each turn, an idle one included. A
-stale loop sends nothing, never an alert, and the monitor's silence is what
+loop turns: `Progress.mark()` at the end of each turn, an idle one included. The
+first waits for the first turn, or a worker that dies in it, start after start,
+would look alive. A stale loop sends nothing, never an alert, and the monitor's silence is what
 pages. A hung loop then pages as a stopped process does. From
 CannObserv/processor's liveness.py.
 
@@ -42,10 +43,12 @@ class Progress:
         self._stale_after_s = stale_after_s
         self._clock = clock
         self._last = clock()
+        self.turned = asyncio.Event()  # set once any turn has finished
 
     def mark(self) -> None:
         """The loop finished a turn."""
         self._last = self._clock()
+        self.turned.set()
 
     @property
     def age_s(self) -> float:
@@ -81,7 +84,9 @@ async def beat(
     *,
     interval_s: float,
 ) -> None:
-    """Check in every `interval_s` while progress is fresh, until cancelled."""
+    """From the first finished turn on, check in every `interval_s` while
+    progress is fresh, until cancelled."""
+    await progress.turned.wait()
     while True:
         if progress.stale:
             age = round(progress.age_s)
