@@ -1,10 +1,10 @@
 ---
 name: init-project-fastapi
-description: Bootstraps a new FastAPI project with the full CannObserv agent tooling foundation — SSH deploy key, pyproject.toml, FastAPI skeleton, structured logging, TDD scaffold, vendor skill submodules and GitHub issue tracking. Use when starting a new service in the CannObserv org.
+description: Bootstraps a new FastAPI project, or a headless Python worker, with the full CannObserv agent tooling foundation — SSH deploy key, pyproject.toml, FastAPI skeleton, structured logging, TDD scaffold, vendor skill submodules and GitHub issue tracking. Use when starting a new service in the CannObserv org.
 compatibility: Designed for Claude. Requires git, gh CLI, ssh-keygen, uv. Must run in a clone of the project's GitHub repo.
 metadata:
   author: gregoryfoster
-  version: "2.0.0"
+  version: "2.1.0"
   triggers: init project, bootstrap project, new fastapi project, set up foundation
 ---
 
@@ -29,7 +29,7 @@ Ask the user (one at a time if not provided upfront).
 | `PROJECT_NAME` | `watcher` | pyproject.toml, AGENTS.md, README.md, skill headers, GH issue and PR |
 | `PROJECT_DESCRIPTION` | `monitors cannabis industry activity: licenses, regulatory filings...` | pyproject.toml, AGENTS.md, README.md |
 | `GITHUB_ORG` | `CannObserv` | git remote, deploy key host alias, GH issue |
-| `API_PORT` | `8000` | AGENTS.md, README.md, docs/COMMANDS.md, the API unit |
+| `API_PORT` | `8000`; a worker may take `none` | AGENTS.md, README.md, docs/COMMANDS.md, the API unit |
 | `DEPLOY_KEY_LABEL` | `watcher-deploy-key` | ssh-keygen comment |
 | `GIT_USER_NAME` | `Ada Lovelace` | git local config, commits |
 | `GIT_USER_EMAIL` | `ada@example.com` | git local config, commits |
@@ -49,12 +49,14 @@ If the user accepts both global values, skip Phase 2a.
 
 ### Branch-point parameters (defaults reflect CannObserv cohort majority)
 
-Each has a default the user can accept silently. Defaults come from comparing 7 sibling services (`address-validator`, `wslcb-licensing-tracker`, `power-map`, `archiver`, `watcher`, `notifier`, `observo`). The "drives" column names the phase(s) the choice activates or modifies.
+Each has a default the user can accept silently. The "drives" column names the phase(s) the choice activates or modifies.
 
 | Parameter | Default | Choices | Drives |
 |---|---|---|---|
 | `HOST_RELEASE` | `24.04` | `24.04` \| `26.04` | The Ubuntu release the service runs on, whose Python it declares and runs: `<PYTHON_VERSION>` and `<PYTHON_TAG>` in Phases 3, 4 and 7b, from [`references/core-config-files.md`](references/core-config-files.md) |
 | `ISSUE` | opened in Phase 13 | an open issue's number | The commit and the PR ([`references/landing.md`](references/landing.md)) |
+| `SERVICE_SHAPE` | `api` | `api` \| `worker` | `worker`: one asyncio loop, with no FastAPI or uvicorn. [`references/worker.md`](references/worker.md) has its phases, and the choices it refuses |
+| `BIND` | `loopback` | `loopback` \| `tailnet` | `tailnet`: the service and its dev server listen on the host's Tailscale address alone, per [`references/tailnet-bind.md`](references/tailnet-bind.md) |
 | `DB_BACKED` | `yes` | `yes` \| `no` | Phase 3 deps, Phase 5c (database + models + alembic + deps.py + db_safety), Phase 6 conftest savepoint fixture, Phase 12 alembic smoke check |
 | `PROVISION_POSTGRES` | `yes` | `yes` \| `no` | Phase 5d (apt-install Postgres, create role + databases, write `DATABASE_URL`/`TEST_DATABASE_URL` to `.env`); gated on `DB_BACKED=yes`. Set to `no` when an external Postgres is already wired up. |
 | `SETTINGS_STYLE` | `pydantic-settings` | `pydantic-settings` \| `os.environ` | Phase 3 deps, Phase 5b (`src/core/config.py` shape) |
@@ -76,6 +78,8 @@ Each default reflects the CannObserv cohort majority. When the user asks "why th
 Confirm all core parameters AND all branch-point parameters (or their defaults) before proceeding.
 
 ## Procedure
+
+**The phases describe `api` on `loopback`.** Under `SERVICE_SHAPE=worker`, `worker.md` changes Phases 3, 4, 5, 5b, 6, 7b, 7d and 12. Under `BIND=tailnet`, `tailnet-bind.md` changes Phases 4 to 7b. Read each before Phase 3.
 
 ### Phase 0 — Acquire skill source
 
@@ -166,7 +170,7 @@ Per (b) in [`references/private-index.md`](references/private-index.md): install
 
 ### Phase 4 — AGENTS.md
 
-Adapt the template in [`references/agents-md-template.md`](references/agents-md-template.md) for the project. Substitute `<PROJECT_NAME>`, `<PROJECT_DESCRIPTION>`, `<API_PORT>`, `<API_PORT_DEV>` (= `<API_PORT> + 1`), and `<PROJECT_UNDERSCORE_UPPER>` (= project name with hyphens → underscores, uppercased — e.g. `usa-wa` → `USA_WA`; same derivation as Phase 5c's `<PROJECT_UNDERSCORE>`) throughout.
+Adapt the template in [`references/agents-md-template.md`](references/agents-md-template.md) for the project. Substitute `<PROJECT_NAME>`, `<PROJECT_DESCRIPTION>`, `<API_PORT>`, `<API_PORT_DEV>` (= `<API_PORT> + 1`), `<DEV_SERVER>` (its table), and `<PROJECT_UNDERSCORE_UPPER>` (= project name with hyphens → underscores, uppercased — e.g. `usa-wa` → `USA_WA`; same derivation as Phase 5c's `<PROJECT_UNDERSCORE>`) throughout.
 
 **Conditional-block syntax.** The template (and several other references) uses a blockquote pattern to gate content on branch-point values:
 
@@ -180,15 +184,13 @@ When the condition is satisfied, write the inner content with placeholders subst
 
 **Keep the `<!-- BEGIN socraticode-policy -->` / `<!-- END socraticode-policy -->` comments** around the Code Exploration Policy section — they are literal content, not conditional-block syntax, and **must** survive into the rendered `AGENTS.md`. They are the shared dedupe contract with `init-socraticode`: without them a later `init-socraticode` run appends a second policy section (see #74).
 
-Sections in the template: Project Overview, Development Methodology, Environment & Tooling, Code Exploration Policy, Project Layout, Infrastructure, Server Lifecycle, Environment Variables, Common Commands, Agent Skills, Conventions.
-
 ### Phase 5 — Source skeleton
 
 Create the empty `__init__.py` files (`src/`, `src/api/`, `src/core/`), then copy the templates from [`references/source-skeleton.md`](references/source-skeleton.md):
 
 - `src/api/main.py` — FastAPI app with lifespan (calls `assert_database_safety()` when `DB_BACKED=yes`), version from package metadata, `/health`, (when `DB_BACKED=yes`) `/ready`, (when `AUTH_STYLE=header-token`) the authed `/api/v1` router + `require_api_key` dep, and (when `ADMIN_UI=htmx`) the `/static` mount + admin router include. The reference's "Adjustments" subsection lists the edits for each non-default branch point.
 - `src/core/logging.py` — verbatim JSON logging utility (`build_json_formatter` + `ColorMessageFilter` + `JournalStreamHandler`, which adds journald's `<N>` priority (skills#500), + `configure_logging` + `get_logger`).
-- `src/core/log_config.json` — verbatim uvicorn `--log-config` file; routes uvicorn's own `uvicorn`/`uvicorn.access`/`uvicorn.error` loggers through the shared JSON formatter so journald doesn't get mixed plain+JSON lines (skills#81), and attaches `ColorMessageFilter` to all three so uvicorn's ANSI-duplicate `color_message` extra is dropped at the record source rather than in the formatter (skills#82). Wired into the API unit's `ExecStart` and the dev-server commands.
+- `src/core/log_config.json` — verbatim uvicorn `--log-config` file: uvicorn's own lines take the shared JSON formatter (skills#81), without its ANSI `color_message` duplicate (skills#82). The API unit's `ExecStart` and the dev server both pass it.
 
 ### Phase 5b — Settings (`src/core/config.py`)
 
@@ -245,7 +247,7 @@ Create empty `__init__.py` files (`tests/`, `tests/api/`, `tests/core/`), then c
 
 - `tests/conftest.py` — default (DB_BACKED=yes) includes session-scoped event loop fixture, `_check_test_url_safety` guard (name-based `_test` check + inequality) with `DATABASE_URL` env pinning, `test_engine` (create_all/drop_all; migration-driven alternative documented for later), savepoint-isolated `db_session`, and `client` AsyncClient with `get_db_session` dependency override. The reference also ships a no-DB variant for `DB_BACKED=no`.
 - `tests/test_health.py` — minimal smoke test that asserts `/health` returns 200 with `status` and `revision` (`dev` in a checkout), the field the deploy's verify reads. Always created.
-- `tests/core/test_logging.py` — pins the JSON log field contract (`timestamp`, `level`, `logger`, `message`); a bare `JsonFormatter()` would drop all but `message` (skills#69). Also pins the uvicorn `--log-config` unification — that `log_config.json` stays valid and single-sources its formatter (skills#81) — and that `ColorMessageFilter` is placed on the three uvicorn loggers and strips the extra from the record itself (skills#82), and the journald priority prefix (skills#500). Always created.
+- `tests/core/test_logging.py` — pins the JSON log fields (skills#69), uvicorn's share of them (skills#81, #82) and the journald priority prefix (skills#500). Always created.
 - `tests/core/test_config.py` — pins the settings contract (defaults + env-override for `log_level`, and `get_build_id()` read from `REVISION`: the branch-point-invariant fields). Always created; the `SETTINGS_STYLE` variant matches Phase 5b. Cheap, and it lifts a fresh scaffold well clear of the coverage floor (see Phase 12).
 - `tests/api/test_auth.py` — auth-gate test. Only when `AUTH_STYLE=header-token`.
 - `tests/api/test_admin.py` — admin gate + rendering tests (browser 303 vs htmx `HX-Redirect`, fail-closed 503, full page vs fragment). Only when `ADMIN_UI=htmx`; template in [`references/admin-ui.md`](references/admin-ui.md).

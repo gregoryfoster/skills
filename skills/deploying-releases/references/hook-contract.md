@@ -131,7 +131,39 @@ Each returns 0 when the unit proved `<want>`, and 1 with a note when it did not.
 | `verify_started_on <service> <want>` | a new main PID, active, whose `/proc/<pid>/cwd` is the release `<want>` names (D9) | the core's default |
 | `require_active_timer <timer>` | for `pre_switch_check`: refuses when the tick a verify waits for never comes | broker |
 
-A worker with no HTTP port (provisioner's consumer, archiver's bus consumer) is verified through whichever unit reports its heartbeat: `verify_http_health <api>/health <want> '.consumer.build == $want'`. A stronger check than `verify_started_on` for an app that logs one is its journal start record naming the build (processor).
+### A worker's ready record
+
+A worker with no HTTP port (provisioner's consumer, archiver's bus consumer) is verified through whichever unit reports its heartbeat: `verify_http_health <api>/health <want> '.consumer.build == $want'`. A stronger check than `verify_started_on`, for an app that logs one, is a journal record naming its build (processor, and `init-project-fastapi`'s worker). Match it by invocation and main PID, so an earlier process's record never counts:
+
+```bash
+verify() { # <unit> <want>
+  local key value pid id rev deadline=$((SECONDS + VERIFY_SECONDS))
+  [[ "$1" == "$PROJECT-worker.service" ]] || return 2
+  while :; do
+    pid="" id="" rev=""
+    while IFS='=' read -r key value; do
+      case "$key" in
+        MainPID) pid="$value" ;;
+        InvocationID) id="$value" ;;
+      esac
+    done < <(systemctl show -p MainPID -p InvocationID "$1" 2>/dev/null)
+    if [[ -n "$id" && -n "$pid" && "$pid" != 0 ]]; then
+      rev="$(journalctl "_SYSTEMD_INVOCATION_ID=$id" "_PID=$pid" -o cat --no-pager 2>/dev/null |
+        jq -rR 'fromjson? | select(.message? == "ready") | .revision' | tail -n 1)" || rev=""
+    fi
+    if [[ "$rev" == "$2" ]]; then
+      say "$1 is ready on $2 (pid $pid)"
+      return 0
+    fi
+    ((SECONDS < deadline)) || break
+    sleep 1
+  done
+  note "$1 logged no ready record on $2 within ${VERIFY_SECONDS}s (last: ${rev:-none}): journalctl -u $1 -n 50"
+  return 1
+}
+```
+
+The deploy user has to be able to read the unit's journal, through `adm` or `systemd-journal`. If it can't, no record is ever seen and every deploy switches back.
 
 ## Each pilot's hooks, filled in
 

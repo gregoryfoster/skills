@@ -23,7 +23,7 @@ members = ["packages/*"]
 
 ## Tool-config deltas (root pyproject)
 
-- **pytest**: `testpaths = ["packages"]` (add `"scripts"` if operational scripts carry tests, per usa-wa).
+- **pytest**: `testpaths = ["packages", "tests"]`: the root `tests/` has the deploy and CI guards, and a plain `pytest` would never run them otherwise (add `"scripts"` if operational scripts carry tests, per usa-wa).
 - **coverage**: `source = ["packages"]`; `omit` any generated-client member.
 - **ruff isort**: `known-first-party` lists every member import name, not `src`.
 - **hatch/uv_build packaging** moves into each member — remove the root build-system block entirely (the root is not a package).
