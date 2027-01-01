@@ -62,9 +62,8 @@ asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 timeout = 300
 timeout_method = "thread"
-# pytest keeps the last three runs' temp trees in /tmp. Keep one, a failure's only.
+# pytest keeps the last three runs' temp trees in /tmp. Keep one.
 tmp_path_retention_count = 1
-tmp_path_retention_policy = "failed"
 markers = [
     "integration: marks tests that hit live external services or a real database; excluded by default (run with -m integration)",
 ]
@@ -73,7 +72,7 @@ filterwarnings = [
 ]
 ```
 
-`timeout_method = "thread"` (not the default signal method) so the timeout fires even when a test is blocked inside an asyncpg connection that holds the event loop — the exact failure mode of observo's silent hang. Why the two `tmp_path_retention_*` keys: [`repo-knobs.md`](../../maintaining-host-disk/references/repo-knobs.md#pytest-basetemps).
+`timeout_method = "thread"` (not the default signal method) so the timeout fires even when a test is blocked inside an asyncpg connection that holds the event loop — the exact failure mode of observo's silent hang. Why `tmp_path_retention_count`, and why not its `_policy`: [`repo-knobs.md`](../../maintaining-host-disk/references/repo-knobs.md#pytest-basetemps).
 
 ### Coverage config
 

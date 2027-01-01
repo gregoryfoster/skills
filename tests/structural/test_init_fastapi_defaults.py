@@ -85,6 +85,14 @@ def test_ulids_come_with_the_models_that_use_them():
     assert '"python-ulid>=' in line
 
 
+def test_a_passing_run_keeps_its_temp_tree():
+    """`policy = "failed"` deletes it, and two runs that end at once then race
+    to unlink `pytest-current`: 12 of 48 green runs exited 1 (CR 7450)."""
+    options = fences("pyproject-toml.md", "toml")[1]
+    assert "\ntmp_path_retention_count = 1\n" in options
+    assert "tmp_path_retention_policy" not in options
+
+
 @pytest.mark.parametrize(
     "name",
     [

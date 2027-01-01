@@ -12,6 +12,8 @@ tmp_path_retention_policy = "failed"
 
 This solves *growth*, not the *swing*. The newest run's tree is always on disk (about 0.5G on power-map, in `/tmp/pytest-of-<user>/pytest-N`), and pytest prunes at exit, so a failing run's residue survives the green runs after it (CannObserv/power-map#665). A repo near its host's line crosses it twice per commit: once when the run writes its tree, once when the next run prunes it.
 
+**`"failed"` can fail a green run** where two end at once, as in parallel worktrees. A passing run deletes its own tree, which leaves the shared `pytest-current` link dead, and every run ending then tries to remove that link: the second exits 1 with `FileNotFoundError`, its tests all passed. With six runs started together, 12 of 48 did (pytest 9.2.0, 2026-12-31). With the count alone, none of 48 did, and one run's tree stays on disk. So a repo whose agents share a host sets the count alone, as `init-project-fastapi` does ([#960](https://github.com/gregoryfoster/skills/issues/960)).
+
 **Size the host's `alert_at_percent` from the baseline plus one gate's basetemp,** not from the baseline alone ([turning-on.md](turning-on.md#picking-the-lines)).
 
 ## Worktree cost
