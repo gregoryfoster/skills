@@ -53,6 +53,22 @@ Options:
                      and the default offline estimate needs no credential, so it
                      can sit on a pre-commit hook. Without this flag the script
                      stays a measurement and exits 0 whatever the verdict.
+  --gate-docs        Exit 5 when this commit takes a live reference doc over the
+                     per-doc budget (gregoryfoster/skills#967). For a commit
+                     hook, and separate from --gate: pass both for both rules.
+                     A doc fails when its estimate plus --doc-margin is over
+                     budget AND the doc is in git's index and grew since HEAD,
+                     so one already over budget blocks only the commit that
+                     makes it bigger. A new or renamed doc counts as grown. In a
+                     merge, grown means bigger than in every parent. On a clean
+                     checkout nothing has grown, so in CI this always passes.
+  --doc-margin N     Tokens --gate-docs adds to an offline estimate, which can
+                     run low. Same chain via CONTEXT_DOC_MARGIN and
+                     .skills/context-doc-margin; default 50, 0 for none. An
+                     exact count gets no margin: one from --exact, or one
+                     recorded in .skills/context-token-counts at the doc's
+                     current size, which is how --exact --anchor settles a
+                     close call for an offline hook.
   --exact            Count tokens via the Anthropic count_tokens endpoint
                      instead of the calibrated offline estimate. The endpoint is FREE — it
                      is rate-limited per usage tier but consumes no tokens and
@@ -202,10 +218,14 @@ Exit codes:
      these is a verdict on a credential), or --anchor/--calibrate persisted
      nothing because a count fell back to the estimate, or could not write what
      it was asked to persist — after the full measurement has printed, and
-     after --gate's verdict, which wins
+     after the verdict of --gate or --gate-docs, which wins. Also --gate-docs
+     when git could not say whether a doc is in the index
   3  --check-credential only: no credential that count_tokens will accept —
      none resolved, or the one that did was refused
-  4  --gate only: the policy file is over budget
+  4  --gate only: the policy file is over budget. Wins over 5 when both fail,
+     and both verdicts print
+  5  --gate-docs only: a reference doc this commit grew is over budget, margin
+     included
 USAGE
 }
 
@@ -217,10 +237,12 @@ DOCS_DIR=""
 BUDGET_OVERRIDE=""
 DOC_BUDGET_OVERRIDE=""
 PROXIMITY_OVERRIDE=""
+DOC_MARGIN_OVERRIDE=""
 ARCHIVAL="plans specs research audits archive"
 # Whether --archival was passed: without it, CTX_ARCHIVAL decides (#465).
 ARCHIVAL_SET=0
 GATE=0
+GATE_DOCS=0
 EXACT=0
 CHECK_CRED=0
 NO_WRITE=0
@@ -252,6 +274,8 @@ while [ $# -gt 0 ]; do
     --archival) need_arg "$#" --archival 'pass "" to measure everything'
                 ARCHIVAL="$2"; ARCHIVAL_SET=1; shift 2 ;;
     --gate) GATE=1; shift ;;
+    --gate-docs) GATE_DOCS=1; shift ;;
+    --doc-margin) DOC_MARGIN_OVERRIDE="${2:?--doc-margin needs a number}"; shift 2 ;;
     --exact) EXACT=1; shift ;;
     --check-credential) CHECK_CRED=1; shift ;;
     --no-write) NO_WRITE=1; shift ;;
@@ -274,7 +298,8 @@ done
 # at least produced `[: 4,000: integer expression expected` on stderr; losing
 # that would be a step in the direction this change exists to reverse.
 for _pair in "--budget=$BUDGET_OVERRIDE" "--doc-budget=$DOC_BUDGET_OVERRIDE" \
-             "--proximity-pct=$PROXIMITY_OVERRIDE"; do
+             "--proximity-pct=$PROXIMITY_OVERRIDE" \
+             "--doc-margin=$DOC_MARGIN_OVERRIDE"; do
   _flag="${_pair%%=*}"; _val="${_pair#*=}"
   case "$_val" in
     '') ;;
@@ -317,6 +342,12 @@ case "$PROXIMITY_OVERRIDE" in
        exit 1
      fi ;;
 esac
+
+# The library degrades an over-long margin from a file; from a flag it is a typo.
+if [ "${#DOC_MARGIN_OVERRIDE}" -gt 6 ]; then
+  echo "ERROR --doc-margin must be at most six digits (got '$DOC_MARGIN_OVERRIDE')" >&2
+  exit 1
+fi
 
 # A run is SCOPED when a FLAG narrowed its surface. The knobs (CONTEXT_DOCS_DIR,
 # .skills/context-docs-dir) configure what the repo's surface IS and do not
@@ -557,6 +588,11 @@ DOC_BUDGET="$(ctx_read_num_knob "$DOC_BUDGET_OVERRIDE" "${CONTEXT_DOC_BUDGET-}" 
 # drift report, the write guard and the review delta must all call a file at 99%
 # of budget the same thing (#273).
 PROXIMITY_PCT="$(ctx_proximity_pct "$ROOT" "$PROXIMITY_OVERRIDE")"
+# Only the docs gate reads it, so only a run with that gate reports a bad one.
+DOC_MARGIN=0
+if [ "$GATE_DOCS" -eq 1 ]; then
+  DOC_MARGIN="$(ctx_doc_margin "$ROOT" "$DOC_MARGIN_OVERRIDE")"
+fi
 
 # --- one credential, one request ------------------------------------------
 # The preflight and the measurement resolve the same credential through these
@@ -1750,6 +1786,88 @@ awk -F"$TAB" 'FILENAME == ARGV[1] { ref[$0] = 1; next }
 sort -u "$TMP/dead" >"$TMP/dead.sorted"
 sort -u "$TMP/dead_anchors" >"$TMP/dead_anchors.sorted"
 
+# --- the docs gate's verdict (#967) ----------------------------------------
+# Judged here, before the JSON, because a git failure must exit 2 without
+# leaving half an object on stdout, and because the persist message below names
+# the code this run will exit with. Reported last, beside --gate's.
+#
+# Only a doc the commit GREW fails. Repos hold docs that are over already, and
+# curation fills others to the line; judging the size alone would refuse every
+# commit in them, whatever it touched.
+IN_GIT=0
+if git rev-parse --git-dir >/dev/null 2>&1; then IN_GIT=1; fi
+
+in_index() {
+  # An untracked doc is not in the commit, and pre-commit leaves untracked files
+  # in place, so a draft would otherwise block every commit made beside it.
+  # Outside a repo there is no index to ask, so every doc is judged.
+  local out rc=0
+  [ "$IN_GIT" -eq 1 ] || return 0
+  out="$(git --literal-pathspecs ls-files --cached -- "$1" 2>"$TMP/index.err")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "ERROR --gate-docs: git could not say whether $1 is in the index (exit $rc):" \
+      "$(tr '\n' ' ' <"$TMP/index.err")" >&2
+    exit 2
+  fi
+  [ -n "$out" ]
+}
+
+committed_bytes() {
+  # The doc's size at HEAD or, while a merge is being committed, in whichever
+  # parent holds the larger copy: one the other branch grew was judged there,
+  # and only the merge's own growth is this commit's. Empty when no parent has it.
+  local ref b max="" merge_head
+  merge_head="$(git rev-parse --git-path MERGE_HEAD 2>/dev/null)" || merge_head=""
+  {
+    echo HEAD
+    if [ -n "$merge_head" ] && [ -f "$merge_head" ]; then cat "$merge_head"; fi
+  } >"$TMP/parents"
+  while IFS= read -r ref; do
+    [ -n "$ref" ] || continue
+    b="$(ctx_prev_bytes "$ref" "$1")" || b=""
+    b="${b%%"$CTX_TAB"*}"
+    [ -n "$b" ] || continue
+    if [ -z "$max" ] || [ "$b" -gt "$max" ]; then max="$b"; fi
+  done <"$TMP/parents"
+  printf '%s' "$max"
+}
+
+: >"$TMP/gate_docs"
+DOCS_CLOSE=0
+if [ "$GATE_DOCS" -eq 1 ]; then
+  while IFS="$TAB" read -r dl db dt dexact dlinked dpath dsource; do
+    [ -n "${dl:-}" ] || continue
+    dmargin="$DOC_MARGIN"
+    destimated=1
+    dreading="~$dt tokens ($dsource estimate) + margin $dmargin = $(( dt + dmargin ))"
+    if [ "$dexact" = true ] || ctx_counted_at "$ROOT" "$dpath" "$db" "$dt"; then
+      dmargin=0
+      destimated=0
+      dreading="$dt tokens (exact count)"
+    fi
+    [ $(( dt + dmargin )) -gt "$DOC_BUDGET" ] || continue
+    in_index "$dpath" || continue
+    dprev="$(committed_bytes "$dpath")"
+    # Growth is priced by ctx_est_pair, as in the write guard, so both sides use
+    # one method. The verdict above uses the row's own figure, the better total.
+    dpair="$(ctx_est_pair "$ROOT" "$dpath" "$db" "$dprev")"
+    dnow="${dpair%%"$CTX_TAB"*}"
+    dpair="${dpair#*"$CTX_TAB"}"
+    dthen="${dpair%%"$CTX_TAB"*}"
+    [ "$dnow" -gt "$dthen" ] || continue
+    if [ -z "$dprev" ]; then
+      dgrew="new file"
+    elif [ "$(wc -l <"$TMP/parents")" -gt 1 ]; then
+      dgrew="+$(( dnow - dthen )) over its largest merge parent"
+    else
+      dgrew="+$(( dnow - dthen )) since HEAD"
+    fi
+    [ "$destimated" -eq 0 ] || DOCS_CLOSE=1
+    printf 'GATE %s: %s, over the budget of %s (%s).\n' \
+      "$dpath" "$dreading" "$DOC_BUDGET" "$dgrew" >>"$TMP/gate_docs"
+  done <"$TMP/docs.sorted"
+fi
+
 printf '{\n'
 # Observed bytes-per-token, and — on a genuinely exact run — persist it so the
 # offline estimators (the write guard, context-delta.sh) stop guessing for this
@@ -1991,6 +2109,8 @@ if [ -n "$PERSIST_REFUSED" ]; then
   persist_exit="Exit 2"
   if [ "$GATE" -eq 1 ] && [ "$over_policy" = true ]; then
     persist_exit="Exit 4, not 2: --gate's verdict below outranks this refusal"
+  elif [ -s "$TMP/gate_docs" ]; then
+    persist_exit="Exit 5, not 2: --gate-docs's verdict below outranks this refusal"
   fi
   echo "ERROR $PERSIST_REFUSED $persist_why. $persist_exit; $persist_next" >&2
 fi
@@ -2089,17 +2209,29 @@ printf '}\n'
 # --- gate (#88) ------------------------------------------------------------
 # LAST, after the complete JSON: the gate is the same measurement with a
 # verdict, so a red run still hands the committer the section census it needs
-# to act. One rule only — the POLICY file's budget — because a fitness function
-# encodes one named rule; the per-doc budgets stay advisory here (this repo
-# gates them in test_policy_surface_budget.py, and a cohort repo adopting the
-# gate should not inherit a second rule it never asked for). The verdict names
+# to act. One rule per flag: --gate is the POLICY file's budget alone, because a
+# repo that adopted it should not inherit a second rule it never asked for. The
+# per-doc budgets are --gate-docs's (#967), judged above. The verdict names
 # its reading (#145): an estimate within ~2% of the ceiling deserves an --exact
 # run before anyone edits the file down to fit.
 if [ "$GATE" -eq 1 ] && [ "$over_policy" = true ]; then
   echo "GATE $POLICY is over budget: $P_TOKENS tokens ($P_SOURCE reading) against $BUDGET." >&2
   echo "     The fix is a demotion, not a rewrite — move a section to a reference doc" >&2
   echo "     and leave one pointer (curating-context Phase 3 class B)." >&2
+fi
+if [ -s "$TMP/gate_docs" ]; then
+  cat "$TMP/gate_docs" >&2
+  echo "     Shorten the doc, or split it on its top-level headings and link the new one." >&2
+  if [ "$DOCS_CLOSE" -eq 1 ]; then
+    echo "     If it is close, count it: bash $0 --exact --anchor" >&2
+    echo "     then stage .skills/context-token-counts too. An exact count gets no margin." >&2
+  fi
+fi
+if [ "$GATE" -eq 1 ] && [ "$over_policy" = true ]; then
   exit 4
+fi
+if [ -s "$TMP/gate_docs" ]; then
+  exit 5
 fi
 if [ -n "$PERSIST_REFUSED" ]; then
   exit 2

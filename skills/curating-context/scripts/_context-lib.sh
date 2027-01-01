@@ -59,6 +59,16 @@ Provides:
       that reports a budget asks this, so one file at 99% cannot be a warning in
       one of them and silence in another.
 
+  ctx_doc_margin <root> [override]
+      Tokens `measure-context.sh --gate-docs` adds to a reference doc's offline
+      estimate: override, then CONTEXT_DOC_MARGIN, then
+      <root>/.skills/context-doc-margin, then 50. 0 is no margin. A value of
+      more than six digits warns on stderr and uses the default.
+
+  ctx_counted_at <root> <repo-relative-path> <bytes> <tokens>
+      True when <root>/.skills/context-token-counts records exactly <tokens> for
+      that file at exactly <bytes>: the estimate is then the exact count.
+
   ctx_bytes_per_token_x100 <root>
       Bytes per token times 100. Default 270; a plausible ratio in
       <root>/.skills/context-token-ratio wins. Assign the result to
@@ -239,6 +249,13 @@ CTX_DRIFT_PCT=25
 # narrow it rather than learn to ignore it.
 CTX_PROXIMITY_DEFAULT_PCT=90
 
+# What --gate-docs adds to an estimate before comparing it with the budget (#967).
+# The estimate can run low, so a doc just over budget can read as just under.
+# Priced over 3,956 recorded changes in 16 repos, 209 of them
+# over budget: no margin missed 45, 50 missed 5, 100 missed 2 and refused half as
+# many good files again as 50 did.
+CTX_DOC_MARGIN_DEFAULT=50
+
 ctx_read_num_knob() {
   local override="${1-}" envval="${2-}" file="${3-}" fallback="${4-}" v=""
   if [ -n "$override" ]; then v="$override"
@@ -344,6 +361,21 @@ ctx_proximity_pct() {
     v="$CTX_PROXIMITY_DEFAULT_PCT"
   fi
   printf '%s' "$v"
+}
+
+ctx_doc_margin() {
+  # Length-checked before any arithmetic: past 64 bits the sum in the gate wraps
+  # negative, and a negative sum is under every budget. `10#` because a leading
+  # zero would otherwise read as octal, making 050 a margin of 40.
+  local root="$1" override="${2-}" v
+  v="$(ctx_read_num_knob "$override" "${CONTEXT_DOC_MARGIN-}" \
+    "$root/.skills/context-doc-margin" "$CTX_DOC_MARGIN_DEFAULT")"
+  if [ "${#v}" -gt 6 ]; then
+    printf 'WARN doc margin "%s" is more than six digits (CONTEXT_DOC_MARGIN, %s) — using %s\n' \
+      "$v" "$root/.skills/context-doc-margin" "$CTX_DOC_MARGIN_DEFAULT" >&2
+    v="$CTX_DOC_MARGIN_DEFAULT"
+  fi
+  printf '%s' "$(( 10#$v ))"
 }
 
 ctx_near_budget() {
@@ -546,6 +578,20 @@ ctx_est_tokens_for() {
     done <"$file"
   fi
   printf '%s\t%s' "$(ctx_est_from_bytes "$bytes")" repo
+}
+
+ctx_counted_at() {
+  # Matched on the tokens too, not the size alone: with duplicate rows for one
+  # path, a row the estimator passed over must not vouch for its number.
+  local root="$1" rel="$2" bytes="$3" tokens="$4" b t p
+  local file="$root/.skills/$CTX_COUNTS_BASENAME"
+  [ -f "$file" ] || return 1
+  while read -r b t p || [ -n "${b:-}" ]; do
+    if [ "${p%$'\r'}" = "$rel" ] && [ "$b" = "$bytes" ] && [ "$t" = "$tokens" ]; then
+      return 0
+    fi
+  done <"$file"
+  return 1
 }
 
 ctx_est_pair() {
