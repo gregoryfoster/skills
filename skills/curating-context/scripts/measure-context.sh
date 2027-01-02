@@ -1834,6 +1834,7 @@ committed_bytes() {
 
 : >"$TMP/gate_docs"
 DOCS_CLOSE=0
+DOCS_UNCOUNTED=0
 if [ "$GATE_DOCS" -eq 1 ]; then
   while IFS="$TAB" read -r dl db dt dexact dlinked dpath dsource; do
     [ -n "${dl:-}" ] || continue
@@ -1862,7 +1863,10 @@ if [ "$GATE_DOCS" -eq 1 ]; then
     else
       dgrew="+$(( dnow - dthen )) since HEAD"
     fi
-    [ "$destimated" -eq 0 ] || DOCS_CLOSE=1
+    if [ "$destimated" -eq 1 ]; then
+      DOCS_CLOSE=1
+      [ "$dsource" = file ] || DOCS_UNCOUNTED=1
+    fi
     printf 'GATE %s: %s, over the budget of %s (%s).\n' \
       "$dpath" "$dreading" "$DOC_BUDGET" "$dgrew" >>"$TMP/gate_docs"
   done <"$TMP/docs.sorted"
@@ -2223,7 +2227,12 @@ if [ -s "$TMP/gate_docs" ]; then
   cat "$TMP/gate_docs" >&2
   echo "     Shorten the doc, or split it on its top-level headings and link the new one." >&2
   if [ "$DOCS_CLOSE" -eq 1 ]; then
-    echo "     If it is close, count it: bash $0 --exact --anchor" >&2
+    if [ "$DOCS_UNCOUNTED" -eq 1 ]; then
+      echo "     A \"repo estimate\" means the doc has no count of its own, and can be hundreds" >&2
+      echo "     of tokens out. Count it before you cut it: bash $0 --exact --anchor" >&2
+    else
+      echo "     If it is close, count it: bash $0 --exact --anchor" >&2
+    fi
     echo "     then stage .skills/context-token-counts too. An exact count gets no margin." >&2
   fi
 fi

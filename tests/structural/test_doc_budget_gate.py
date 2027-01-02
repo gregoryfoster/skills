@@ -123,6 +123,25 @@ class TestTheVerdict:
         assert "--exact --anchor" in r.stderr
         assert '"over_budget": true' in r.stdout, "the measurement must still print"
 
+    def test_a_doc_with_no_count_is_said_to_be_possibly_far_off(self, repo):
+        """A repo-wide estimate can be hundreds of tokens out (CR 7511)."""
+        _doc(repo, "docs/A.md", 10_900)
+        _git(repo, "add", "-A")
+        r = _gate(repo)
+        assert r.returncode == DOCS_EXIT, r.stderr
+        assert "no count of its own" in r.stderr
+        assert "If it is close" not in r.stderr
+
+    def test_a_doc_counted_at_another_size_is_only_close(self, repo):
+        size = (repo / "docs/A.md").stat().st_size
+        _count(repo, "docs/A.md", 9_000, size)
+        _doc(repo, "docs/A.md", 10_100)
+        _git(repo, "add", "-A")
+        r = _gate(repo)
+        assert r.returncode == DOCS_EXIT, r.stderr
+        assert "If it is close" in r.stderr
+        assert "no count of its own" not in r.stderr
+
     def test_a_doc_under_budget_and_margin_passes(self, repo):
         _doc(repo, "docs/A.md", 9_950)
         _git(repo, "add", "-A")
