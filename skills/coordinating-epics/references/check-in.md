@@ -73,10 +73,10 @@ Verification is read-only. Never test a refusal by attempting the write on a pro
 **Read the closing comment's sections first.** `shipping-work` Step 5 ends it with `**Follow-up:**`, `**Known limits:**` and one `**For #N:**` per later issue, each a bold lead over list items, left out when empty. `For #N:` items go to issue N, `Known limits:` to the limitations and verification debt below, `Follow-up:` to the re-scan. A comment from a repo whose `shipping-work` predates them has none, so read its prose. Either way, read on: notes also land outside the closing comment.
 
 From the closing comment, the PR, and every comment since the hand-off:
-- **Contract diffs.** Diff the contract the epic assumed against the one that shipped (a lock order, a status code, a request shape), and write the difference to every downstream child and to the design doc. One run called this the most valuable thing its coordinator did (archiver 14).
+- **Contract diffs.** Diff the contract the epic assumed against the one that shipped (a lock order, a status code, a request shape), and write the difference to every downstream child and to the design doc (archiver 14).
 - **`For #N:` notes,** moved to the issue they name. That issue's thread won't read this one's comments (archiver 19, 32). Take each note's latest state across all comments, the closing comment's `For #<epic>:` section, and asides in prose (private-backlog 103, 110).
 - **New states, codes or messages** a later UI or SDK child will display (archiver 27).
-- **Verification debt,** into the ledger: what's unverified, why it was skipped, how to discharge it, and discharged-by. A later child may discharge it, and the ledger names the child that can (archiver 18, 33, 37; broker 140). A debt or gate that waits on an event nobody controls, such as a first live send, gets an expiry and the fallback proof that discharges it then. Otherwise it never discharges, and the operator drops it at close (archiver 11-10 2, watcher 368-F10, notifier C2). A debt nobody can force rides the parked item whose trigger will produce the evidence (processor 11-16 F7). A tick that needs an event after the deploy waits, with that event, its expected time and the check in Watching (status 11-17 S5).
+- **Verification debt,** into the ledger: what's unverified, why it was skipped, how to discharge it, any expiry and fallback, and discharged-by. Name the later child that can discharge it (archiver 18, 33, 37; broker 140). A debt or gate that waits on an event nobody controls, such as a first live send, gets an expiry and the fallback proof that discharges it then. Otherwise it never discharges, and the operator drops it at close (archiver 11-10 2, watcher 368-F10, notifier C2). A debt nobody can force rides the parked item whose trigger will produce the evidence (processor 11-16 F7). A tick that needs an event after the deploy waits, with that event, its expected time and the check in Watching (status 11-17 S5).
 - **Accepted limitations,** routed to the issue where a human will meet them, often the cutover (archiver 38).
 - **A limit that repeats across close-outs.** Three "not live-verified" notes in a row meant nothing had been run end to end (private-cli 49).
 - **Corrections to a claim.** Search the epic, the trackers and sibling issues for everywhere it was made, including claims the coordinator inherited (private-cli 48).
@@ -114,7 +114,7 @@ Read the `named` rows, then the `judged` rows from the top. Verify each row befo
 ## 3. Re-scan and slot
 
 `scan.sh` reports three cursors, because each one alone missed something:
-- **Numbers above `Last issue seen`**, issues and PRs (they share a number space). This catches follow-ups that never mention the epic. A search by creation date returned nothing where the number watermark worked (archiver 10, 17).
+- **Numbers above `Last issue seen`**, issues and PRs (they share a number space). This catches follow-ups that never mention the epic. A search by creation date doesn't (archiver 10, 17).
 - **Updated since `Last check-in`**, with new and edited comments on the epic's items. This catches a reply on a closed child, a gate flipped in another thread, or a late approval (private-backlog 152, watcher F13, status 74). New comments on the epic itself come apart, as `epic_comments`: a sibling coordinator or the operator writes there, never in the body ([siblings.md](siblings.md)). The listing has left out an issue updated minutes earlier (#407), so the window opens 30 minutes early, comments included, and a row or comment from those minutes carries `in_overlap`: likely seen last time, so check before acting twice. The epic's own items are cross-checked too: one the listing missed comes back `recovered`, with a warning.
 - **The commit range**, from §1.
 
@@ -127,7 +127,8 @@ Read the `named` rows, then the `judged` rows from the top. Verify each row befo
 Also re-read:
 - the epics listed under "not tracked here" (status 39);
 - other epics' lines that name this repo (broker 118);
-- other repos' issues that cite this repo's children, for port-backs (status 49).
+- other repos' issues that cite this repo's children, for port-backs (status 49);
+- each open adoption issue's comments, not only its state (skills 9).
 
 **Classify each new item:**
 - **child**: slot it by dependency, and add its line in the right tier;

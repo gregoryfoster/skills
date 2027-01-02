@@ -6,7 +6,8 @@ What the coordinator gives the implementer: a brief posted on the issue, and a s
 
 - **The brief goes on the issue as a comment,** posted with `comment.sh`, which lints it as the editor lints the body. The implementing thread finds it there, not in the coordinator's conversation. The chat reply only points to it (private-launch 29, processor F29).
 - **An issue the coordinator files itself carries the decision and the brief in its body.** The hand-off is then the issue itself (watcher F49, cannobserv 24).
-- **Brief only the child that is next now.** If a reorder makes a posted brief's first line false, edit the brief (processor F116, F124).
+- **Brief only the child that is next now.** If a reorder makes a posted brief's first line false, edit the brief, if the next rule allows it (processor F116, F124).
+- **Edit a brief in place only while its thread is known not to have started.** After that, a change needs a new comment, and the operator told. One thread had already read the first version, so two issues added to the brief ten minutes before its first commit weren't built (skills 5).
 - **If another coordinator already briefed this issue,** point to that brief and add only what's new (broker 139).
 
 ## Pre-flight, before writing
@@ -27,6 +28,7 @@ Run these against `origin/main` without switching branches: `git fetch`, then `g
 - **Check that recommended tags and refs resolve** (broker 148).
 - **Read the exact headroom of every budgeted doc the child will touch.** A doc at its budget is a shared surface: sequence the children that grow it, and when one defers an overage, name the child that pays it (broker 123; broker 10-23 5; replicator P1).
 - **A parked brief's pre-flight is a list to re-run, not a result.** Re-run it when the item becomes next, and search by meaning as well as by token: who produces, who publishes, "replaced by" (replicator P1, P2).
+- **An empty result isn't an absence.** Before writing "none", run the same probe on a case known to be positive, or list the repo's files. A code search found no copy of a test file that four repos held, and a 404 from a wrong repo name was read as "no ruleset" (skills 3; processor 11-16 F3).
 - **Settle an open design question before naming the child.** Read the code for the facts, offer options with that evidence, and post the decision on the issue (private-launch 28, private-backlog 136).
 
 ## What the brief holds
