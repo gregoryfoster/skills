@@ -90,9 +90,12 @@ Optional sections, each added under its own heading after the tiers:
 
 ## Verification debt
 
-| What is unverified | Why it was skipped | How to discharge it | Discharged by |
-|---|---|---|---|
-| browser swap on the edit form | no dev data with assignments | assign a throwaway spec on dev, then drive the form | (open) |
+A debt that waits on an event nobody controls gets an expiry date, and the fallback proof that discharges it then. Any other debt gets `n/a`.
+
+| What is unverified | Why it was skipped | How to discharge it | Expiry and fallback | Discharged by |
+|---|---|---|---|---|
+| browser swap on the edit form | no dev data with assignments | assign a throwaway spec on dev, then drive the form | n/a | (open) |
+| the first live send | no qualifying event yet | read the send in the journal | 2026-10-28: accept the shadow-parity run | (open) |
 
 ## Watching
 
