@@ -1857,7 +1857,7 @@ if [ "$GATE_DOCS" -eq 1 ]; then
     dthen="${dpair%%"$CTX_TAB"*}"
     [ "$dnow" -gt "$dthen" ] || continue
     if [ -z "$dprev" ]; then
-      dgrew="new file"
+      dgrew="new or renamed file"
     elif [ "$(wc -l <"$TMP/parents")" -gt 1 ]; then
       dgrew="+$(( dnow - dthen )) over its largest merge parent"
     else

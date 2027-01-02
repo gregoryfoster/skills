@@ -162,7 +162,8 @@ class TestTheVerdict:
         _git(repo, "add", "-A")
         r = _gate(repo)
         assert r.returncode == DOCS_EXIT, r.stderr
-        assert "deploy/README.md" in r.stderr and "new file" in r.stderr
+        assert "deploy/README.md" in r.stderr
+        assert "(new or renamed file)" in r.stderr
 
     def test_without_the_flag_nothing_changes(self, repo):
         _doc(repo, "docs/A.md", 10_100)
