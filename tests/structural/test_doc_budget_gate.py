@@ -142,6 +142,21 @@ class TestTheVerdict:
         assert "If it is close" in r.stderr
         assert "no count of its own" not in r.stderr
 
+    def test_the_command_it_offers_keeps_the_run_s_scope(self, repo):
+        """Unscoped, it would never count the doc it refused (CR 7513)."""
+        _doc(repo, "my refs/B.md", 10_100)
+        _git(repo, "add", "-A")
+        r = _gate(repo, "--gate-docs", "--file", "AGENTS.md", "--docs-dir", "my refs")
+        assert r.returncode == DOCS_EXIT, r.stderr
+        assert r"--exact --anchor --file AGENTS.md --docs-dir my\ refs" in r.stderr, (
+            r.stderr
+        )
+        _doc(repo, "docs/plans/C.md", 10_100)
+        _git(repo, "add", "-A")
+        r = _gate(repo, "--gate-docs", "--archival", "")
+        assert r.returncode == DOCS_EXIT, r.stderr
+        assert "--exact --anchor --archival ''" in r.stderr, r.stderr
+
     def test_a_doc_under_budget_and_margin_passes(self, repo):
         _doc(repo, "docs/A.md", 9_950)
         _git(repo, "add", "-A")

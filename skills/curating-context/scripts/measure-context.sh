@@ -369,6 +369,12 @@ fi
 # ran last. --anchor persists the anchors and never the ratio.
 SCOPED=0
 if [ -n "$POLICY" ] || [ -n "$DOCS_DIR" ]; then SCOPED=1; fi
+# The same scope, quoted for a command this run tells someone to type: without
+# it, the count --gate-docs asks for would never reach the doc it refused.
+SCOPE_ARGS=""
+[ -z "$POLICY" ] || SCOPE_ARGS="$SCOPE_ARGS --file $(printf '%q' "$POLICY")"
+[ -z "$DOCS_DIR" ] || SCOPE_ARGS="$SCOPE_ARGS --docs-dir $(printf '%q' "$DOCS_DIR")"
+[ "$ARCHIVAL_SET" -eq 0 ] || SCOPE_ARGS="$SCOPE_ARGS --archival $(printf '%q' "$ARCHIVAL")"
 PERSIST_ANCHORS=0
 PERSIST_RATIO=0
 if [ "$NO_WRITE" -eq 0 ]; then
@@ -2229,9 +2235,9 @@ if [ -s "$TMP/gate_docs" ]; then
   if [ "$DOCS_CLOSE" -eq 1 ]; then
     if [ "$DOCS_UNCOUNTED" -eq 1 ]; then
       echo "     A \"repo estimate\" means the doc has no count of its own, and can be hundreds" >&2
-      echo "     of tokens out. Count it before you cut it: bash $0 --exact --anchor" >&2
+      echo "     of tokens out. Count it before you cut it: bash $0 --exact --anchor$SCOPE_ARGS" >&2
     else
-      echo "     If it is close, count it: bash $0 --exact --anchor" >&2
+      echo "     If it is close, count it: bash $0 --exact --anchor$SCOPE_ARGS" >&2
     fi
     echo "     then stage .skills/context-token-counts too. An exact count gets no margin." >&2
   fi
