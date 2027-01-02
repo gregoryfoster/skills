@@ -39,7 +39,8 @@ As Phase 8 summarised it inline until v1.14:
   it needs the `ANTHROPIC_API_KEY` repository secret or records *nothing*
   ([references/cadence.md](cadence.md)).
 
-The next two catch regrowth *between* those weekly measurements.
+The next two catch regrowth *between* those weekly measurements, and neither
+stops it. A [commit gate](#commit-gate) can.
 
 ### Review-time delta
 
@@ -101,3 +102,69 @@ As Phase 8 summarised it inline until v1.14:
 - **Write guard** — `install-guard.sh --budget 6000 --doc-budget 10000`, a
   `PostToolUse` hook that never blocks
   ([references/write-guard-hook.md](write-guard-hook.md)).
+
+## Commit gate
+
+Optional, and not one of the three above: a pre-commit hook that refuses a commit
+taking a reference doc over its budget
+([#967](https://github.com/gregoryfoster/skills/issues/967)). It needs no
+credential. Offer it to a repo whose docs keep crossing the line between weekly
+runs.
+
+**Count the docs first,** once, where there is a credential, and commit the
+counts with the hook:
+
+```bash
+bash "<measure-context.sh>" --exact >/dev/null
+git add .skills/context-token-counts .skills/context-token-ratio
+```
+
+A doc with its own count is estimated from it. One without is priced at the
+repo-wide ratio, which can be hundreds of tokens out either way, so the gate
+would miss real breaches and refuse docs that fit. A new doc has no count until
+someone takes one.
+
+```yaml
+- repo: local
+  hooks:
+    - id: doc-budget-gate
+      name: Doc Budget Gate
+      entry: bash -c 'bash skills/curating-context/scripts/measure-context.sh --gate-docs >/dev/null'
+      language: system
+      pass_filenames: false
+      always_run: true
+      stages: [pre-commit]
+```
+
+`--gate` is the same for `AGENTS.md`; pass both to hold both. Exit 5 is a doc over
+budget, 4 is the policy file, and 4 wins when both are. Any other non-zero exit
+means the gate did not run.
+
+**What it refuses.** A doc whose estimate plus a margin is over budget, and which
+this commit made bigger. So a doc that is already over blocks only the commit
+that grows it, never an unrelated one or a trim. A new or renamed doc counts as
+grown, and an untracked draft is ignored until it is staged.
+
+**A close call.** The estimate can run low, so 50 tokens are added to it
+(`.skills/context-doc-margin`). That refuses some docs that are within budget. To
+settle one, count it where there is a credential, and commit the count with the
+doc:
+
+```bash
+bash "<measure-context.sh>" --exact --anchor >/dev/null
+git add .skills/context-token-counts
+```
+
+An exact count gets no margin, for as long as the doc stays that size.
+
+**What it doesn't see:**
+
+- **CI.** Growth is measured since `HEAD`, and a clean checkout has none, so there
+  the gate always passes.
+- **A merge with no conflict,** which runs no pre-commit hook. In one that needed
+  a commit by hand, only growth beyond every parent counts.
+- **What is staged, apart from what is on disk.** It reads the files on disk, as
+  `--gate` does. pre-commit sets unstaged edits aside first; a hook script of your
+  own doesn't, so there an unstaged trim can hide a staged breach.
+- **A commit made with `--no-verify`,** or an amend of one: that growth is already
+  in `HEAD`. The weekly run still reports the doc.

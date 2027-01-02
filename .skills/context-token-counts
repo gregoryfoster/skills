@@ -7,7 +7,7 @@
 3196 1227 docs/BUDGETS.md
 21138 7491 docs/CONVENTIONS.md
 14684 5580 docs/GATE.md
-20214 7745 docs/KNOBS.md
+20536 7873 docs/KNOBS.md
 5485 2060 docs/SKILLS.md
 18338 6773 docs/STYLE.md
 11225 4324 skills/adopting-dependabot/SKILL.md
@@ -69,7 +69,7 @@
 8769 3172 skills/curating-context/references/cadence/pr-mode.md
 19314 7279 skills/curating-context/references/cadence/workflow.md
 22268 8554 skills/curating-context/references/cohort-patterns.md
-4947 1865 skills/curating-context/references/continuous-surfaces.md
+7576 2853 skills/curating-context/references/continuous-surfaces.md
 3720 1347 skills/curating-context/references/experiment-log.md
 13734 5141 skills/curating-context/references/fact-verification.md
 19929 7067 skills/curating-context/references/keep-cut-rubric.md
