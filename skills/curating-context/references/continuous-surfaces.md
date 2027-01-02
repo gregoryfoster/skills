@@ -111,6 +111,19 @@ taking a reference doc over its budget
 credential. Offer it to a repo whose docs keep crossing the line between weekly
 runs.
 
+**Count the docs first,** once, where there is a credential, and commit the
+counts with the hook:
+
+```bash
+bash "<measure-context.sh>" --exact >/dev/null
+git add .skills/context-token-counts .skills/context-token-ratio
+```
+
+A doc with its own count is estimated from it. One without is priced at the
+repo-wide ratio, which can be hundreds of tokens out either way, so the gate
+would miss real breaches and refuse docs that fit. A new doc has no count until
+someone takes one.
+
 ```yaml
 - repo: local
   hooks:
